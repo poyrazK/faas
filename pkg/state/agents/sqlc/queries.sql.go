@@ -5490,6 +5490,8 @@ WITH open_run AS (
 )
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    -- The version GitHub last saw starts with the run's generation then.
+    (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
     due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
 FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id
 `
@@ -5512,6 +5514,7 @@ type ClaimSandboxJobPullRequestCheckRow struct {
 	Reason         string
 	Revision       int32
 	JobID          string
+	Restarted      bool
 	Version        string
 	CheckID        int64
 	Number         int32
@@ -5539,6 +5542,7 @@ func (q *Queries) ClaimSandboxJobPullRequestCheck(ctx context.Context, db DBTX, 
 		&i.Reason,
 		&i.Revision,
 		&i.JobID,
+		&i.Restarted,
 		&i.Version,
 		&i.CheckID,
 		&i.Number,
@@ -18241,6 +18245,50 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 	return items, nil
 }
 
+const listRerunnableSandboxJobPullRequestRuns = `-- name: ListRerunnableSandboxJobPullRequestRuns :many
+SELECT r.id::text AS id FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=$1::text::uuid AND r.repository_id=$2 AND r.head_sha=$3
+  AND r.state='done' AND ($4::text='' OR (r.id::text=$4::text AND EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_checks c WHERE c.run_id=r.id AND c.number=$5::int)))
+ORDER BY r.name, r.pull_number FOR UPDATE OF r
+`
+
+type ListRerunnableSandboxJobPullRequestRunsParams struct {
+	AccountID    string
+	RepositoryID int64
+	HeadSha      string
+	RunID        string
+	CheckNumber  int32
+}
+
+// Ended runs of a commit: all of them, or the one a Check belongs to. A Check
+// number that is no longer the run's latest names an earlier attempt.
+func (q *Queries) ListRerunnableSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg ListRerunnableSandboxJobPullRequestRunsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listRerunnableSandboxJobPullRequestRuns,
+		arg.AccountID,
+		arg.RepositoryID,
+		arg.HeadSha,
+		arg.RunID,
+		arg.CheckNumber,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRetiredSandboxWarmSnapshots = `-- name: ListRetiredSandboxWarmSnapshots :many
 SELECT capture_id, node_id::text AS node_id, storage_key, vmstate_storage_key
   FROM sandbox_warm_snapshots
@@ -24194,9 +24242,10 @@ INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_o
 SELECT sb.account_id, sb.id, 'desktop', $1::text, 'desktop_help', $2::text
   FROM sandbox_sessions sb
  WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
-   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
-                      AND c.created_at > now() - make_interval(secs => $5::integer))
+   AND (EXISTS (SELECT 1 FROM sandbox_desktop_runs r WHERE r.session_id=sb.id AND r.state='acting')
+     OR NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                     WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                       AND c.created_at > now() - make_interval(secs => $5::integer)))
 `
 
 type RecordSandboxDesktopHelpParams struct {
@@ -24209,7 +24258,8 @@ type RecordSandboxDesktopHelpParams struct {
 
 // agentd asks a person to help a desktop session's agent (ADR-20261124075005
 // amendment 27 §1), under the session's lease and at most once per interval
-// per session.
+// per session. A hosted run (ADR-20261215080439 §5) asks each time: it waits
+// for a hand-back, so a new request follows one a person answered.
 func (q *Queries) RecordSandboxDesktopHelp(ctx context.Context, db DBTX, arg RecordSandboxDesktopHelpParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxDesktopHelp,
 		arg.PageOrigin,
@@ -25966,6 +26016,35 @@ func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg Requeu
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const rerunSandboxJobPullRequestRun = `-- name: RerunSandboxJobPullRequestRun :exec
+UPDATE sandbox_job_pull_request_runs SET
+    repository=$1, installation_id=$2,
+    state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
+    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE id=$5::text::uuid AND state='done'
+`
+
+type RerunSandboxJobPullRequestRunParams struct {
+	Repository     string
+	InstallationID int64
+	Result         string
+	Reason         string
+	ID             string
+}
+
+// Starts an ended run over, or ends the new attempt at once with a result.
+func (q *Queries) RerunSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RerunSandboxJobPullRequestRunParams) error {
+	_, err := db.Exec(ctx, rerunSandboxJobPullRequestRun,
+		arg.Repository,
+		arg.InstallationID,
+		arg.Result,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
 }
 
 const reserveAgentDevSource = `-- name: ReserveAgentDevSource :one

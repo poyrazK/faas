@@ -292,6 +292,9 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 	if !ok || !planLimits.Allowed {
 		return ResolvedExecutionRequest{}, ErrExecutionsNotAllowed(plan)
 	}
+	if !plan.ExecutionExtensionsAllowed() && (r.UsesExtendedExecution() || r.EnvironmentID != "" || r.WorkflowID != "") {
+		return ResolvedExecutionRequest{}, ErrExecutionExtensionsNotAllowed(plan)
+	}
 	if !r.Runtime.Valid() {
 		return ResolvedExecutionRequest{}, executionInvalid(
 			CodeExecutionRuntimeInvalid,
@@ -624,6 +627,17 @@ func ErrExecutionsNotAllowed(plan Plan) *Problem {
 		CodeExecutionsNotAllowed,
 		"Executions are not available",
 		fmt.Sprintf("plan %q does not include disposable one-shot executions", plan),
+	).WithDocs(docsBase + "/plans")
+}
+
+// ErrExecutionExtensionsNotAllowed refuses a Run feature the plan lacks to an
+// account that may create plain Runs.
+func ErrExecutionExtensionsNotAllowed(plan Plan) *Problem {
+	return NewProblem(
+		http.StatusForbidden,
+		CodeExecutionsNotAllowed,
+		"Executions are not available",
+		fmt.Sprintf("plan %q includes plain runs only; stored files, dependency environments, the extended class, tasks and workflows need Hobby or above", plan),
 	).WithDocs(docsBase + "/plans")
 }
 
