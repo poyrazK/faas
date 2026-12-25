@@ -6548,37 +6548,39 @@ Delete a definition and all its revisions
 
 #### sandbox job trigger
 
-Run a saved definition on pull requests
+Run a saved definition on pull requests and pushes
 
 `gregale sandbox job trigger <get|set|delete>`
 
 ##### sandbox job trigger get
 
-Show a definition&#39;s pull request trigger
+Show a definition&#39;s trigger
 
 `gregale sandbox job trigger get <definition>`
 
 ##### sandbox job trigger set
 
-Run a definition on a repository&#39;s pull requests
+Run a definition on a repository&#39;s pull requests and pushes
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--no-pull-requests] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--repo <OWNER/REPO>` | connected GitHub repository | required |
 | `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
+| `--push <BRANCH>` | also run on pushes to this branch |  |
+| `--no-pull-requests` | run only on pushes |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
 
 ```sh
-gregale sandbox job trigger set ci --repo acme/api --base main
+gregale sandbox job trigger set ci --repo acme/api --base main --push main
 ```
 
 ##### sandbox job trigger delete
 
-Stop running a definition on pull requests
+Stop running a definition on GitHub events
 
 `gregale sandbox job trigger delete <definition>`
 

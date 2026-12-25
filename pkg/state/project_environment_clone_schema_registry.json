@@ -21481,7 +21481,9 @@
     "columns": [
       "account_id",
       "attempts",
+      "branch",
       "claim",
+      "event",
       "generation",
       "head_sha",
       "id",
@@ -21512,8 +21514,10 @@
       "created_at",
       "installation_id",
       "name",
+      "push_branches",
       "repository",
       "repository_id",
+      "skip_pull_requests",
       "updated_at"
     ],
     "kind": "operational"

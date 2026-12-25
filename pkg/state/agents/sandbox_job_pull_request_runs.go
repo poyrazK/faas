@@ -36,6 +36,10 @@ const (
 	SandboxJobPullRequestRunLimit          = "SandboxJobPullRequestRunsWaitingMax"
 	SandboxJobPullRequestGitHubUnavailable = "github_unavailable"
 	SandboxJobPullRequestNoCapacity        = "no_capacity"
+	SandboxJobPullRequestBranchDeleted     = "branch_deleted"
+
+	SandboxJobEventPullRequest = "pull_request"
+	SandboxJobEventPush        = "push"
 )
 
 // repeatablePullRequestReasons stopped a run before it tested the commit, so a
@@ -44,6 +48,7 @@ var repeatablePullRequestReasons = []string{
 	SandboxJobPullRequestSuperseded, SandboxJobPullRequestClosed, SandboxJobPullRequestDraft, SandboxJobPullRequestBaseBranch,
 	SandboxJobPullRequestTriggerRemoved, SandboxJobPullRequestDisabled, SandboxJobPullRequestDefinitionSecrets,
 	SandboxJobPullRequestRunLimit, SandboxJobPullRequestGitHubUnavailable, SandboxJobPullRequestNoCapacity,
+	SandboxJobPullRequestBranchDeleted,
 }
 
 // SandboxJobPullRequestEvent is a verified delivery for an account's
@@ -57,12 +62,15 @@ type SandboxJobPullRequestEvent struct {
 	HeadSHA        string
 	BaseBranch     string
 	Fork           bool
+	// PushBranch is the branch of a push, which has no pull request Number.
+	PushBranch string
 	// Start is false for events that only end runs, such as a closed one.
 	Start bool
 }
 
 // SandboxJobPullRequestLink ties a job to the pull request run that started
-// it. The number separates its cache from every branch's.
+// it. The number separates its cache from every branch's. A push has none, and
+// shares the cache of its Branch.
 type SandboxJobPullRequestLink struct {
 	RunID               string `json:"run_id"`
 	Number              int64  `json:"number"`
@@ -71,6 +79,7 @@ type SandboxJobPullRequestLink struct {
 	// BaseBranch names the cache a job may read, never write, when its pull
 	// request has none yet.
 	BaseBranch string `json:"base_branch,omitempty"`
+	Branch     string `json:"branch,omitempty"`
 }
 
 // Key holds spaces, which reserves it outside the public idempotency-key
@@ -83,7 +92,8 @@ func (l SandboxJobPullRequestLink) Key() string {
 	return key
 }
 
-// SandboxJobPullRequestRun is one trigger's claimed run for one head commit.
+// SandboxJobPullRequestRun is one trigger's claimed run for one head commit of
+// a pull request, or of the Branch that was pushed.
 type SandboxJobPullRequestRun struct {
 	SandboxJobPullRequestLink
 	AccountID, Definition     string
@@ -113,9 +123,7 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 		if !e.Start {
 			return nil
 		}
-		names, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
-			AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
-		})
+		event, names, err := s.matchSandboxJobTriggers(ctx, tx, account, e)
 		if err != nil || len(names) == 0 {
 			return err
 		}
@@ -135,13 +143,26 @@ func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string,
 			}
 			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
 				AccountID: account, Name: name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
-				PullNumber: e.Number, HeadSha: e.HeadSHA, Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
+				Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
 			}); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account string, e SandboxJobPullRequestEvent) (string, []string, error) {
+	if e.PushBranch != "" {
+		names, err := s.q.MatchSandboxJobPushTriggers(ctx, tx, sqlc.MatchSandboxJobPushTriggersParams{
+			AccountID: account, RepositoryID: e.RepositoryID, Branch: e.PushBranch,
+		})
+		return SandboxJobEventPush, names, err
+	}
+	names, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
+		AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
+	})
+	return SandboxJobEventPullRequest, names, err
 }
 
 // SandboxJobPullRequestRerun is a verified request from GitHub to run a commit
@@ -201,7 +222,7 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 		return SandboxJobPullRequestRun{}, err
 	}
 	return SandboxJobPullRequestRun{
-		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
+		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
 		AccountID:                 row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
 		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
 		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
@@ -244,7 +265,8 @@ func (s *Store) StopSandboxJobPullRequestRun(ctx context.Context, run SandboxJob
 }
 
 // ReplaceSandboxJobPullRequestRuns stops the trigger's other live runs for the
-// pull request and reports how many have yet to finish.
+// pull request or branch and reports how many have yet to finish. A push only
+// stops runs that wait.
 func (s *Store) ReplaceSandboxJobPullRequestRuns(ctx context.Context, run SandboxJobPullRequestRun) (int, error) {
 	live, err := s.q.ReplaceSandboxJobPullRequestRuns(ctx, s.pool, sqlc.ReplaceSandboxJobPullRequestRunsParams{ID: run.RunID, Claim: run.claim})
 	return int(live), err
