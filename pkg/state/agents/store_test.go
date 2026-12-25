@@ -81,7 +81,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
 			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
 			scheduled_for timestamptz NOT NULL DEFAULT now());
-		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text, ADD COLUMN create_idempotency_key text;
 		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
 			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
 		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
@@ -235,6 +235,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225103616366_sandbox_job_push_triggers.sql",
 		"20261225133106315_sandbox_job_schedules.sql",
 		"20261225141928024_sandbox_job_matrix.sql",
+		"20261225160500114_sandbox_job_pipelines.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
