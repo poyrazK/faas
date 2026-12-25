@@ -191,6 +191,10 @@ type SandboxLease struct {
 	CloseCode, CloseMessage string
 	// PauseRequested: apid asked to pause a persistent session.
 	PauseRequested bool
+	// PauseCutsCalls: the requested pause ends the calls in flight instead of
+	// waiting for them, because the account is held for abuse, suspended or
+	// waiting for deletion (ADR-20261224160500).
+	PauseCutsCalls bool
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
@@ -213,7 +217,8 @@ type SandboxLease struct {
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
 // token. A session is claimable when its account has fewer live runs and
-// sessions than maxLive returns for its plan.
+// sessions than maxLive returns for its plan and is not suspended, held for
+// abuse or waiting for deletion (ADR-20261224160500).
 func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim SandboxClaim, found bool, err error) {
 	var id string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -222,11 +227,18 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			return fmt.Errorf("list claimable sessions: %w", err)
 		}
 		for _, c := range candidates {
-			ok, err := s.claimable(ctx, tx, c.AccountID, false, maxLive)
+			blocked, err := s.q.SandboxAccountBlocked(ctx, tx, c.AccountID)
+			if err != nil {
+				return fmt.Errorf("read account status: %w", err)
+			}
+			if blocked {
+				continue
+			}
+			room, err := s.claimable(ctx, tx, c.AccountID, maxLive, 0)
 			if err != nil {
 				return err
 			}
-			if !ok {
+			if !room.any {
 				continue
 			}
 			// The list read no locks and may be stale: under the account's
@@ -393,7 +405,7 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
-		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+		PauseRequested: row.PauseRequested, PauseCutsCalls: row.PauseCutsCalls, ForkRequested: row.ForkRequested,
 		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
 		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil

@@ -2031,6 +2031,9 @@ func validateProjectManifestConfig(cwd string) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
+		return err
+	}
 	if m.Scaling != nil {
 		return errors.New("scaling is supported on single-app deploys; configure each workload separately after project apply")
 	}
