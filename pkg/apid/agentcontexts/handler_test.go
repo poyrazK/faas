@@ -117,7 +117,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
-		"20261224200337200_agent_context_agent_bindings.sql", "20261225200000100_agent_context_proposal_pull_requests.sql"} {
+		"20261224200337200_agent_context_agent_bindings.sql", "20261225203500100_agent_context_proposal_pull_requests.sql",
+		"20261225203500200_agent_context_proposal_pull_requests_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
