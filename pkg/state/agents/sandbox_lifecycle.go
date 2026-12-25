@@ -234,11 +234,11 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			if blocked {
 				continue
 			}
-			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive, 0)
+			room, err := s.claimable(ctx, tx, c.AccountID, maxLive, 0)
 			if err != nil {
 				return err
 			}
-			if !ok {
+			if !room.any {
 				continue
 			}
 			// The list read no locks and may be stale: under the account's

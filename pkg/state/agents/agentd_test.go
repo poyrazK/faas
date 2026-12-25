@@ -336,6 +336,37 @@ func TestRequeueAndExpiry(t *testing.T) {
 	}
 }
 
+// adr: 20261222164500 — a suspended tenant's queued run never starts and is
+// cancelled; the other runs are not touched.
+func TestSuspendedTenantRunsAreCancelled(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	const gone = "5b0c7a7e-9d11-4a53-8a0e-3f6c1b2d4e90"
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, gone, account); err != nil {
+		t.Fatal(err)
+	}
+	suspended := admit(t, s, agents.Admission{TenantID: gone})
+	kept := admit(t, s, agents.Admission{})
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 0 {
+		t.Fatalf("an active tenant's run was cancelled: %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status = 'suspended' WHERE id = $1`, gone); err != nil {
+		t.Fatal(err)
+	}
+	if claim, found, err := s.ClaimRun(ctx, "agentd", "tok-1", ttl, maxLive(5)); err != nil || !found || claim.RunID != kept.ID {
+		t.Fatalf("claim %+v %v %v, want the run without a tenant", claim, found, err)
+	}
+	if n, err := s.CancelSuspendedTenantRuns(ctx); err != nil || n != 1 {
+		t.Fatalf("cancelled %d %v", n, err)
+	}
+	if got, _ := s.Run(ctx, account, suspended.ID); got.State != agents.StateCancelled || got.OutcomeCode != "tenant_suspended" {
+		t.Fatalf("suspended tenant's run %+v", got)
+	}
+	if got, _ := s.Run(ctx, account, kept.ID); got.State != agents.StateStarting {
+		t.Fatalf("other run %s", got.State)
+	}
+}
+
 // The queue stats count every queued run and the oldest one's wait, and a
 // claim carries when its run was queued.
 func TestQueueStats(t *testing.T) {
@@ -603,6 +634,52 @@ func TestRecordUsage(t *testing.T) {
 	}
 	if _, found, err := s.Usage(ctx, other, run.ID); err != nil || found {
 		t.Fatalf("another account read the usage: %v %v", found, err)
+	}
+}
+
+// Usage that comes with a run's end is stored with it, unless a record is
+// there; usage the table refuses does not keep the run from ending.
+func TestFinishRecordsLateUsage(t *testing.T) {
+	good := agents.Usage{Method: 1, Samples: 9, ExpectedSamples: 10, MeasuredMillis: 10_000, BillableMBMillis: 1_848_000}
+	earlier := agents.Usage{Method: 1, Samples: 1, ExpectedSamples: 10}
+	for _, tt := range []struct {
+		name    string
+		earlier *agents.Usage
+		late    agents.Usage
+		want    *agents.Usage
+	}{
+		{"stored", nil, good, &good},
+		{"earlier record stays", &earlier, good, &earlier},
+		{"out of range", nil, agents.Usage{Method: 0}, nil},
+		{"refused by the table", nil, agents.Usage{Method: 1, MeasuredMillis: 5, PausedMillis: 6}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, s := agentdFixture(t)
+			ctx := context.Background()
+			run := admit(t, s, agents.Admission{})
+			if _, found, err := s.ClaimRun(ctx, "agentd-1", "tok-1", ttl, maxLive(5)); err != nil || !found {
+				t.Fatalf("claim %v %v", found, err)
+			}
+			if err := s.MarkRunning(ctx, run.ID, "tok-1", "agents-1", "agent-"+run.ID, 200_000); err != nil {
+				t.Fatal(err)
+			}
+			if tt.earlier != nil {
+				if err := s.RecordUsage(ctx, run.ID, "tok-1", *tt.earlier); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := agents.Finish{State: agents.StateFailed, OutcomeCode: "timeout", Usage: &tt.late}
+			if err := s.FinishRun(ctx, account, run.ID, "tok-wrong", finish); !errors.Is(err, agents.ErrLeaseLost) {
+				t.Fatalf("a wrong token finished the run: %v", err)
+			}
+			if err := s.FinishRun(ctx, account, run.ID, "tok-1", finish); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := s.Usage(ctx, account, run.ID)
+			if err != nil || found != (tt.want != nil) || found && got != *tt.want {
+				t.Fatalf("usage %+v %v %v, want %+v", got, found, err, tt.want)
+			}
+		})
 	}
 }
 
