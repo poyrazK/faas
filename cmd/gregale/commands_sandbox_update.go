@@ -95,7 +95,7 @@ func sandboxExtraCredentials(npm, models []string, file string, stdin io.Reader)
 func readSandboxCredentialsFile(file string, stdin io.Reader) ([]api.SandboxCredential, error) {
 	in := stdin
 	if file != "-" {
-		f, err := os.Open(file) //nolint:gosec // the file the user named.
+		f, err := openCustomerFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("--credentials-file: %w", err)
 		}

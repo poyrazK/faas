@@ -95,7 +95,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	var swaps, forwarded, refused atomic.Int64
 	rp := &httputil.ReverseProxy{
 		Transport: brokerTransport{direct: transport, forward: forward},
-		Rewrite: func(pr *httputil.ProxyRequest) {
+		Rewrite: func(pr *httputil.ProxyRequest) { //nolint:contextcheck // the choice travels in the request's own context.
 			if c := forwardOf(pr.In.Context()); c != nil {
 				rewriteForward(pr, c, host, reg.SandboxID)
 				return
