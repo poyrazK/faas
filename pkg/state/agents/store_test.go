@@ -47,10 +47,19 @@ func open(t *testing.T) *pgxpool.Pool {
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
-			UNIQUE (account_id, id));
+			UNIQUE (account_id, id), name text NOT NULL DEFAULT 'Acme');
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_plan_assignments (tenant_id uuid NOT NULL, plan_id uuid NOT NULL, effective_from timestamptz NOT NULL,
+			created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_spend_caps (platform_tenant_id uuid PRIMARY KEY, capped boolean NOT NULL DEFAULT false, month_start timestamptz);
+		CREATE TABLE platform_tenant_overdue_holds (platform_tenant_id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text,
-			name text NOT NULL DEFAULT '');
+			name text NOT NULL DEFAULT '', origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -233,7 +242,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261223213000: a session's OIDC identity.
-		"20261224201043100_sandbox_session_identity.sql"} {
+		"20261225003421100_sandbox_session_identity.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -278,7 +287,9 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-	"20261223191826010_agent_missions.sql"}
+	"20261223191826010_agent_missions.sql",
+	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
+	"20261224201203800_agent_page_sessions.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

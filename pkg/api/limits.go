@@ -13281,9 +13281,68 @@ const (
 	SandboxCLIDBConcurrency     = 2
 )
 
+// Agent offers (ADR-20261222164500).
+const (
+	// AgentOfferPriceMaxMillicents bounds one run's price: $10,000. No
+	// usage-priced run charges more either.
+	AgentOfferPriceMaxMillicents int64 = 1_000_000_000
+	// AgentOfferComputePriceMaxMillicents bounds what a usage-priced offer
+	// asks for a GB-hour of run memory: $100.
+	AgentOfferComputePriceMaxMillicents int64 = 10_000_000
+	// AgentPlanIncludedRunsMax bounds the runs of one agent a tenant plan
+	// includes per month.
+	AgentPlanIncludedRunsMax int64 = 1_000_000
+	// AgentPlanStartLimitMax bounds a tenant plan's own start limits for one
+	// agent (max_runs_per_day, max_concurrent).
+	AgentPlanStartLimitMax = 1_000_000
+	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
+	AgentOfferSchemaMaxBytes = 32 << 10
+	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
+	AgentCustomerInputBytes = 64 << 10
+	// AgentCustomerStartSharePercent is the share of the account's
+	// concurrent, queued and daily runs that its customers' own starts may
+	// take, so they never block the seller's.
+	AgentCustomerStartSharePercent = 50
+	// AgentCustomerMonthlySpendDefaultCents is what one customer's own starts
+	// may cost it in a UTC month until the seller sets another limit.
+	AgentCustomerMonthlySpendDefaultCents int64 = 5_000
+	// AgentCustomerLinkTTLSec is how long a customer has to open the link to
+	// its agents page, and AgentCustomerSessionTTLSec how long the session it
+	// becomes lasts.
+	AgentCustomerLinkTTLSec    = 600
+	AgentCustomerSessionTTLSec = 8 * 3600
+	// AgentCustomerPageOpensPerIPPerMinute bounds the links one client
+	// address may try to open.
+	AgentCustomerPageOpensPerIPPerMinute = 20
+	// AgentCustomerPageCallsPerMinute bounds the calls of one session of the
+	// page, which are not taken from the seller's API budget. An open run
+	// makes about 60 a minute.
+	AgentCustomerPageCallsPerMinute = 300
+	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
+	// seller.
+	AgentCustomerPageSellerNameMaxChars = 100
+)
+
+// AgentCustomerShare is the part of an account limit that runs its customers
+// start may take: at least one, unless the account has none.
+func AgentCustomerShare(limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	return max(1, limit*AgentCustomerStartSharePercent/100)
+}
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
+
+	// AgentOffersPerAccount caps the agents an account offers to its
+	// platform tenants (ADR-20261222164500).
+	AgentOffersPerAccount = [4]int{0, 3, 20, 100}
+
+	// AgentCustomerStartsPerTenantPerDay caps the runs one platform tenant
+	// starts itself per UTC day; a tenant plan can lower it per agent.
+	AgentCustomerStartsPerTenantPerDay = [4]int{0, 50, 500, 5_000}
 
 	// AgentsPerManifest caps the agents one gregale.yaml declares
 	// (ADR-20261223120000).
