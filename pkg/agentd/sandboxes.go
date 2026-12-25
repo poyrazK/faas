@@ -168,6 +168,9 @@ type SandboxConfig struct {
 	// the desktop sessions it holds (ADR-20261215080439;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
 	DesktopRuns bool
+	// BrowserRuns does the same on the browser sessions it holds
+	// (ADR-20261223230500 §9).
+	BrowserRuns bool
 	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
 	// as one desktop_steps action and answers the turn's last action with
 	// the screen (ADR-20261215080439 amendment 1;

@@ -7,7 +7,7 @@ import { type Connection } from './connection.js';
 import { CommandExitError } from './errors.js';
 import { type SyncOpts, type SyncResult, syncWorkspace } from './sync.js';
 
-export type RunSyncedOpts = Omit<SyncOpts, 'direction' | 'dryRun'> & Pick<CommandStartOpts, 'cwd' | 'envs' | 'user' | 'timeoutMs' | 'onStdout' | 'onStderr'>;
+export type RunSyncedOpts = Omit<SyncOpts, 'direction' | 'dryRun' | 'only'> & Pick<CommandStartOpts, 'cwd' | 'envs' | 'user' | 'timeoutMs' | 'onStdout' | 'onStderr'>;
 
 export type RunSyncedResult = {
   /** The sync that sent your edits. When its applied is false nothing ran. */

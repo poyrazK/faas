@@ -209,6 +209,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// Kind CHECK v17: the artifact actions.
+		"20261217122042090_agent_artifact_actions.sql", "20261217122042100_agent_artifact_actions_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
 		"20261219140324100_sandbox_network_ipv6.sql",
 		"20261219195938010_sandbox_job_cache_entries.sql",
@@ -255,7 +257,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261225120000200_agent_mission_task_records.sql"} {
+		"20261225133253200_agent_mission_task_records.sql",
+		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

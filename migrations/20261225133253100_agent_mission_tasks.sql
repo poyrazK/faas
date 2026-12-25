@@ -1,4 +1,4 @@
--- filename: 20261225120000100_agent_mission_tasks.sql
+-- filename: 20261225133253100_agent_mission_tasks.sql
 -- migration-compat: expand
 -- ADR-20261225073835 slice 1: a mission can start without a hosted root
 -- thread, and has numbered tasks that any invited agent or person claims.
@@ -18,7 +18,7 @@ ALTER TABLE agent_missions
     ADD COLUMN IF NOT EXISTS tasks integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS task_seq bigint NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS task_posts integer NOT NULL DEFAULT 0;
--- NOT VALID here; 20261225120000300 validates it.
+-- NOT VALID here; 20261225133253300 validates it.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_missions'::regclass AND conname = 'agent_missions_root_check') THEN
     ALTER TABLE agent_missions ADD CONSTRAINT agent_missions_root_check

@@ -1,4 +1,4 @@
--- filename: 20261225120000400_agent_mission_task_agents.sql
+-- filename: 20261225133253400_agent_mission_task_agents.sql
 -- migration-compat: expand
 -- ADR-20261225073835 slices 2 and 3: a hosted thread is woken when a task
 -- it follows changes, and a hosted run agent takes tasks as a worker.
