@@ -26313,6 +26313,18 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_billing",
+    "columns": [
+      "account_id",
+      "billed_mb_ms",
+      "metered_at",
+      "metered_mb_ms",
+      "mode",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_usage",
     "columns": [
       "account_id",
@@ -29312,6 +29324,9 @@
       "bytes",
       "created_at",
       "delete_requested_at",
+      "expiry_mail_after",
+      "expiry_mailed_at",
+      "expiry_notice_at",
       "generation",
       "id",
       "kind",

@@ -5621,6 +5621,73 @@ func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, cl
 	return i, err
 }
 
+const claimSandboxProfileExpiryNotices = `-- name: ClaimSandboxProfileExpiryNotices :many
+UPDATE sandbox_browser_profiles p SET expiry_mail_after=now() + make_interval(secs=>$1::double precision)
+ WHERE p.expiry_mail_after <= now() AND p.account_id IN (
+  SELECT d.account_id FROM sandbox_browser_profiles d WHERE d.expiry_mail_after <= now()
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_profiles m WHERE m.account_id=d.account_id
+    AND m.expiry_mailed_at > now() - make_interval(secs=>$2::double precision))
+   GROUP BY d.account_id ORDER BY min(d.expiry_mail_after), d.account_id LIMIT $3::integer)
+RETURNING p.id::text AS id, p.account_id::text AS owner_id, p.name, p.kind, p.bytes, p.last_used_at, p.expiry_notice_at,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')::text AS owner_plan,
+  (NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id=p.account_id))::boolean AS org_owned,
+  (p.delete_requested_at IS NULL AND p.expiry_notice_at > p.last_used_at AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed')))::boolean AS current
+`
+
+type ClaimSandboxProfileExpiryNoticesParams struct {
+	LeaseSeconds  float64
+	DigestSeconds float64
+	MaxOwners     int32
+}
+
+type ClaimSandboxProfileExpiryNoticesRow struct {
+	ID             string
+	OwnerID        string
+	Name           string
+	Kind           string
+	Bytes          int64
+	LastUsedAt     pgtype.Timestamptz
+	ExpiryNoticeAt pgtype.Timestamptz
+	OwnerPlan      string
+	OrgOwned       bool
+	Current        bool
+}
+
+// Every notice due an email of at most max_owners owners, so each owner gets
+// one email that lists them all, and no second one within digest_seconds.
+// A claim that is never finished is due again after lease_seconds.
+// current is false for a profile used, held or deleted since its notice.
+func (q *Queries) ClaimSandboxProfileExpiryNotices(ctx context.Context, db DBTX, arg ClaimSandboxProfileExpiryNoticesParams) ([]ClaimSandboxProfileExpiryNoticesRow, error) {
+	rows, err := db.Query(ctx, claimSandboxProfileExpiryNotices, arg.LeaseSeconds, arg.DigestSeconds, arg.MaxOwners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimSandboxProfileExpiryNoticesRow{}
+	for rows.Next() {
+		var i ClaimSandboxProfileExpiryNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Kind,
+			&i.Bytes,
+			&i.LastUsedAt,
+			&i.ExpiryNoticeAt,
+			&i.OwnerPlan,
+			&i.OrgOwned,
+			&i.Current,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimSandboxToolCall = `-- name: ClaimSandboxToolCall :one
 UPDATE sandbox_tool_calls AS c
 SET lease_token=$1::text, lease_until=now() + make_interval(secs => $2::int)
@@ -10311,6 +10378,23 @@ func (q *Queries) FinishSandboxNamedVolumeCopy(ctx context.Context, db DBTX, arg
 	return id, err
 }
 
+const finishSandboxProfileExpiryNotices = `-- name: FinishSandboxProfileExpiryNotices :exec
+UPDATE sandbox_browser_profiles SET expiry_mail_after=NULL,
+  expiry_mailed_at=CASE WHEN $1::boolean THEN now() ELSE expiry_mailed_at END
+ WHERE id=ANY($2::text[]::uuid[])
+`
+
+type FinishSandboxProfileExpiryNoticesParams struct {
+	Sent       bool
+	ProfileIds []string
+}
+
+// Ends the claimed notices; sent also records the email.
+func (q *Queries) FinishSandboxProfileExpiryNotices(ctx context.Context, db DBTX, arg FinishSandboxProfileExpiryNoticesParams) error {
+	_, err := db.Exec(ctx, finishSandboxProfileExpiryNotices, arg.Sent, arg.ProfileIds)
+	return err
+}
+
 const finishSandboxSession = `-- name: FinishSandboxSession :execrows
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
@@ -10405,6 +10489,39 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getAccountSpendCapHold = `-- name: GetAccountSpendCapHold :one
+SELECT h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM account_spend_cap_holds h
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE h.account_id=$1::text::uuid
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date
+`
+
+type GetAccountSpendCapHoldRow struct {
+	CapCents       int64
+	ObservedCents  int64
+	StoredCapCents int64
+	Plan           string
+}
+
+// The account's (or organization's) spend cap hold for the current UTC
+// month, as meterd wrote it, with the cap the account stores (-1: none, its
+// plan's default applies) and its plan.
+func (q *Queries) GetAccountSpendCapHold(ctx context.Context, db DBTX, accountID string) (GetAccountSpendCapHoldRow, error) {
+	row := db.QueryRow(ctx, getAccountSpendCapHold, accountID)
+	var i GetAccountSpendCapHoldRow
+	err := row.Scan(
+		&i.CapCents,
+		&i.ObservedCents,
+		&i.StoredCapCents,
+		&i.Plan,
+	)
+	return i, err
 }
 
 const getActiveAgent = `-- name: GetActiveAgent :one
@@ -18404,7 +18521,9 @@ func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandb
 const listSandboxBrowserProfiles = `-- name: ListSandboxBrowserProfiles :many
 SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
   coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
-    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
+    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by,
+  p.expiry_notice_at, EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))::boolean AS held,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')::text AS owner_plan
  FROM sandbox_browser_profiles p
  WHERE p.account_id=$1::text::uuid AND p.kind=$2::text AND p.delete_requested_at IS NULL
  ORDER BY p.name LIMIT $3::integer
@@ -18417,14 +18536,17 @@ type ListSandboxBrowserProfilesParams struct {
 }
 
 type ListSandboxBrowserProfilesRow struct {
-	ID         string
-	Name       string
-	Bytes      int64
-	Generation int32
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
-	LastUsedAt pgtype.Timestamptz
-	InUseBy    string
+	ID             string
+	Name           string
+	Bytes          int64
+	Generation     int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	InUseBy        string
+	ExpiryNoticeAt pgtype.Timestamptz
+	Held           bool
+	OwnerPlan      string
 }
 
 // An account's profiles of one kind by name, with the live session writing each.
@@ -18446,6 +18568,9 @@ func (q *Queries) ListSandboxBrowserProfiles(ctx context.Context, db DBTX, arg L
 			&i.UpdatedAt,
 			&i.LastUsedAt,
 			&i.InUseBy,
+			&i.ExpiryNoticeAt,
+			&i.Held,
+			&i.OwnerPlan,
 		); err != nil {
 			return nil, err
 		}
@@ -20165,6 +20290,61 @@ func (q *Queries) ListSettleableAgentRuns(ctx context.Context, db DBTX, maxRows 
 	return items, nil
 }
 
+const listSpendCapHeldAccountsWithRunningSandboxSessions = `-- name: ListSpendCapHeldAccountsWithRunningSandboxSessions :many
+SELECT DISTINCT sb.account_id::text AS account_id, h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM sandbox_sessions sb
+ JOIN account_spend_cap_holds h ON h.account_id=sb.account_id
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT $1::integer
+`
+
+type ListSpendCapHeldAccountsWithRunningSandboxSessionsRow struct {
+	AccountID      string
+	CapCents       int64
+	ObservedCents  int64
+	StoredCapCents int64
+	Plan           string
+}
+
+// ADR-20261214155209 amendment 4: accounts (or organizations) with a spend
+// cap hold for the current UTC month that still have a session
+// StopAccountSandboxes would act on. The caller checks the hold against the
+// account's cap in effect: stored_cap_cents is -1 when the account stores none
+// and its plan's default applies.
+func (q *Queries) ListSpendCapHeldAccountsWithRunningSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]ListSpendCapHeldAccountsWithRunningSandboxSessionsRow, error) {
+	rows, err := db.Query(ctx, listSpendCapHeldAccountsWithRunningSandboxSessions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpendCapHeldAccountsWithRunningSandboxSessionsRow{}
+	for rows.Next() {
+		var i ListSpendCapHeldAccountsWithRunningSandboxSessionsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.CapCents,
+			&i.ObservedCents,
+			&i.StoredCapCents,
+			&i.Plan,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupersededSandboxVolumeBackups = `-- name: ListSupersededSandboxVolumeBackups :many
 SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS account_id
   FROM sandbox_volume_backups b
@@ -21698,6 +21878,11 @@ UPDATE sandbox_browser_profiles p SET delete_requested_at=now(), updated_at=now(
    (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
    WHEN 'hobby' THEN $1::integer WHEN 'pro' THEN $2::integer
    WHEN 'scale' THEN $3::integer ELSE $4::integer END))
+ AND p.expiry_notice_at >= p.last_used_at + make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN $1::integer WHEN 'pro' THEN $2::integer
+   WHEN 'scale' THEN $3::integer ELSE $4::integer END) - $5::integer)
+ AND p.expiry_notice_at <= now() - make_interval(days=>$5::integer)
  AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
 `
 
@@ -21706,18 +21891,19 @@ type MarkIdleSandboxBrowserProfilesParams struct {
 	IdleDaysPro   int32
 	IdleDaysScale int32
 	IdleDaysFree  int32
+	NoticeDays    int32
 }
 
-// Profiles unused past their plan's SandboxBrowserProfileIdleDays are
-// deleted like ones apid was asked to delete.
-// An organization's profiles take the organization's plan
-// (ADR-20261203195815 §1).
+// Profiles unused past their plan's SandboxBrowserProfileIdleDays whose
+// current notice is at least notice_days old are deleted like ones apid was
+// asked to delete.
 func (q *Queries) MarkIdleSandboxBrowserProfiles(ctx context.Context, db DBTX, arg MarkIdleSandboxBrowserProfilesParams) (int64, error) {
 	result, err := db.Exec(ctx, markIdleSandboxBrowserProfiles,
 		arg.IdleDaysHobby,
 		arg.IdleDaysPro,
 		arg.IdleDaysScale,
 		arg.IdleDaysFree,
+		arg.NoticeDays,
 	)
 	if err != nil {
 		return 0, err
@@ -22241,6 +22427,72 @@ func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBT
 		return nil, err
 	}
 	return items, nil
+}
+
+const meterAgentRunUse = `-- name: MeterAgentRunUse :one
+WITH due AS (
+  SELECT u.run_id, u.account_id, date_trunc('minute', u.recorded_at) AS minute,
+         (u.billable_mb_ms / 1000) * 1000 AS delta_mb_ms
+    FROM agent_run_usage u
+   WHERE u.recorded_at > now() - interval '7 days'
+     AND NOT EXISTS (SELECT 1 FROM agent_run_billing b WHERE b.run_id = u.run_id)
+   ORDER BY u.recorded_at
+   LIMIT $1::integer
+), cursor AS (
+  INSERT INTO agent_run_billing (run_id, account_id, mode, metered_mb_ms, billed_mb_ms)
+  SELECT run_id, account_id, $2::text, delta_mb_ms,
+         CASE WHEN $2::text = 'live' THEN delta_mb_ms ELSE 0 END
+    FROM due
+  ON CONFLICT (run_id) DO NOTHING
+  RETURNING run_id, account_id, metered_mb_ms
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT d.account_id, date_trunc('month', d.minute AT TIME ZONE 'UTC')::date,
+         sum(d.delta_mb_ms / 1000 * $3::bigint)::bigint, now()
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'shadow' AND d.delta_mb_ms > 0
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT d.account_id, d.run_id, d.minute,
+         d.delta_mb_ms / 1000 * $3::bigint, 'sandbox', d.run_id
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'live' AND d.delta_mb_ms > 0
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS runs,
+       coalesce((SELECT sum(metered_mb_ms) FROM cursor), 0)::bigint AS metered_mb_ms
+`
+
+type MeterAgentRunUseParams struct {
+	Batch      int32
+	Mode       string
+	Conversion int64
+}
+
+type MeterAgentRunUseRow struct {
+	Runs        int64
+	MeteredMbMs int64
+}
+
+// ADR-20261214155209 amendment 3: meters each hosted agent run's recorded
+// compute once, in whole MB-seconds, under the billing mode in effect, as
+// MeterSandboxRunningUse does for sessions: off records the run as metered
+// only, shadow adds it to the account's shadow month, live writes a
+// usage_minutes row of meter_kind 'sandbox' for the minute the usage was
+// recorded, keyed by the run's id, so a run draws on the same allowance,
+// overage rate and spend cap as a session. A run has one usage record
+// (RecordAgentRunUsage keeps the first), so it is never metered again
+// under another mode. Records older than a week were metered before (the
+// migration seeded the earlier ones).
+func (q *Queries) MeterAgentRunUse(ctx context.Context, db DBTX, arg MeterAgentRunUseParams) (MeterAgentRunUseRow, error) {
+	row := db.QueryRow(ctx, meterAgentRunUse, arg.Batch, arg.Mode, arg.Conversion)
+	var i MeterAgentRunUseRow
+	err := row.Scan(&i.Runs, &i.MeteredMbMs)
+	return i, err
 }
 
 const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
@@ -31649,6 +31901,49 @@ type WaitSandboxDesktopRunParams struct {
 // agentd parks an acting run until a person hands the desktop back (§5).
 func (q *Queries) WaitSandboxDesktopRun(ctx context.Context, db DBTX, arg WaitSandboxDesktopRunParams) (int64, error) {
 	result, err := db.Exec(ctx, waitSandboxDesktopRun, arg.Reason, arg.RunID, arg.Steps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const warnIdleSandboxBrowserProfiles = `-- name: WarnIdleSandboxBrowserProfiles :execrows
+UPDATE sandbox_browser_profiles p SET expiry_notice_at=now(), expiry_mail_after=CASE WHEN p.generation > 0 THEN now() END
+ WHERE p.delete_requested_at IS NULL
+ AND p.last_used_at < now() - make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN $1::integer WHEN 'pro' THEN $2::integer
+   WHEN 'scale' THEN $3::integer ELSE $4::integer END) - $5::integer)
+ AND (p.expiry_notice_at IS NULL OR p.expiry_notice_at < p.last_used_at + make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN $1::integer WHEN 'pro' THEN $2::integer
+   WHEN 'scale' THEN $3::integer ELSE $4::integer END) - $5::integer))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
+`
+
+type WarnIdleSandboxBrowserProfilesParams struct {
+	IdleDaysHobby int32
+	IdleDaysPro   int32
+	IdleDaysScale int32
+	IdleDaysFree  int32
+	NoticeDays    int32
+}
+
+// Starts the notice period of profiles that reach their plan's
+// SandboxBrowserProfileIdleDays within notice_days (ADR-20261128180713 §2
+// amendment 1). A notice from before the profile was last used, or from
+// before a longer plan's own notice period, no longer counts. A profile
+// never saved holds nothing to warn about, so it is not emailed.
+// An organization's profiles take the organization's plan
+// (ADR-20261203195815 §1).
+func (q *Queries) WarnIdleSandboxBrowserProfiles(ctx context.Context, db DBTX, arg WarnIdleSandboxBrowserProfilesParams) (int64, error) {
+	result, err := db.Exec(ctx, warnIdleSandboxBrowserProfiles,
+		arg.IdleDaysHobby,
+		arg.IdleDaysPro,
+		arg.IdleDaysScale,
+		arg.IdleDaysFree,
+		arg.NoticeDays,
+	)
 	if err != nil {
 		return 0, err
 	}
