@@ -21519,7 +21519,9 @@
       "revision",
       "state",
       "stop_reason",
-      "updated_at"
+      "updated_at",
+      "workflow",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },
@@ -21542,7 +21544,8 @@
       "schedule_timezone",
       "schedule_try_at",
       "skip_pull_requests",
-      "updated_at"
+      "updated_at",
+      "workflow"
     ],
     "kind": "operational"
   },
