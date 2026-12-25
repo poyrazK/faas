@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/optional"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // sharedImageCollectBatch bounds the copies one GC tick deletes.
@@ -126,7 +127,7 @@ func (h *Handler) ensureSharedImage(ctx context.Context, shared state.SharedImag
 		return layer, false, err
 	}
 	defer release()
-	layer, err = shared.SharedImageLayerFind(ctx, id)
+	layer, err = h.findStoredSharedImage(ctx, shared, id)
 	if err == nil && (!current || layer.GuestInitDigest == id.GuestInitDigest) {
 		return layer, false, nil
 	}
@@ -136,6 +137,30 @@ func (h *Handler) ensureSharedImage(ctx context.Context, shared state.SharedImag
 	outcome = "built"
 	layer, err = h.buildSharedImage(ctx, shared, mp, id, pull)
 	return layer, err == nil, err
+}
+
+// findStoredSharedImage finds a copy whose artifact is still stored. Every
+// account would be handed a copy that storage lost, so it is forgotten and
+// the next one tried. When storage cannot say, the copy counts as stored.
+func (h *Handler) findStoredSharedImage(ctx context.Context, shared state.SharedImageLayerStore, id state.SharedImageIdentity) (state.SharedImageLayer, error) {
+	for {
+		layer, err := shared.SharedImageLayerFind(ctx, id)
+		if err != nil {
+			return layer, err
+		}
+		be, err := h.storageFor()
+		if err != nil {
+			return layer, fmt.Errorf("storage backend: %w", err)
+		}
+		found, supported, err := storage.Exists(ctx, be, layer.StorageKey)
+		if err != nil || !supported || found {
+			return layer, nil //nolint:nilerr // an unanswered probe is not evidence the copy is gone
+		}
+		h.log.Warn("imaged: shared image is missing from storage; preparing it again", "key", layer.StorageKey, "digest", id.Digest)
+		if err := shared.SharedImageLayerForget(ctx, layer.StorageKey); err != nil {
+			return layer, err
+		}
+	}
 }
 
 func (h *Handler) buildSharedImage(ctx context.Context, shared state.SharedImageLayerStore, mp oci.ManifestPuller, id state.SharedImageIdentity,
@@ -170,8 +195,8 @@ func (h *Handler) buildSharedImage(ctx context.Context, shared state.SharedImage
 	return state.SharedImageLayer{}, err
 }
 
-// discardSharedImage drops a reservation and whatever was stored for it. What
-// it cannot finish, CollectSharedImages does after api.SharedImageBuildTTL.
+// discardSharedImage gives up a reservation and deletes whatever was stored
+// for it. What it cannot finish, CollectSharedImages does.
 func (h *Handler) discardSharedImage(ctx context.Context, shared state.SharedImageLayerStore, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

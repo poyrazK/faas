@@ -66,6 +66,8 @@ of their own, exactly as before.
 - The row is inserted before anything is stored, so an abandoned build is
   always found by the collector.
 - A copy is published after it is stored and signed. Nothing replaces it.
+- Before a copy is handed out imaged checks that storage still has it. A lost
+  one is forgotten and prepared again, instead of failing every account.
 
 ### 4. Deletion
 
@@ -81,8 +83,8 @@ deletion wins and the job prepares a new copy.
 ### 5. Popular images are prepared ahead
 
 imaged keeps the images in `api.PopularSandboxImages` prepared, so not even
-the first account waits for the download. The list is platform code. One
-imaged at a time, once an hour:
+the first account waits for the download. The list is platform code. Each
+node's imaged, one at a time and once an hour:
 
 1. resolves each tag with one manifest HEAD, which Docker Hub does not count
    as a pull;
@@ -124,8 +126,8 @@ or secretd back below this release while such jobs exist.
   re-queued or evicted.
 - After a guest-init change a popular image has two copies until the older one
   is idle.
-- Filling the popular list from nothing takes one image an hour, about eleven
-  hours.
+- Filling the popular list from nothing takes one image an hour per node,
+  about eleven hours on one node.
 - A fast first start tells an account that somebody used that public image
   recently. It does not tell who, and it never happens for a private image.
 

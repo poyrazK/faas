@@ -269,6 +269,23 @@ func TestSharedImageConcurrentAccountsWaitForOneBuild(t *testing.T) {
 	}
 }
 
+// A copy storage lost must not be handed to every later account.
+func TestSharedImageMissingFromStorageIsPreparedAgain(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedImageFixture(t, state.NewMemStore())
+	lost := f.prepare(f.runner(api.PlanPro, publicRef))
+	if err := f.h.storage.Delete(ctx, lost.ImageStorageKey); err != nil {
+		t.Fatal(err)
+	}
+	again := f.prepare(f.runner(api.PlanPro, publicRef))
+	if again.ImageStorageKey == lost.ImageStorageKey || !storagekey.IsSharedImageLayer(again.ImageStorageKey) {
+		t.Fatalf("key after the loss = %q, was %q", again.ImageStorageKey, lost.ImageStorageKey)
+	}
+	if next := f.prepare(f.runner(api.PlanPro, publicRef)); next.ImageStorageKey != again.ImageStorageKey {
+		t.Fatalf("next key = %q, want %q", next.ImageStorageKey, again.ImageStorageKey)
+	}
+}
+
 func TestSharedImageFailedBuildLeavesNothing(t *testing.T) {
 	ctx := context.Background()
 	store := state.NewMemStore()

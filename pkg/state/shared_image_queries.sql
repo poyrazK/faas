@@ -21,7 +21,9 @@ UPDATE shared_image_layers SET ready_at = now(), last_used_at = now(),
  WHERE storage_key = sqlc.arg(storage_key)::text AND ready_at IS NULL;
 
 -- name: DiscardSharedImageReservation :exec
-DELETE FROM shared_image_layers WHERE storage_key = sqlc.arg(storage_key)::text AND ready_at IS NULL;
+-- The row stays until its artifact's deletion is claimed, so the collector
+-- finds what an interrupted cleanup leaves.
+UPDATE shared_image_layers SET created_at = 'epoch' WHERE storage_key = sqlc.arg(storage_key)::text AND ready_at IS NULL;
 
 -- name: TouchSharedImageLayer :execrows
 UPDATE shared_image_layers SET last_used_at = now()

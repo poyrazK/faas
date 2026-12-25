@@ -51,8 +51,12 @@ type SharedImageLayerStore interface {
 	// SharedImageLayerPublish makes a reserved copy available. ErrConflict
 	// means another worker published the same identity first.
 	SharedImageLayerPublish(ctx context.Context, layer SharedImageLayer) error
-	// SharedImageLayerDiscard drops a reservation that will not be published.
+	// SharedImageLayerDiscard gives up a reservation that will not be
+	// published: its artifact is collectible at once.
 	SharedImageLayerDiscard(ctx context.Context, storageKey string) error
+	// SharedImageLayerForget drops a published copy whose artifact is gone
+	// from storage, so the next lookup prepares a new one.
+	SharedImageLayerForget(ctx context.Context, storageKey string) error
 	// SharedImageLayerTouch marks a published copy used, or returns
 	// ErrNotFound when it was collected.
 	SharedImageLayerTouch(ctx context.Context, storageKey string) error
@@ -118,6 +122,10 @@ func (s *PgStore) SharedImageLayerPublish(ctx context.Context, layer SharedImage
 
 func (s *PgStore) SharedImageLayerDiscard(ctx context.Context, storageKey string) error {
 	return mapErr(sqlc.New().DiscardSharedImageReservation(ctx, s.pool, storageKey))
+}
+
+func (s *PgStore) SharedImageLayerForget(ctx context.Context, storageKey string) error {
+	return mapErr(sqlc.New().DeleteSharedImageLayer(ctx, s.pool, storageKey))
 }
 
 func (s *PgStore) SharedImageLayerTouch(ctx context.Context, storageKey string) error {
@@ -248,8 +256,16 @@ func (m *MemStore) SharedImageLayerDiscard(_ context.Context, storageKey string)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if row, ok := m.sharedImageLayers[storageKey]; ok && !row.ready {
-		delete(m.sharedImageLayers, storageKey)
+		row.createdAt = time.Time{}
+		m.sharedImageLayers[storageKey] = row
 	}
+	return nil
+}
+
+func (m *MemStore) SharedImageLayerForget(_ context.Context, storageKey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sharedImageLayers, storageKey)
 	return nil
 }
 

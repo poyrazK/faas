@@ -135,8 +135,18 @@ func testSharedImageLayers(t *testing.T, s sharedImageTestStore) {
 	if _, ok, err := s.ClaimLayerArtifactDeletion(ctx, winner.StorageKey); err != nil || ok {
 		t.Fatalf("claimed the deletion of a used copy: %v, %v", ok, err)
 	}
-	if keys, err := s.UnusedSharedImageLayers(ctx, 10); err != nil || len(keys) != 0 {
-		t.Fatalf("unused = %v, %v", keys, err)
+	// The discarded reservation is the only collectible one.
+	if keys, err := s.UnusedSharedImageLayers(ctx, 10); err != nil || len(keys) != 1 || keys[0] != reserved.StorageKey {
+		t.Fatalf("unused = %v, %v; want %s", keys, err, reserved.StorageKey)
+	}
+	if _, ok, err := s.ClaimLayerArtifactDeletion(ctx, reserved.StorageKey); err != nil || !ok {
+		t.Fatalf("claim of a discarded reservation = %v, %v", ok, err)
+	}
+	if err := s.SharedImageLayerForget(ctx, newer.StorageKey); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SharedImageLayerFind(ctx, v2); err != nil || got.StorageKey != winner.StorageKey {
+		t.Fatalf("after forgetting the newer copy = %+v, %v", got, err)
 	}
 }
 

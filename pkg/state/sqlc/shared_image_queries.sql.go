@@ -19,9 +19,11 @@ func (q *Queries) DeleteSharedImageLayer(ctx context.Context, db DBTX, storageKe
 }
 
 const discardSharedImageReservation = `-- name: DiscardSharedImageReservation :exec
-DELETE FROM shared_image_layers WHERE storage_key = $1::text AND ready_at IS NULL
+UPDATE shared_image_layers SET created_at = 'epoch' WHERE storage_key = $1::text AND ready_at IS NULL
 `
 
+// The row stays until its artifact's deletion is claimed, so the collector
+// finds what an interrupted cleanup leaves.
 func (q *Queries) DiscardSharedImageReservation(ctx context.Context, db DBTX, storageKey string) error {
 	_, err := db.Exec(ctx, discardSharedImageReservation, storageKey)
 	return err
