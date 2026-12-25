@@ -5173,7 +5173,7 @@ func ErrPlanEventSubscriptionQuota(plan Plan, scope string, limit, observed int)
 		fmt.Sprintf("%s plan caps enabled event subscriptions at %d for %s; this deploy would leave %d. Remove event_triggers from gregale.yaml to add others.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
-		WithDocs(docsBase + "/events#subscription-limits")
+		WithDocs(docsBase + "/events#subscription-limits-and-removal")
 }
 
 // ErrEventSubscriptionFilterTooLarge is the 422 for an event_triggers filter

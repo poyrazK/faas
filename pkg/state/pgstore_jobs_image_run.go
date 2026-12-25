@@ -167,7 +167,11 @@ func evictImageRunJobs(ctx context.Context, tx pgx.Tx, accountID string, limit i
 // claim fence: the row must still be pending for this source, attempt and
 // live lease owner.
 func (s *PgStore) JobRecordImageConfig(ctx context.Context, id, sourceRef, owner string, attempt int, entrypoint, cmd []string) error {
-	tag, err := s.pool.Exec(ctx, `update jobs set image_entrypoint = $5, image_cmd = $6
+	return recordJobImageConfig(ctx, s.pool, id, sourceRef, owner, attempt, entrypoint, cmd)
+}
+
+func recordJobImageConfig(ctx context.Context, q sqlc.DBTX, id, sourceRef, owner string, attempt int, entrypoint, cmd []string) error {
+	tag, err := q.Exec(ctx, `update jobs set image_entrypoint = $5, image_cmd = $6
 		 where id = $1::uuid and image_ref = $2 and status <> 'deleted'
 		   and image_materialization_status = 'pending'
 		   and image_materialization_attempts = $4

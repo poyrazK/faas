@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// sharedImageLayers holds the prepared public images accounts share
+	// (ADR-20261225133000), keyed by storage key (created lazily).
+	sharedImageLayers map[string]memSharedImageLayer
 	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
 	// insert.
 	consumerQuotaMu sync.Mutex
@@ -24242,7 +24245,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 	secret.UpdatedAt = now
 	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
-		m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, now)
+		m.markManagedBindingChangedLocked(secret.AppID, secret.Scope, now)
 	}
 	return nil
 }
@@ -24259,16 +24262,16 @@ func (m *MemStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRe
 	for key, secret := range m.secrets {
 		if secret.ManagedCredentialRef == credentialRef {
 			m.deleteRuntimeAppSecretLocked(key)
-			m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, time.Now().UTC())
+			m.markManagedBindingChangedLocked(secret.AppID, secret.Scope, time.Now().UTC())
 			return nil
 		}
 	}
 	return nil
 }
 
-// markManagedPostgresBindingChangedLocked mirrors
+// markManagedBindingChangedLocked mirrors
 // stampManagedBindingRuntimeConfigChange.
-func (m *MemStore) markManagedPostgresBindingChangedLocked(appID, scope string, changedAt time.Time) {
+func (m *MemStore) markManagedBindingChangedLocked(appID, scope string, changedAt time.Time) {
 	live := scope == "" || scope == DefaultEnvScope
 	for _, d := range m.deployments {
 		live = live || d.AppID == appID && d.Scope == scope && d.Status == DeployLive && d.DeletedAt == nil

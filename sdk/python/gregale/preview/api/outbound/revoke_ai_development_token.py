@@ -75,7 +75,7 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Revoke a scoped credential before its next call.
 
-     Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.
+     Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -109,7 +109,7 @@ def sync(
 ) -> Any | Problem | None:
     """Revoke a scoped credential before its next call.
 
-     Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.
+     Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -138,7 +138,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Revoke a scoped credential before its next call.
 
-     Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.
+     Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -170,7 +170,7 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Revoke a scoped credential before its next call.
 
-     Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.
+     Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

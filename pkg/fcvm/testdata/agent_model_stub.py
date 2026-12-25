@@ -59,13 +59,15 @@ class Handler(BaseHTTPRequestHandler):
         for item in done if COMMAND else []:
             LOG.write("TOOL " + json.dumps(item)[:1000] + "\n")
             LOG.flush()
-        ask = COMMAND and not done
+        # Once per turn: a run whose result was refused gets a second one.
+        ask = COMMAND and len(done) < (2 if "was not accepted" in raw else 1)
+        call = str(len(done) + 1)
         if "responses" in self.path:
             item = {"type": "message", "role": "assistant", "id": "m1", "status": "completed",
                     "content": [{"type": "output_text", "text": text, "annotations": []}]}
             if ask and "exec_command" in raw:
                 script = f"text(JSON.stringify(await tools.exec_command({json.dumps({'cmd': COMMAND})})))"
-                item = {"type": "custom_tool_call", "id": "ctc_1", "call_id": "c1", "name": "exec", "namespace": "functions", "input": script}
+                item = {"type": "custom_tool_call", "id": "ctc_" + call, "call_id": "c" + call, "name": "exec", "namespace": "functions", "input": script}
             usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
                      "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
             self.sse([{"type": "response.created", "response": {"id": "r1"}},
@@ -83,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
             block, delta, stop = {"type": "text", "text": ""}, {"type": "text_delta", "text": text}, "end_turn"
             shell = next((t["name"] for t in body.get("tools", []) if t.get("name") in ("Bash", "bash")), None)
             if ask and shell:
-                block = {"type": "tool_use", "id": "toolu_1", "name": shell, "input": {}}
+                block = {"type": "tool_use", "id": "toolu_" + call, "name": shell, "input": {}}
                 delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": COMMAND, "description": "check the repository"})}
                 stop = "tool_use"
             self.sse([{"type": "message_start", "message": message},
