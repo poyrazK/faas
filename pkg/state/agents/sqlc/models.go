@@ -1431,6 +1431,9 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	ExpiryNoticeAt    pgtype.Timestamptz
+	ExpiryMailAfter   pgtype.Timestamptz
+	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
 }
 

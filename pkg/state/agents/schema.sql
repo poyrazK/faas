@@ -889,6 +889,7 @@ CREATE TABLE sandbox_browser_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
  kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
