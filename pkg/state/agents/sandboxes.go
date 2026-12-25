@@ -532,7 +532,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", fmt.Errorf("insert sandbox session: invalid port %d or visibility %q", p.Port, p.Visibility)
 		}
 		if _, err := s.q.UpsertSandboxPort(ctx, tx, sqlc.UpsertSandboxPortParams{SandboxID: id, AccountID: a.AccountID,
-			Port: int32(p.Port), Visibility: p.Visibility}); err != nil {
+			Port: int32(p.Port), Visibility: p.Visibility, AllowedIps: append([]string{}, p.AllowedIPs...)}); err != nil {
 			return "", fmt.Errorf("insert sandbox port: %w", err)
 		}
 	}
