@@ -35,6 +35,7 @@ from .errors import (
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 from . import volume as volume_module
 from .sync import SyncResult, sync_workspace
+from .syncrun import RunSyncedResult, run_synced
 from .syncwatch import SyncWatch, watch_workspace
 
 #: The harness presets a template name may be.
@@ -756,6 +757,17 @@ class Sandbox:
         sync` for bigger ones and the git fast path.
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir)
+
+    def run_synced(self, local_dir: str, cmd: Union[str, List[str]], **options: Any) -> RunSyncedResult:
+        """Gregale only: syncs local_dir, runs cmd in the synced directory as
+        commands.run does, and syncs again to bring back the files it changed.
+
+        options are sync's (but for direction and dry_run) and cwd, envs,
+        user, timeout, on_stdout and on_stderr. Nothing runs when the first
+        sync is not applied. A non-zero exit is returned in command, not
+        raised.
+        """
+        return run_synced(self._conn, self.commands, local_dir, cmd, **options)
 
     def sync_watch(
         self,

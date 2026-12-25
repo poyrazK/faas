@@ -6150,7 +6150,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] [--timeout <DURATION>] <id> [local-directory] [-- <program> [args...]]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6164,15 +6164,17 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--show-conflicts` | print the conflicting lines of each path both sides changed, without changing anything |  |
 | `--resolved <VERSION=PATH>` | the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
+| `--timeout <DURATION>` | with a program: stop it after this long, up to 1h (default: the plan&#39;s longest) |  |
 
 Examples:
 
 ```sh
 gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
+gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
