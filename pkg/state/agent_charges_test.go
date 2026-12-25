@@ -7,6 +7,7 @@ package state_test
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,17 +92,27 @@ func TestPgAgentRunCharges(t *testing.T) {
 	put(900)
 
 	// Several meterd replicas together charge each run once.
+	// A pass that finds another at work charges none, so they go on until all
+	// runs are charged.
 	var wg sync.WaitGroup
+	var charged atomic.Int64
+	deadline := time.Now().Add(time.Minute)
 	for range 4 {
 		wg.Go(func() {
-			for range 20 {
-				if _, err := s.ChargeFinishedAgentRuns(ctx, 2); err != nil {
+			for charged.Load() < int64(len(want)) && time.Now().Before(deadline) {
+				n, err := s.ChargeFinishedAgentRuns(ctx, 2)
+				if err != nil {
 					t.Error(err)
+					return
 				}
+				charged.Add(int64(n))
 			}
 		})
 	}
 	wg.Wait()
+	if n := charged.Load(); n != int64(len(want)) {
+		t.Fatalf("charged %d runs, want %d", n, len(want))
+	}
 	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != 0 {
 		t.Fatalf("charged again: %d, %v", n, err)
 	}
