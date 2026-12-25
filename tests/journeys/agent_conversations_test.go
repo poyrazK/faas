@@ -147,8 +147,15 @@ func (j *agentConversationJourney) browserToken(t *testing.T) {
 	}
 }
 
-// chat is a web page's request.
-func (j *agentConversationJourney) chat(ctx context.Context, t *testing.T, method, rest, body, origin string) *http.Response {
+// chat is a web page's request; it returns the status.
+func (j *agentConversationJourney) chat(ctx context.Context, t *testing.T, method, rest, body, origin string) int {
+	t.Helper()
+	resp := j.open(ctx, t, method, rest, body, origin)
+	defer func() { _ = resp.Body.Close() }()
+	return resp.StatusCode
+}
+
+func (j *agentConversationJourney) open(ctx context.Context, t *testing.T, method, rest, body, origin string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, method, j.tg.api+"/v1/agent-chat"+rest, strings.NewReader(body))
 	if err != nil {
@@ -161,7 +168,6 @@ func (j *agentConversationJourney) chat(ctx context.Context, t *testing.T, metho
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
 }
 
@@ -169,12 +175,13 @@ func (j *agentConversationJourney) chat(ctx context.Context, t *testing.T, metho
 func (j *agentConversationJourney) browserChat(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), agentToolsRunWait)
 	defer cancel()
-	stream := j.chat(ctx, t, http.MethodGet, "/stream?after=4", "", chatOrigin)
+	stream := j.open(ctx, t, http.MethodGet, "/stream?after=4", "", chatOrigin)
+	defer func() { _ = stream.Body.Close() }()
 	if stream.StatusCode != http.StatusOK || stream.Header.Get("Access-Control-Allow-Origin") != chatOrigin {
 		t.Fatalf("stream: %d, allowed origin %q", stream.StatusCode, stream.Header.Get("Access-Control-Allow-Origin"))
 	}
-	if sent := j.chat(ctx, t, http.MethodPost, "/messages", `{"content":"three"}`, chatOrigin); sent.StatusCode != http.StatusAccepted {
-		t.Fatalf("send from a page: %d", sent.StatusCode)
+	if sent := j.chat(ctx, t, http.MethodPost, "/messages", `{"content":"three"}`, chatOrigin); sent != http.StatusAccepted {
+		t.Fatalf("send from a page: %d", sent)
 	}
 	var seen strings.Builder
 	for lines := bufio.NewScanner(stream.Body); lines.Scan(); {
@@ -195,15 +202,15 @@ func (j *agentConversationJourney) browserChat(t *testing.T) {
 func (j *agentConversationJourney) tokenLimits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if got := j.chat(ctx, t, http.MethodPost, "/messages", `{"content":"four"}`, chatOrigin); got.StatusCode != http.StatusForbidden {
-		t.Errorf("a spent token sent a message: %d", got.StatusCode)
+	if got := j.chat(ctx, t, http.MethodPost, "/messages", `{"content":"four"}`, chatOrigin); got != http.StatusForbidden {
+		t.Errorf("a spent token sent a message: %d", got)
 	}
-	if got := j.chat(ctx, t, http.MethodGet, "", "", "https://other.example.com"); got.StatusCode != http.StatusForbidden {
-		t.Errorf("another site used the token: %d", got.StatusCode)
+	if got := j.chat(ctx, t, http.MethodGet, "", "", "https://other.example.com"); got != http.StatusForbidden {
+		t.Errorf("another site used the token: %d", got)
 	}
 	j.call(t, http.MethodDelete, j.path("/tokens"), nil, http.StatusNoContent)
-	if got := j.chat(ctx, t, http.MethodGet, "", "", chatOrigin); got.StatusCode != http.StatusUnauthorized {
-		t.Errorf("a revoked token works: %d", got.StatusCode)
+	if got := j.chat(ctx, t, http.MethodGet, "", "", chatOrigin); got != http.StatusUnauthorized {
+		t.Errorf("a revoked token works: %d", got)
 	}
 }
 
