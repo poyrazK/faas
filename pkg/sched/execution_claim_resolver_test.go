@@ -103,6 +103,21 @@ func TestExecutionClaimResolverBuildsPayloadFreeRestoreEnvelope(t *testing.T) {
 	if string(claim.SealedPayload) != "caller-source-and-input-must-stay-opaque" {
 		t.Fatal("claim payload was mutated while resolving machine metadata")
 	}
+
+	// adr: 20261224160000 — the same shape with an allowlist cold boots with
+	// its names: a template has no network device to restore.
+	claim.NetworkMode, claim.NetworkAllow = api.ExecutionNetworkAllowlist, []string{"api.example.com"}
+	got, err = resolver.ResolveExecutionClaim(ctx, claim)
+	if err != nil {
+		t.Fatalf("ResolveExecutionClaim(allowlist): %v", err)
+	}
+	if got.Snapshot != (SnapshotRef{}) || got.NetworkMode != api.ExecutionNetworkAllowlist || len(got.NetworkAllow) != 1 || got.NetworkAllow[0] != "api.example.com" {
+		t.Fatalf("allowlist = %+v, names %v, snapshot %+v; want its names and a cold boot", got.NetworkMode, got.NetworkAllow, got.Snapshot)
+	}
+	claim.NetworkMode = api.ExecutionNetworkNone
+	if _, err := resolver.ResolveExecutionClaim(ctx, claim); !errors.Is(err, ErrExecutionClaimInvalid) {
+		t.Fatalf("names without the mode resolved: %v", err)
+	}
 }
 
 func TestExecutionClaimResolverMissingSnapshotColdBootsSameIdentity(t *testing.T) {

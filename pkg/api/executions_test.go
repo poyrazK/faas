@@ -238,6 +238,11 @@ func TestCreateExecutionRequestResolveRejectsInvalidRequests(t *testing.T) {
 		req.Limits = &limits
 		return req
 	}
+	withNetwork := func(network ExecutionNetworkPolicy) CreateExecutionRequest {
+		r := valid()
+		r.Network = &network
+		return r
+	}
 
 	tests := []struct {
 		name       string
@@ -274,6 +279,10 @@ func TestCreateExecutionRequestResolveRejectsInvalidRequests(t *testing.T) {
 			r.Network = &ExecutionNetworkPolicy{Mode: "public"}
 			return r
 		}(), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "network names without the mode", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkNone, Allow: []string{"api.example.com"}}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "allowlist without names", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "allowlist with an address", plan: PlanHobby, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist, Allow: []string{"203.0.113.7"}}), wantCode: CodeExecutionNetworkInvalid, wantStatus: http.StatusUnprocessableEntity},
+		{name: "free plan, allowlist", plan: PlanFree, request: withNetwork(ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist, Allow: []string{"api.example.com"}}), wantCode: CodeExecutionsNotAllowed, wantStatus: http.StatusForbidden},
 		{name: "negative", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{MemoryMB: -1}), wantCode: CodeExecutionLimitInvalid, wantStatus: http.StatusUnprocessableEntity},
 		{name: "timeout minimum", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{TimeoutMS: 99}), wantCode: CodeExecutionLimitInvalid, wantStatus: http.StatusUnprocessableEntity},
 		{name: "timeout plan cap", plan: PlanHobby, request: withLimits(ExecutionLimitRequest{TimeoutMS: 10_001}), wantCode: CodeExecutionLimitExceeded, wantStatus: http.StatusForbidden},
