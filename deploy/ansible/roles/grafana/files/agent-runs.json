@@ -308,6 +308,11 @@
           "expr": "sum by (cause) (rate(agent_run_requeues_total[5m])) * 60",
           "legendFormat": "{{cause}}",
           "refId": "A"
+        },
+        {
+          "expr": "sum by (reason) (rate(agent_run_restarts_total[5m])) * 60",
+          "legendFormat": "restarted: {{reason}}",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

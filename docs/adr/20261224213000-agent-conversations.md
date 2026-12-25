@@ -97,7 +97,7 @@ hold kept workspaces: their next turn would fail with `workspace_unavailable`.
 
 ## Not decided here
 
-- Keeping a VM between messages. Turn latency is measured first.
+- Keeping a VM between messages. Amendment 1 has the first measurements.
 - Moving a conversation to another version, agent contexts, and GitHub comment
   deliveries in a conversation.
 - Memory across conversations.
@@ -110,3 +110,30 @@ hold kept workspaces: their next turn would fail with `workspace_unavailable`.
   run the customer's harness.
 - **The last model call as the reply**: harnesses also call models for titles and
   summaries, so the last call is not always the answer.
+
+## Amendment 1 (2026-12-25): turn latency
+
+Measured with `TestMetalAgentConversationTurns` on a hosted runner's nested KVM, without
+a model key, so these times leave out the model. A Claude Code turn took 8.0 s:
+
+| Part | Time |
+|---|---|
+| Waiting for agentd's one-second claim poll | 0.5–0.9 s |
+| Claude Code's optional startup requests | about 5.7 s |
+| VM boot, workspace, the rest of Claude Code's start, saving | about 1.5 s |
+| Until the client's stream has the reply | 0.1–0.2 s |
+
+A fresh VM costs little: with a script that answers at once, boot, workspace, script and
+saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around it go:
+
+- The `claude-code` preset sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. In one VM,
+  a refused prompt took 6.2–6.4 s without it and 0.6 s with it. It applies to every run
+  of the preset, and also turns off Claude Code's telemetry and error reports.
+- Queuing a run sends `agent_run_queued`, and saving a message or a reply sends
+  `agent_conversation_changed` with the conversation's id, both in the transaction that
+  writes the row. agentd claims, and apid's open streams read, at once. Both are nudges:
+  the claim poll and the stream polls stay, for a lost notification and for a release
+  that does not send them yet.
+
+With both, the same test took 1.5–1.7 s for a Claude Code turn and 0.6–0.7 s for the script
+(medians of three runs), about 20 ms of either outside the VM.

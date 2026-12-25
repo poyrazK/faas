@@ -113,7 +113,7 @@ func (s *Service) ensureDevBucketBinding(ctx context.Context, acct state.Account
 	}
 	credential, prob, err := s.newObjectStorageComputeBinding(ctx, acct, app, bucket, api.CreateObjectStorageComputeBindingRequest{
 		Label: "developer", Prefix: request.Prefix, Permission: request.Permission,
-	}, id)
+	}, computeBindingOptions{id: id})
 	if errors.Is(err, state.ErrConflict) {
 		// A concurrent upsert may have won the binding insert. Reload by
 		// attributes; collisions with unrelated secrets still fail.
