@@ -3,6 +3,7 @@ package state_test
 // adr: 20261223170000 — bucket bindings in a project's first production release.
 
 import (
+	"encoding/base32"
 	"errors"
 	"slices"
 	"strings"
@@ -44,7 +45,7 @@ func (f releaseStartFixture) bindBucket(t *testing.T, bucketID, bucketScope, sco
 	t.Helper()
 	id, prefix := uuid.NewString(), "ASSETS"
 	req := state.ObjectS3ComputeBindingCreateRequest{MaxCredentialsPerBucket: 10, MaxSecretsPerApp: 12, BucketScope: bucketScope, Credential: state.ObjectS3Credential{
-		ID: id, AccountID: f.acct.ID, BucketID: bucketID, AccessKeyID: "GRGA" + strings.ToUpper(strings.ReplaceAll(id, "-", "")[:16]),
+		ID: id, AccountID: f.acct.ID, BucketID: bucketID, AccessKeyID: "GRGA" + base32.StdEncoding.EncodeToString([]byte(id[:10])),
 		SecretSealed: []byte("sealed"), KID: "age1test", Label: "compute", Permission: permission,
 		Status: state.ObjectS3CredentialStatusActive, ManagedAppID: f.app.ID, ManagedScope: scope, ManagedPrefix: prefix}}
 	for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {

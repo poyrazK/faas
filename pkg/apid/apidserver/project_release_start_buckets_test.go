@@ -14,7 +14,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/object"
-	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -37,9 +36,6 @@ func TestProjectReleaseStartMovesBuckets(t *testing.T) {
 	must((*srv.RuntimeConfig()).Apply(apidserver.RuntimeConfigProjectReleaseStart, json.RawMessage(`true`)))
 	provider := newStorageTestObjectProvider(map[string][]byte{}, nil)
 	srv.WithObjectStorage(apidserver.ObjectRegistry(t, provider, newStorageTestObjectProvider(nil, nil), "external"))
-	must(srv.InstallCapabilityGate())
-	t.Cleanup(func() { srv.WithCapabilityGate(nil) })
-	srv.SeedPlatformFlag(capabilityFlag(t, api.ObjectStorageKeylessCapability), platformflags.FromAccountList(true, false, []string{acct.ID}))
 
 	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "bucket-shop"})
 	must(err)
