@@ -208,6 +208,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session stack start", "sandbox-sessions stack up"},
 	{"sandbox session stack stop", "sandbox-sessions stack down"},
 	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
+	// ADR-20261223210000: a private port's preview token.
+	{"sandbox session token create", "sandbox-sessions preview-token"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
@@ -525,6 +527,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
 	{"agent create", "web-agents create"}, // ADR-20261223163000
+	{"agent update", "web-agents update"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
