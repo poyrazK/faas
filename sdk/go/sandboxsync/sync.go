@@ -95,9 +95,33 @@ type Options struct {
 	NoMerge bool
 	// DryRun plans only.
 	DryRun bool
+	// Only syncs just these paths, when set. Every other change stays on its
+	// side for a later sync, listed in Result.LeftOut.
+	Only []Selected
 	// StateDir holds the base files; "" is the CLI's, under the user cache
 	// directory.
 	StateDir string
+}
+
+// Selected is a path Only picks: a file, or a directory with everything
+// under it. Version, when set, is the version a dry run planned for the
+// file; Sync fails if the sandbox changed it since.
+type Selected struct {
+	Path    string
+	Version string
+}
+
+// selection checks Only.
+func selection(only []Selected) (wsync.Selection, error) {
+	var out wsync.Selection
+	for _, o := range only {
+		p := strings.TrimSuffix(strings.TrimPrefix(o.Path, "./"), "/")
+		if p != "." && !wsync.ValidPath(p) {
+			return nil, fmt.Errorf("%q is not a path in the synced directory", o.Path)
+		}
+		out = append(out, wsync.Selected{Path: p, Version: o.Version})
+	}
+	return out, nil
 }
 
 // Side counts one side's changes.
@@ -114,6 +138,8 @@ type PlannedOp struct {
 	Side string `json:"side"` // push or pull
 	Op   string `json:"op"`   // put, delete, merge, or mkdir and rmdir for an empty directory
 	Path string `json:"path"`
+	// Version is the sandbox's version of a pulled file, for Only.
+	Version string `json:"version,omitempty"`
 }
 
 // Conflict is a path both sides changed: each side's version ("f:<sha256>",
@@ -157,6 +183,11 @@ type Result struct {
 	Conflicts  []Conflict  `json:"conflicts,omitempty"`
 	LeftLocal  []string    `json:"left_local,omitempty"`
 	LeftRemote []string    `json:"left_remote,omitempty"`
+	// LeftOut are the paths Only did not pick that differ.
+	LeftOut []string `json:"left_out,omitempty"`
+	// InheritedFrom is the session whose record this first sync of a fork
+	// compared with.
+	InheritedFrom string `json:"inherited_from,omitempty"`
 	// Merged are the files both sides edited that were merged, here and in
 	// the sandbox.
 	Merged []string `json:"merged,omitempty"`
@@ -200,6 +231,10 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		return Result{}, err
 	}
 	rel, err := workspaceRel(o.To)
+	if err != nil {
+		return Result{}, err
+	}
+	only, err := selection(o.Only)
 	if err != nil {
 		return Result{}, err
 	}
@@ -250,13 +285,24 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	statePath := BasePath(stateDir, sandboxID, local, rel)
 	kept := loadBase(statePath, sandboxID, local, rel)
+	inherited := ""
+	if kept.SandboxID == "" && len(remoteEntries) > 0 {
+		kept, inherited = s.inheritBase(ctx, stateDir, local, rel, remoteEntries, remoteDirs)
+	}
 	agreed, gitHead := wsync.NewIndex(kept.Entries), kept.GitHead
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	if state != nil {
 		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
 	}
+	if changed := only.ChangedSince(remoteIdx); len(changed) > 0 {
+		return Result{}, fmt.Errorf("the sandbox changed %s since the reviewed version; nothing was changed here", strings.Join(changed, ", "))
+	}
+	before, remoteIdx, leftOut := only.Narrow(agreed, before, remoteIdx)
 	bases := wsync.OpenBases(statePath)
+	if inherited != "" {
+		bases.Inherit(BasePath(stateDir, inherited, local, rel))
+	}
 	merges := !o.NoMerge && direction == DirectionBoth && (policy == OnConflictFail || policy == OnConflictKeepBoth)
 	var m merged
 	if merges {
@@ -268,7 +314,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	base, localIdx := m.rebase(agreed, before, remoteIdx)
 	plan := wsync.PlanSync(base, localIdx, remoteIdx, direction, policy)
 	res := Result{SandboxID: sandboxID, Local: local, Remote: "/workspace/" + rel, Direction: direction, DryRun: o.DryRun,
-		InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
+		InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
 	if rel == "." {
 		res.Remote = "/workspace"
 	}
@@ -276,20 +322,20 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		res.Conflicts = append(res.Conflicts, Conflict(cf))
 	}
 	for _, op := range plan.Pull {
-		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: op.Kind, Path: op.Path})
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: op.Kind, Path: op.Path, Version: versionAt(remoteIdx, op.Path)})
 	}
 	for _, p := range plan.KeepBoth {
-		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: wsync.OpPut, Path: wsync.ConflictCopy(p)})
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: wsync.OpPut, Path: wsync.ConflictCopy(p), Version: versionAt(remoteIdx, p)})
 	}
 	for _, e := range sortedIndex(m.entries) {
 		res.Merged = append(res.Merged, e.Path)
-		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: "merge", Path: e.Path})
+		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: "merge", Path: e.Path, Version: versionAt(remoteIdx, e.Path)})
 	}
 	for _, op := range plan.Push {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPush, Op: op.Kind, Path: op.Path})
 	}
 	dirs := wsync.DirPlan{Base: kept.Dirs}
-	if remoteDirs != nil {
+	if remoteDirs != nil && only == nil {
 		localAfter, remoteAfter := plan.After(localIdx, remoteIdx)
 		dirs = wsync.PlanDirs(kept.Dirs, base, wsync.DirSide{Dirs: scanned.Dirs, Files: localIdx, After: localAfter},
 			wsync.DirSide{Dirs: remoteDirs, Files: remoteIdx, After: remoteAfter}, direction)
@@ -384,6 +430,13 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 func openHashes(stateDir, local string) *wsync.FileCache {
 	sum := sha256.Sum256([]byte(local))
 	return wsync.OpenFileCache(filepath.Join(stateDir, hex.EncodeToString(sum[:16])+".hashes"))
+}
+
+func versionAt(idx wsync.Index, p string) string {
+	if e, ok := idx[p]; ok {
+		return e.Version()
+	}
+	return wsync.Absent
 }
 
 func sortedIndex(idx wsync.Index) []wsync.Entry {
@@ -728,6 +781,8 @@ type baseFile struct {
 	// Dirs are the empty directories both sides had.
 	Dirs    []string `json:"dirs,omitempty"`
 	GitHead string   `json:"git_head,omitempty"`
+	// SyncedAt is when the record was saved, in Unix milliseconds.
+	SyncedAt int64 `json:"synced_at_ms,omitempty"`
 }
 
 // BasePath names the base file of one local and sandbox directory pair in
@@ -753,6 +808,7 @@ func saveBase(p string, b baseFile) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
+	b.SyncedAt = time.Now().UnixMilli()
 	data, err := json.Marshal(b)
 	if err != nil {
 		return err

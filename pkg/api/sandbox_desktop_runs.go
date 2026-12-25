@@ -60,6 +60,9 @@ type SandboxDesktopRunRequest struct {
 	Model         string          `json:"model"`
 	Schema        json.RawMessage `json:"schema,omitempty"`
 	MaxSteps      int             `json:"max_steps,omitempty"`
+	// View and Confirm are a browser session's (ADR-20261223230500 §1).
+	View    string `json:"view,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
@@ -115,6 +118,8 @@ type SandboxDesktopRun struct {
 	Goal          string                  `json:"goal"`
 	IntegrationID string                  `json:"integration_id"`
 	Model         string                  `json:"model"`
+	View          string                  `json:"view,omitempty"`
+	Confirm       string                  `json:"confirm,omitempty"`
 	Schema        json.RawMessage         `json:"schema,omitempty"`
 	MaxSteps      int                     `json:"max_steps"`
 	Steps         int                     `json:"steps"`
@@ -190,7 +195,7 @@ func ErrSandboxDesktopRunUnavailable() *Problem {
 // ErrSandboxDesktopRunActive refuses a second run, or a driving action, on
 // a session that has an active run (§1, §6).
 func ErrSandboxDesktopRunActive(runID string) *Problem {
-	return NewProblem(http.StatusConflict, CodeSandboxDesktopRunActive, "A run is driving this desktop",
+	return NewProblem(http.StatusConflict, CodeSandboxDesktopRunActive, "A run is driving this session",
 		"run "+runID+" is active on this session; wait for it or cancel it with POST /v1/sandboxes/{id}/runs/"+runID+"/cancel").
 		WithDocs(SandboxDesktopRunsDocsURL)
 }
@@ -204,7 +209,7 @@ func ErrSandboxDesktopRunNotFound() *Problem {
 // ErrSandboxDesktopRunIntegration refuses an integration a run cannot use:
 // not the account's, or not an Anthropic (§3) or OpenAI (amendment 3) one.
 func ErrSandboxDesktopRunIntegration(id, why string) *Problem {
-	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxDesktopRunIntegration, "AI integration cannot run a desktop",
-		"integration_id "+id+" "+why+"; desktop runs use Anthropic's or OpenAI's computer use, so name an Anthropic or OpenAI integration "+
+	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxDesktopRunIntegration, "AI integration cannot drive a run",
+		"integration_id "+id+" "+why+"; runs use Anthropic's or OpenAI's models, so name an Anthropic or OpenAI integration "+
 			"(gregale ai integration list)").WithDocs(SandboxDesktopRunsDocsURL)
 }
