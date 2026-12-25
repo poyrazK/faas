@@ -989,24 +989,7 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 	if !isUUID(id) {
 		return Run{}, ErrNotFound
 	}
-	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("cancel queued run: %w", err)
-		}
-		if n > 0 {
-			// A queued run that is cancelled ends here, not in agentd.
-			return s.notifyFinished(ctx, tx, accountID, id)
-		}
-		n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("request run cancel: %w", err)
-		}
-		if n > 0 {
-			return nil
-		}
-		return errNoTransition
-	})
+	err := s.locked(ctx, accountID, func(tx pgx.Tx) error { return s.cancelRun(ctx, tx, accountID, id) })
 	if err != nil && !errors.Is(err, errNoTransition) {
 		return Run{}, err
 	}
@@ -1018,6 +1001,27 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 		return run, ErrFinished
 	}
 	return run, nil
+}
+
+// cancelRun is CancelRun under the account's lock; errNoTransition means the
+// run had ended.
+func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) error {
+	n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("cancel queued run: %w", err)
+	}
+	if n > 0 {
+		// A queued run that is cancelled ends here, not in agentd.
+		return s.notifyFinished(ctx, tx, accountID, id)
+	}
+	n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("request run cancel: %w", err)
+	}
+	if n == 0 {
+		return errNoTransition
+	}
+	return nil
 }
 
 // errNoTransition ends a cancel transaction that changed nothing.

@@ -6,67 +6,60 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="AITaskRolloutConfigCi")
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="TriggerWorkBinding")
 
 
 @_attrs_define
-class AITaskRolloutConfigCi:
-    run: str
-    suite: str
-    version: int
-    digest: str
-    passed: bool
-    """Operator attestation for this reviewed manifest."""
+class TriggerWorkBinding:
+    """An external broker trigger's binding to a named app work policy."""
+
+    policy_name: str
+    """Named policy in the trigger's app."""
+    key: str
+    """Scalar dot path into the broker message JSON payload."""
+    fairness_key: str | Unset = UNSET
+    """Optional scalar dot path for the fairness group."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        run = self.run
+        policy_name = self.policy_name
 
-        suite = self.suite
+        key = self.key
 
-        version = self.version
-
-        digest = self.digest
-
-        passed = self.passed
+        fairness_key = self.fairness_key
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "run": run,
-                "suite": suite,
-                "version": version,
-                "digest": digest,
-                "passed": passed,
+                "policy_name": policy_name,
+                "key": key,
             }
         )
+        if fairness_key is not UNSET:
+            field_dict["fairness_key"] = fairness_key
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        run = d.pop("run")
+        policy_name = d.pop("policy_name")
 
-        suite = d.pop("suite")
+        key = d.pop("key")
 
-        version = d.pop("version")
+        fairness_key = d.pop("fairness_key", UNSET)
 
-        digest = d.pop("digest")
-
-        passed = d.pop("passed")
-
-        ai_task_rollout_config_ci = cls(
-            run=run,
-            suite=suite,
-            version=version,
-            digest=digest,
-            passed=passed,
+        trigger_work_binding = cls(
+            policy_name=policy_name,
+            key=key,
+            fairness_key=fairness_key,
         )
 
-        ai_task_rollout_config_ci.additional_properties = d
-        return ai_task_rollout_config_ci
+        trigger_work_binding.additional_properties = d
+        return trigger_work_binding
 
     @property
     def additional_keys(self) -> list[str]:

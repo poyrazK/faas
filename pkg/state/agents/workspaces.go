@@ -169,17 +169,20 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		}
 		return nil
 	}
-	n, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
-		SizeBytes: w.Bytes, HasSession: w.Session})
+	conversationID, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
+		SizeBytes: w.Bytes, HasSession: w.Session, ConversationRetentionDays: api.AgentConversationRetentionDays})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("keep run workspace: it was not reserved")
+	}
 	if err != nil {
 		return fmt.Errorf("keep run workspace: %w", err)
-	}
-	if n != 1 {
-		return errors.New("keep run workspace: it was not reserved")
 	}
 	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
 	if err != nil {
 		return fmt.Errorf("read plan: %w", err)
+	}
+	if conversationID != "" {
+		return s.recordConversationWorkspace(ctx, tx, accountID, conversationID, runID, api.Plan(plan))
 	}
 	kept := 0
 	if p := api.Plan(plan); p.Valid() {
