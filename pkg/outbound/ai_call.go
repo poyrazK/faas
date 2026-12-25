@@ -33,6 +33,12 @@ type aiCallPlan struct {
 	batchUnpriced bool
 }
 
+// takesOutputCeiling reports a generation call whose body has an output
+// ceiling the gateway can write.
+func (p *aiCallPlan) takesOutputCeiling(ai *aiRequest) bool {
+	return p != nil && ai != nil && p.endpoint.generation && p.endpoint.media == aiMediaNone && !p.endpoint.batch && p.facts.ceilingKnown
+}
+
 // aiCallRejection is a guardrail refusal sent before admission.
 type aiCallRejection struct {
 	status int
@@ -109,8 +115,7 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 	}
 	// A ceiling the caller named is the caller's choice; only a call that
 	// names none may be given one to fit the budget.
-	plan.outputCappable = plan.endpoint.generation && plan.endpoint.media == aiMediaNone && ai != nil &&
-		plan.facts.ceilingKnown && plan.facts.outputCeiling == 0
+	plan.outputCappable = plan.takesOutputCeiling(ai) && plan.facts.outputCeiling == 0
 	if guarded && plan.guard.MaxOutputTokens != nil && plan.endpoint.generation {
 		perAnswer := *plan.guard.MaxOutputTokens
 		if integration.Supplied != nil {
@@ -135,10 +140,9 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 // ceiling, or false when the call cannot take one or none of at least
 // api.OutboundAIBudgetOutputCapMinTokens fits.
 func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, left AIBudgetLeft) (int64, bool) {
-	if plan == nil || ai == nil || !plan.outputCappable || plan.endpoint.batch {
+	if plan == nil || !plan.outputCappable {
 		return 0, false
 	}
-	minimum := api.OutboundAIBudgetOutputCapMinTokens
 	// A capped call reserves its ceiling against the app's tokens-per-minute
 	// guard too, where an uncapped one counts the 4,096-token default; one
 	// over the guard could never be admitted (review of #8235). Its minute's
@@ -146,23 +150,28 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 	if perMinute := plan.guard.TokensPerMinute; perMinute != nil && (left.Tokens < 0 || *perMinute < left.Tokens) {
 		left.Tokens = *perMinute
 	}
+	return fitOutputCeiling(r, integration, plan, ai, left, api.OutboundAIBudgetOutputCapMinTokens)
+}
+
+// fitOutputCeiling writes the largest output ceiling of at least minimum
+// whose reservation fits left, when it is lower than the call's own. It
+// reports the per-answer ceiling, or false when none fits.
+func fitOutputCeiling(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, left AIBudgetLeft, minimum int64) (int64, bool) {
+	if !plan.takesOutputCeiling(ai) {
+		return 0, false
+	}
 	// Two passes: writing the ceiling lengthens the body by a few bytes,
 	// which the input estimate counts.
 	for range 2 {
 		choices := plan.facts.choiceCount()
 		high := plan.reserve.estimate.OutputTokens/choices - 1
-		reserveAt := func(ceiling int64) aiReservation {
-			trial := *plan
-			trial.facts.outputCeiling = ceiling
-			return estimateAIReservation(r, integration, &trial, ai, plan.hasBody)
-		}
-		if high < minimum || !left.fits(reserveAt(minimum)) {
+		if high < minimum || !left.fits(reserveAtCeiling(r, integration, plan, ai, minimum)) {
 			return 0, false
 		}
 		low := minimum // fits
 		for low < high {
 			mid := low + (high-low+1)/2
-			if left.fits(reserveAt(mid)) {
+			if left.fits(reserveAtCeiling(r, integration, plan, ai, mid)) {
 				low = mid
 			} else {
 				high = mid - 1
@@ -180,6 +189,13 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 		}
 	}
 	return 0, false
+}
+
+// reserveAtCeiling is what the call would reserve at an output ceiling.
+func reserveAtCeiling(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, ceiling int64) aiReservation {
+	trial := *plan
+	trial.facts.outputCeiling = ceiling
+	return estimateAIReservation(r, integration, &trial, ai, plan.hasBody)
 }
 
 func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling, perAnswer int64) *aiCallRejection {

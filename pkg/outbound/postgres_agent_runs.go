@@ -85,12 +85,13 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 }
 
 // ReserveAgentRunSpend serializes the run's calls on its spend row, drops
-// reservations that lapsed, and holds reserve if it fits under budget.
-func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, accountID, leaseID string, budget, reserve int64, expires time.Time) (bool, error) {
+// reservations that lapsed, and holds reserve if it fits under budget. A
+// refusal says what is left and how much of it is held.
+func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, accountID, leaseID string, budget, reserve int64, expires time.Time) (AgentRunSpendDecision, error) {
 	if _, err := uuid.Parse(runID); err != nil || leaseID == "" || budget < 1 || reserve < 0 {
-		return false, errors.New("reserve agent run spend: invalid run, lease or amounts")
+		return AgentRunSpendDecision{}, errors.New("reserve agent run spend: invalid run, lease or amounts")
 	}
-	fits := false
+	var decision AgentRunSpendDecision
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		var spent int64
 		if err := tx.QueryRow(ctx, `
@@ -109,6 +110,7 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
 		if spent >= budget || spent+held+reserve > budget {
+			decision = AgentRunSpendDecision{LeftMillicents: max(budget-spent, 0), HeldMillicents: held}
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `
@@ -116,13 +118,13 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			VALUES ($1, $2::uuid, $3, $4)`, leaseID, runID, reserve, expires); err != nil {
 			return fmt.Errorf("reserve agent run spend: %w", err)
 		}
-		fits = true
+		decision.Granted = true
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return AgentRunSpendDecision{}, err
 	}
-	return fits, nil
+	return decision, nil
 }
 
 // SettleAgentRunSpend adds the call's cost and drops its reservation in one
