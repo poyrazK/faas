@@ -209,7 +209,7 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 		return finish(agentstore.SandboxJobPullRequestFailure, reason)
 	}
 	trigger, repositoryID, err := store.SandboxJobTriggerSource(ctx, run.AccountID, run.Definition)
-	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && repositoryID != run.RepositoryID {
+	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && (repositoryID != run.RepositoryID || !slices.Contains(trigger.Matrix.Combinations(), run.Matrix)) {
 		return finish(agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved)
 	}
 	if err != nil {
@@ -329,7 +329,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 		return err
 	}
 	job, err := h.admitJob(r, acct, run.Key(), agentstore.SandboxJobInput{
-		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink,
+		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink, Matrix: run.Matrix,
 	})
 	if err == nil {
 		return store.StartSandboxJobPullRequestRun(ctx, run, job)
@@ -348,7 +348,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 }
 
 // pullRequestConcurrency separates pull requests, pushed branches and schedules
-// in every group but a queue, which protects a shared resource. The space keeps the group apart from any a
+// in every group but a queue, and the combinations of a matrix from each other. A queue protects a shared resource. The space keeps the group apart from any a
 // customer can name.
 func pullRequestConcurrency(c *api.SandboxJobConcurrency, run agentstore.SandboxJobPullRequestRun) *api.SandboxJobConcurrency {
 	if c == nil || c.Policy == api.SandboxJobQueueFIFO {
@@ -360,6 +360,9 @@ func pullRequestConcurrency(c *api.SandboxJobConcurrency, run agentstore.Sandbox
 		scoped.Group += " " + run.Event + "/" + hex.EncodeToString(sum[:8])
 	} else {
 		scoped.Group += " pull/" + strconv.FormatInt(run.Number, 10)
+	}
+	if run.Matrix != "" {
+		scoped.Group += " " + run.Matrix
 	}
 	return &scoped
 }
