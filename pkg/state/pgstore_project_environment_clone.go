@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgerrcode"
@@ -154,7 +156,7 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 		if hash != clone.ExpectedSourceValuesHash {
-			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrConflict
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrProjectEnvironmentCloneSourceChanged
 		}
 	}
 	if clone.ManagedBindingsPrepared {
@@ -198,6 +200,11 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	}
 	if err := checkCloneStoredWorkflowQuotaTx(ctx, tx, clone.capturedStoredWorkflows, limits); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if clone.countsTowardEnvironmentLimit() {
+		if err := checkProjectEnvironmentLimitTx(ctx, tx, clone.ProjectID); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
 	}
 	created, err := insertClonedProjectEnvironment(ctx, tx, clone)
 	if err != nil {
@@ -340,7 +347,10 @@ func checkProjectEnvironmentCloneTargetScope(ctx context.Context, tx pgx.Tx, clo
 		`, clone.AccountID, clone.ProjectID, clone.TargetSlug, clone.PreparedManagedBindingIDs).Scan(&hasUnmanagedScopeState, &preparedSecretCount, &preparedBindingCount); err != nil {
 			return mapErr(err)
 		}
-		if hasUnmanagedScopeState || preparedSecretCount != clone.PreparedManagedSecretCount || preparedBindingCount != len(unique) {
+		if hasUnmanagedScopeState {
+			return ErrProjectEnvironmentCloneTargetValues
+		}
+		if preparedSecretCount != clone.PreparedManagedSecretCount || preparedBindingCount != len(unique) {
 			return ErrConflict
 		}
 		return nil
@@ -358,7 +368,7 @@ func checkProjectEnvironmentCloneTargetScope(ctx context.Context, tx pgx.Tx, clo
 		return mapErr(err)
 	}
 	if hasScopedState {
-		return ErrConflict
+		return ErrProjectEnvironmentCloneTargetValues
 	}
 	return nil
 }
@@ -483,6 +493,13 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 		return result, err
 	}
 	result.WorkloadsCopied = len(scopes)
+	if clone.countsTowardEnvironmentLimit() {
+		left, err := plainCloneLeftBehindTx(ctx, tx, clone, slices.Collect(maps.Keys(scopes)))
+		if err != nil {
+			return result, err
+		}
+		result.NotCopied = left
+	}
 	configurationCopied, err := copyProjectEnvironmentConfig(ctx, tx, clone)
 	if err != nil {
 		return result, err

@@ -51,7 +51,9 @@ type GitHubEvents struct {
 	Subscriptions func(ctx context.Context, accountID, deliveryID string, event api.GitHubPullRequestEvent) error
 	// Observe receives verified installation deliveries independently of agent capabilities.
 	Observe func(context.Context, state.Account, api.GitHubPullRequestEvent) error
-	Now     func() time.Time
+	// Reruns receives requests to run an account's Checks again.
+	Reruns func(context.Context, state.Account, api.GitHubCheckRerunEvent) error
+	Now    func() time.Time
 }
 
 // GitHubEventResult says what one delivery published.
@@ -69,19 +71,12 @@ func (g *GitHubEvents) Publish(ctx context.Context, deliveryID string, installat
 	if err != nil {
 		return GitHubEventResult{}, err
 	}
-	accountID, err := g.Store.AccountIDByGitHubInstallation(ctx, installationID)
-	if errors.Is(err, state.ErrNotFound) {
-		return GitHubEventResult{Skipped: GitHubEventSkippedNoAccount}, nil
-	}
+	acct, found, err := g.account(ctx, installationID)
 	if err != nil {
-		return GitHubEventResult{}, fmt.Errorf("resolve installation account: %w", err)
+		return GitHubEventResult{}, err
 	}
-	acct, err := g.Store.AccountByID(ctx, accountID)
-	if errors.Is(err, state.ErrNotFound) {
+	if !found {
 		return GitHubEventResult{Skipped: GitHubEventSkippedNoAccount}, nil
-	}
-	if err != nil {
-		return GitHubEventResult{}, fmt.Errorf("read installation account: %w", err)
 	}
 	if acct.Active() && g.Observe != nil {
 		if err := g.Observe(ctx, acct, event); err != nil {
@@ -113,6 +108,54 @@ func (g *GitHubEvents) Publish(ctx context.Context, deliveryID string, installat
 	return GitHubEventResult{AccountID: acct.ID, Published: true, Duplicate: accepted.Duplicate}, nil
 }
 
+// account resolves the installation's account, or reports false without one.
+func (g *GitHubEvents) account(ctx context.Context, installationID int64) (state.Account, bool, error) {
+	accountID, err := g.Store.AccountIDByGitHubInstallation(ctx, installationID)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.Account{}, false, nil
+	}
+	if err != nil {
+		return state.Account{}, false, fmt.Errorf("resolve installation account: %w", err)
+	}
+	acct, err := g.Store.AccountByID(ctx, accountID)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.Account{}, false, nil
+	}
+	if err != nil {
+		return state.Account{}, false, fmt.Errorf("read installation account: %w", err)
+	}
+	return acct, true, nil
+}
+
+// Rerun hands a request to run Checks again to the feature that owns them. It
+// publishes nothing: no automation starts from a re-run.
+func (g *GitHubEvents) Rerun(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
+	var event api.GitHubCheckRerunEvent
+	if err := decodeGitHubEventData(deliveryID, data, &event); err != nil {
+		return GitHubEventResult{}, err
+	}
+	if err := event.Validate(); err != nil {
+		return GitHubEventResult{}, err
+	}
+	if event.InstallationID != installationID {
+		return GitHubEventResult{}, fmt.Errorf("%w: data does not match the installation", api.ErrGitHubEventInvalid)
+	}
+	acct, found, err := g.account(ctx, installationID)
+	if err != nil {
+		return GitHubEventResult{}, err
+	}
+	if !found {
+		return GitHubEventResult{Skipped: GitHubEventSkippedNoAccount}, nil
+	}
+	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) || g.Reruns == nil {
+		return GitHubEventResult{AccountID: acct.ID, Skipped: GitHubEventSkippedNotEnabled}, nil
+	}
+	if err := g.Reruns(ctx, acct, event); err != nil {
+		return GitHubEventResult{}, fmt.Errorf("run checks again: %w", err)
+	}
+	return GitHubEventResult{AccountID: acct.ID}, nil
+}
+
 func (g *GitHubEvents) now() time.Time {
 	if g.Now != nil {
 		return g.Now()
@@ -124,13 +167,8 @@ func (g *GitHubEvents) now() time.Time {
 // matches the request around it.
 func decodeGitHubEvent(deliveryID string, installationID int64, eventType string, data []byte) (api.GitHubPullRequestEvent, error) {
 	var event api.GitHubPullRequestEvent
-	if id, err := uuid.Parse(deliveryID); err != nil || id.String() != deliveryID {
-		return event, fmt.Errorf("%w: delivery_id must be a lowercase GUID", api.ErrGitHubEventInvalid)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&event); err != nil {
-		return event, fmt.Errorf("%w: data: %w", api.ErrGitHubEventInvalid, err)
+	if err := decodeGitHubEventData(deliveryID, data, &event); err != nil {
+		return event, err
 	}
 	if err := event.Validate(); err != nil {
 		return event, err
@@ -139,6 +177,18 @@ func decodeGitHubEvent(deliveryID string, installationID int64, eventType string
 		return event, fmt.Errorf("%w: data does not match the installation or event type", api.ErrGitHubEventInvalid)
 	}
 	return event, nil
+}
+
+func decodeGitHubEventData(deliveryID string, data []byte, event any) error {
+	if id, err := uuid.Parse(deliveryID); err != nil || id.String() != deliveryID {
+		return fmt.Errorf("%w: delivery_id must be a lowercase GUID", api.ErrGitHubEventInvalid)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(event); err != nil {
+		return fmt.Errorf("%w: data: %w", api.ErrGitHubEventInvalid, err)
+	}
+	return nil
 }
 
 func gitHubEventPayload(accountID, deliveryID string, event api.GitHubPullRequestEvent, now time.Time) ([]byte, error) {

@@ -31,7 +31,7 @@ func (s *sandboxCheckStore) ClaimSandboxJobPullRequestCheck(context.Context, boo
 }
 
 func (s *sandboxCheckStore) RenewSandboxJobPullRequestCheck(_ context.Context, c agentstore.SandboxJobPullRequestCheck) (agentstore.SandboxJobPullRequestCheck, error) {
-	c.Number, c.ID, c.Completed, c.Delivered = c.Number+1, 0, false, ""
+	c.Number, c.ID, c.Completed, c.Restarted, c.Delivered = c.Number+1, 0, false, false, ""
 	s.check = c
 	return c, nil
 }
@@ -156,6 +156,22 @@ func TestSandboxJobCheckFollowsRun(t *testing.T) {
 	expect("queued/", 2, 5)
 	if first := github.runs[0]; first["status"] != "completed" || first["external_id"] == github.runs[1]["external_id"] {
 		t.Fatalf("the first Check was reopened: %v", first)
+	}
+}
+
+// A run can start over and end again between two deliveries, with the same
+// text. GitHub waits for an answer to its re-run, so it still gets a new Check.
+func TestSandboxJobCheckAnswersAQuickRerun(t *testing.T) {
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestDone)
+	store.check.Result, store.check.Reason = agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestFork
+	deliver()
+	deliver()
+	if github.writes != 1 {
+		t.Fatalf("%d writes for an unchanged Check", github.writes)
+	}
+	store.check.Restarted = true
+	if deliver(); github.creates != 2 || github.last() != "completed/action_required" || github.runs[0]["external_id"] == github.runs[1]["external_id"] {
+		t.Fatalf("%d creates, Checks %v", github.creates, github.runs)
 	}
 }
 

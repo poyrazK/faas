@@ -34,6 +34,16 @@ func (a apidAutomationEvents) PublishAutomationEvent(ctx context.Context, e gith
 	return err
 }
 
+// newApidSandboxJobReruns hands GitHub's Check re-runs to apid. It shares the
+// sandbox job Checks' switch, not automationEventsEnv: it starts no automation.
+func newApidSandboxJobReruns(on bool, client ApidBridgeClient) githubd.AutomationEventPublisher {
+	live, ok := client.(*liveApidBridgeClient)
+	if !on || !ok || live.c == nil {
+		return nil
+	}
+	return apidAutomationEvents{c: live.c}
+}
+
 // newApidAutomationEvents returns the forwarder when the switch is on and
 // the bridge is live, and nil otherwise.
 func newApidAutomationEvents(getenv func(string) string, client ApidBridgeClient, log *slog.Logger) githubd.AutomationEventPublisher {
