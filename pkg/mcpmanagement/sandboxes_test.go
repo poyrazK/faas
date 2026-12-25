@@ -203,6 +203,9 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.exposed = append(f.exposed, req)
 		port := api.SandboxPort{Port: req.Port, Visibility: req.Visibility, URL: "https://3000-" + id + ".preview.test"}
+		if req.AllowedIPs != nil {
+			port.AllowedIPs = *req.AllowedIPs
+		}
 		if req.Visibility == "private" {
 			expires := time.Now().Add(time.Hour)
 			port.PreviewToken, port.PreviewTokenExpiresAt = "preview-token-fixture", &expires
@@ -533,6 +536,13 @@ func TestSandboxSessionLoopKeepsTheSessionTokenInTheServer(t *testing.T) {
 	port := callTool(t, ctx, cs, "gregale_expose_sandbox_port", map[string]any{"sandbox_id": "sbx-new", "port": 3000}, false)
 	if stringField(t, port, "visibility") != "private" || stringField(t, port, "preview_token") != "preview-token-fixture" {
 		t.Fatalf("port = %v", port)
+	}
+	if len(f.exposed) != 1 || f.exposed[0].AllowedIPs != nil {
+		t.Fatalf("exposed %+v; a call without allowed_ips must keep the port's list", f.exposed)
+	}
+	port = callTool(t, ctx, cs, "gregale_expose_sandbox_port", map[string]any{"sandbox_id": "sbx-new", "port": 3000, "allowed_ips": []string{"203.0.113.0/24"}}, false)
+	if string(port["allowed_ips"]) != `["203.0.113.0/24"]` {
+		t.Fatalf("restricted port = %v", port)
 	}
 	if ports := callTool(t, ctx, cs, "gregale_list_sandbox_ports", map[string]any{"sandbox_id": "sbx-new"}, false); strings.Contains(string(ports["items"]), "preview-token-fixture") {
 		t.Fatalf("port list repeats the preview token: %v", ports)

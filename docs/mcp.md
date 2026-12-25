@@ -1416,7 +1416,7 @@ A typical loop:
 4. `gregale_expose_sandbox_port` gives a server a preview URL. A private URL
    needs the returned preview token. A public URL answers anyone, so the
    client asks you to confirm first; a client that cannot ask gets a private
-   port instead.
+   port instead. `allowed_ips` limits the port to the addresses you list.
 5. `gregale_close_sandbox` discards the session. A persistent session
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.

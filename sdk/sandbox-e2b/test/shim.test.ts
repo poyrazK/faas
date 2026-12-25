@@ -47,6 +47,8 @@ class FakeGregale {
   tcpAnswer: string | undefined;
   /** An apid of the previous release answers the address even to tcp: false. */
   keepTcp = false;
+  /** An apid of the previous release: it ignores allowed_ips. */
+  ignoreAllowlist = false;
   background = new Map<string, { out: string; polls: number; finishAfter: number; exit: number; killed?: boolean }>();
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
@@ -127,6 +129,7 @@ class FakeGregale {
           url: `https://${req.port}-${ID}.preview.test`,
           ...(req.visibility === 'private' ? { preview_token: 'sbxp1.tok' } : {}),
           ...(tcp ? { tcp_public_port: Number(tcp.slice(tcp.lastIndexOf(':') + 1)), tcp_address: tcp } : {}),
+          ...(req.allowed_ips?.length && !this.ignoreAllowlist ? { allowed_ips: req.allowed_ips } : {}),
         });
       }
       if (method === 'GET' && path === `${base}/ports`) {
@@ -498,6 +501,23 @@ test('connect, list, setTimeout and kill', async () => {
   assert.equal(await again.isRunning(), false);
   await assert.rejects(Sandbox.connect('11111111-0000-0000-0000-000000000000', opts), SandboxNotFoundError);
   await assert.rejects(Sandbox.connect('../../v1/keys', opts), /not a Gregale sandbox ID/);
+});
+
+// adr: 20261224140700 — allowed_ips is sent only when set, and a control
+// plane that ignores it is an error, not an open port taken for a closed one.
+test('IP allowlists on ports', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  await sbx.exposePort(3000, { allowedIps: ['203.0.113.0/24'] });
+  await sbx.exposePort(3000);
+  await sbx.exposePort(3000, { allowedIps: [] });
+  assert.deepEqual(fake.ports, [
+    { port: 3000, visibility: 'private', allowed_ips: ['203.0.113.0/24'] },
+    { port: 3000, visibility: 'private' },
+    { port: 3000, visibility: 'private', allowed_ips: [] },
+  ]);
+  fake.ignoreAllowlist = true;
+  await assert.rejects(sbx.exposePort(3000, { allowedIps: ['203.0.113.7'] }), (err) => err instanceof SandboxError && /did not restrict/.test(err.message));
 });
 
 // adr: 20261027090013 item 17 — tcp on exposePort is sent only when set:

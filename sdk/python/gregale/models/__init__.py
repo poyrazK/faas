@@ -885,6 +885,10 @@ from .create_outbound_integration_request_ai_provider import CreateOutboundInteg
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_platform_tenant_request import CreatePlatformTenantRequest
 from .create_preview_request import CreatePreviewRequest
+from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
+from .create_queue_binding_request import CreateQueueBindingRequest
+from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
+from .create_queue_binding_request_workload_class import CreateQueueBindingRequestWorkloadClass
 from .create_release_freeze_request import CreateReleaseFreezeRequest
 from .create_release_freeze_request_kind import CreateReleaseFreezeRequestKind
 from .create_release_gate_request import CreateReleaseGateRequest
@@ -3314,6 +3318,8 @@ from .org_plan_response_plan import OrgPlanResponsePlan
 from .org_project_delete_deployment_scope_exclusion_response_200 import (
     OrgProjectDeleteDeploymentScopeExclusionResponse200,
 )
+from .org_queue_usage_response import OrgQueueUsageResponse
+from .org_queue_usage_response_plan import OrgQueueUsageResponsePlan
 from .org_response import OrgResponse
 from .org_response_plan import OrgResponsePlan
 from .org_response_status import OrgResponseStatus
@@ -3937,8 +3943,44 @@ from .put_webhook_workflow_binding_request import PutWebhookWorkflowBindingReque
 from .put_webhook_workflow_binding_request_filter import PutWebhookWorkflowBindingRequestFilter
 from .queue_binding_canary import QueueBindingCanary
 from .queue_binding_canary_status import QueueBindingCanaryStatus
+from .queue_binding_response import QueueBindingResponse
+from .queue_binding_response_mode import QueueBindingResponseMode
+from .queue_binding_response_workload_class import QueueBindingResponseWorkloadClass
+from .queue_binding_status_response import QueueBindingStatusResponse
+from .queue_binding_status_response_consumer_liveness import QueueBindingStatusResponseConsumerLiveness
+from .queue_binding_status_response_consumer_state import QueueBindingStatusResponseConsumerState
+from .queue_binding_status_response_mode import QueueBindingStatusResponseMode
+from .queue_binding_status_response_workload_class import QueueBindingStatusResponseWorkloadClass
+from .queue_dead_letter_message import QueueDeadLetterMessage
+from .queue_dead_letter_response import QueueDeadLetterResponse
+from .queue_lease_message import QueueLeaseMessage
+from .queue_lease_message_headers import QueueLeaseMessageHeaders
+from .queue_lease_receipt_failure import QueueLeaseReceiptFailure
+from .queue_lease_receipt_failure_reason import QueueLeaseReceiptFailureReason
+from .queue_lease_receipts_request import QueueLeaseReceiptsRequest
+from .queue_lease_receipts_response import QueueLeaseReceiptsResponse
+from .queue_lease_request import QueueLeaseRequest
+from .queue_lease_response import QueueLeaseResponse
+from .queue_peek_message import QueuePeekMessage
+from .queue_peek_response import QueuePeekResponse
+from .queue_receive_response import QueueReceiveResponse
 from .queue_release_requirements import QueueReleaseRequirements
 from .queue_release_requirements_additional_property import QueueReleaseRequirementsAdditionalProperty
+from .queue_send_batch_message import QueueSendBatchMessage
+from .queue_send_batch_message_payload import QueueSendBatchMessagePayload
+from .queue_send_batch_request import QueueSendBatchRequest
+from .queue_send_batch_response import QueueSendBatchResponse
+from .queue_send_batch_result import QueueSendBatchResult
+from .queue_send_batch_result_status import QueueSendBatchResultStatus
+from .queue_send_request import QueueSendRequest
+from .queue_send_request_payload import QueueSendRequestPayload
+from .queue_send_response import QueueSendResponse
+from .queue_state_response import QueueStateResponse
+from .queue_state_response_backlog_by_source import QueueStateResponseBacklogBySource
+from .queue_state_response_plan import QueueStateResponsePlan
+from .queue_workload_profile_request import QueueWorkloadProfileRequest
+from .queue_workload_profile_request_workload_class import QueueWorkloadProfileRequestWorkloadClass
+from .queue_workload_profile_response import QueueWorkloadProfileResponse
 from .quota_block import QuotaBlock
 from .raise_overage_cap_request import RaiseOverageCapRequest
 from .realtime_channel_webhook_filter import RealtimeChannelWebhookFilter
@@ -4752,6 +4794,7 @@ from .set_password_request import SetPasswordRequest
 from .set_platform_tenant_status_request import SetPlatformTenantStatusRequest
 from .set_platform_tenant_status_request_status import SetPlatformTenantStatusRequestStatus
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
+from .set_queue_binding_release_policy_request import SetQueueBindingReleasePolicyRequest
 from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
 from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
@@ -5055,6 +5098,9 @@ from .update_outbound_binding_policy_request import UpdateOutboundBindingPolicyR
 from .update_project_environment_config_request import UpdateProjectEnvironmentConfigRequest
 from .update_project_environment_config_request_values import UpdateProjectEnvironmentConfigRequestValues
 from .update_project_request import UpdateProjectRequest
+from .update_queue_binding_request import UpdateQueueBindingRequest
+from .update_queue_binding_request_mode import UpdateQueueBindingRequestMode
+from .update_queue_binding_request_workload_class import UpdateQueueBindingRequestWorkloadClass
 from .update_trigger_request import UpdateTriggerRequest
 from .update_trigger_request_broker_poison_strategy_type_1 import UpdateTriggerRequestBrokerPoisonStrategyType1
 from .update_trigger_request_broker_poison_strategy_type_2_type_1 import (
@@ -6213,6 +6259,10 @@ __all__ = (
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePlatformTenantRequest",
     "CreatePreviewRequest",
+    "CreateQueueBindingCanaryRequest",
+    "CreateQueueBindingRequest",
+    "CreateQueueBindingRequestMode",
+    "CreateQueueBindingRequestWorkloadClass",
     "CreateReleaseFreezeRequest",
     "CreateReleaseFreezeRequestKind",
     "CreateReleaseGateRequest",
@@ -8471,6 +8521,8 @@ __all__ = (
     "OrgPlanResponse",
     "OrgPlanResponsePlan",
     "OrgProjectDeleteDeploymentScopeExclusionResponse200",
+    "OrgQueueUsageResponse",
+    "OrgQueueUsageResponsePlan",
     "OrgResponse",
     "OrgResponsePlan",
     "OrgResponseStatus",
@@ -9074,8 +9126,44 @@ __all__ = (
     "PutWebhookWorkflowBindingRequestFilter",
     "QueueBindingCanary",
     "QueueBindingCanaryStatus",
+    "QueueBindingResponse",
+    "QueueBindingResponseMode",
+    "QueueBindingResponseWorkloadClass",
+    "QueueBindingStatusResponse",
+    "QueueBindingStatusResponseConsumerLiveness",
+    "QueueBindingStatusResponseConsumerState",
+    "QueueBindingStatusResponseMode",
+    "QueueBindingStatusResponseWorkloadClass",
+    "QueueDeadLetterMessage",
+    "QueueDeadLetterResponse",
+    "QueueLeaseMessage",
+    "QueueLeaseMessageHeaders",
+    "QueueLeaseReceiptFailure",
+    "QueueLeaseReceiptFailureReason",
+    "QueueLeaseReceiptsRequest",
+    "QueueLeaseReceiptsResponse",
+    "QueueLeaseRequest",
+    "QueueLeaseResponse",
+    "QueuePeekMessage",
+    "QueuePeekResponse",
+    "QueueReceiveResponse",
     "QueueReleaseRequirements",
     "QueueReleaseRequirementsAdditionalProperty",
+    "QueueSendBatchMessage",
+    "QueueSendBatchMessagePayload",
+    "QueueSendBatchRequest",
+    "QueueSendBatchResponse",
+    "QueueSendBatchResult",
+    "QueueSendBatchResultStatus",
+    "QueueSendRequest",
+    "QueueSendRequestPayload",
+    "QueueSendResponse",
+    "QueueStateResponse",
+    "QueueStateResponseBacklogBySource",
+    "QueueStateResponsePlan",
+    "QueueWorkloadProfileRequest",
+    "QueueWorkloadProfileRequestWorkloadClass",
+    "QueueWorkloadProfileResponse",
     "QuotaBlock",
     "RaiseOverageCapRequest",
     "RealtimeChannelWebhookFilter",
@@ -9841,6 +9929,7 @@ __all__ = (
     "SetPlatformTenantStatusRequest",
     "SetPlatformTenantStatusRequestStatus",
     "SetProjectEnvironmentSharedSecretRequest",
+    "SetQueueBindingReleasePolicyRequest",
     "SetReleaseApprovalPolicyRequest",
     "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
@@ -10130,6 +10219,9 @@ __all__ = (
     "UpdateProjectEnvironmentConfigRequest",
     "UpdateProjectEnvironmentConfigRequestValues",
     "UpdateProjectRequest",
+    "UpdateQueueBindingRequest",
+    "UpdateQueueBindingRequestMode",
+    "UpdateQueueBindingRequestWorkloadClass",
     "UpdateTriggerRequest",
     "UpdateTriggerRequestBrokerPoisonStrategyType1",
     "UpdateTriggerRequestBrokerPoisonStrategyType2Type1",
