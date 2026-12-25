@@ -789,11 +789,7 @@
         "/dashboard/apps/{}/inbox",
         "/dashboard/apps/{}/outbox",
         "/v1/apps/{}/inbox",
-        "/v1/apps/{}/outbox",
-        "/v1/apps/{}/queues/send",
-        "/v1/apps/{}/queues/send-batch",
-        "/v1/orgs/{}/apps/{}/queues/send",
-        "/v1/orgs/{}/apps/{}/queues/send-batch"
+        "/v1/apps/{}/outbox"
       ],
       "cli": [
         "send",
@@ -5692,7 +5688,7 @@
       "name": "Queue bindings",
       "category": "async",
       "description": "Bind queues to workloads.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5720,7 +5716,7 @@
       "name": "Queue pull leases",
       "category": "async",
       "description": "Pull work from a queue with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5743,7 +5739,7 @@
       "name": "Queues",
       "category": "async",
       "description": "Send work to managed queues and pull it with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5759,7 +5755,11 @@
         "/dashboard/apps/{}/queue-bindings",
         "/dashboard/apps/{}/queue-workload",
         "/dashboard/apps/{}/queues",
+        "/v1/apps/{}/queues/send",
+        "/v1/apps/{}/queues/send-batch",
         "/v1/apps/{}/queues/{}",
+        "/v1/orgs/{}/apps/{}/queues/send",
+        "/v1/orgs/{}/apps/{}/queues/send-batch",
         "/v1/orgs/{}/apps/{}/queues/{}",
         "/v1/orgs/{}/queue-usage"
       ],
@@ -7465,7 +7465,7 @@
       "name": "Worker pools",
       "category": "async",
       "description": "Run long-lived non-HTTP OCI workers with queue bindings and queue-depth scaling.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

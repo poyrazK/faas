@@ -289,6 +289,10 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FollowUp continues the last run of the same version about the same
+	// GitHub target and commit, if its workspace is kept
+	// (ADR-20261225190000). Without one the run starts afresh.
+	FollowUp bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// AIBudgetMillicents caps the run's model spend in place of its
@@ -709,6 +713,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
+			return err
+		}
+		if err := s.followUp(ctx, tx, &a, agent.ID, number); err != nil {
 			return err
 		}
 		if a.Customer != nil {
