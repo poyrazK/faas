@@ -26,6 +26,7 @@ import (
 type SuppliedModel struct {
 	Name          string
 	SupplierID    string
+	Supplier      string
 	Origin        *url.URL
 	SupplierModel string
 	Kind          string
@@ -296,6 +297,9 @@ func (h *Handler) prepareSuppliedCall(ctx context.Context, w http.ResponseWriter
 		if h.Log != nil {
 			h.Log.Warn("outbound: supplier credential unavailable", "supplier_id", model.SupplierID, "err", err)
 		}
+		if ctx.Err() == nil {
+			h.Metrics.ObserveSupplierCall(model.Supplier, supplierRefused)
+		}
 		return unavailable()
 	}
 	return authorization, true
@@ -309,6 +313,39 @@ func suppliedRequestHeaders(in http.Header) http.Header {
 		out.Set("Accept", accept)
 	}
 	return out
+}
+
+// Outcomes of a call to a supplier, as an operator acts on them.
+const (
+	supplierOK      = "ok"
+	supplierRequest = "request" // the caller's own request was refused
+	supplierBusy    = "busy"    // Gregale's shared rate limit there
+	supplierRefused = "refused" // Gregale's account, key or model name
+	supplierFailed  = "failed"  // an outage: 5xx or no answer
+)
+
+// supplierOutcome classifies a finished call. It is empty for a call its
+// caller ended or whose own body was too large, which says nothing about the
+// supplier.
+func supplierOutcome(ctx context.Context, resp *http.Response, err error) string {
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.Is(ctx.Err(), context.Canceled) || errors.As(err, &tooLarge) {
+			return ""
+		}
+		return supplierFailed
+	}
+	switch status := resp.StatusCode; {
+	case status < 300:
+		return supplierOK
+	case status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity:
+		return supplierRequest
+	case status == http.StatusTooManyRequests:
+		return supplierBusy
+	case status < 500 && status != http.StatusRequestTimeout:
+		return supplierRefused
+	}
+	return supplierFailed
 }
 
 // hideSupplier drops response headers and error text that describe Gregale's
@@ -389,7 +426,7 @@ func (r *PostgresSealedCredentialResolver) SupplierAuthorization(ctx context.Con
 // suppliedModelsSQL lists the models a Gregale-supplied integration can call;
 // any other integration has none.
 const suppliedModelsSQL = `
-	SELECT model.name, supplier.id::text, supplier.origin, model.supplier_model, model.kind, model.output_limit_field,
+	SELECT model.name, supplier.id::text, supplier.name, supplier.origin, model.supplier_model, model.kind, model.output_limit_field,
 	       model.input_millicents_per_mtok, model.cached_input_millicents_per_mtok, model.output_millicents_per_mtok,
 	       model.context_tokens, model.max_output_tokens
 	  FROM outbound_integrations integration
@@ -403,7 +440,7 @@ func scanSuppliedModels(rows pgx.Rows) (map[string]SuppliedModel, error) {
 	for rows.Next() {
 		var model SuppliedModel
 		var origin string
-		if err := rows.Scan(&model.Name, &model.SupplierID, &origin, &model.SupplierModel, &model.Kind, &model.OutputField,
+		if err := rows.Scan(&model.Name, &model.SupplierID, &model.Supplier, &origin, &model.SupplierModel, &model.Kind, &model.OutputField,
 			&model.Price.Input, &model.Price.CachedInput, &model.Price.Output, &model.ContextTokens, &model.MaxOutputTokens); err != nil {
 			return nil, err
 		}

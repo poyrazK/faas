@@ -43,6 +43,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	egresspb "github.com/onebox-faas/faas/api/proto/onebox/faas/egress/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -1242,6 +1243,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 		startSandboxProfileNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startAIModelBalanceNotices(ctx, aimodels.New(pool), store, mailer, ops.Registry(), log)
+		go watchAIModelSuppliers(ctx, aimodels.New(pool), newAIModelGauges(ops.Registry()), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)

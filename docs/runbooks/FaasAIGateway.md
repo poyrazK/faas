@@ -84,6 +84,63 @@ gateway is usually not the cause:
 Act only if errors come from the gateway itself, such as
 `outbound_ai_translation_unsupported` after a release.
 
+## Gregale-supplied models
+
+These alerts are about the suppliers behind the models Gregale sells
+([operator guide](../ops/gregale-models.md)). One supplier account serves every
+customer of its models, so Gregale has to fix the cause. `gregalectl ai-models
+list` shows the suppliers, their models and today's cost.
+
+### FaasAIModelSupplierRefusing
+
+Page. The supplier refused at least three calls in 15 minutes for a reason that
+is not the customer's request. Customers get `502 gregale_model_unavailable`, or
+`503 outbound_provider_credential_unavailable` when outboundd cannot read the key.
+
+1. Look for `supplier credential unavailable` in outboundd's log. If it is
+   there, enter the key again with `gregalectl ai-models supplier --key-stdin`.
+2. Sign in to the supplier: is the key valid, is the account paid up, and does it
+   still serve the `--supplier-model` names? Correct the key, balance or model.
+3. If that takes time, run the supplier's command without `--enabled`. Its
+   models leave the price list, and AI routes use their next target.
+
+### FaasAIModelSupplierFailing
+
+Warn. More than a fifth of the supplier's calls failed over 15 minutes.
+`sum by (outcome) (increase(outbound_ai_supplier_calls_total{supplier="<name>"}[15m]))`
+separates `busy` (Gregale's rate limit there: ask for a higher one) from
+`failed` (an outage: check the supplier's status page). In a long outage turn
+the supplier off as above.
+
+### FaasAIModelSupplierNearDailyLimit
+
+Warn. The supplier has cost 80% of its daily limit. If the use is real customer
+demand, raise `--daily-limit`; check first that no single account explains it:
+
+```sql
+SELECT integration.account_id, sum(usage.cost_millicents) / 100000.0 AS usd
+  FROM outbound_ai_usage_daily usage
+  JOIN outbound_integrations integration ON integration.id = usage.integration_id
+ WHERE integration.credential_source = 'gregale' AND usage.usage_date = (now() AT TIME ZONE 'UTC')::date
+ GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
+```
+
+### FaasAIModelSupplierPaused
+
+Page. The daily limit is reached and calls answer `503 gregale_model_paused`
+until midnight UTC. Work through the previous section, then raise the limit;
+the next call goes through.
+
+### FaasAIModelCreditUnmatched
+
+Warn. A customer paid for credit and got none. Find the orders and refund them
+in Polar. The alert clears a day after the last one.
+
+```sql
+SELECT at, data FROM events
+ WHERE kind = 'ai_model.credit_purchase_unmatched' ORDER BY at DESC LIMIT 20;
+```
+
 ## Canaries, log export and moderation
 
 These ADR-1340 features are customer settings; none pages. Two warn when

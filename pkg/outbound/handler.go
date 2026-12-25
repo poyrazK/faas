@@ -1097,6 +1097,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 		cacheTTL := integration.ResponseCacheTTLSeconds
+		if integration.Supplied != nil {
+			h.Metrics.ObserveSupplierCall(integration.Supplied.Supplier, supplierOutcome(r.Context(), resp, err))
+		}
 		if err == nil && integration.Supplied != nil {
 			// Before the cache stores it, so a cached answer is clean too.
 			cacheTTL = suppliedCacheTTL(resp, cacheTTL, time.Now())

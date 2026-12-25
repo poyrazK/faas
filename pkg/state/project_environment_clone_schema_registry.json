@@ -31108,6 +31108,20 @@
     "kind": "account_identity"
   },
   {
+    "table": "ai_model_balance_notices",
+    "columns": [
+      "account_id",
+      "allowance_month",
+      "available_millicents",
+      "filled_at",
+      "full_millicents",
+      "level",
+      "mail_after",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "ai_model_credit_entries",
     "columns": [
       "account_id",

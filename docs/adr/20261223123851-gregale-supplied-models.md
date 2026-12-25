@@ -122,6 +122,27 @@ A pack is not a subscription. Its invoice is marked, and referrals count it
 neither as the first payment that earns a commission nor as an earlier payment
 that rules one out.
 
+### 7. Warnings (amendment 1, 2026-12-25)
+
+Before this, an app's calls simply began to answer 402, and an operator
+learned of a failing supplier from customers.
+
+**The customer.** meterd compares each paid account's balance with what it had
+when money last came in: a pack, a grant or a new month's allowance. It emails
+the account once at 20% left and once at 1%. The second is not at zero, since a
+call whose longest answer no longer fits is refused first. A refund starts over
+without an email. meterd keeps its own table, `ai_model_balance_notices`, so a
+check never waits for a settlement or delays one. The email goes to the
+account's verified address; there is no setting for it.
+
+**The operator.** `outbound_ai_supplier_calls_total{supplier,outcome}` counts
+calls per supplier and separates a customer's bad request from a refusal of
+Gregale's own account, a rate limit and an outage. meterd exports each
+supplier's cost today against its daily limit, and paid packs that matched no
+account in the last 24 hours. Five Prometheus alerts use them. A refusal of
+Gregale's account and a reached daily limit page: both stop every customer of
+that supplier.
+
 ## Consequences
 
 - With no markup, Gregale pays the payment provider's fees on each pack.

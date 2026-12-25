@@ -332,7 +332,7 @@ func (s *Service) ApplyBillingEvent(ctx context.Context, provider, accountID str
 			// The account is gone or the order is malformed: a redelivery
 			// cannot succeed, and repeated failures make the provider disable
 			// the endpoint. An operator refunds it from this record.
-			kind, err = "ai_model.credit_purchase_unmatched", nil
+			kind, err = aimodels.EventPurchaseUnmatched, nil
 		}
 		if err != nil {
 			return true, err

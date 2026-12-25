@@ -1,0 +1,139 @@
+# ADR-20261223123851 amendment 1: suppliers of Gregale's AI models and paid
+# credit that matched no account.
+rule_files:
+- ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+evaluation_interval: 30s
+tests:
+- name: a supplier refusing our account pages; customers' own bad requests do not
+  interval: 1m
+  input_series:
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="refused"}
+    values: 0x10 1+1x30
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="other",outcome="request"}
+    values: 0+5x40
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="other",outcome="ok"}
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: FaasAIModelSupplierRefusing
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: FaasAIModelSupplierRefusing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        component: outboundd
+        family: ai_gateway
+        supplier: acme
+      exp_annotations:
+        summary: AI model supplier acme refuses Gregale's account
+        description: 'Supplier acme refused at least three calls in 15m for a reason that is not the customer''s: Gregale''s key, its balance there, or a model name it no longer serves. Customers get 502 or 503.'
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+  - eval_time: 40m
+    alertname: FaasAIModelSupplierFailing
+    exp_alerts: []
+- name: a third of calls failing or rate limited warns
+  interval: 1m
+  input_series:
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="ok"}
+    values: 0+4x40
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="failed"}
+    values: 0+1x40
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="busy"}
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 3m
+    alertname: FaasAIModelSupplierFailing
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: FaasAIModelSupplierFailing
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: outboundd
+        family: ai_gateway
+        supplier: acme
+      exp_annotations:
+        summary: AI model supplier acme is failing calls
+        description: More than a fifth of the calls to supplier acme failed, timed out or hit its rate limit over 15m. Customers of its models see the errors.
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+  - eval_time: 30m
+    alertname: FaasAIModelSupplierRefusing
+    exp_alerts: []
+- name: a few failures and tiny traffic stay quiet
+  interval: 1m
+  input_series:
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="ok"}
+    values: 0+9x40
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="failed"}
+    values: 0+1x40
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="tiny",outcome="failed"}
+    values: 0x20 1x20
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: FaasAIModelSupplierFailing
+    exp_alerts: []
+- name: the daily limit warns at 80%, then pages alone
+  interval: 1m
+  input_series:
+  - series: meterd_ai_model_supplier_daily_spend_ratio{job="meterd",instance="cp",supplier="acme"}
+    values: 0.7x10 0.85x20 1.02x20
+  - series: meterd_ai_model_supplier_daily_spend_ratio{job="meterd",instance="cp",supplier="other"}
+    values: 0.5x50
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: FaasAIModelSupplierNearDailyLimit
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: FaasAIModelSupplierNearDailyLimit
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: meterd
+        family: ai_gateway
+        supplier: acme
+      exp_annotations:
+        summary: AI model supplier acme is near its daily limit
+        description: Supplier acme has used 85% of its daily cost limit. At 100% its models are paused for every customer until midnight UTC.
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+  - eval_time: 25m
+    alertname: FaasAIModelSupplierPaused
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: FaasAIModelSupplierNearDailyLimit
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: FaasAIModelSupplierPaused
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        component: meterd
+        family: ai_gateway
+        supplier: acme
+      exp_annotations:
+        summary: AI model supplier acme reached its daily limit
+        description: Supplier acme reached its daily cost limit, so every call to its models is refused with 503 gregale_model_paused until midnight UTC or until the limit is raised.
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+- name: a paid pack without an account warns
+  interval: 1m
+  input_series:
+  - series: meterd_ai_model_unmatched_purchases{job="meterd",instance="cp"}
+    values: 0x5 1x10 0x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: FaasAIModelCreditUnmatched
+    exp_alerts: []
+  - eval_time: 10m
+    alertname: FaasAIModelCreditUnmatched
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: meterd
+        family: ai_gateway
+      exp_annotations:
+        summary: A paid AI credit pack matched no account
+        description: '1 paid AI credit pack(s) of the last 24h were credited to nobody because the account no longer exists or the order is malformed. The customer paid and got nothing: refund the order.'
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+  - eval_time: 19m
+    alertname: FaasAIModelCreditUnmatched
+    exp_alerts: []

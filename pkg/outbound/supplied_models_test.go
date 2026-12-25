@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -425,6 +427,9 @@ func TestSuppliedModelCacheHidesTheSupplier(t *testing.T) {
 func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
 	f := newSuppliedFixture(t)
 	ctx := context.Background()
+	metrics, err := NewMetrics(prometheus.NewRegistry())
+	f.must(err)
+	f.handler.Metrics = metrics
 	f.grant("g1", 1_000_000)
 	f.exec(`UPDATE outbound_integrations SET max_retries = 0, circuit_breaker_failure_threshold = 1, circuit_breaker_open_seconds = 60 WHERE id = $1`, f.offer.ID)
 	for _, failure := range []struct {
@@ -442,6 +447,35 @@ func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
 		f.mu.Unlock()
 		if got := f.call(ctx, f.handler, suppliedCall); got.Code != http.StatusOK {
 			t.Fatalf("after %d = %d %s", failure.status, got.Code, got.Body)
+		}
+	}
+	var supplier string
+	f.must(f.pool.QueryRow(ctx, `SELECT supplier.name FROM ai_model_suppliers supplier JOIN ai_supplied_models model ON model.supplier_id = supplier.id
+		WHERE model.name = 'open-chat' AND supplier.origin = $1`, f.upstream.URL).Scan(&supplier))
+	for outcome, want := range map[string]float64{supplierOK: 2, supplierBusy: 1, supplierFailed: 1, supplierRefused: 0} {
+		if got := testutil.ToFloat64(metrics.supplierCalls.WithLabelValues(supplier, outcome)); got != want {
+			t.Errorf("%s calls = %v, want %v", outcome, got, want)
+		}
+	}
+}
+
+func TestSupplierOutcome(t *testing.T) {
+	live := context.Background()
+	gone, cancel := context.WithCancel(live)
+	cancel()
+	for _, tc := range []struct {
+		ctx    context.Context
+		status int
+		err    error
+		want   string
+	}{
+		{live, 200, nil, supplierOK}, {live, 400, nil, supplierRequest}, {live, 413, nil, supplierRequest}, {live, 422, nil, supplierRequest},
+		{live, 429, nil, supplierBusy}, {live, 302, nil, supplierRefused}, {live, 401, nil, supplierRefused}, {live, 402, nil, supplierRefused},
+		{live, 404, nil, supplierRefused}, {live, 408, nil, supplierFailed}, {live, 503, nil, supplierFailed},
+		{live, 0, context.DeadlineExceeded, supplierFailed}, {live, 0, &http.MaxBytesError{}, ""}, {gone, 0, context.Canceled, ""},
+	} {
+		if got := supplierOutcome(tc.ctx, &http.Response{StatusCode: tc.status}, tc.err); got != tc.want {
+			t.Errorf("%d %v = %q, want %q", tc.status, tc.err, got, tc.want)
 		}
 	}
 }
