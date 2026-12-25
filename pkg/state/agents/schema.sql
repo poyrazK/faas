@@ -1139,6 +1139,8 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
     base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    push_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(push_branches) <= 16),
+    skip_pull_requests boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1151,7 +1153,9 @@ CREATE TABLE sandbox_job_pull_request_runs (
     repository text NOT NULL CHECK (repository <> ''),
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
-    pull_number bigint NOT NULL CHECK (pull_number > 0),
+    pull_number bigint NOT NULL,
+    event text NOT NULL DEFAULT 'pull_request' CHECK (event IN ('pull_request','push','schedule')),
+    branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
@@ -1167,7 +1171,8 @@ CREATE TABLE sandbox_job_pull_request_runs (
     next_at timestamptz NOT NULL DEFAULT now(),
     recorded_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (account_id, name, repository_id, pull_number, head_sha),
+    UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha),
+    CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
     CHECK (state <> 'running' OR job_id IS NOT NULL)
 );
