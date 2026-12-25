@@ -18,7 +18,9 @@ grouping failures is missing.
    state, its outcome code, the last tool that failed or was refused, and the
    exit code. It uses only metadata every run has, so it needs no recorded
    content and no model call. A group has a count, first and last time, affected
-   versions and tenants, and sample runs. Cancelled runs are not failures.
+   versions and tenants, and sample runs. Cancelled, dev and
+   test runs are not failures. Groups are read from the runs on request, over the
+   last 7 days or up to 30, so there is no table to keep in step.
 2. **Success that was not success is out of scope.** A run that ended `succeeded`
    with a wrong answer needs a judge; captured tests cover the cases a seller
    knows.
@@ -42,17 +44,19 @@ grouping failures is missing.
 
 | Limit (`pkg/api/limits.go`) | Value |
 |---|---|
-| `AgentInsightGroupsMax` per agent | 100, oldest seen removed first |
+| `AgentInsightDaysMax` | 30, 7 by default |
+| `AgentInsightRunsMax` | the latest 2 000 failed runs of the window |
+| `AgentInsightGroupsMax` | 100, most runs first |
 | `AgentInsightSamplesMax` | 5 failed runs, and 5 successful for replay |
 | `AgentInsightExplanationsPerDay` | 0 / 5 / 25 / 100 by plan |
 | `AgentInsightResolveRuns` | 20 |
 
 ## Rollout
 
-Dark behind an internal capability `agent-insights`, default off.
-
-1. Groups: computed from `agent_runs` and the timeline, API, CLI and MCP read tools.
-   Needs nothing unmerged.
+1. Groups: `GET /v1/agents/{agent}/failures` and `gregale agent failure list`. They
+   read what the owner can already read run by run, so they need only hosted agent
+   access. An MCP tool follows.
+   Steps 2 and 3 are dark behind an internal capability `agent-insights`.
 2. Explanations.
 3. Suggestions with replay. Needs PR #9337. The draft pull request reuses
    `pkg/environmentgitops/proposal`.

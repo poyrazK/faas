@@ -44,6 +44,7 @@ type Store interface {
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
 }

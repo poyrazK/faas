@@ -2997,6 +2997,129 @@ func (q *Queries) AgentRunContextName(ctx context.Context, db DBTX, runID string
 	return i, err
 }
 
+const agentRunFailureCounts = `-- name: AgentRunFailureCounts :one
+SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
+ WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid
+  AND queued_at > now()-make_interval(days=>$3::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test')
+`
+
+type AgentRunFailureCountsParams struct {
+	AccountID string
+	AgentID   string
+	Days      int32
+}
+
+type AgentRunFailureCountsRow struct {
+	Finished int64
+	Failed   int64
+}
+
+func (q *Queries) AgentRunFailureCounts(ctx context.Context, db DBTX, arg AgentRunFailureCountsParams) (AgentRunFailureCountsRow, error) {
+	row := db.QueryRow(ctx, agentRunFailureCounts, arg.AccountID, arg.AgentID, arg.Days)
+	var i AgentRunFailureCountsRow
+	err := row.Scan(&i.Finished, &i.Failed)
+	return i, err
+}
+
+const agentRunFailureGroups = `-- name: AgentRunFailureGroups :many
+
+WITH failed AS (
+  SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
+    r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
+   FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, input_untrusted, source_sha256, source_bytes FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
+     AND x.queued_at > now()-make_interval(days=>$4::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
+     ORDER BY x.queued_at DESC, x.id DESC LIMIT $5::integer) r
+   LEFT JOIN LATERAL (
+     SELECT e.data->>'tool' AS tool, CASE e.type WHEN 'tool_refused' THEN 'refused' ELSE e.data->>'status' END AS tool_status
+      FROM agent_run_events e WHERE e.run_id=r.id AND (e.type='tool_refused' OR (e.type='tool_finished' AND e.data->>'status' <> 'ok'))
+      ORDER BY e.seq DESC LIMIT 1) t ON true
+), grouped AS (
+  SELECT f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code, count(*) AS runs, count(DISTINCT f.tenant_id) AS tenants,
+    min(f.finished_at) AS first_seen, max(f.finished_at) AS last_seen, min(f.agent_version) AS first_version, max(f.agent_version) AS last_version,
+    (array_agg(f.outcome_message ORDER BY f.finished_at DESC, f.id))[1] AS message,
+    (array_agg(f.id::text ORDER BY f.finished_at DESC, f.id))[1:$6::integer] AS run_ids
+   FROM failed f GROUP BY f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code
+)
+SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.tool_status::text AS tool_status, g.exit_code, g.runs, g.tenants,
+  g.first_seen::timestamptz AS first_seen, g.last_seen::timestamptz AS last_seen, g.first_version::integer AS first_version, g.last_version::integer AS last_version,
+  g.message::text AS message, g.run_ids::text[] AS run_ids,
+  (SELECT count(*) FROM agent_runs n WHERE n.account_id=$1::text::uuid AND n.agent_id=$2::text::uuid
+    AND n.queued_at > g.last_seen AND n.agent_version > g.last_version AND n.finished_at IS NOT NULL AND n.state <> 'cancelled'
+    AND n.trigger NOT IN ('dev','test')) AS runs_since
+ FROM grouped g ORDER BY g.runs DESC, g.last_seen DESC, g.state, g.outcome_code, g.tool, g.tool_status, g.exit_code LIMIT $3::integer
+`
+
+type AgentRunFailureGroupsParams struct {
+	AccountID  string
+	AgentID    string
+	MaxGroups  int32
+	Days       int32
+	MaxRuns    int32
+	MaxSamples int32
+}
+
+type AgentRunFailureGroupsRow struct {
+	State        string
+	OutcomeCode  string
+	Tool         string
+	ToolStatus   string
+	ExitCode     pgtype.Int4
+	Runs         int64
+	Tenants      int64
+	FirstSeen    pgtype.Timestamptz
+	LastSeen     pgtype.Timestamptz
+	FirstVersion int32
+	LastVersion  int32
+	Message      string
+	RunIds       []string
+	RunsSince    int64
+}
+
+// Failure groups (ADR-20261224201600).
+// The window's latest failed runs, grouped by how they ended and the last
+// tool call that went wrong. Dev and test runs are not the agent's failures.
+func (q *Queries) AgentRunFailureGroups(ctx context.Context, db DBTX, arg AgentRunFailureGroupsParams) ([]AgentRunFailureGroupsRow, error) {
+	rows, err := db.Query(ctx, agentRunFailureGroups,
+		arg.AccountID,
+		arg.AgentID,
+		arg.MaxGroups,
+		arg.Days,
+		arg.MaxRuns,
+		arg.MaxSamples,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRunFailureGroupsRow{}
+	for rows.Next() {
+		var i AgentRunFailureGroupsRow
+		if err := rows.Scan(
+			&i.State,
+			&i.OutcomeCode,
+			&i.Tool,
+			&i.ToolStatus,
+			&i.ExitCode,
+			&i.Runs,
+			&i.Tenants,
+			&i.FirstSeen,
+			&i.LastSeen,
+			&i.FirstVersion,
+			&i.LastVersion,
+			&i.Message,
+			&i.RunIds,
+			&i.RunsSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
 SELECT count(*)::integer AS queued,
   coalesce(extract(epoch FROM now()-min(queued_at)), 0)::float8 AS oldest_seconds

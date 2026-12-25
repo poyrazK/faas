@@ -474,6 +474,12 @@ func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
+func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailures(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRunEventContent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunEventContent(w, r, acct)

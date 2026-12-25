@@ -7835,3 +7835,38 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
+
+-- Failure groups (ADR-20261224201600).
+
+-- name: AgentRunFailureGroups :many
+-- The window's latest failed runs, grouped by how they ended and the last
+-- tool call that went wrong. Dev and test runs are not the agent's failures.
+WITH failed AS (
+  SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
+    r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
+   FROM (SELECT * FROM agent_runs x WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.agent_id=sqlc.arg(agent_id)::text::uuid
+     AND x.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
+     ORDER BY x.queued_at DESC, x.id DESC LIMIT sqlc.arg(max_runs)::integer) r
+   LEFT JOIN LATERAL (
+     SELECT e.data->>'tool' AS tool, CASE e.type WHEN 'tool_refused' THEN 'refused' ELSE e.data->>'status' END AS tool_status
+      FROM agent_run_events e WHERE e.run_id=r.id AND (e.type='tool_refused' OR (e.type='tool_finished' AND e.data->>'status' <> 'ok'))
+      ORDER BY e.seq DESC LIMIT 1) t ON true
+), grouped AS (
+  SELECT f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code, count(*) AS runs, count(DISTINCT f.tenant_id) AS tenants,
+    min(f.finished_at) AS first_seen, max(f.finished_at) AS last_seen, min(f.agent_version) AS first_version, max(f.agent_version) AS last_version,
+    (array_agg(f.outcome_message ORDER BY f.finished_at DESC, f.id))[1] AS message,
+    (array_agg(f.id::text ORDER BY f.finished_at DESC, f.id))[1:sqlc.arg(max_samples)::integer] AS run_ids
+   FROM failed f GROUP BY f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code
+)
+SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.tool_status::text AS tool_status, g.exit_code, g.runs, g.tenants,
+  g.first_seen::timestamptz AS first_seen, g.last_seen::timestamptz AS last_seen, g.first_version::integer AS first_version, g.last_version::integer AS last_version,
+  g.message::text AS message, g.run_ids::text[] AS run_ids,
+  (SELECT count(*) FROM agent_runs n WHERE n.account_id=sqlc.arg(account_id)::text::uuid AND n.agent_id=sqlc.arg(agent_id)::text::uuid
+    AND n.queued_at > g.last_seen AND n.agent_version > g.last_version AND n.finished_at IS NOT NULL AND n.state <> 'cancelled'
+    AND n.trigger NOT IN ('dev','test')) AS runs_since
+ FROM grouped g ORDER BY g.runs DESC, g.last_seen DESC, g.state, g.outcome_code, g.tool, g.tool_status, g.exit_code LIMIT sqlc.arg(max_groups)::integer;
+
+-- name: AgentRunFailureCounts :one
+SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+  AND queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test');

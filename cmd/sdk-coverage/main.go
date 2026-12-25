@@ -450,6 +450,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agents/{agent}/versions/{version}":               true,
 	"POST /v1/agents/{agent}/runs":                            true,
 	"POST /v1/agents/{agent}/adoption":                        true,
+	"GET /v1/agents/{agent}/failures":                         true,
 	"GET /v1/agent-tests/{deployment}":                        true,
 	"POST /v1/agents/{agent}/dev-runs":                        true,
 	"PUT /v1/agents/{agent}/dev-sources/{sha256}":             true,

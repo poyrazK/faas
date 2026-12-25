@@ -274,3 +274,16 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 
 One tool result is at most 256 KiB, and longer results are shortened. A
 desktop picture is at most 1 MiB.
+
+## See why runs fail
+
+`GET /v1/agents/{agent}/failures` groups an agent's failed runs of the last 7 days.
+Runs are in one group when they ended the same way, with the same exit code, and
+the same tool call was the last to go wrong. `days` takes up to 30.
+`gregale agent failure list <agent>` shows the same groups.
+
+Each group has its number of runs and tenants, the versions it was seen in, the
+newest error message and the IDs of its 5 newest runs, so you can open their
+timelines. `status` is `resolved` after 20 runs of a newer version have finished
+without that failure, and `open` again if it returns. Cancelled, dev and test runs
+are not counted.

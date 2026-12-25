@@ -696,6 +696,46 @@ type AgentRunEvent struct {
 	HasContent bool `json:"has_content,omitempty"`
 }
 
+// Whether a failure group still happens.
+const (
+	AgentFailureOpen     = "open"
+	AgentFailureResolved = "resolved"
+)
+
+// AgentRunFailures are an agent's failed runs of the last Days, grouped by
+// how they failed (ADR-20261224201600). GroupedRuns is below FailedRuns when
+// there are more failures or groups than one view holds.
+type AgentRunFailures struct {
+	Agent        string                 `json:"agent"`
+	Days         int                    `json:"days"`
+	FinishedRuns int64                  `json:"finished_runs"`
+	FailedRuns   int64                  `json:"failed_runs"`
+	GroupedRuns  int64                  `json:"grouped_runs"`
+	Groups       []AgentRunFailureGroup `json:"groups"`
+}
+
+// AgentRunFailureGroup is runs that ended the same way, after the same tool
+// call went wrong if any did. Message is the newest run's, and RunIDs are
+// the newest runs. Resolved means enough runs of newer versions finished
+// since without this failure.
+type AgentRunFailureGroup struct {
+	ID           string    `json:"id"`
+	Status       string    `json:"status"`
+	State        string    `json:"state"`
+	OutcomeCode  string    `json:"outcome_code,omitempty"`
+	Message      string    `json:"message,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+	Tool         string    `json:"tool,omitempty"`
+	ToolStatus   string    `json:"tool_status,omitempty"`
+	Runs         int64     `json:"runs"`
+	Tenants      int64     `json:"tenants"`
+	FirstSeenAt  time.Time `json:"first_seen_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+	FirstVersion int       `json:"first_version"`
+	LastVersion  int       `json:"last_version"`
+	RunIDs       []string  `json:"run_ids"`
+}
+
 // AgentRunEventContent is what one event of a run read and wrote, redacted:
 // a tool's arguments (Input, on tool_started) or result (Output, on
 // tool_finished), a model call's new messages and answer, or the text the

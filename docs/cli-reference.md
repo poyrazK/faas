@@ -23482,6 +23482,30 @@ Examples:
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
 
+### agent failure
+
+Group an agent&#39;s failed runs by how they failed
+
+#### agent failure list
+
+Group an agent&#39;s failed runs by how they failed
+
+`gregale agent failure list [--days <N>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | days to look back, 1 to 30 (default 7) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent failure list pr-triage
+gregale agent failure list pr-triage --days 30
+```
+
+A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted.
+
 ### agent oauth
 
 list · create · delete

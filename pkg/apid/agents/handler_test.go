@@ -42,6 +42,9 @@ type fakeStore struct {
 	totals agentstore.RunTotals
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
+	// failures is what RunFailures answers for failureDays.
+	failures    agentstore.RunFailures
+	failureDays int
 	// latest is the agent's latest version, as Agent answers it.
 	latest agentstore.VersionSpec
 	// target and declared are what a deploy asked to resolve.
@@ -51,6 +54,11 @@ type fakeStore struct {
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
 	return f.approvals, f.err
+}
+
+func (f *fakeStore) RunFailures(_ context.Context, _, _ string, days int) (agentstore.RunFailures, error) {
+	f.failureDays = days
+	return f.failures, f.err
 }
 
 func (f *fakeStore) DecideRunApproval(_ context.Context, _, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error) {

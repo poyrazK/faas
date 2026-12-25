@@ -7168,6 +7168,13 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent adopt pr-triage --app shop"}},
+			{Name: "failures", Short: "Group an agent's failed runs by how they failed", Positionals: []string{"<agent>"},
+				Notes: []string{"A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted."},
+				Flags: []cliFlag{
+					{Name: "days", Short: "days to look back, 1 to 30 (default 7)", Value: "N"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent failure list pr-triage", "gregale agent failure list pr-triage --days 30"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
