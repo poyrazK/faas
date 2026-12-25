@@ -60,8 +60,11 @@ signed with any other secret with 401 and counts it as
 
 GitHub sends installation events (`installation`, `installation_repositories`,
 and `installation_target` when a user or organization is renamed) to every App
-without a subscription. githubd answers any other subscribed event with
-`202 {"status":"ignored"}`, so extra subscriptions are harmless but useless.
+without a subscription. An App with Checks write access also gets `check_run`
+and `check_suite` without one. githubd acts on their `rerequested` action for
+sandbox job Checks (ADR-20261223224611) and ignores the rest. It
+answers any other subscribed event with `202 {"status":"ignored"}`, so extra
+subscriptions are harmless but useless.
 
 `FaasGithubAppConfigDrift` fires when GitHub reports the App without one of
 these events or one of the permissions below (ADR-20261101160300).
