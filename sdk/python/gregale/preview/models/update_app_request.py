@@ -190,6 +190,12 @@ class UpdateAppRequest:
     sandbox_caller_environments: list[str] | None | Unset = UNSET
     """Replace the environments whose deployments accept private calls from sandbox sessions that name this app.
     Omit or null to keep unchanged; [] accepts none."""
+    tenant_sandbox_caller_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that
+    name this app. Omit or null to keep unchanged; [] accepts none."""
+    sandbox_target_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose code may connect to sandbox sessions that let this app in with
+    private.callers. Omit or null to keep unchanged; [] allows none."""
     allowed_service_call_scopes: None | ServiceCallerScopes | Unset = UNSET
     """Replace standalone target-side per-caller method/path grants. Omit to keep unchanged, null to clear, or an
     object (including {}) to replace. Project-managed and preview apps reject this PATCH."""
@@ -494,6 +500,24 @@ class UpdateAppRequest:
 
         else:
             sandbox_caller_environments = self.sandbox_caller_environments
+
+        tenant_sandbox_caller_environments: list[str] | None | Unset
+        if isinstance(self.tenant_sandbox_caller_environments, Unset):
+            tenant_sandbox_caller_environments = UNSET
+        elif isinstance(self.tenant_sandbox_caller_environments, list):
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        else:
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        sandbox_target_environments: list[str] | None | Unset
+        if isinstance(self.sandbox_target_environments, Unset):
+            sandbox_target_environments = UNSET
+        elif isinstance(self.sandbox_target_environments, list):
+            sandbox_target_environments = self.sandbox_target_environments
+
+        else:
+            sandbox_target_environments = self.sandbox_target_environments
 
         allowed_service_call_scopes: dict[str, Any] | None | Unset
         if isinstance(self.allowed_service_call_scopes, Unset):
@@ -995,6 +1019,10 @@ class UpdateAppRequest:
             field_dict["allowed_service_callers"] = allowed_service_callers
         if sandbox_caller_environments is not UNSET:
             field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if tenant_sandbox_caller_environments is not UNSET:
+            field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
+        if sandbox_target_environments is not UNSET:
+            field_dict["sandbox_target_environments"] = sandbox_target_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if service_binding_targets is not UNSET:
@@ -1264,6 +1292,42 @@ class UpdateAppRequest:
             return cast(list[str] | None | Unset, data)
 
         sandbox_caller_environments = _parse_sandbox_caller_environments(d.pop("sandbox_caller_environments", UNSET))
+
+        def _parse_tenant_sandbox_caller_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                tenant_sandbox_caller_environments_type_0 = cast(list[str], data)
+
+                return tenant_sandbox_caller_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        tenant_sandbox_caller_environments = _parse_tenant_sandbox_caller_environments(
+            d.pop("tenant_sandbox_caller_environments", UNSET)
+        )
+
+        def _parse_sandbox_target_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                sandbox_target_environments_type_0 = cast(list[str], data)
+
+                return sandbox_target_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        sandbox_target_environments = _parse_sandbox_target_environments(d.pop("sandbox_target_environments", UNSET))
 
         def _parse_allowed_service_call_scopes(data: object) -> None | ServiceCallerScopes | Unset:
             if data is None:
@@ -2329,6 +2393,8 @@ class UpdateAppRequest:
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
             sandbox_caller_environments=sandbox_caller_environments,
+            tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
+            sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             service_binding_targets=service_binding_targets,
             service_reliability=service_reliability,

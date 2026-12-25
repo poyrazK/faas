@@ -48,6 +48,14 @@ export type CreateAppRequest = {
    */
   sandbox_caller_environments?: Array<string>;
   /**
+   * Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none.
+   */
+  tenant_sandbox_caller_environments?: Array<string>;
+  /**
+   * Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or [] to allow none.
+   */
+  sandbox_target_environments?: Array<string>;
+  /**
    * Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller.
    */
   allowed_service_call_scopes?: ServiceCallerScopes;

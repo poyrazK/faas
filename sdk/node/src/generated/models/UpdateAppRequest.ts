@@ -38,6 +38,14 @@ export type UpdateAppRequest = {
    */
   sandbox_caller_environments?: any[] | null;
   /**
+   * Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none.
+   */
+  tenant_sandbox_caller_environments?: any[] | null;
+  /**
+   * Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none.
+   */
+  sandbox_target_environments?: any[] | null;
+  /**
    * Replace standalone target-side per-caller method/path grants. Omit to keep unchanged, null to clear, or an object (including {}) to replace. Project-managed and preview apps reject this PATCH.
    */
   allowed_service_call_scopes?: (ServiceCallerScopes | null);

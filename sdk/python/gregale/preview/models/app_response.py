@@ -172,6 +172,12 @@ class AppResponse:
     sandbox_caller_environments: list[str] | Unset = UNSET
     """Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when
     none do."""
+    tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this
+    app. Omitted when none do."""
+    sandbox_target_environments: list[str] | Unset = UNSET
+    """Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted
+    when none may."""
     allowed_service_call_scopes: ServiceCallerScopes | Unset = UNSET
     """Target-owned service authorization map from logical caller app name to allowed HTTP methods and path
     prefixes. When present, callers missing from the map are denied."""
@@ -436,6 +442,14 @@ class AppResponse:
         if not isinstance(self.sandbox_caller_environments, Unset):
             sandbox_caller_environments = self.sandbox_caller_environments
 
+        tenant_sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.tenant_sandbox_caller_environments, Unset):
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        sandbox_target_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_target_environments, Unset):
+            sandbox_target_environments = self.sandbox_target_environments
+
         allowed_service_call_scopes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.allowed_service_call_scopes, Unset):
             allowed_service_call_scopes = self.allowed_service_call_scopes.to_dict()
@@ -660,6 +674,10 @@ class AppResponse:
             field_dict["allowed_service_callers"] = allowed_service_callers
         if sandbox_caller_environments is not UNSET:
             field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if tenant_sandbox_caller_environments is not UNSET:
+            field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
+        if sandbox_target_environments is not UNSET:
+            field_dict["sandbox_target_environments"] = sandbox_target_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if egress_allowlist is not UNSET:
@@ -971,6 +989,10 @@ class AppResponse:
 
         sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
 
+        tenant_sandbox_caller_environments = cast(list[str], d.pop("tenant_sandbox_caller_environments", UNSET))
+
+        sandbox_target_environments = cast(list[str], d.pop("sandbox_target_environments", UNSET))
+
         _allowed_service_call_scopes = d.pop("allowed_service_call_scopes", UNSET)
         allowed_service_call_scopes: ServiceCallerScopes | Unset
         if isinstance(_allowed_service_call_scopes, Unset):
@@ -1243,6 +1265,8 @@ class AppResponse:
             preview_service_calls_policy=preview_service_calls_policy,
             allowed_service_callers=allowed_service_callers,
             sandbox_caller_environments=sandbox_caller_environments,
+            tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
+            sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             egress_allowlist=egress_allowlist,
             egress_ports=egress_ports,

@@ -57685,6 +57685,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted when none may."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -58494,6 +58504,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
+        tenant_sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none."
+        sandbox_target_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or [] to allow none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -60454,6 +60474,16 @@ components:
           maxItems: 20
           items: {type: string}
           description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        tenant_sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
+        sandbox_target_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose code may connect to sandbox sessions that let this app in with private.callers. Omit or null to keep unchanged; [] allows none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
