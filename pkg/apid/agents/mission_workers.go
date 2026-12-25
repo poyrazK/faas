@@ -128,6 +128,9 @@ func (h *Handler) startWorkerRuns(ctx context.Context, store missionWorkerStore,
 			continue
 		}
 		problem := h.missionProblem(acct, "agent_run.create", err)
+		if errors.Is(err, agentstore.ErrNotFound) {
+			problem = h.problem(acct, "agent_run.create", err) // the agent, not the mission
+		}
 		if problem.Status >= 500 {
 			// Nothing to tell the person: the claim is kept and tried again.
 			return err

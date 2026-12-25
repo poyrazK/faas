@@ -128,6 +128,8 @@ func (h *Handler) missionProblem(acct state.Account, operation string, err error
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentMissionTaskResultInvalid, "Result does not match", err.Error())
 	case errors.As(err, &limit):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentMissionLimit, "Mission limit reached", err.Error())
+	case errors.Is(err, agentstore.ErrNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Mission or task not found", "you can read no such mission, task, message or participant")
 	case errors.Is(err, agentstore.ErrMissionClosed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentMissionClosed, "Mission already ended", err.Error())
 	case errors.Is(err, agentstore.ErrTaskClaimLost):

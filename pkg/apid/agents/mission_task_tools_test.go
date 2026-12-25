@@ -311,7 +311,7 @@ func TestMissionWorkerStopsWhenItCannotRun(t *testing.T) {
 	for _, p := range list.Items {
 		stopped += p.Stopped
 	}
-	if stopped == "" || f.states(t) != "ready" {
+	if !strings.Contains(stopped, "Agent not found") || f.states(t) != "ready" {
 		t.Fatalf("stopped %q, tasks %s", stopped, f.states(t))
 	}
 	// Adding it again starts it. Without the flag nothing new starts.
