@@ -42,12 +42,15 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, overage_cap_cents bigint);
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
-			status text NOT NULL DEFAULT 'active', suspended_reason text, deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz,
+			overage_cap_cents bigint);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -122,7 +125,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	}
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
-	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
+	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
 		// ADR-20261128180713: the actions API's columns and kinds.
@@ -228,6 +231,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
+		"20261225100958100_sandbox_profile_expiry_notice.sql",
+		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261225144905100_agent_run_results.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -300,6 +308,9 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// result and files, when set, replace those of a run that succeeds.
+	result json.RawMessage
+	files  []agentrunproto.OutputFile
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -353,6 +364,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	result := agentrunproto.Result{Status: agentrunproto.StatusSucceeded, Result: json.RawMessage(`{"verdict":"ok"}`),
 		Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("report.md", []byte("# ok"))}}
+	if f.result != nil {
+		result.Result = f.result
+	}
+	if f.files != nil {
+		result.Files = f.files
+	}
 	if run.Command[0] == "partial" {
 		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143
 		if !run.PartialOutputs {

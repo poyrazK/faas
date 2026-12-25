@@ -310,6 +310,8 @@ type InvoiceState struct {
 	Deleted          bool
 	// Currency is the invoice's lowercase ISO 4217 code.
 	Currency string
+	// ChargeID is the charge that paid the invoice, empty when none did.
+	ChargeID string
 }
 
 type invoiceStateResponse struct {
@@ -328,6 +330,7 @@ type invoiceStateResponse struct {
 	AmountRemaining   int64             `json:"amount_remaining"`
 	DueDate           *int64            `json:"due_date"`
 	HostedInvoiceURL  string            `json:"hosted_invoice_url"`
+	Charge            string            `json:"charge"`
 	StatusTransitions struct {
 		PaidAt      *int64 `json:"paid_at"`
 		FinalizedAt *int64 `json:"finalized_at"`
@@ -346,6 +349,22 @@ func (c *Client) GetInvoice(ctx context.Context, key, invoiceID string) (Invoice
 		return InvoiceState{}, err
 	}
 	return out.invoiceState(), nil
+}
+
+// ChargeRefunded reads how much of a charge was refunded, in Stripe's minor
+// unit. A restricted key needs read access to charges.
+func (c *Client) ChargeRefunded(ctx context.Context, key, chargeID string) (int64, error) {
+	var out struct {
+		ID             string `json:"id"`
+		AmountRefunded *int64 `json:"amount_refunded"`
+	}
+	if err := c.do(ctx, key, http.MethodGet, "/v1/charges/"+url.PathEscape(chargeID), "", nil, &out); err != nil {
+		return 0, err
+	}
+	if out.ID != chargeID || out.AmountRefunded == nil || *out.AmountRefunded < 0 {
+		return 0, errors.New("stripe returned an invalid charge")
+	}
+	return *out.AmountRefunded, nil
 }
 
 // SetManualInvoiceTerms updates a Stripe draft in place without advancing it.
@@ -394,6 +413,7 @@ func (out invoiceStateResponse) invoiceState() InvoiceState {
 		CollectionMethod: out.CollectionMethod, AutoAdvance: out.AutoAdvance, StatementID: out.Metadata["gregale_statement_id"],
 		SourceKind: out.Metadata["gregale_source"], SendExportID: out.Metadata[SendExportMetadataKey], Status: out.Status,
 		AmountPaid: out.AmountPaid, AmountRemaining: out.AmountRemaining, HostedURL: out.HostedInvoiceURL, Currency: out.Currency,
+		ChargeID: out.Charge,
 	}
 	state.HasTotals = out.Total != nil && out.AmountDue != nil
 	if out.Total != nil {

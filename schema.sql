@@ -37485,6 +37485,23 @@ $$;
 
 
 --
+-- Name: shared_image_layer_in_use(text, interval, interval); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.shared_image_layer_in_use(key text, idle interval, build_ttl interval) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+SELECT EXISTS (SELECT 1 FROM shared_image_layers l WHERE l.storage_key = key
+        AND CASE WHEN l.ready_at IS NULL THEN l.created_at > now() - build_ttl ELSE l.last_used_at > now() - idle END)
+    OR EXISTS (SELECT 1 FROM jobs j WHERE j.image_storage_key = key AND j.status <> 'deleted')
+    OR EXISTS (SELECT 1 FROM job_runs r WHERE r.image_storage_key_snapshot = key AND r.aggregate_status IN ('queued', 'running'))
+    OR EXISTS (SELECT 1 FROM sandbox_sessions s LEFT JOIN jobs j ON j.id = s.image_job_id
+        WHERE s.state NOT IN ('closed', 'failed', 'expired')
+          AND (s.pinned_registry_rootfs_key = key OR j.image_storage_key = key));
+$$;
+
+
+--
 -- Name: snapshot_fanout_event_on_snapshot(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -41176,6 +41193,121 @@ COMMENT ON TABLE public.agent_contexts IS 'ADR-20261027090019 §1 declared agent
 
 
 --
+-- Name: agent_conversation_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_drafts (
+    run_id uuid NOT NULL,
+    call_id uuid NOT NULL,
+    content text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_conversation_drafts_content_check CHECK ((octet_length(content) <= 65536))
+);
+
+
+--
+-- Name: TABLE agent_conversation_drafts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_drafts IS 'ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.';
+
+
+--
+-- Name: agent_conversation_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_messages (
+    conversation_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    role text NOT NULL,
+    content text NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    untrusted boolean DEFAULT false NOT NULL,
+    dedupe_key text,
+    run_id uuid,
+    error_code text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_conversation_messages_content_check CHECK ((octet_length(content) <= 65536)),
+    CONSTRAINT agent_conversation_messages_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
+    CONSTRAINT agent_conversation_messages_error_check CHECK (((error_code IS NULL) OR (run_id IS NULL))),
+    CONSTRAINT agent_conversation_messages_error_code_check CHECK ((error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text)),
+    CONSTRAINT agent_conversation_messages_reply_check CHECK (((role = 'user'::text) OR ((run_id IS NOT NULL) AND (dedupe_key IS NULL) AND (error_code IS NULL)))),
+    CONSTRAINT agent_conversation_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text]))),
+    CONSTRAINT agent_conversation_messages_seq_check CHECK ((seq >= 1))
+);
+
+
+--
+-- Name: TABLE agent_conversation_messages; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_messages IS 'ADR-20261224213000: the messages of a conversation and the replies its runs saved.';
+
+
+--
+-- Name: agent_conversation_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversation_tokens (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    conversation_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    allowed_origins text[] NOT NULL,
+    messages_left integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_conversation_tokens_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
+    CONSTRAINT agent_conversation_tokens_messages_left_check CHECK ((messages_left >= 0)),
+    CONSTRAINT agent_conversation_tokens_token_hash_check CHECK ((octet_length(token_hash) = 32))
+);
+
+
+--
+-- Name: TABLE agent_conversation_tokens; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversation_tokens IS 'ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.';
+
+
+--
+-- Name: agent_conversations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_conversations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    agent_version integer NOT NULL,
+    tenant_id uuid,
+    dedupe_key text,
+    inputs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    checkout_repository text,
+    checkout_commit text,
+    checkout_installation_id bigint,
+    input_untrusted boolean DEFAULT false NOT NULL,
+    next_seq bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_message_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
+    CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),
+    CONSTRAINT agent_conversations_checkout_repository_check CHECK ((checkout_repository ~ '^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$'::text)),
+    CONSTRAINT agent_conversations_dedupe_key_check CHECK (((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 200))),
+    CONSTRAINT agent_conversations_inputs_check CHECK ((jsonb_typeof(inputs) = 'object'::text)),
+    CONSTRAINT agent_conversations_next_seq_check CHECK ((next_seq >= 1))
+);
+
+
+--
+-- Name: TABLE agent_conversations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_conversations IS 'ADR-20261224213000: conversations with hosted agents; apid writes them, agentd deletes ended ones with their content.';
+
+
+--
 -- Name: agent_customer_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -41225,11 +41357,12 @@ CREATE TABLE public.agent_deliveries (
     CONSTRAINT agent_deliveries_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT agent_deliveries_body_check CHECK ((octet_length(body) <= 65536)),
     CONSTRAINT agent_deliveries_bucket_check CHECK (((destination <> 'bucket'::text) OR ((bucket_id IS NOT NULL) AND (bucket_app_id IS NOT NULL) AND (object_prefix IS NOT NULL)))),
-    CONSTRAINT agent_deliveries_destination_check CHECK ((destination = ANY (ARRAY['github_comment'::text, 'bucket'::text, 'email'::text]))),
+    CONSTRAINT agent_deliveries_destination_v2_check CHECK ((destination = ANY (ARRAY['github_comment'::text, 'bucket'::text, 'email'::text, 'github_review'::text, 'github_check'::text, 'github_pull_request'::text]))),
     CONSTRAINT agent_deliveries_external_id_check CHECK (((external_id IS NULL) OR (char_length(external_id) <= 64))),
     CONSTRAINT agent_deliveries_external_url_check CHECK (((external_url IS NULL) OR (char_length(external_url) <= 512))),
     CONSTRAINT agent_deliveries_finished_check CHECK (((state = ANY (ARRAY['delivered'::text, 'failed'::text, 'outcome_unknown'::text, 'superseded'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT agent_deliveries_github_check CHECK (((destination <> 'github_comment'::text) OR ((installation_id IS NOT NULL) AND (repository IS NOT NULL) AND (number IS NOT NULL)))),
+    CONSTRAINT agent_deliveries_github_result_check CHECK ((((destination <> ALL (ARRAY['github_review'::text, 'github_check'::text])) OR ((installation_id IS NOT NULL) AND (repository IS NOT NULL) AND (number IS NOT NULL))) AND ((destination <> 'github_pull_request'::text) OR ((installation_id IS NOT NULL) AND (repository IS NOT NULL))))),
     CONSTRAINT agent_deliveries_idempotency_key_check CHECK ((idempotency_key ~ '^[a-z0-9][a-z0-9-]{0,99}$'::text)),
     CONSTRAINT agent_deliveries_installation_id_check CHECK (((installation_id IS NULL) OR (installation_id > 0))),
     CONSTRAINT agent_deliveries_lease_check CHECK ((((lease_token IS NULL) = (lease_expires_at IS NULL)) AND ((lease_token IS NULL) = (state <> 'sending'::text)))),
@@ -41332,7 +41465,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v19_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'request_rules'::text, 'request_help'::text, 'type_secret'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'desktop_help_status'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text, 'workspace_checkpoint'::text, 'artifact_save'::text, 'artifact_import'::text]))),
+    CONSTRAINT sandbox_actions_kind_v20_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'request_rules'::text, 'request_help'::text, 'type_secret'::text, 'browser_help_status'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'desktop_help_status'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text, 'workspace_checkpoint'::text, 'artifact_save'::text, 'artifact_import'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -43014,6 +43147,7 @@ CREATE TABLE public.agent_run_ai_spend (
     spent_millicents bigint DEFAULT 0 NOT NULL,
     calls bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    refused_at timestamp with time zone,
     CONSTRAINT agent_run_ai_spend_calls_check CHECK ((calls >= 0)),
     CONSTRAINT agent_run_ai_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
 );
@@ -43024,6 +43158,13 @@ CREATE TABLE public.agent_run_ai_spend (
 --
 
 COMMENT ON TABLE public.agent_run_ai_spend IS 'ADR-20261027090010 §7 per-run model spend written by outboundd; the cap is agent_runs.ai_budget_millicents.';
+
+
+--
+-- Name: COLUMN agent_run_ai_spend.refused_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_ai_spend.refused_at IS 'ADR-20261224190100: the run''s latest model call was refused by its spend cap.';
 
 
 --
@@ -43091,6 +43232,30 @@ COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 
 --
 
 COMMENT ON COLUMN public.agent_run_approvals.reason IS 'ADR-20261027090016 amendment 5: why the call waits: the tool is in approve mode (policy), or the run is tainted (taint).';
+
+
+--
+-- Name: agent_run_billing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_billing (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    metered_mb_ms bigint NOT NULL,
+    billed_mb_ms bigint NOT NULL,
+    metered_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_billing_check CHECK (((billed_mb_ms >= 0) AND (billed_mb_ms <= metered_mb_ms))),
+    CONSTRAINT agent_run_billing_metered_mb_ms_check CHECK ((metered_mb_ms >= 0)),
+    CONSTRAINT agent_run_billing_mode_check CHECK ((mode = ANY (ARRAY['off'::text, 'shadow'::text, 'live'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_billing; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_billing IS 'ADR-20261214155209 amendment 3: agent runs whose measured compute (agent_run_usage) apid has metered into usage_minutes (meter_kind sandbox), once each; apid is the only writer.';
 
 
 --
@@ -43449,7 +43614,7 @@ CREATE TABLE public.agent_run_usage (
 -- Name: TABLE agent_run_usage; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.agent_run_usage IS 'ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd''s usage frame; not billed yet.';
+COMMENT ON TABLE public.agent_run_usage IS 'ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd''s usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).';
 
 
 --
@@ -43467,6 +43632,7 @@ CREATE TABLE public.agent_run_workspaces (
     has_session boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
@@ -43534,6 +43700,7 @@ CREATE TABLE public.agent_runs (
     source_bytes bigint,
     offer_revision integer,
     customer_started boolean DEFAULT false NOT NULL,
+    requested_ai_budget_millicents bigint,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -43557,6 +43724,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
     CONSTRAINT agent_runs_prompt_check CHECK (((prompt IS NULL) OR (octet_length(prompt) <= 65536))),
     CONSTRAINT agent_runs_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
+    CONSTRAINT agent_runs_requested_ai_budget_check CHECK (((requested_ai_budget_millicents IS NULL) OR (requested_ai_budget_millicents > 0))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
     CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
@@ -43697,6 +43865,7 @@ CREATE TABLE public.agent_versions (
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    result_schema jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -43708,6 +43877,7 @@ CREATE TABLE public.agent_versions (
     CONSTRAINT agent_versions_model_integrations_check CHECK ((jsonb_typeof(model_integrations) = 'object'::text)),
     CONSTRAINT agent_versions_prompt_template_check CHECK (((octet_length(prompt_template) >= 1) AND (octet_length(prompt_template) <= 65536))),
     CONSTRAINT agent_versions_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
+    CONSTRAINT agent_versions_result_schema_check CHECK (((result_schema IS NULL) OR (jsonb_typeof(result_schema) = 'object'::text))),
     CONSTRAINT agent_versions_tests_check CHECK ((jsonb_typeof(tests) = 'array'::text)),
     CONSTRAINT agent_versions_timeout_sec_check CHECK (((timeout_sec >= 1) AND (timeout_sec <= 3600))),
     CONSTRAINT agent_versions_version_check CHECK ((version >= 1))
@@ -53476,7 +53646,7 @@ CREATE TABLE public.deployment_sidecar_env_reseals (
     resealed_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT deployment_sidecar_env_reseals_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT deployment_sidecar_env_reseals_env_key_check CHECK ((env_key <> ''::text)),
-    CONSTRAINT deployment_sidecar_env_reseals_kid_check CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT deployment_sidecar_env_reseals_kid_chk2 CHECK (((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(kid) <= 2048))),
     CONSTRAINT deployment_sidecar_env_reseals_sidecar_name_check CHECK ((sidecar_name <> ''::text)),
     CONSTRAINT deployment_sidecar_env_reseals_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
@@ -62714,7 +62884,7 @@ CREATE TABLE public.managed_postgres_live_keys (
     sealed_secret_sig bytea,
     CONSTRAINT managed_postgres_live_keys_check CHECK (((retires_at IS NULL) OR (retires_at > created_at))),
     CONSTRAINT managed_postgres_live_keys_kid_check CHECK ((kid ~ '^[0-9a-f]{16}$'::text)),
-    CONSTRAINT managed_postgres_live_keys_recipient_check CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT managed_postgres_live_keys_recipient_chk2 CHECK (((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(recipient) <= 2048))),
     CONSTRAINT managed_postgres_live_keys_sealed_secret_check CHECK (((octet_length(sealed_secret) >= 1) AND (octet_length(sealed_secret) <= 7168))),
     CONSTRAINT managed_postgres_live_keys_sealed_secret_sig_check CHECK (((sealed_secret_sig IS NULL) OR (octet_length(sealed_secret_sig) = 64)))
 );
@@ -62766,7 +62936,7 @@ CREATE TABLE public.managed_postgres_live_logins (
     CONSTRAINT managed_postgres_live_logins_data_resource_id_check CHECK (((data_resource_id IS NULL) OR ((length(data_resource_id) >= 1) AND (length(data_resource_id) <= 255)))),
     CONSTRAINT managed_postgres_live_logins_dataset_pair_check CHECK (((data_resource_id IS NULL) = (authorized_identity_id IS NULL))),
     CONSTRAINT managed_postgres_live_logins_provider_identity_id_check CHECK ((provider_identity_id ~ '^[a-z0-9_]{1,63}$'::text)),
-    CONSTRAINT managed_postgres_live_logins_recipient_check CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT managed_postgres_live_logins_recipient_chk2 CHECK (((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(recipient) <= 2048))),
     CONSTRAINT managed_postgres_live_logins_sealed_login_check CHECK (((octet_length(sealed_login) >= 1) AND (octet_length(sealed_login) <= 11264))),
     CONSTRAINT managed_postgres_live_logins_sealed_login_sig_check CHECK (((sealed_login_sig IS NULL) OR (octet_length(sealed_login_sig) = 64))),
     CONSTRAINT managed_postgres_live_logins_slot_check CHECK ((slot ~ '^[a-z0-9_]{1,63}$'::text))
@@ -73632,7 +73802,7 @@ CREATE TABLE public.project_environment_clone_postgres_archives (
     CONSTRAINT project_environment_clone_postgres_archives_check5 CHECK ((((state = 'reserved'::text) AND (upload_started_at IS NULL) AND (retained_at IS NULL) AND (plaintext_bytes IS NULL) AND (ciphertext_bytes IS NULL) AND (ciphertext_sha256 IS NULL)) OR ((state = 'uploading'::text) AND (upload_started_at IS NOT NULL) AND (retained_at IS NULL) AND (plaintext_bytes IS NULL) AND (ciphertext_bytes IS NULL) AND (ciphertext_sha256 IS NULL)) OR ((state = 'retained'::text) AND (upload_started_at IS NOT NULL) AND (retained_at IS NOT NULL) AND (plaintext_bytes IS NOT NULL) AND (ciphertext_bytes IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL)))),
     CONSTRAINT project_environment_clone_postgres_archives_created_at_check CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_archives_database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
-    CONSTRAINT project_environment_clone_postgres_archives_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_archives_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_archives_retained_at_check CHECK (isfinite(retained_at)),
     CONSTRAINT project_environment_clone_postgres_archives_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_archives_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'uploading'::text, 'retained'::text]))),
@@ -73719,7 +73889,7 @@ CREATE TABLE public.project_environment_clone_postgres_contents (
     CONSTRAINT project_environment_clone_postgres_contents_created_at_check CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_contents_database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
     CONSTRAINT project_environment_clone_postgres_contents_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT project_environment_clone_postgres_contents_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_contents_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_contents_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_contents_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'captured'::text]))),
     CONSTRAINT project_environment_clone_postgres_inventory_fingerprint_check6 CHECK ((inventory_fingerprint ~ '^[0-9a-f]{64}$'::text)),
@@ -73841,7 +74011,7 @@ CREATE TABLE public.project_environment_clone_postgres_database_plans (
     CONSTRAINT project_environment_clone_postgres_database_p_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_database_pl_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_clone_postgres_database_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
-    CONSTRAINT project_environment_clone_postgres_database_plans_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_database_plans_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_database_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_inventory_fingerprint_check4 CHECK ((inventory_fingerprint ~ '^[0-9a-f]{64}$'::text))
 );
@@ -73879,7 +74049,7 @@ CREATE TABLE public.project_environment_clone_postgres_database_sql_pins (
     CONSTRAINT project_environment_clone_postgres_database__database_oid_check CHECK (((database_oid >= 1) AND (database_oid <= '4294967295'::bigint))),
     CONSTRAINT project_environment_clone_postgres_database_s_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_database_sq_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_database_sql_pin_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_database_sql_pins_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_database_sql_pins_check1 CHECK ((captured_at >= target_provider_created_at)),
@@ -73954,7 +74124,7 @@ CREATE TABLE public.project_environment_clone_postgres_inventories (
     CONSTRAINT project_environment_clone_postgres_inventorie_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT project_environment_clone_postgres_inventories_check CHECK ((capture_database_id <> source_database_id)),
     CONSTRAINT project_environment_clone_postgres_inventories_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_inventories_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_inventories_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_inventories_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -73987,7 +74157,7 @@ CREATE TABLE public.project_environment_clone_postgres_membership_plans (
     CONSTRAINT project_environment_clone_postgres_memb_ciphertext_sha256_check CHECK ((ciphertext_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT project_environment_clone_postgres_membership__ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_clone_postgres_membership_captured_at_check CHECK (isfinite(captured_at)),
-    CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_membership_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_membership_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
@@ -74020,7 +74190,7 @@ CREATE TABLE public.project_environment_clone_postgres_role_plans (
     CONSTRAINT project_environment_clone_postgres_role_plans_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_role_plans_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_role_plans_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
-    CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_role_plans_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_role_plans_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -74155,7 +74325,7 @@ CREATE TABLE public.project_environment_clone_postgres_target_sql_pins (
     CONSTRAINT project_environment_clone_postgres_target_sql_captured_at_check CHECK (isfinite(captured_at)),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_check CHECK (((target_database_id <> operation_id) AND (target_database_id <> source_database_id))),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_check1 CHECK ((captured_at >= target_provider_created_at)),
-    CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_target_sql_pins_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text))
 );
 
@@ -74203,7 +74373,7 @@ CREATE TABLE public.project_environment_clone_postgres_verification_attempts (
     CONSTRAINT project_environment_clone_postgres_verificat_verified_at_check1 CHECK (isfinite(verified_at)),
     CONSTRAINT project_environment_clone_postgres_verificati_created_at_check1 CHECK (isfinite(created_at)),
     CONSTRAINT project_environment_clone_postgres_verification_a_attempt_check CHECK (((attempt >= 1) AND (attempt <= 3))),
-    CONSTRAINT project_environment_clone_postgres_verification_at_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_verification_at_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_verification_att_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text, 'verified'::text, 'failed'::text]))),
     CONSTRAINT project_environment_clone_postgres_verification_attempt_check10 CHECK ((((state = 'failed'::text) AND (failed_at IS NOT NULL) AND (native_closed_at IS NOT NULL) AND (verified_at IS NULL)) OR ((state = 'verified'::text) AND (failed_at IS NULL) AND (native_closed_at IS NOT NULL) AND (verified_at IS NOT NULL)) OR ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text])) AND (failed_at IS NULL) AND (native_closed_at IS NULL) AND (verified_at IS NULL)))),
     CONSTRAINT project_environment_clone_postgres_verification_attempts_check CHECK (((octet_length(ciphertext) > 0) AND (octet_length(ciphertext) <= reserved_bytes))),
@@ -74331,7 +74501,7 @@ CREATE TABLE public.project_environment_clone_postgres_verifications (
     CONSTRAINT project_environment_clone_postgres_verifications_check6 CHECK ((((state = 'reserved'::text) AND (request_started_at IS NULL) AND (ciphertext IS NULL)) OR ((state = 'verifying'::text) AND (request_started_at IS NOT NULL) AND (ciphertext IS NULL)) OR ((state = ANY (ARRAY['compared'::text, 'verified'::text])) AND (request_started_at IS NOT NULL) AND (window_opened_at IS NOT NULL) AND (target_database_oid IS NOT NULL) AND (fingerprint IS NOT NULL) AND (ciphertext IS NOT NULL) AND (ciphertext_sha256 IS NOT NULL) AND (compared_at IS NOT NULL)))),
     CONSTRAINT project_environment_clone_postgres_verifications_check7 CHECK ((((ciphertext IS NULL) AND (fingerprint IS NULL) AND (ciphertext_sha256 IS NULL) AND (window_opened_at IS NULL) AND (target_database_oid IS NULL) AND (compared_at IS NULL)) OR (ciphertext IS NOT NULL))),
     CONSTRAINT project_environment_clone_postgres_verifications_check8 CHECK ((((state = 'verified'::text) AND (native_closed_at IS NOT NULL) AND (verified_at IS NOT NULL)) OR ((state <> 'verified'::text) AND (native_closed_at IS NULL) AND (verified_at IS NULL)))),
-    CONSTRAINT project_environment_clone_postgres_verifications_key_id_check CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT project_environment_clone_postgres_verifications_key_id_chk2 CHECK (((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(key_id) <= 2048))),
     CONSTRAINT project_environment_clone_postgres_verifications_scope_check CHECK ((jsonb_typeof(scope) = 'object'::text)),
     CONSTRAINT project_environment_clone_postgres_verifications_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'verifying'::text, 'compared'::text, 'verified'::text])))
 );
@@ -76925,7 +77095,7 @@ CREATE TABLE public.release_secret_key_retirement_fence (
 CREATE TABLE public.release_secret_key_retirements (
     kid text NOT NULL,
     retired_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT release_secret_key_retirements_kid_check CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)),
+    CONSTRAINT release_secret_key_retirements_kid_chk2 CHECK (((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]+)$'::text) AND (length(kid) <= 2048))),
     CONSTRAINT release_secret_key_retirements_retired_at_check CHECK (isfinite(retired_at))
 );
 
@@ -79728,6 +79898,9 @@ CREATE TABLE public.sandbox_browser_profiles (
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'browser'::text NOT NULL,
     requires_app_read boolean DEFAULT false NOT NULL,
+    expiry_notice_at timestamp with time zone,
+    expiry_mail_after timestamp with time zone,
+    expiry_mailed_at timestamp with time zone,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -80067,7 +80240,10 @@ CREATE TABLE public.sandbox_desktop_runs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    view text,
+    confirm text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
+    CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
     CONSTRAINT sandbox_desktop_runs_calls_check CHECK ((calls >= 0)),
     CONSTRAINT sandbox_desktop_runs_check CHECK (((steps >= 0) AND (steps <= max_steps))),
@@ -80078,7 +80254,7 @@ CREATE TABLE public.sandbox_desktop_runs (
     CONSTRAINT sandbox_desktop_runs_finished_check CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_desktop_runs_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 8000))),
     CONSTRAINT sandbox_desktop_runs_help_check CHECK (((state = 'waiting_for_person'::text) <= ((help_reason IS NOT NULL) AND (help_asked_at IS NOT NULL)))),
-    CONSTRAINT sandbox_desktop_runs_help_reason_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text])))),
+    CONSTRAINT sandbox_desktop_runs_help_reason_v2_check CHECK (((help_reason IS NULL) OR (help_reason = ANY (ARRAY['sign_in'::text, 'verification_code'::text, 'captcha'::text, 'confirmation'::text, 'other'::text, 'payment'::text])))),
     CONSTRAINT sandbox_desktop_runs_idempotency_key_check CHECK (((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))),
     CONSTRAINT sandbox_desktop_runs_input_tokens_check CHECK ((input_tokens >= 0)),
     CONSTRAINT sandbox_desktop_runs_max_steps_check CHECK (((max_steps >= 1) AND (max_steps <= 100))),
@@ -80330,17 +80506,27 @@ CREATE TABLE public.sandbox_job_pull_request_runs (
     next_at timestamp with time zone DEFAULT now() NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    event text DEFAULT 'pull_request'::text NOT NULL,
+    branch text DEFAULT ''::text NOT NULL,
+    matrix text DEFAULT ''::text NOT NULL,
+    workflow text DEFAULT ''::text NOT NULL,
+    workflow_run_id uuid,
     CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
-    CONSTRAINT sandbox_job_pull_request_runs_check1 CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL))),
+    CONSTRAINT sandbox_job_pull_request_runs_event_check CHECK ((event = ANY (ARRAY['pull_request'::text, 'push'::text, 'schedule'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_head_sha_check CHECK ((head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'::text)),
     CONSTRAINT sandbox_job_pull_request_runs_infrastructure_retry_check CHECK ((infrastructure_retry >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_installation_id_check CHECK ((installation_id > 0)),
-    CONSTRAINT sandbox_job_pull_request_runs_pull_number_check CHECK ((pull_number > 0)),
     CONSTRAINT sandbox_job_pull_request_runs_repository_check CHECK ((repository <> ''::text)),
     CONSTRAINT sandbox_job_pull_request_runs_repository_id_check CHECK ((repository_id > 0)),
     CONSTRAINT sandbox_job_pull_request_runs_result_check CHECK ((result = ANY (ARRAY['success'::text, 'failure'::text, 'timed_out'::text, 'cancelled'::text, 'action_required'::text]))),
+    CONSTRAINT sandbox_job_pull_request_runs_source_check CHECK (
+CASE
+    WHEN (event = 'pull_request'::text) THEN ((pull_number > 0) AND (branch = ''::text))
+    ELSE ((pull_number = 0) AND (branch <> ''::text))
+END),
+    CONSTRAINT sandbox_job_pull_request_runs_started_check CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL) OR (workflow_run_id IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'running'::text, 'done'::text]))),
     CONSTRAINT sandbox_job_pull_request_runs_stop_reason_check CHECK ((stop_reason = ANY (ARRAY[''::text, 'superseded'::text, 'pull_request_closed'::text])))
 );
@@ -80359,10 +80545,23 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     base_branches text[] DEFAULT '{}'::text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    push_branches text[] DEFAULT '{}'::text[] NOT NULL,
+    skip_pull_requests boolean DEFAULT false NOT NULL,
+    schedule_cron text DEFAULT ''::text NOT NULL,
+    schedule_timezone text DEFAULT ''::text NOT NULL,
+    schedule_branch text DEFAULT ''::text NOT NULL,
+    schedule_next_at timestamp with time zone,
+    schedule_try_at timestamp with time zone,
+    schedule_error text DEFAULT ''::text NOT NULL,
+    matrix jsonb DEFAULT '{}'::jsonb NOT NULL,
+    workflow text DEFAULT ''::text NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_matrix_check CHECK ((jsonb_typeof(matrix) = 'object'::text)),
+    CONSTRAINT sandbox_job_pull_request_triggers_push_branches_check CHECK ((cardinality(push_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_check CHECK ((repository <> ''::text)),
-    CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0))
+    CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_schedule_check CHECK ((((schedule_cron <> ''::text) = (schedule_timezone <> ''::text)) AND ((schedule_cron <> ''::text) = (schedule_branch <> ''::text)) AND ((schedule_cron <> ''::text) = (schedule_next_at IS NOT NULL)) AND ((schedule_cron <> ''::text) = (schedule_try_at IS NOT NULL))))
 );
 
 
@@ -82826,6 +83025,40 @@ CREATE TABLE public.sessions (
 
 
 --
+-- Name: shared_image_layers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shared_image_layers (
+    id uuid NOT NULL,
+    storage_key text NOT NULL,
+    repository text NOT NULL,
+    image_digest text NOT NULL,
+    plan text NOT NULL,
+    format integer NOT NULL,
+    guest_init_digest text NOT NULL,
+    image_entrypoint text[] DEFAULT '{}'::text[] NOT NULL,
+    image_cmd text[] DEFAULT '{}'::text[] NOT NULL,
+    builder_node text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT shared_image_layers_check CHECK ((storage_key = (('jobs/shared-'::text || (id)::text) || '.ext4'::text))),
+    CONSTRAINT shared_image_layers_format_check CHECK ((format > 0)),
+    CONSTRAINT shared_image_layers_guest_init_digest_check CHECK ((guest_init_digest <> ''::text)),
+    CONSTRAINT shared_image_layers_image_digest_check CHECK ((image_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
+    CONSTRAINT shared_image_layers_plan_check CHECK ((plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
+    CONSTRAINT shared_image_layers_repository_check CHECK (((repository <> ''::text) AND (length(repository) <= 2048)))
+);
+
+
+--
+-- Name: TABLE shared_image_layers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.shared_image_layers IS 'ADR-20261225133000: prepared copies of public images shared across accounts; imaged is the only writer. A copy with ready_at NULL is still being built.';
+
+
+--
 -- Name: snapshot_fanout_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84743,6 +84976,8 @@ CREATE TABLE public.usage_statement_invoice_exports (
     claimed_until timestamp with time zone,
     handoff_reserved boolean DEFAULT false NOT NULL,
     stripe_issue jsonb,
+    amount_refunded_minor bigint,
+    next_refund_check_at timestamp with time zone,
     CONSTRAINT usage_statement_invoice_exports_attempt_chk CHECK ((attempt >= 0)),
     CONSTRAINT usage_statement_invoice_exports_automatic_tax_chk CHECK (((NOT automatic_tax) OR (provider = 'stripe'::text))),
     CONSTRAINT usage_statement_invoice_exports_claim_chk CHECK (((claim_token IS NULL) = (claimed_until IS NULL))),
@@ -84753,6 +84988,7 @@ CREATE TABLE public.usage_statement_invoice_exports (
     CONSTRAINT usage_statement_invoice_exports_payment_amounts_chk CHECK ((((amount_paid_minor IS NULL) OR (amount_paid_minor >= 0)) AND ((amount_remaining_minor IS NULL) OR (amount_remaining_minor >= 0)))),
     CONSTRAINT usage_statement_invoice_exports_payment_status_chk CHECK (((payment_status IS NULL) OR (payment_status = ANY (ARRAY['draft'::text, 'open'::text, 'paid'::text, 'void'::text, 'uncollectible'::text, 'deleted'::text])))),
     CONSTRAINT usage_statement_invoice_exports_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'paddle'::text, 'lago'::text]))),
+    CONSTRAINT usage_statement_invoice_exports_refund_chk CHECK (((amount_refunded_minor IS NULL) OR (amount_refunded_minor >= 0))),
     CONSTRAINT usage_statement_invoice_exports_rejected_chk CHECK (((rejected_at IS NULL) OR (provider_invoice_id IS NULL))),
     CONSTRAINT usage_statement_invoice_exports_source_chk CHECK ((source_kind = ANY (ARRAY['app_consumer'::text, 'platform_tenant'::text, 'product_control'::text, 'sandbox_tool'::text]))),
     CONSTRAINT usage_statement_invoice_exports_status_chk CHECK ((status = ANY (ARRAY['creating'::text, 'completed'::text])))
@@ -86157,6 +86393,46 @@ ALTER TABLE ONLY public.agent_contexts
 
 
 --
+-- Name: agent_conversation_drafts agent_conversation_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_drafts
+    ADD CONSTRAINT agent_conversation_drafts_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_pkey PRIMARY KEY (conversation_id, seq);
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: agent_conversations agent_conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_customer_settings agent_customer_settings_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86706,6 +86982,14 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 ALTER TABLE public.agent_run_approvals
     ADD CONSTRAINT agent_run_approvals_reason_check CHECK ((reason = ANY (ARRAY['policy'::text, 'taint'::text]))) NOT VALID;
+
+
+--
+-- Name: agent_run_billing agent_run_billing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_billing
+    ADD CONSTRAINT agent_run_billing_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -103365,14 +103649,6 @@ ALTER TABLE ONLY public.sandbox_job_pull_request_checks
 
 
 --
--- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_account_id_name_repository_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sandbox_job_pull_request_runs
-    ADD CONSTRAINT sandbox_job_pull_request_runs_account_id_name_repository_id_key UNIQUE (account_id, name, repository_id, pull_number, head_sha);
-
-
---
 -- Name: sandbox_job_pull_request_runs sandbox_job_pull_request_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104450,6 +104726,22 @@ ALTER TABLE ONLY public.service_recovery
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shared_image_layers shared_image_layers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shared_image_layers shared_image_layers_storage_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shared_image_layers
+    ADD CONSTRAINT shared_image_layers_storage_key_key UNIQUE (storage_key);
 
 
 --
@@ -106134,6 +106426,76 @@ CREATE UNIQUE INDEX agent_contexts_name_key ON public.agent_contexts USING btree
 
 
 --
+-- Name: agent_conversation_messages_dedupe_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversation_messages_dedupe_idx ON public.agent_conversation_messages USING btree (conversation_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
+
+
+--
+-- Name: agent_conversation_messages_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversation_messages_run_idx ON public.agent_conversation_messages USING btree (run_id, role) WHERE (run_id IS NOT NULL);
+
+
+--
+-- Name: agent_conversation_messages_waiting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_messages_waiting_idx ON public.agent_conversation_messages USING btree (conversation_id, seq) WHERE ((role = 'user'::text) AND (run_id IS NULL) AND (error_code IS NULL));
+
+
+--
+-- Name: agent_conversation_tokens_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_tokens_conversation_idx ON public.agent_conversation_tokens USING btree (conversation_id);
+
+
+--
+-- Name: agent_conversation_tokens_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversation_tokens_expires_idx ON public.agent_conversation_tokens USING btree (expires_at);
+
+
+--
+-- Name: agent_conversations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_account_idx ON public.agent_conversations USING btree (account_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: agent_conversations_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_agent_idx ON public.agent_conversations USING btree (agent_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: agent_conversations_dedupe_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_conversations_dedupe_idx ON public.agent_conversations USING btree (agent_id, tenant_id, dedupe_key) NULLS NOT DISTINCT WHERE ((dedupe_key IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
+-- Name: agent_conversations_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_expires_idx ON public.agent_conversations USING btree (expires_at);
+
+
+--
+-- Name: agent_conversations_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_conversations_tenant_idx ON public.agent_conversations USING btree (tenant_id, created_at DESC, id DESC) WHERE ((tenant_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
 -- Name: agent_deliveries_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106939,10 +107301,24 @@ CREATE INDEX agent_run_usage_account_idx ON public.agent_run_usage USING btree (
 
 
 --
+-- Name: agent_run_usage_recorded_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_usage_recorded_idx ON public.agent_run_usage USING btree (recorded_at);
+
+
+--
 -- Name: agent_run_workspaces_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX agent_run_workspaces_account_idx ON public.agent_run_workspaces USING btree (account_id, created_at) WHERE (status = 'kept'::text);
+
+
+--
+-- Name: agent_run_workspaces_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_workspaces_conversation_idx ON public.agent_run_workspaces USING btree (conversation_id) WHERE (conversation_id IS NOT NULL);
 
 
 --
@@ -120355,6 +120731,13 @@ CREATE INDEX sandbox_job_pull_request_runs_due_idx ON public.sandbox_job_pull_re
 
 
 --
+-- Name: sandbox_job_pull_request_runs_variant_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_job_pull_request_runs_variant_key ON public.sandbox_job_pull_request_runs USING btree (account_id, name, repository_id, event, pull_number, branch, head_sha, matrix);
+
+
+--
 -- Name: sandbox_job_waiters_deadline_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -121167,6 +121550,13 @@ CREATE INDEX sessions_active_account_idx ON public.sessions USING btree (account
 
 
 --
+-- Name: shared_image_layers_identity_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX shared_image_layers_identity_uniq ON public.shared_image_layers USING btree (repository, image_digest, plan, format, guest_init_digest) WHERE (ready_at IS NOT NULL);
+
+
+--
 -- Name: snapshot_fanout_events_snapshot_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -121924,6 +122314,13 @@ CREATE INDEX usage_statement_invoice_exports_account_idx ON public.usage_stateme
 --
 
 CREATE INDEX usage_statement_invoice_exports_overdue_idx ON public.usage_statement_invoice_exports USING btree (due_at) WHERE ((payment_status = 'open'::text) AND (overdue_notified_at IS NULL));
+
+
+--
+-- Name: usage_statement_invoice_exports_refund_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX usage_statement_invoice_exports_refund_idx ON public.usage_statement_invoice_exports USING btree (paid_at) WHERE ((provider = 'stripe'::text) AND (payment_status = 'paid'::text));
 
 
 --
@@ -132521,6 +132918,62 @@ ALTER TABLE ONLY public.agent_contexts
 
 
 --
+-- Name: agent_conversation_drafts agent_conversation_drafts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_drafts
+    ADD CONSTRAINT agent_conversation_drafts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.agent_conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_messages agent_conversation_messages_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_messages
+    ADD CONSTRAINT agent_conversation_messages_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversation_tokens agent_conversation_tokens_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversation_tokens
+    ADD CONSTRAINT agent_conversation_tokens_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.agent_conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_conversations agent_conversations_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_conversations
+    ADD CONSTRAINT agent_conversations_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_customer_settings agent_customer_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -133230,6 +133683,14 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 ALTER TABLE ONLY public.agent_run_approvals
     ADD CONSTRAINT agent_run_approvals_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_billing agent_run_billing_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_billing
+    ADD CONSTRAINT agent_run_billing_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

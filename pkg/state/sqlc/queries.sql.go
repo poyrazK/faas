@@ -1775,6 +1775,23 @@ func (q *Queries) AppHealthNotificationRecipients(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const appInCanaryAudienceStage = `-- name: AppInCanaryAudienceStage :one
+SELECT EXISTS (
+    SELECT 1 FROM deployments WHERE app_id = $1::uuid AND status = 'live' AND deleted_at IS NULL
+      AND canary_preset = 'custom' AND canary_step = 0 AND canary_step < canary_total_steps
+      AND coalesce(nullif(rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
+      AND canary_stages->0->'audience' IS NOT NULL
+)::boolean AS active
+`
+
+// Whether one of the app's canaries currently serves only chosen customers.
+func (q *Queries) AppInCanaryAudienceStage(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, appInCanaryAudienceStage, appID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
 const appManagedPostgresBindingInventory = `-- name: AppManagedPostgresBindingInventory :many
 SELECT b.id AS binding_id, d.name AS database_name, b.scope, b.environment_key, b.access, b.state,
        b.credential_generation, (COALESCE(b.rotation_previous_generation, 0) > 0) AS rotation_pending,
@@ -27801,6 +27818,26 @@ func (q *Queries) FirstCustomerOperationWorkflowEvent(ctx context.Context, db DB
 	return i, err
 }
 
+const firstRolloutHold = `-- name: FirstRolloutHold :one
+SELECT a.at FROM deployment_audit a JOIN deployments d ON d.id = a.deployment_id
+WHERE a.deployment_id = $1::uuid AND a.kind = 'deploy.rollout_held'
+  AND a.at >= d.canary_step_started_at AND a.data->'decision'->>'rule' = $2::text
+ORDER BY a.at, a.id LIMIT 1
+`
+
+type FirstRolloutHoldParams struct {
+	DeploymentID pgtype.UUID
+	Rule         string
+}
+
+// When the current canary step was first held for a rule.
+func (q *Queries) FirstRolloutHold(ctx context.Context, db DBTX, arg FirstRolloutHoldParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, firstRolloutHold, arg.DeploymentID, arg.Rule)
+	var at pgtype.Timestamptz
+	err := row.Scan(&at)
+	return at, err
+}
+
 const frozenThawBasis = `-- name: FrozenThawBasis :one
 SELECT COALESCE((SELECT g.generation FROM app_runtime_generations g WHERE g.app_id=a.id),0)::bigint AS generation,
     (a.status='active' AND a.managed_postgres_admission_cutover_id IS NULL
@@ -52966,7 +53003,8 @@ SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS s
  d.id::text AS candidate_id, s.id::text AS stable_id,
  coalesce(a.manifest->'release_probe_paths', '[]'::jsonb)::jsonb AS probe_paths
 FROM apps a
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
@@ -61594,7 +61632,8 @@ const listRouteProbeTargets = `-- name: ListRouteProbeTargets :many
 SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS slug, d.id::text AS candidate_id
 FROM route_health_gates g
 JOIN apps a ON a.id = g.app_id AND a.account_id = g.account_id AND a.status <> 'deleted'
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
@@ -101840,9 +101879,14 @@ func (q *Queries) ReadPublicHostOrg(ctx context.Context, db DBTX, orgID pgtype.U
 const readPublicHostProductionDeployment = `-- name: ReadPublicHostProductionDeployment :many
 SELECT jsonb_build_object('ID',d.id,'AppID',d.app_id,'Scope',d.scope,'Status',d.status,
     'Revision',d.revision,'CreatedAt',d.created_at,'traffic_percent',d.traffic_percent,'Sidecars',d.sidecars,
+    'canary_preset',d.canary_preset,'canary_step',d.canary_step,'canary_total_steps',d.canary_total_steps,
+    'canary_stages',d.canary_stages,'rollout_state',d.rollout_state,
     'parked_reason',d.parked_reason,'DeletedAt',d.deleted_at)::jsonb AS data
 FROM deployments d WHERE d.app_id=$1::uuid AND d.scope IN ('production','default')
-    AND d.status='live' AND d.deleted_at IS NULL AND d.traffic_percent>0
+    AND d.status='live' AND d.deleted_at IS NULL
+    -- A customer stage serves its customers at 0% (ADR-20261224150000).
+    AND (d.traffic_percent>0 OR (d.canary_step=0 AND d.canary_step<d.canary_total_steps AND d.canary_preset='custom'
+         AND d.canary_stages->0->'audience' IS NOT NULL AND coalesce(nullif(d.rollout_state,''),'pending') IN ('pending','rolling_out')))
 ORDER BY d.created_at DESC,d.id DESC LIMIT $2::integer
 `
 
@@ -102004,6 +102048,46 @@ func (q *Queries) ReadPublicHostTenantSurface(ctx context.Context, db DBTX, host
 	var data []byte
 	err := row.Scan(&data)
 	return data, err
+}
+
+const readPublicRoutingAudiences = `-- name: ReadPublicRoutingAudiences :many
+SELECT id, (canary_stages->0->'audience')::jsonb AS audience FROM deployments
+WHERE app_id = $1::uuid AND scope = $2::text AND status = 'live' AND deleted_at IS NULL
+  AND canary_preset = 'custom' AND canary_step < canary_total_steps AND rollout_state IN ('pending', 'rolling_out')
+  AND canary_stages->0->'audience' IS NOT NULL
+ORDER BY id
+`
+
+type ReadPublicRoutingAudiencesParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+type ReadPublicRoutingAudiencesRow struct {
+	ID       pgtype.UUID
+	Audience []byte
+}
+
+// The in-flight canaries of one scope that start with chosen customers
+// (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+func (q *Queries) ReadPublicRoutingAudiences(ctx context.Context, db DBTX, arg ReadPublicRoutingAudiencesParams) ([]ReadPublicRoutingAudiencesRow, error) {
+	rows, err := db.Query(ctx, readPublicRoutingAudiences, arg.AppID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadPublicRoutingAudiencesRow{}
+	for rows.Next() {
+		var i ReadPublicRoutingAudiencesRow
+		if err := rows.Scan(&i.ID, &i.Audience); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readPublicRoutingHostPin = `-- name: ReadPublicRoutingHostPin :one
@@ -102237,13 +102321,18 @@ func (q *Queries) ReadPublicRoutingViewCanaries(ctx context.Context, db DBTX, ap
 }
 
 const readPublicRoutingViewLive = `-- name: ReadPublicRoutingViewLive :many
-SELECT app_id, id, scope, traffic_percent, pin_expires_at FROM (
-    SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
-           row_number() OVER (PARTITION BY d.app_id ORDER BY d.id) AS position
-    FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
-    WHERE d.app_id = ANY($1::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+SELECT app_id, id, scope, traffic_percent, pin_expires_at, coalesce(audience, 'null'::jsonb)::jsonb AS audience FROM (
+    SELECT live.app_id, live.id, live.scope, live.traffic_percent, live.pin_expires_at, live.audience, row_number() OVER (PARTITION BY app_id ORDER BY audience IS NULL, id) AS position
+    FROM (
+        SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
+               CASE WHEN d.canary_preset = 'custom' AND d.canary_step < d.canary_total_steps
+                         AND d.rollout_state IN ('pending', 'rolling_out')
+                    THEN d.canary_stages->0->'audience' END AS audience
+        FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
+        WHERE d.app_id = ANY($1::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+    ) live
 ) ranked WHERE position <= $2::integer
-ORDER BY app_id, id
+ORDER BY app_id, position
 `
 
 type ReadPublicRoutingViewLiveParams struct {
@@ -102257,6 +102346,7 @@ type ReadPublicRoutingViewLiveRow struct {
 	Scope          string
 	TrafficPercent int32
 	PinExpiresAt   pgtype.Timestamptz
+	Audience       []byte
 }
 
 // Live deployments in every scope, for host and revision pins
@@ -102277,6 +102367,7 @@ func (q *Queries) ReadPublicRoutingViewLive(ctx context.Context, db DBTX, arg Re
 			&i.Scope,
 			&i.TrafficPercent,
 			&i.PinExpiresAt,
+			&i.Audience,
 		); err != nil {
 			return nil, err
 		}
@@ -102632,7 +102723,9 @@ func (q *Queries) ReadRouteCheckHistoryEntry(ctx context.Context, db DBTX, arg R
 
 const readRouteHealthDeployment = `-- name: ReadRouteHealthDeployment :one
 SELECT d.id::text AS id, d.app_id::text AS app_id, d.commit_sha, d.status::text AS status, d.traffic_percent,
- d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope
+ d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope,
+ coalesce(d.canary_preset, '')::text AS canary_preset, coalesce(d.canary_stages, 'null'::jsonb)::jsonb AS canary_stages,
+ coalesce(d.rollout_state, '')::text AS rollout_state
 FROM deployments d WHERE d.id = $1::text::uuid AND d.app_id = $2::text::uuid
 `
 
@@ -102651,6 +102744,9 @@ type ReadRouteHealthDeploymentRow struct {
 	CanaryTotalSteps    int32
 	CanaryStepStartedAt pgtype.Timestamptz
 	Scope               string
+	CanaryPreset        string
+	CanaryStages        []byte
+	RolloutState        string
 }
 
 func (q *Queries) ReadRouteHealthDeployment(ctx context.Context, db DBTX, arg ReadRouteHealthDeploymentParams) (ReadRouteHealthDeploymentRow, error) {
@@ -102666,6 +102762,9 @@ func (q *Queries) ReadRouteHealthDeployment(ctx context.Context, db DBTX, arg Re
 		&i.CanaryTotalSteps,
 		&i.CanaryStepStartedAt,
 		&i.Scope,
+		&i.CanaryPreset,
+		&i.CanaryStages,
+		&i.RolloutState,
 	)
 	return i, err
 }

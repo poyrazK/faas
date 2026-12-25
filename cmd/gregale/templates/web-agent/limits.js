@@ -1,6 +1,7 @@
 // Limits for anonymous visitors. The counters are in this instance's memory:
 // they slow one visitor down, and they start over when the app parks or runs
 // as several instances. The hard limits are the AI gateway's caps (README.md).
+// To change one, name it under "limits" in agent.json, not here.
 export const limits = {
   messageChars: 4_000,
   bodyBytes: 512 * 1024,
@@ -15,6 +16,15 @@ export const limits = {
   pageResultChars: 20_000,
   concurrentPerVisitor: 2,
 };
+
+// setLimits applies the limits agent.json names.
+export function setLimits(changes = {}) {
+  for (const [name, value] of Object.entries(changes)) {
+    if (!Object.hasOwn(limits, name)) throw new Error(`agent.json: limits has ${name}; use one of ${Object.keys(limits).join(", ")}`);
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`agent.json: limits.${name} must be a whole number above 0`);
+  }
+  Object.assign(limits, changes);
+}
 
 export class VisitorLimiter {
   constructor({ perMinute = limits.messagesPerMinute, stepsPerMinute = limits.pageStepsPerMinute, concurrent = limits.concurrentPerVisitor, now = Date.now } = {}) {

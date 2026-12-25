@@ -83,6 +83,9 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 		recovery.HoldID = id.String()
 	}
 	current, next, problem := s.canaryStagesForAdvance(d, req.ExpectedStep)
+	if problem == nil && requireWorkerLease {
+		problem = release.AudienceAdvanceProblem(current, req.Decision)
+	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return

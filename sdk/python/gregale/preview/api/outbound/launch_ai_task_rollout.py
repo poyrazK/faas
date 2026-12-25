@@ -9,15 +9,18 @@ from ...client import AuthenticatedClient, Client
 from ...models.ai_task_rollout import AITaskRollout
 from ...models.ai_task_rollout_launch import AITaskRolloutLaunch
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
     *,
     body: AITaskRolloutLaunch,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -94,13 +97,15 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutLaunch,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AITaskRollout | Problem]:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
+        idempotency_key (str | Unset):
         body (AITaskRolloutLaunch): Request to launch a task rollout from a reviewed plan.
 
     Raises:
@@ -114,6 +119,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -128,13 +134,15 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutLaunch,
+    idempotency_key: str | Unset = UNSET,
 ) -> AITaskRollout | Problem | None:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
+        idempotency_key (str | Unset):
         body (AITaskRolloutLaunch): Request to launch a task rollout from a reviewed plan.
 
     Raises:
@@ -149,6 +157,7 @@ def sync(
         slug=slug,
         client=client,
         body=body,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -157,13 +166,15 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutLaunch,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AITaskRollout | Problem]:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
+        idempotency_key (str | Unset):
         body (AITaskRolloutLaunch): Request to launch a task rollout from a reviewed plan.
 
     Raises:
@@ -177,6 +188,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -189,13 +201,15 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: AITaskRolloutLaunch,
+    idempotency_key: str | Unset = UNSET,
 ) -> AITaskRollout | Problem | None:
     """Approve enrollment in a pinned task canary.
 
-     Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+     Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
+        idempotency_key (str | Unset):
         body (AITaskRolloutLaunch): Request to launch a task rollout from a reviewed plan.
 
     Raises:
@@ -211,5 +225,6 @@ async def asyncio(
             slug=slug,
             client=client,
             body=body,
+            idempotency_key=idempotency_key,
         )
     ).parsed

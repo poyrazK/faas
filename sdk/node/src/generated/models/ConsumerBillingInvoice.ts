@@ -9,6 +9,10 @@ export type ConsumerBillingInvoice = {
   payment_status?: 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'deleted';
   amount_minor: number;
   amount_remaining_minor?: number;
+  /**
+   * What was refunded of a paid invoice. Absent until it was read.
+   */
+  amount_refunded_minor?: number;
   due_at?: string;
   paid_at?: string;
   /**
