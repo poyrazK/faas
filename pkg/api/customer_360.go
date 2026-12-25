@@ -185,13 +185,16 @@ type Customer360ListEntry struct {
 	// AgentRuns and AgentAICostMillicents are the customer's finished
 	// hosted agent runs and their model spend, added to CostMillicents
 	// like AI cost.
-	AgentRuns             int64  `json:"agent_runs,omitempty"`
-	AgentAICostMillicents int64  `json:"agent_ai_cost_millicents,omitempty"`
-	RevenueCurrency       string `json:"revenue_currency,omitempty"`
-	RevenueMillicents     int64  `json:"revenue_millicents"`
-	MarginMillicents      *int64 `json:"margin_millicents,omitempty"`
-	Issues                int64  `json:"issues"`
-	OpenIssues            int64  `json:"open_issues"`
+	AgentRuns             int64 `json:"agent_runs,omitempty"`
+	AgentAICostMillicents int64 `json:"agent_ai_cost_millicents,omitempty"`
+	// AgentComputeCostMillicents is those runs' measured memory, added to
+	// CostMillicents the same way.
+	AgentComputeCostMillicents int64  `json:"agent_compute_cost_millicents,omitempty"`
+	RevenueCurrency            string `json:"revenue_currency,omitempty"`
+	RevenueMillicents          int64  `json:"revenue_millicents"`
+	MarginMillicents           *int64 `json:"margin_millicents,omitempty"`
+	Issues                     int64  `json:"issues"`
+	OpenIssues                 int64  `json:"open_issues"`
 	// Health is the customer's health score and band, when the capability
 	// is on and the customer has a score (ADR-20261220191127).
 	Health *CustomerHealthSummary `json:"health,omitempty"`
@@ -206,17 +209,18 @@ type Customer360ListEntry struct {
 // amendment 1), shared by the customer's execution time over the app's total
 // request time (capped at the whole), plus the AI gateway cost of the calls
 // that named the customer (ADR-20261212122309) or that its hosted agent runs
-// made (ADR-20261222164500).
-const Customer360CostMethod = "app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3"
+// made, plus those runs' measured memory at the overage rate
+// (ADR-20261222164500 amendment 7).
+const Customer360CostMethod = "app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_plus_agent_compute_v4"
 
 // Customer360Cost is an estimate of what the customer costs the owner on
 // Gregale, never a bill.
 type Customer360Cost struct {
 	Method   string `json:"method"`
 	Currency string `json:"currency"`
-	// CostMillicents is ComputeCostMillicents plus AICostMillicents and
-	// AgentAICostMillicents when Currency is USD; otherwise the AI costs
-	// are left out.
+	// CostMillicents is ComputeCostMillicents plus AICostMillicents,
+	// AgentAICostMillicents and AgentComputeCostMillicents when Currency is
+	// USD; otherwise only ComputeCostMillicents.
 	CostMillicents        int64 `json:"cost_millicents"`
 	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
 	// PlanFeeMillicents is the part of ComputeCostMillicents that is the
@@ -225,8 +229,12 @@ type Customer360Cost struct {
 	PlanFeeMillicents int64 `json:"plan_fee_millicents"`
 	AICostMillicents  int64 `json:"ai_cost_millicents"`
 	// AgentAICostMillicents is the model spend of the customer's hosted
-	// agent runs. Their compute is not priced yet (ADR-20261027090011).
+	// agent runs.
 	AgentAICostMillicents int64 `json:"agent_ai_cost_millicents,omitempty"`
+	// AgentComputeCostMillicents is what those runs' measured memory is
+	// worth at the overage rate, also when the plan's included GB-hours
+	// cover it.
+	AgentComputeCostMillicents int64 `json:"agent_compute_cost_millicents,omitempty"`
 	// MarginMillicents is revenue minus cost, present only when both are in
 	// the same currency.
 	MarginMillicents *int64 `json:"margin_millicents,omitempty"`
@@ -310,8 +318,9 @@ type Customer360AIUsage struct {
 }
 
 // Customer360Agents is the customer's hosted agent runs that finished in the
-// period (ADR-20261222164500). A run's cost counts when it finishes. Cost is
-// USD millicents of model spend at each integration's prices.
+// period (ADR-20261222164500). A run's cost counts when it finishes. Costs are
+// USD millicents: model spend at each integration's prices, and measured
+// memory at the overage rate.
 type Customer360Agents struct {
 	Currency         string `json:"currency"`
 	Runs             int64  `json:"runs"`
@@ -319,6 +328,8 @@ type Customer360Agents struct {
 	Failed           int64  `json:"failed"`
 	Cancelled        int64  `json:"cancelled"`
 	AICostMillicents int64  `json:"ai_cost_millicents"`
+	// ComputeCostMillicents prices ComputeMBMS of every agent together.
+	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
 	// RevenueMillicents is what the runs charged the customer, waived
 	// charges left out. Billing counts it once a statement bills it.
 	RevenueMillicents int64 `json:"revenue_millicents"`
@@ -341,7 +352,8 @@ type Customer360AgentUsage struct {
 	// runs that did not succeed.
 	UnsuccessfulAICostMillicents int64 `json:"unsuccessful_ai_cost_millicents"`
 	RevenueMillicents            int64 `json:"revenue_millicents"`
-	// ComputeMBMS is measured memory-time in MB × ms. It has no price yet
-	// and is not part of any cost here.
-	ComputeMBMS int64 `json:"compute_mb_ms"`
+	// ComputeMBMS is measured memory-time in MB × ms, and
+	// ComputeCostMillicents its value at the overage rate.
+	ComputeMBMS           int64 `json:"compute_mb_ms"`
+	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
 }
