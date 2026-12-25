@@ -23,11 +23,15 @@ import (
 // subject unit resolves anonymous identifiers to the user they link to
 // (ADR-20261220100138 §2). AnalyticsUnitExposureSubject counts subjects as
 // recorded, without links: experiments use it, so a link never moves a unit
-// between variants. It is internal and never part of a request.
+// between variants. AnalyticsUnitExposureCustomer counts customers for
+// experiments. Both exposure units leave out browser events, which anyone
+// holding a page's publishable key can send (ADR-20261205221000 §1). They
+// are internal and never part of a request.
 const (
-	AnalyticsUnitCustomer        = "customer"
-	AnalyticsUnitSubject         = "subject"
-	AnalyticsUnitExposureSubject = "exposure_subject"
+	AnalyticsUnitCustomer         = "customer"
+	AnalyticsUnitSubject          = "subject"
+	AnalyticsUnitExposureSubject  = "exposure_subject"
+	AnalyticsUnitExposureCustomer = "exposure_customer"
 )
 
 // analyticsSubjectUnit reports whether unit counts subjects, and whether it
@@ -423,7 +427,8 @@ func (s *PgStore) AnalyticsNextSteps(ctx context.Context, m AnalyticsMatch, unit
 		ids = append(ids, uuidToPgtype(st.Unit.CustomerID))
 	}
 	rows, err := q.AnalyticsNextStepCustomers(ctx, s.pool, sqlc.AnalyticsNextStepCustomersParams{
-		CustomerIds: ids, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter})
+		CustomerIds: ids, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter,
+		ExcludeBrowser: unit == AnalyticsUnitExposureCustomer})
 	if err != nil {
 		return nil, fmt.Errorf("analytics next step: %w", err)
 	}

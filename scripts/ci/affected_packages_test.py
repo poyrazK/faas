@@ -175,6 +175,23 @@ class TextContractTest(unittest.TestCase):
                     self.assertTrue(ap.reads(path, inputs), path)
         self.assertFalse(ap.reads("docs/auth.md", ap.text_inputs("pkg/legal", repo)))
 
+    def test_route_ownership_runs_when_routes_or_the_catalog_change(self):
+        # The regression: 37 routes reached main without a capability because
+        # pkg/apid/capgate ran only when its own files changed.
+        repo = str(pathlib.Path(__file__).parents[2])
+        self.assertIn("pkg/apid/capgate", ap.TEXT_CONTRACT_PACKAGES)
+        inputs = ap.text_inputs("pkg/apid/capgate", repo)
+        for path in ("pkg/apid/apidserver/server.go", "cmd/apid/main.go", "pkg/state/types.go"):
+            with self.subTest(path=path):
+                self.assertTrue(ap.reads(path, inputs), path)
+        self.assertFalse(ap.reads("pkg/sched/x.go", inputs))
+        pkgs = {
+            "pkg/productcap": {"path": f"{M}/pkg/productcap", "imports": set()},
+            "pkg/apid/capgate": {"path": f"{M}/pkg/apid/capgate", "imports": {f"{M}/pkg/productcap"}},
+        }
+        _, _, _, test = ap.select(["pkg/productcap/catalog.json"], pkgs, {})
+        self.assertEqual(test, ["pkg/apid/capgate", "pkg/productcap"])
+
 
 class ShardTest(unittest.TestCase):
     def test_shards_partition_the_race_packages_deterministically(self):
