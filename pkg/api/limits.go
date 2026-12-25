@@ -24551,6 +24551,31 @@ const (
 	SandboxDockerMirrorGuestPort     = 15100
 )
 
+// Private access of sandbox sessions (ADR-20261223130000 §4), the same on
+// every plan: the apps one session names, the environments one app opens to
+// sessions, the sessions of one group that have not ended, and the open
+// private connections of one session, into one session from the sessions of a
+// node, of one account's sessions on a node and of a node. A session opens at
+// most SandboxPrivateDialsPerSecond of them, and sends apps at most
+// SandboxPrivateRequestsPerSecond, each after a burst. A gateway checks access
+// in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
+// cannot take its connection pool from public traffic.
+const (
+	SandboxPrivateAppsMax           = 20
+	SandboxCallerEnvironmentsMax    = 20
+	SandboxPrivateGroupMax          = 32
+	SandboxPrivateConnsPerSession   = 48
+	SandboxPrivateConnsPerPeer      = 256
+	SandboxPrivateConnsPerAccount   = 512
+	SandboxPrivateConnsPerNode      = 4096
+	SandboxPrivateDialsPerSecond    = 50
+	SandboxPrivateDialBurst         = 200
+	SandboxPrivateRequestsPerSecond = 100
+	SandboxPrivateRequestBurst      = 200
+	SandboxPrivateLookupsPerNode    = 3
+	SandboxPrivateConnectTimeoutSec = 10
+)
+
 // An edit bounds both the original and resulting file, including when
 // one replacement expands many occurrences.
 const (
