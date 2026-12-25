@@ -11000,7 +11000,11 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Short: "maximum wait for promotion completion (seconds, or a duration such as 10m)", Value: "SECONDS|DURATION"},
 				}},
 				{Name: "status", Short: "Inspect a promotion"},
-				{Name: "rollback", Short: "Roll back a promotion"},
+				{Name: "rollback", Short: "Roll back a promotion", Positionals: []string{"<project>", "<promotion-id>"}, Flags: []cliFlag{
+					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
+					{Name: "yes", Short: "confirm the rollback", Bool: true},
+					{Name: "idempotency-key", Short: "stable key for retrying this rollback", Value: "KEY"},
+				}},
 				{Name: "abort", Short: "Abort a running promotion", Notes: []string{"After cutover, qualify the baseline before restoration."}, Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: promotionControlCLIFlags()},
 				{Name: "recover", Short: "Retry a blocked restoration without rebuilding or extending retention", Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: promotionControlCLIFlags()},
 				{Name: "recover-migration", Short: "Resume or resolve a promotion stopped by its migration task", Positionals: []string{"<project-slug>", "<promotion-id>"}, Flags: []cliFlag{
