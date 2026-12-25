@@ -1444,9 +1444,8 @@ func cmdQueueDispatch(args []string) int {
 	case "dead-letter-replay":
 		return cmdQueueDeadLetterReplay(args[1:])
 	case "dlq":
-		// `queue dlq list|replay` are rewritten before this switch.
-		// `queue dlq <slug>` lists too; it printed the pre-rename usage on
-		// prod (hunt 2026-11-21).
+		// `queue dlq list|replay` and `queue dlq <slug>` (a list) are
+		// rewritten before this switch.
 		return cmdQueueDeadLetter(args[1:])
 	case "ack":
 		return cmdQueueAck(args[1:])

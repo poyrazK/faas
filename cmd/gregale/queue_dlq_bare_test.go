@@ -9,7 +9,7 @@ import (
 
 // prod hunt 2026-11-21: `gregale queue dlq <slug>` printed the pre-rename
 // usage (tail, dead-letter) because only `queue dlq list` was rewritten.
-// list is dlq's only verb, so the bare form lists.
+// The bare form lists; it broke again when the tree began to check group verbs.
 func TestQueueDlqWithoutListLists(t *testing.T) {
 	var hits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

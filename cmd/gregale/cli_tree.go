@@ -1159,6 +1159,8 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 	// help use the canonical fix subcommands.
 	index["release submit-fix"] = index["release fix submit"]
 	index["release verify-fix"] = index["release fix verify"]
+	// `queue dlq <app>` lists, as it did before the group-verb check.
+	index["queue dlq"] = index["queue dlq list"]
 	return index
 })
 
