@@ -1,4 +1,4 @@
--- filename: 20261225121400100_agent_run_restarts.sql
+-- filename: 20261225133144100_agent_run_restarts.sql
 -- migration-compat: expand
 
 -- +goose Up

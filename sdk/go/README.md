@@ -565,7 +565,9 @@ against the base the last sync agreed on, kept in the same file the
 `gregale sandbox session sync` CLI keeps, so the two can take turns. A fork's
 first sync starts from its source's base (`InheritedFrom`).
 `OnConflict` is fail (default), local, remote or keep-both; `DryRun`
-plans only. A sync that would lose more than 50 files on one side, or over a
+plans only. `Only` syncs just the paths it names and lists the other changes
+in `LeftOut`; with the `Version` a dry run planned, the sync fails if the
+sandbox changed the file since. A sync that would lose more than 50 files on one side, or over a
 quarter of the synced files, changes nothing and reports them in
 `HeldDeletes`; `AllowDeletes` makes the deletes. A text file under 256 KiB
 edited on both sides is merged when the edits are on different lines

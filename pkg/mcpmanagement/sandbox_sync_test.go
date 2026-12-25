@@ -69,6 +69,15 @@ func TestSandboxSyncTool(t *testing.T) {
 	if last := calls[len(calls)-1]; !slices.Equal(last[len(last)-2:], []string{"--resolved", "f:bb=main.go"}) {
 		t.Fatalf("resolved args = %v", last)
 	}
+	callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "diff": true}, false)
+	if last := calls[len(calls)-1]; last[len(last)-1] != "--diff" {
+		t.Fatalf("diff args = %v", last)
+	}
+	callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir,
+		"only": []map[string]string{{"path": "main.go", "version": "f:bb"}, {"path": "src"}}}, false)
+	if last := calls[len(calls)-1]; !slices.Equal(last[len(last)-2:], []string{"--only=f:bb=main.go", "--only=src"}) {
+		t.Fatalf("only args = %v", last)
+	}
 	// A failing program is an answer: its exit code, output and files.
 	ran = true
 	out = callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "shell": "npm test", "timeout_seconds": 60}, false)
@@ -76,7 +85,7 @@ func TestSandboxSyncTool(t *testing.T) {
 		t.Fatalf("run = %v with %v", out, calls[len(calls)-1])
 	}
 	ran = false
-	for _, bad := range []map[string]any{{"shell": "x", "command": []string{"y"}}, {"shell": "x", "dry_run": true}, {"shell": "x", "direction": "push"}, {"timeout_seconds": 5}, {"shell": "x", "timeout_seconds": 3601}} {
+	for _, bad := range []map[string]any{{"shell": "x", "command": []string{"y"}}, {"shell": "x", "dry_run": true}, {"shell": "x", "diff": true}, {"shell": "x", "only": []map[string]string{{"path": "a"}}}, {"shell": "x", "direction": "push"}, {"timeout_seconds": 5}, {"shell": "x", "timeout_seconds": 3601}} {
 		bad["sandbox_id"], bad["path"] = "sbx-1", dir
 		callTool(t, ctx, cs, sandboxSyncTool, bad, true)
 	}
