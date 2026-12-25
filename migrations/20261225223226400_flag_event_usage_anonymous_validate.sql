@@ -1,7 +1,7 @@
--- filename: 20261225202452400_flag_event_usage_anonymous_validate.sql
+-- filename: 20261225223226400_flag_event_usage_anonymous_validate.sql
 -- migration-compat: expand
 -- ADR-20261220100138 §3: validates the CHECK added NOT VALID by
--- 20261225202452300 in its own transaction, so the scan runs under a lock
+-- 20261225223226300 in its own transaction, so the scan runs under a lock
 -- that never blocks writes.
 -- +goose NO TRANSACTION
 
@@ -15,5 +15,5 @@ RESET statement_timeout;
 RESET lock_timeout;
 
 -- +goose Down
--- Nothing to undo: 20261225202452300's down drops the constraint.
+-- Nothing to undo: 20261225223226300's down drops the constraint.
 SELECT 1;
