@@ -45,7 +45,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case "openapi-contract-preview":
 			available = api.ApiContractDiffEnabled()
 		case disposableRunsCapabilityKey:
-			available = s.executionAPIEnabled
+			available = s.executionAPIEnabled && s.executionsEntitled(acct.Plan)
 		case "object-storage":
 			available = s.object.ObjectStorageProvisioningReady()
 		case "github-deploys", "pr-previews":
