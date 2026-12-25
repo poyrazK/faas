@@ -1,10 +1,12 @@
--- filename: 20261225143000200_agent_offer_trials_connections_validate.sql
+-- filename: 20261225153449200_agent_offer_trials_connections_validate.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 8: validates the wider checks of
--- 20261225143000100 and drops the ones they replace.
+-- 20261225153449100 and drops the ones they replace.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE agent_offer_revisions VALIDATE CONSTRAINT agent_offer_revisions_trial_runs_check;
+ALTER TABLE agent_offer_revisions VALIDATE CONSTRAINT agent_offer_revisions_connections_check;
 ALTER TABLE agent_run_charges VALIDATE CONSTRAINT agent_run_charges_reason_v2_chk;
 ALTER TABLE agent_run_charges DROP CONSTRAINT IF EXISTS agent_run_charges_reason_check;
 ALTER TABLE agent_page_sessions VALIDATE CONSTRAINT agent_page_sessions_scopes_v2_chk;

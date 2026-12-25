@@ -1,11 +1,12 @@
--- filename: 20261225143000400_agent_customer_schedules.sql
+-- filename: 20261225153449400_agent_customer_schedules.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 8: runs a customer schedules, and emails when
--- a run it started finishes. apid writes all three tables.
+-- a run it started finishes. apid writes all three tables. Every
+-- statement commits on its own, so no lock is held while the next is awaited.
+-- +goose NO TRANSACTION
 
 -- +goose Up
-SET LOCAL lock_timeout = '5s';
--- +goose StatementBegin
+SET lock_timeout = '5s';
 -- due_at is the planned time of the next run, next_at when it is tried: they
 -- differ while a refusal that may pass is retried.
 CREATE TABLE IF NOT EXISTS agent_customer_schedules (
@@ -69,10 +70,9 @@ CREATE TABLE IF NOT EXISTS agent_run_notices (
 );
 CREATE INDEX IF NOT EXISTS agent_run_notices_next_idx ON agent_run_notices (next_at);
 CREATE INDEX IF NOT EXISTS agent_run_notices_tenant_idx ON agent_run_notices (account_id, tenant_id);
--- +goose StatementEnd
 
 -- +goose Down
-SET LOCAL lock_timeout = '5s';
+SET lock_timeout = '5s';
 DROP TABLE IF EXISTS agent_run_notices;
 DROP TABLE IF EXISTS agent_customer_emails;
 DROP TABLE IF EXISTS agent_customer_schedules;

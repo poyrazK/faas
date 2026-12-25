@@ -156,6 +156,7 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ result_schema jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -201,7 +202,8 @@ CREATE TABLE agent_runs (
  workflow_event text,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
- source_bytes bigint
+ source_bytes bigint,
+ requested_ai_budget_millicents bigint
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -2335,7 +2337,8 @@ CREATE TABLE agent_run_ai_spend (
  account_id uuid NOT NULL,
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ refused_at timestamptz
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
@@ -2437,7 +2440,7 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 amendment 8 (migration 20261225143000400).
+-- ADR-20261222164500 amendment 8 (migration 20261225153449400).
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,

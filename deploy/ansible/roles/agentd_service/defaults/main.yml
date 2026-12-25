@@ -33,6 +33,11 @@ faas_agentd_approval_deadline_credit: false
 # output/. Off until every agent node's schedd, vmmd and guest know the request
 # field; before that these runs fail.
 faas_agentd_partial_outputs: false
+# ADR-20261224190100: lets an agent fix a result its schema refuses, and
+# collects a run's repository changes for a pull request. Turn on only after
+# every node's schedd, vmmd and agent guest run a release that knows the
+# request fields.
+faas_agentd_run_results: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

@@ -611,7 +611,7 @@ func (c customer) unavailable(err error) *api.Problem {
 	var integration *agentstore.IntegrationError
 	broken := errors.As(err, &integration)
 	for _, target := range []error{agentstore.ErrSearchIntegration, agentstore.ErrCustomerKeyIntegration, agentstore.ErrTenantCurrency,
-		agentstore.ErrPresetNotOfferable, agentstore.ErrDeliveryTargetMissing, agentstore.ErrBucketNotFound, agentstore.ErrContextUnavailable, agentstore.ErrNotReleased} {
+		agentstore.ErrPresetNotOfferable, agentstore.ErrDeliveryTargetMissing, agentstore.ErrDeliveryCheckoutMissing, agentstore.ErrBucketNotFound, agentstore.ErrContextUnavailable, agentstore.ErrNotReleased} {
 		broken = broken || errors.Is(err, target)
 	}
 	if !broken {

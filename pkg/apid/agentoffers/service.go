@@ -486,7 +486,7 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 		return presetProblem()
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentDeliveryTargetMissing, "Customers cannot start this agent",
-			"the version delivers to a GitHub issue or pull request, which a customer cannot name; offer a version without a github_comment delivery")
+			"the version delivers to GitHub, and a customer cannot name an issue, a pull request or a checkout; offer a version without GitHub deliveries")
 	case errors.Is(err, agentstore.ErrTenantCurrency):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Plan not in USD", "agent offers are priced in USD, so only a USD tenant plan can include runs")
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):

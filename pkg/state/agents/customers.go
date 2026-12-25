@@ -513,11 +513,11 @@ func customerRunFrom(row sqlc.GetCustomerAgentRunRow) CustomerRun {
 	return run
 }
 
-// needsGitHubTarget reports a version whose runs must name an issue or pull
-// request to comment on, which a customer cannot.
+// needsGitHubTarget reports a version whose runs must name an issue, a pull
+// request or a checkout to deliver to, which a customer cannot.
 func needsGitHubTarget(v Version) bool {
 	for _, d := range v.Deliveries {
-		if d.Type == api.AgentDeliveryGitHubComment {
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) || d.Type == api.AgentDeliveryGitHubPullRequest {
 			return true
 		}
 	}
