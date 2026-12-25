@@ -65,7 +65,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), PaymentFrames: start.GetBrowserPaymentFrames(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(), PrivateDomains: start.GetPrivateDomains(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -238,7 +238,7 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				req = sched.SandboxControl{Op: sched.SandboxOpAction, Action: sandboxActionFromProto(frame.GetAction())}
 			case frame.GetPause() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpPause, CaptureID: frame.GetPause().GetCaptureId(),
-					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey()}
+					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey(), CutCalls: frame.GetPause().GetCutCalls()}
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}

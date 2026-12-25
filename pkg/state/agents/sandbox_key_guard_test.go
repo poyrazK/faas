@@ -263,3 +263,90 @@ func TestStopAccountSandboxesForAllowance(t *testing.T) {
 		t.Fatalf("second stop = %+v, %v; want nothing left", again, err)
 	}
 }
+
+// adr: 20261224160500 — an account that is suspended, held for abuse or
+// waiting for deletion has its queued sessions closed, its running ones asked
+// to close and its running persistent ones asked to pause; a session queued
+// later does not start until the account may run again.
+func TestStopSandboxesOfBlockedAccounts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		block, reason string
+	}{
+		"suspended":               {`UPDATE accounts SET status='suspended'`, agents.SandboxOutcomeAccountSuspended},
+		"abuse hold":              {`UPDATE accounts SET abuse_hold_at=now()`, agents.SandboxOutcomeAccountHeld},
+		"hold while suspended":    {`UPDATE accounts SET status='suspended', suspended_reason='free_quota', abuse_hold_at=now()`, agents.SandboxOutcomeAccountHeld},
+		"waiting for deletion":    {`UPDATE accounts SET status='deleted_pending'`, agents.SandboxOutcomeAccountDeleted},
+		"organization suspended":  {`INSERT INTO orgs (id, status) SELECT id, 'suspended' FROM accounts`, agents.SandboxOutcomeAccountSuspended},
+		"organization on hold":    {`INSERT INTO orgs (id, abuse_hold_at) SELECT id, now() FROM accounts`, agents.SandboxOutcomeAccountHeld},
+		"organization in removal": {`INSERT INTO orgs (id, deleted_pending) SELECT id, true FROM accounts`, agents.SandboxOutcomeAccountDeleted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			pool, s := agentdFixture(t)
+			running := map[string]agents.Sandbox{}
+			for _, kind := range []string{"ephemeral", "persistent"} {
+				sb := admitSandbox(t, s, agents.SandboxAdmission{})
+				tok := "tok-" + sb.ID
+				if claim, found, err := s.ClaimSandbox(ctx, "agentd", tok, ttl, maxLive(5)); err != nil || !found || claim.ID != sb.ID {
+					t.Fatalf("claim = %+v, %v, %v", claim, found, err)
+				}
+				if err := s.MarkSandboxReady(ctx, sb.ID, tok, "node-a", "vm"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET kind=$2 WHERE id=$1`, sb.ID, kind); err != nil {
+					t.Fatal(err)
+				}
+				running[kind] = sb
+			}
+			queued := admitSandbox(t, s, agents.SandboxAdmission{})
+			if got, err := s.BlockedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+				t.Fatalf("active account listed: %v, %v", got, err)
+			}
+
+			if _, err := pool.Exec(ctx, tc.block); err != nil {
+				t.Fatal(err)
+			}
+			if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok-blocked", ttl, maxLive(5)); err != nil || found {
+				t.Fatalf("claimed %s of a blocked account: %v", claim.ID, err)
+			}
+			got, err := s.BlockedAccountsWithRunningSandboxes(ctx, 10)
+			if err != nil || len(got) != 1 || got[0] != (agents.BlockedSandboxAccount{AccountID: account, Reason: tc.reason}) {
+				t.Fatalf("blocked accounts = %+v, %v; want the account for %s", got, err, tc.reason)
+			}
+			refs, err := s.StopAccountSandboxes(ctx, account, tc.reason, "stopped")
+			if err != nil || len(refs) != 3 {
+				t.Fatalf("stopped = %+v, %v; want the queued, running and persistent sessions", refs, err)
+			}
+			if got, _ := s.Sandbox(ctx, account, queued.ID); got.State != agents.SandboxClosed || got.OutcomeCode != tc.reason {
+				t.Fatalf("queued session = %s %q, want closed for %s", got.State, got.OutcomeCode, tc.reason)
+			}
+			live := running["ephemeral"].ID
+			if lease, err := s.RenewSandbox(ctx, live, "tok-"+live, ttl, time.Now()); err != nil || !lease.CloseRequested || lease.CloseCode != tc.reason {
+				t.Fatalf("renew = %+v, %v; want the close requested for %s", lease, err, tc.reason)
+			}
+			kept := running["persistent"].ID
+			if lease, err := s.RenewSandbox(ctx, kept, "tok-"+kept, ttl, time.Now()); err != nil || lease.CloseRequested || !lease.PauseRequested {
+				t.Fatalf("renew = %+v, %v; want the persistent session asked to pause", lease, err)
+			}
+			if got, err := s.BlockedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+				t.Fatalf("after the stop = %v, %v; want nothing left to stop", got, err)
+			}
+		})
+	}
+}
+
+// A Free account stopped for its allowance is the allowance pass's.
+func TestBlockedAccountsLeaveTheAllowanceStop(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	admitSandbox(t, s, agents.SandboxAdmission{})
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET status='suspended', suspended_reason='free_quota'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.BlockedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+		t.Fatalf("blocked accounts = %v, %v; want none", got, err)
+	}
+	if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || found {
+		t.Fatalf("claimed %s of a suspended account: %v", claim.ID, err)
+	}
+}

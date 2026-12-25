@@ -32,6 +32,9 @@ type Approval struct {
 	CreatedAt, ExpiresAt              time.Time
 	DecidedAt                         *time.Time
 	Closed                            bool
+	// Approver is who may decide it: api.AgentApproverSeller, or
+	// AgentApproverCustomer when the run's tenant may too.
+	Approver string
 }
 
 // State is the approval's state at now.
@@ -101,7 +104,7 @@ func (s *Store) DecideRunApproval(ctx context.Context, accountID, runID, approva
 
 func approvalFrom(r sqlc.GetAgentRunApprovalRow) Approval {
 	a := Approval{ID: r.ID, RunID: r.RunID, Tool: r.Tool, ArgumentsSHA256: r.ArgumentsSha256, ArgumentsSummary: r.ArgumentsSummary,
-		Decision: r.Decision, Note: r.Note, Reason: r.Reason, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, Closed: r.Closed}
+		Decision: r.Decision, Note: r.Note, Reason: r.Reason, CreatedAt: r.CreatedAt.Time, ExpiresAt: r.ExpiresAt.Time, Closed: r.Closed, Approver: r.Approver}
 	if r.DecidedAt.Valid {
 		t := r.DecidedAt.Time
 		a.DecidedAt = &t
