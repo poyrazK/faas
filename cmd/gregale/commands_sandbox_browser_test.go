@@ -102,7 +102,9 @@ func TestSandboxBrowserProfilesListJSON(t *testing.T) {
 	out, restore := main.CaptureStdout(t)
 	code := main.Run([]string{"--json", "sandbox-browser", "profiles", "list"})
 	restore()
-	if code != 0 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "shop") {
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n") // One profile a line.
+	if code != 0 || len(lines) != 2 || !json.Valid([]byte(lines[0])) || !strings.Contains(lines[0], "shop") || strings.Contains(lines[0], "expires_at") ||
+		!json.Valid([]byte(lines[1])) || !strings.Contains(lines[1], `"expires_at"`) {
 		t.Fatalf("exit %d, output:\n%s", code, out)
 	}
 }

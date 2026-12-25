@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -490,7 +491,7 @@ func (s *Store) MarkIdleBrowserProfiles(ctx context.Context) (int64, error) {
 	days := api.SandboxBrowserProfileKeepDays()
 	n, err := s.q.MarkIdleSandboxBrowserProfiles(ctx, s.pool, sqlc.MarkIdleSandboxBrowserProfilesParams{IdleDaysFree: int32(days[0]),
 		IdleDaysHobby: int32(days[1]), IdleDaysPro: int32(days[2]), IdleDaysScale: int32(days[3]),
-		NoticeDays: api.SandboxBrowserProfileExpiryNoticeDays})
+		NoticeDays: int32(api.SandboxBrowserProfileExpiryNoticeDays)})
 	if err != nil {
 		return 0, fmt.Errorf("mark idle browser profiles: %w", err)
 	}

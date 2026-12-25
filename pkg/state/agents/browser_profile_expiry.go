@@ -35,7 +35,7 @@ type ProfileExpiryNotice struct {
 // One not warned about yet gets its notice now at the earliest.
 func profileExpiresAt(plan string, lastUsed, notice, now time.Time) time.Time {
 	idle := time.Duration(api.SandboxBrowserProfileKeepDays()[api.Plan(plan).PlanIndex()]) * 24 * time.Hour
-	period := api.SandboxBrowserProfileExpiryNoticeDays * 24 * time.Hour
+	period := time.Duration(api.SandboxBrowserProfileExpiryNoticeDays) * 24 * time.Hour
 	if notice.Before(lastUsed.Add(idle - period)) {
 		notice = now
 	}
@@ -52,7 +52,7 @@ func (s *Store) WarnIdleBrowserProfiles(ctx context.Context) (int64, error) {
 	days := api.SandboxBrowserProfileKeepDays()
 	n, err := s.q.WarnIdleSandboxBrowserProfiles(ctx, s.pool, sqlc.WarnIdleSandboxBrowserProfilesParams{IdleDaysFree: int32(days[0]),
 		IdleDaysHobby: int32(days[1]), IdleDaysPro: int32(days[2]), IdleDaysScale: int32(days[3]),
-		NoticeDays: api.SandboxBrowserProfileExpiryNoticeDays})
+		NoticeDays: int32(api.SandboxBrowserProfileExpiryNoticeDays)})
 	if err != nil {
 		return 0, fmt.Errorf("warn idle browser profiles: %w", err)
 	}
