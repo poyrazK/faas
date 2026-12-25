@@ -1712,11 +1712,12 @@ type AgentRun struct {
 	// ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.
 	DeadlineCreditMaxSec int32
 	// ADR-20261027090016 amendment 5: the seller marked the run's input untrusted, so the run starts tainted.
-	InputUntrusted  bool
-	SourceSha256    pgtype.Text
-	SourceBytes     pgtype.Int8
-	OfferRevision   pgtype.Int4
-	CustomerStarted bool
+	InputUntrusted              bool
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	OfferRevision               pgtype.Int4
+	CustomerStarted             bool
+	RequestedAiBudgetMillicents pgtype.Int8
 	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
 	WorkflowWaitUntil pgtype.Timestamptz
 }
@@ -1736,6 +1737,8 @@ type AgentRunAiSpend struct {
 	SpentMillicents int64
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
+	// ADR-20261224190100: the run's latest model call was refused by its spend cap.
+	RefusedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.
@@ -2043,6 +2046,7 @@ type AgentVersion struct {
 	SpecDigest       pgtype.Text
 	Triggers         []byte
 	Tests            []byte
+	ResultSchema     []byte
 }
 
 type AgentWebhookReceipt struct {

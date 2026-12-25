@@ -26149,6 +26149,7 @@
       "prompt_template",
       "ram_mb",
       "record_content",
+      "result_schema",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26192,6 +26193,7 @@
       "prompt",
       "queued_at",
       "ram_mb",
+      "requested_ai_budget_millicents",
       "running_at",
       "signal",
       "source_bytes",
@@ -27138,6 +27140,7 @@
     "columns": [
       "account_id",
       "calls",
+      "refused_at",
       "run_id",
       "spent_millicents",
       "updated_at"

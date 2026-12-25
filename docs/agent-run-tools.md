@@ -228,6 +228,8 @@ The same happens with a preset when the earlier run ended before it called a mod
 
 - `continue_from` needs a `prompt`. The version, tenant, checkout and GitHub
   target come from the earlier run, and so do its inputs unless you send new ones.
+- If the earlier run ended with `budget_exhausted`, send a larger
+  `ai_budget_millicents` too. It is the new run's own cap.
 - The earlier run must have ended; how does not matter. It can be continued more
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.

@@ -15267,6 +15267,28 @@ const (
 	// GitHub's 65,536-character limit with room for the hidden marker. A
 	// longer body is cut at a character boundary and marked truncated.
 	AgentGitHubCommentMaxBytes = 60_000
+	// AgentResultSchemaMaxBytes bounds a version's result_schema
+	// (ADR-20261224190100).
+	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentResultRepairMinSec is the time a run must have left for the turn
+	// that fixes a result its schema refuses.
+	AgentResultRepairMinSec = 20
+	// AgentGitHubReviewCommentsMax bounds one review's inline comments, and
+	// AgentGitHubReviewCommentMaxBytes one comment.
+	AgentGitHubReviewCommentsMax     = 50
+	AgentGitHubReviewCommentMaxBytes = 8 << 10
+	// AgentGitHubTitleMaxBytes bounds the title of a check or pull request.
+	AgentGitHubTitleMaxBytes = 250
+	// AgentRepositoryChangesMaxFiles and AgentRepositoryChangesMaxBytes bound
+	// the checkout changes one pull request carries; larger changes fail the
+	// delivery. The bytes fit one gRPC message to githubd.
+	AgentRepositoryChangesMaxFiles = 300
+	AgentRepositoryChangesMaxBytes = 2 << 20
+	// AgentGitHubBinaryFilesMax bounds the changed files of one pull request
+	// that are not text. Each is a write of its own, and GitHub allows about
+	// 80 of those a minute. AgentGitHubBlobUploads of them run at a time.
+	AgentGitHubBinaryFilesMax = 60
+	AgentGitHubBlobUploads    = 8
 	// AgentDeliveryWindowSec is how long a succeeded run's deliveries may
 	// take, retries included, before an unfinished delivery ends.
 	AgentDeliveryWindowSec = 900

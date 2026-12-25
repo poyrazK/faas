@@ -79,6 +79,10 @@ type Config struct {
 	// (ADR-20261027090010 amendment 2). It stays off until every node's
 	// schedd, vmmd and guest know the request field.
 	PartialOutputs bool
+	// RunResults lets a preset's agent fix a result its schema refuses, and
+	// collects a checkout's changes for a pull request (ADR-20261224190100).
+	// It stays off for the same reason.
+	RunResults bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -419,6 +423,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		return
 	}
 	req.PartialOutputs = a.cfg.PartialOutputs
+	repair := repairCommand(claim, req)
 	if claim.GitHub != nil && a.pullRequests != nil {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
 			a.addPullRequest(ctx, claim, &req)
@@ -451,6 +456,11 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 			return
 		}
+	}
+	a.wireRunResults(claim, repair, &req)
+	if err := req.Validate(); err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
+		return
 	}
 	var images agentcontexts.RunImages
 	if claim.Context != nil {
@@ -727,6 +737,7 @@ func (r *run) result(ctx context.Context, body []byte) {
 			OutcomeMessage: "schedd returned an unreadable result", LogTail: r.tail.String(), LogTruncated: r.tail.dropped})
 		return
 	}
+	r.refuseResult(&result)
 	exit, signal := int(result.ExitCode), int(result.Signal)
 	f := agentstore.Finish{State: string(result.Status), OutcomeCode: result.FailureCode, OutcomeMessage: result.FailureMessage,
 		ExitCode: &exit, Result: result.Result, LogTail: r.tail.String(), LogTruncated: result.LogTruncated || r.tail.dropped}
