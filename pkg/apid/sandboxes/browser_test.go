@@ -6,6 +6,7 @@ package sandboxes_test
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -42,7 +43,7 @@ func TestCreateBrowserSession(t *testing.T) {
 		t.Fatalf("browser with previews = %d", code)
 	}
 	got := f.store.admitted.Ports
-	if len(got) != 2 || got[1] != (agentstore.SandboxPort{Port: api.SandboxBrowserCDPPort, Visibility: api.SandboxPortPrivate}) {
+	if len(got) != 2 || !reflect.DeepEqual(got[1], agentstore.SandboxPort{Port: api.SandboxBrowserCDPPort, Visibility: api.SandboxPortPrivate}) {
 		t.Fatalf("admitted ports %+v; want 3000 and the private DevTools port", got)
 	}
 	if _, code := f.create(t, pro(), `{"preset":"codex","browser":true,"ports":[{"port":9222,"visibility":"private"}]}`); code != http.StatusCreated ||

@@ -200,6 +200,7 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
+ workflow_wait_until timestamptz,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint,
@@ -342,6 +343,11 @@ CREATE TABLE agent_callback_revocations (
  account_id uuid NOT NULL,
  revoked_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (endpoint_id, thread_id)
+);
+CREATE TABLE sandbox_preview_policies (
+ account_id uuid PRIMARY KEY,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
@@ -1001,6 +1007,7 @@ CREATE TABLE sandbox_ports (
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
  tcp_public_port integer,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (
@@ -1808,6 +1815,18 @@ CREATE TABLE sandbox_session_billing (
  billed_mb_ms bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- ADR-20261214155209 amendment 5: a session VM's transmitted bytes.
+CREATE TABLE sandbox_session_egress (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ node_id text NOT NULL,
+ counter_tx_bytes bigint NOT NULL,
+ counter_internal_tx_bytes bigint NOT NULL,
+ tx_bytes bigint NOT NULL DEFAULT 0,
+ internal_tx_bytes bigint NOT NULL DEFAULT 0,
+ metered_tx_bytes bigint NOT NULL DEFAULT 0,
+ observed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_running_billing_notices (
  account_id uuid NOT NULL,
  live_date date NOT NULL,
@@ -1827,6 +1846,7 @@ CREATE TABLE usage_minutes (
  instance_id uuid NOT NULL,
  minute timestamptz NOT NULL,
  mb_seconds bigint NOT NULL,
+ net_tx_bytes bigint NOT NULL DEFAULT 0,
  meter_kind text NOT NULL DEFAULT 'app',
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)

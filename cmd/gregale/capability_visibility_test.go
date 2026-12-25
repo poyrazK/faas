@@ -165,30 +165,30 @@ func TestLoggedOutHelpShowsTierDefaults(t *testing.T) {
 	t.Setenv("FAAS_TOKEN", "")
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 
-	// Core realtime (ADR-20261123074615) and the Data API
-	// (ADR-20261209125254) are beta, so the preview command here is dlq.
+	// Realtime, the Data API and dead letters are beta, so the preview
+	// command here is email.
 	// Completion is checked by the command's own block, not the bare word.
-	const dlqBlock = `if [ "$cmd" = "dlq" ]`
+	const emailBlock = `if [ "$cmd" = "email" ]`
 	_, help, _ := runCLI(t, "help", "--all")
-	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || listsCommand(help, "dlq") {
-		t.Fatalf("logged-out help must list GA cron and beta realtime and hide preview dlq:\n%s", help)
+	if !listsCommand(help, "cron") || !listsCommand(help, "realtime") || !listsCommand(help, "dlq") || listsCommand(help, "email") {
+		t.Fatalf("logged-out help must list GA cron, beta realtime and dlq, and hide preview email:\n%s", help)
 	}
-	if code, _, stderr := runCLI(t, "dlq", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "dlq"`) {
-		t.Fatalf("dlq --help = %d %q, want unknown command", code, stderr)
+	if code, _, stderr := runCLI(t, "email", "--help"); code == 0 || !strings.Contains(stderr, `unknown command "email"`) {
+		t.Fatalf("email --help = %d %q, want unknown command", code, stderr)
 	}
-	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, dlqBlock) {
-		t.Fatal("bash completion offers the hidden dlq command")
+	if _, script, _ := runCLI(t, "completion", "bash"); strings.Contains(script, emailBlock) {
+		t.Fatal("bash completion offers the hidden email command")
 	}
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, dlqBlock) {
-		t.Fatal("bash completion must offer dlq once every capability is released")
+	if _, script, _ := runCLI(t, "completion", "bash"); !strings.Contains(script, emailBlock) {
+		t.Fatal("bash completion must offer email once every capability is released")
 	}
 	clearCapabilityReleaseAll(t)
 	// The public reference documents GA and beta commands only (CLI audit
 	// 2026-11-04), whatever the account or the release-all switch shows.
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
-	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## dlq\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
-		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview dlq")
+	if _, reference, _ := runCLI(t, "man", "--markdown"); strings.Contains(reference, "\n## email\n") || !strings.Contains(reference, "\n## cron\n") || !strings.Contains(reference, "\n## realtime\n") {
+		t.Fatal("the generated reference must document GA cron and beta realtime and leave out preview email")
 	}
 }
 
@@ -363,4 +363,28 @@ func debugUsageOutput(t *testing.T, args ...string) string {
 	defer restore()
 	main.Run(args)
 	return stdout.String() + stderr()
+}
+
+// The deadline alerts of the delivery-health watch read delivery-control
+// routes, which stay preview while event subscriptions are beta. Without the
+// capability the evidence would stay unknown and the watch would never warn.
+func TestDeliveryHealthDeadlineFlagsFollowDeliveryControls(t *testing.T) {
+	clearCapabilityReleaseAll(t)
+	api := &capabilitiesAPI{}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
+	api.setHidden("event-delivery-controls")
+	_, _, _ = runCLI(t, "help", "--all") // caches the account view
+
+	args := []string{"events", "subscription-delivery-health"}
+	code, _, stderr := runCLI(t, append(args, "demo", "11111111-1111-4111-8111-111111111111", "--watch", "--deadline-window", "10m", "--deadline-expired-threshold", "1")...)
+	if code == 0 || !strings.Contains(stderr, "unknown flag --deadline-window") {
+		t.Errorf("deadline watch with delivery controls hidden = %d %q, want unknown flag --deadline-window", code, stderr)
+	}
+	if _, help, _ := runCLI(t, append(args, "--help")...); strings.Contains(help, "--deadline-") || !strings.Contains(help, "--watch") {
+		t.Errorf("help must keep --watch and leave out the deadline flags:\n%s", help)
+	}
 }

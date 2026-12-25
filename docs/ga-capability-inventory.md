@@ -226,10 +226,10 @@ internal hosting service and Gregale Agents are already unreachable.
 | 94 | Workflows: code workflows SDK, attention/outcomes/performance, recovery policy | `workflows`, `workflow-*`, `recovery-policy` | `workflows-and-jobs` preview | `env: FAAS_WORKFLOWS_ENABLED=1` | beta |
 | 95 | Delayed tasks | `delayed-tasks` | `delayed-execution` preview | — | beta |
 | 96 | Async invocations and results | `invoke`, `invocations` | **MISSING** | — | beta |
-| 97 | Triggers and event sources: Kafka, NATS JetStream, Redis Streams, AMQP / RabbitMQ, SQS-compatible, bucket events, function webhooks; batch delivery (broker semantics: [broker-triggers.md](broker-triggers.md)) | `/v1/triggers` | `event-triggers` preview | batch: `pf: trigger_batch_delivery` | preview |
-| 98 | Events: publish, schemas, subscriptions, deliveries, replays, recoveries, DLQ, work policies | `events`, `event-*`, `dlq`, `work-policies`, `gregale release event check` | **MISSING** | — | preview |
-| 99 | Queues: in-platform SQS-compatible HTTP queue, pull leases, queue bindings, queue workloads | `queues`, `queue-bindings`, `queue-workload` | **MISSING** | — | preview |
-| 100 | Worker pools | `workers` | `worker-pools` preview | — | preview |
+| 97 | Triggers and event sources: Kafka, NATS JetStream, Redis Streams, AMQP / RabbitMQ, SQS-compatible, bucket events, function webhooks; batch delivery (broker semantics: [broker-triggers.md](broker-triggers.md)) | `/v1/triggers` | `event-triggers` beta | batch: `pf: trigger_batch_delivery` | beta |
+| 98 | Events: publish, schemas, subscriptions, deliveries, replays, recoveries, DLQ, work policies | `events`, `event-*`, `dlq`, `work-policies`, `gregale release event check` | `events`, `event-schemas`, `event-subscriptions`, `event-replays`, `dead-letter-queues` beta; `event-acknowledgments`, `event-delivery-controls`, `event-recoveries`, `failed-events-console` preview | — | beta |
+| 99 | Queues: in-platform SQS-compatible HTTP queue, pull leases, queue bindings, queue workloads | `queues`, `queue-bindings`, `queue-workload` | `queues` beta | ordered messages: `pf: queue_message_groups` | beta |
+| 100 | Worker pools | `workers` | `worker-pools` beta | — | beta |
 | 101 | Application inbox and outbox | `inbox`, `outbox` | `application-messaging` preview | — | preview |
 | 102 | Durable inbound webhooks | `inbound-webhooks` | `durable-inbound-webhooks` preview | — | beta |
 | 103 | Outbound webhooks (account and app) | `/v1/webhooks`, app `webhooks` | **MISSING** | — | beta |
