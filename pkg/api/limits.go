@@ -14281,6 +14281,10 @@ var (
 	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
 	// address connects; the preview token does not apply to them.
 	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
+	// SandboxPreviewAllowedIPsMax bounds the addresses and ranges in one
+	// sandbox port's allowed_ips (ADR-20261224140700 §3). Free may only
+	// clear a list.
+	SandboxPreviewAllowedIPsMax = [4]int{0, 8, 16, 64}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
