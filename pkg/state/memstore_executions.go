@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ func cloneExecution(row Execution) Execution {
 	}
 	row.ResultValidation = api.CloneExecutionResultValidation(row.ResultValidation)
 	row.Result = append([]byte(nil), row.Result...)
+	row.NetworkAllow = slices.Clone(row.NetworkAllow)
 	row.Artifacts = api.CloneExecutionArtifacts(row.Artifacts)
 	if row.RunsPrincipalID != nil {
 		value := *row.RunsPrincipalID
@@ -200,6 +202,7 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 		Runtime:            params.Request.Runtime,
 		Status:             api.ExecutionStatusQueued,
 		NetworkMode:        params.Request.Network.Mode,
+		NetworkAllow:       slices.Clone(params.Request.Network.Allow),
 		Limits:             params.Request.Limits,
 		SourceBytes:        params.SourceBytes,
 		InputBytes:         params.InputBytes,
