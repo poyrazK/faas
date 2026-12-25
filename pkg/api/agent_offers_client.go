@@ -44,8 +44,10 @@ func (c *Client) ListPlanAgents(ctx context.Context, planID string) (PlanAgentLi
 	return out, c.do(ctx, "GET", "/v1/account/platform-tenant-plans/"+url.PathEscape(planID)+"/agents", nil, &out)
 }
 
-func (c *Client) PutPlanAgent(ctx context.Context, planID, agent string, req PlanAgentRequest) (PlanAgent, error) {
-	var out PlanAgent
+// PutPlanAgent replaces the agent's terms in the plan and returns every agent
+// the plan now lists.
+func (c *Client) PutPlanAgent(ctx context.Context, planID, agent string, req PlanAgentRequest) (PlanAgentList, error) {
+	var out PlanAgentList
 	return out, c.do(ctx, "PUT", planAgentPath(planID, agent), req, &out)
 }
 

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Gregale } from "../gregale.js";
 import { createApp } from "../server.js";
 
@@ -60,4 +63,24 @@ test("a refusal is logged by its code and not shown", async () => {
   assert.equal(res.status, 502);
   assert.doesNotMatch(await res.text(), /tenant/);
   assert.deepEqual(logged, ["agents link: HTTP 404 platform_tenant_not_found"]);
+});
+
+// The first deploy runs before the settings exist, so the site must start.
+test("the site starts without settings", async () => {
+  const port = server.address().port;
+  await new Promise((done) => server.close(done)); // its port is free now
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.js", import.meta.url))], { env: { PORT: String(port) }, stdio: "ignore" });
+  const exited = once(child, "exit");
+  let status;
+  for (let i = 0; i < 100 && !status && child.exitCode === null; i++) {
+    status = await fetch(`${base}/healthz`).then((res) => res.status, () => new Promise((done) => setTimeout(done, 100)));
+  }
+  child.kill();
+  await exited;
+  assert.equal(status, 200);
+});
+
+test("a link without the key is refused, not sent", async () => {
+  const unset = new Gregale({ key: "", fetchImpl: () => assert.fail("called the API") });
+  await assert.rejects(unset.agentsLink("t", { scopes: [] }), /SELLER_API_KEY is not set/);
 });

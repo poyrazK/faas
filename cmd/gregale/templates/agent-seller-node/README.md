@@ -38,7 +38,7 @@ gregale api tenant plan set --id <tenant-id> --plan team
 # 4. This site.
 gregale deploy --template agent-seller-node --name <slug> --no-require-authn
 gregale env set --app <slug> SELLER_API_KEY=<key with deploy:write> \
-  CUSTOMERS='{"acme":"<tenant-id>"}' DEMO_PASSWORD=<a long random password>
+  CUSTOMERS='{"acme":"<tenant-id>"}' DEMO_PASSWORD=<a long random password> --restart
 ```
 
 Open the site, sign in as `acme` with your demo password, and choose **Open

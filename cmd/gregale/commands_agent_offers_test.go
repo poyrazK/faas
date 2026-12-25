@@ -80,6 +80,9 @@ func TestAgentOfferCommands(t *testing.T) {
 			writeJSONTest(w, api.PlatformTenantPlanListResponse{Plans: []api.PlatformTenantPlanResponse{{ID: "p1", Name: "team"}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/platform-tenant-plans/p1/agents":
 			writeJSONTest(w, api.PlanAgentList{Items: []api.PlanAgent{{Agent: "reviewer", IncludedRunsPerMonth: 5}}})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/account/platform-tenant-plans/p1/agents/reviewer":
+			two := 2
+			writeJSONTest(w, api.PlanAgentList{Items: []api.PlanAgent{{Agent: "other", IncludedRunsPerMonth: 9}, {Agent: "reviewer", IncludedRunsPerMonth: 5, MaxConcurrent: &two}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-customer-settings":
 			_, _ = w.Write([]byte(`{"starts_paused":true,"monthly_spend_millicents":7,"effective":{}}`))
 		case r.Method == http.MethodDelete:
@@ -117,6 +120,7 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"list --tenant " + tenant, ""},
 	} {
 		calls = nil
+		sink.Reset()
 		code := cmdAgentOffers(strings.Fields(tc.args))
 		if tc.last == "" {
 			if code == 0 || len(calls) != 0 {
@@ -126,6 +130,9 @@ func TestAgentOfferCommands(t *testing.T) {
 		}
 		if code != 0 || len(calls) == 0 || calls[len(calls)-1] != tc.last {
 			t.Errorf("%s: exit %d, calls %q; want last %q", tc.args, code, calls, tc.last)
+		}
+		if out := strings.Join(strings.Fields(sink.String()), " "); strings.HasPrefix(tc.args, "plan-set") && !strings.HasSuffix(out, "MAX OPEN reviewer 5 - 2") {
+			t.Errorf("%s printed %q; want the agent's saved terms", tc.args, out)
 		}
 	}
 }

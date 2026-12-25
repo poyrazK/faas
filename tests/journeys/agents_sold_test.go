@@ -55,6 +55,7 @@ const soldSchema = `{"type":"object","required":["note","exit"],"additionalPrope
 type soldCustomer struct {
 	*agentToolsJourney        // the agent
 	ref, token         string // the customer
+	tokenID            string
 	agentID            string
 	runs               []string // runs it started
 }
@@ -122,6 +123,11 @@ func (j *agentsSoldJourney) cleanUp(t *testing.T) {
 			j.tg.run(t, time.Minute, "agent", "offer", "limits", "set", "--tenant", c.tenant, "--starts", "on", "--monthly-spend", "none")
 			j.tg.run(t, time.Minute, "agent", "offer", "link", "revoke", "--tenant", c.tenant)
 		}
+		if c.tokenID != "" { // a customer keeps at most ten, and it outlives this run
+			if r := j.tg.apiCall(http.MethodDelete, "/v1/account/platform-tenants/"+c.tenant+"/access-tokens/"+c.tokenID, nil, j.tg.token); r.status >= 300 {
+				t.Errorf("revoke %s's token: %s", c.ref, r)
+			}
+		}
 		if c.created {
 			j.tg.run(t, time.Minute, "agent", "offer", "plan", "delete", c.name, "--plan", c.plan())
 			j.tg.run(t, time.Minute, "agent", "offer", "delete", c.name)
@@ -176,7 +182,9 @@ func (j *agentsSoldJourney) addCustomers(t *testing.T) {
 		}
 		j.tg.ok(t, time.Minute, "api", "tenant", "plan", "set", "--id", c.tenant, "--plan", c.plan())
 		r := j.tg.apiCall(http.MethodPost, "/v1/account/platform-tenants/"+c.tenant+"/access-tokens", map[string]any{
-			"name": "agents-sold-journey-" + j.tg.runID, "scopes": []string{"platform_tenant:agents:read", "platform_tenant:agents:run"}}, j.tg.token)
+			"name": "agents-sold-journey-" + j.tg.runID, "scopes": []string{"platform_tenant:agents:read", "platform_tenant:agents:run"},
+			"expires_at": time.Now().Add(3 * time.Hour).UTC()}, j.tg.token) // an aborted run's token goes away by itself
+		c.tokenID = str(jsonBody(t, r), "id")
 		if c.token = str(jsonBody(t, r), "token"); r.status != http.StatusCreated || c.token == "" {
 			t.Fatalf("mint a customer token: status %d", r.status)
 		}

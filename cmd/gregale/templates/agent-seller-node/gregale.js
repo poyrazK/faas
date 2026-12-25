@@ -3,7 +3,6 @@
 export class Gregale {
   constructor({ apiURL = process.env.GREGALE_API_URL || "https://api.gregale.dev", key = process.env.SELLER_API_KEY,
     fetchImpl = fetch } = {}) {
-    if (!key) throw new Error("SELLER_API_KEY is not set");
     this.apiURL = apiURL.replace(/\/+$/, "");
     this.key = key;
     this.fetch = fetchImpl;
@@ -13,6 +12,8 @@ export class Gregale {
   // within 10 minutes. Whoever opens it acts as the customer: send it only to
   // the customer's own browser, and do not log it.
   async agentsLink(tenantID, { sellerName, scopes }) {
+    // Checked here, not at startup: the first deploy runs before the key is set.
+    if (!this.key) throw new Error("SELLER_API_KEY is not set");
     const res = await this.fetch(`${this.apiURL}/v1/account/platform-tenants/${encodeURIComponent(tenantID)}/agents-link`, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" },

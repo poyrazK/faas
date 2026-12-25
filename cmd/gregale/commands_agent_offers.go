@@ -346,7 +346,16 @@ func agentOfferPlanSet(ctx context.Context, c *Client, f *agentOfferFlags) (any,
 			return nil, err
 		}
 	}
-	return c.PutPlanAgent(ctx, plan.ID, f.arg, req)
+	saved, err := c.PutPlanAgent(ctx, plan.ID, f.arg, req)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range saved.Items {
+		if a.Agent == f.arg {
+			return a, nil
+		}
+	}
+	return nil, fmt.Errorf("the terms were saved, but the plan no longer lists %s", f.arg)
 }
 
 func agentOfferPlanDelete(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
