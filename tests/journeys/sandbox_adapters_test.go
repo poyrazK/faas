@@ -18,7 +18,7 @@ import (
 // closes the session:
 //
 //   - langchain-gregale, openai-agents-gregale, acp-gregale and
-//     harbor-gregale (Python);
+//     harbor-gregale and verifiers-gregale (Python);
 //   - @gregale/deepagents-sandbox, @gregale/mastra-sandbox and
 //     @gregale/acp-sandbox (TypeScript; skipped where node or npm is missing).
 //
@@ -48,6 +48,7 @@ func TestSandboxAdapters(t *testing.T) {
 		{"openai-agents-gregale", []string{"python3"}},
 		{"acp-gregale", []string{"python3"}},
 		{"harbor-gregale", []string{"python3"}},
+		{"verifiers-gregale", []string{"python3"}},
 		{"deepagents-sandbox", []string{"node", "npm"}},
 		{"mastra-sandbox", []string{"node", "npm"}},
 		{"acp-sandbox", []string{"node", "npm"}},

@@ -63,4 +63,5 @@ with no Gregale API, table or release switch; and baselines measured by running.
 - Rewards are read from the files of a finished Harbor job. A Harbor release that
   changes `lock.json` or `result.json` needs a change here; the package pins Harbor
   below 0.32.
-- Other formats (verifiers, OpenEnv) are not read.
+- Other formats (verifiers, OpenEnv) are not read. verifiers environments run on Gregale
+  through `verifiers-gregale` (ADR-20261027090013 §12), without cards.

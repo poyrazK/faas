@@ -2037,12 +2037,18 @@ test-harbor-gregale: ## harbor-gregale (Harbor eval environment, ADR-20261027090
 	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
 
+.PHONY: test-verifiers-gregale
+test-verifiers-gregale: ## verifiers-gregale (verifiers RL runtime, ADR-20261027090013 §12) unit tests against the pinned verifiers; needs Python 3.11+ and network for pip
+	@cd sdk/verifiers-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
 .PHONY: test-acp-sandbox
 test-acp-sandbox: ## @gregale/acp-sandbox (Agent Client Protocol agents in a session, ADR-20261027090013 §12) unit tests against the pinned @agentclientprotocol/sdk; needs Node 22.13+ and npm
 	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
 	@cd sdk/acp-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
-SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale acp-gregale harbor-gregale deepagents-sandbox mastra-sandbox acp-sandbox
+SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale acp-gregale harbor-gregale verifiers-gregale deepagents-sandbox mastra-sandbox acp-sandbox
 
 SANDBOX_SDK_OUT ?= dist/sandbox-sdk
 
@@ -2059,7 +2065,7 @@ sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against 
 	@set -e; for a in $(or $(ADAPTERS),$(SANDBOX_SMOKE_ADAPTERS)); do \
 	  echo "== $$a"; \
 	  case $$a in \
-	  langchain-gregale|openai-agents-gregale|acp-gregale|harbor-gregale) \
+	  langchain-gregale|openai-agents-gregale|acp-gregale|harbor-gregale|verifiers-gregale) \
 	    ( cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
 	      .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py ) || exit 1 ;; \

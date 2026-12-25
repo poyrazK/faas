@@ -834,7 +834,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [gregale-sandbox-e2b, openai-agents-gregale, langchain-gregale, acp-gregale, harbor-gregale]
+        project: [gregale-sandbox-e2b, openai-agents-gregale, langchain-gregale, acp-gregale, harbor-gregale, verifiers-gregale]
     concurrency:
       group: gregale-pypi-publish-${{ matrix.project }}
       cancel-in-progress: false
