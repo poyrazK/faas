@@ -119,7 +119,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.auditTrigger(r.Context(), "sandbox.job_definition.trigger_set", acct.ID, map[string]any{
 		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
-		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule,
+		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix,
 	})
 	httpkit.WriteJSON(w, http.StatusOK, trigger)
 }

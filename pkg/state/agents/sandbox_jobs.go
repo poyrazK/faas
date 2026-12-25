@@ -66,25 +66,27 @@ type SandboxJobProgress struct {
 // idempotency key to the original job even when both requests pin the same SHA.
 type SandboxJobInput struct {
 	api.CreateSandboxJobRequest
-	UsageViolations          []api.SandboxPipelineUsageViolation `json:"usage_violations,omitempty"`
-	reuseTTLSeconds          int                                 // Derived only from the locked plan at admission.
-	PipelineDecision         *api.SandboxPipelineDecision        `json:"pipeline_decision,omitempty"`
-	PipelineArtifactBytes    int64                               `json:"pipeline_artifact_bytes,omitempty"`
-	AdmittedRAMMB            int                                 `json:"admitted_ram_mb,omitempty"`
-	WorkflowStage            *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
-	PullRequest              *SandboxJobPullRequestLink          `json:"pull_request,omitempty"`
-	PreviousOutputs          api.SandboxJobOutputs               `json:"previous_outputs,omitempty"`
-	Definition               *api.SandboxJobDefinitionRef        `json:"definition,omitempty"`
-	RequestedRevision        int                                 `json:"requested_revision,omitempty"`
-	SecretBindings           []api.SandboxJobSecretBinding       `json:"secret_bindings,omitempty"`
-	EffectiveNetwork         *api.SandboxNetwork                 `json:"effective_network,omitempty"`
-	TemplateID               string                              `json:"template_id,omitempty"`
-	TemplateBuild            *SandboxJobTemplateBuild            `json:"template_build,omitempty"`
-	RerunOf                  string                              `json:"rerun_of,omitempty"`
-	WorkspaceStartSnapshotID string                              `json:"workspace_start_snapshot_id,omitempty"`
-	WorkspaceSource          *api.SandboxJobWorkspaceSource      `json:"workspace_source,omitempty"`
-	WorkspaceCheckout        *api.SandboxCheckout                `json:"workspace_checkout,omitempty"`
-	SourceSnapshot           *api.SandboxSnapshot                `json:"source_snapshot,omitempty"`
+	UsageViolations       []api.SandboxPipelineUsageViolation `json:"usage_violations,omitempty"`
+	reuseTTLSeconds       int                                 // Derived only from the locked plan at admission.
+	PipelineDecision      *api.SandboxPipelineDecision        `json:"pipeline_decision,omitempty"`
+	PipelineArtifactBytes int64                               `json:"pipeline_artifact_bytes,omitempty"`
+	AdmittedRAMMB         int                                 `json:"admitted_ram_mb,omitempty"`
+	WorkflowStage         *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
+	PullRequest           *SandboxJobPullRequestLink          `json:"pull_request,omitempty"`
+	// Matrix is the trigger combination the job runs, as NAME=value,NAME=value.
+	Matrix                   string                         `json:"matrix,omitempty"`
+	PreviousOutputs          api.SandboxJobOutputs          `json:"previous_outputs,omitempty"`
+	Definition               *api.SandboxJobDefinitionRef   `json:"definition,omitempty"`
+	RequestedRevision        int                            `json:"requested_revision,omitempty"`
+	SecretBindings           []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
+	EffectiveNetwork         *api.SandboxNetwork            `json:"effective_network,omitempty"`
+	TemplateID               string                         `json:"template_id,omitempty"`
+	TemplateBuild            *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
+	RerunOf                  string                         `json:"rerun_of,omitempty"`
+	WorkspaceStartSnapshotID string                         `json:"workspace_start_snapshot_id,omitempty"`
+	WorkspaceSource          *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
+	WorkspaceCheckout        *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
+	SourceSnapshot           *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
 }
 
 type SandboxJob struct {
@@ -105,6 +107,7 @@ func (j SandboxJob) View() api.SandboxJob {
 	view := api.SandboxJob{ID: j.ID, SandboxID: j.SandboxID, State: j.State, CancelRequested: j.CancelRequested,
 		WorkflowRunID: j.Request.WorkflowRunID,
 		RAMMB:         j.Request.AdmittedRAMMB,
+		Matrix:        api.SandboxJobMatrixValues(j.Request.Matrix),
 		Definition:    j.Request.Definition, Outputs: p.Outputs, OutputError: p.OutputError,
 		Concurrency: j.Request.Concurrency, Queue: p.Queue, Quality: p.Quality,
 		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network, Steps: j.StepResults(), Artifacts: p.Artifacts,
@@ -202,7 +205,8 @@ func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	if r.WorkflowStage != nil || j.Request.WorkflowStage != nil {
 		return r.WorkflowStage != nil && j.Request.WorkflowStage != nil && *r.WorkflowStage == *j.Request.WorkflowStage
 	}
-	if r.PullRequest != nil || j.Request.PullRequest != nil {
+	// A manual rerun keeps the link, and is told apart by its parent below.
+	if r.RerunOf == "" && (r.PullRequest != nil || j.Request.PullRequest != nil) {
 		return r.PullRequest != nil && j.Request.PullRequest != nil && *r.PullRequest == *j.Request.PullRequest
 	}
 	if r.WorkspaceSource != nil {
