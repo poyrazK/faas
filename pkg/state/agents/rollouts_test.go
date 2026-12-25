@@ -262,3 +262,53 @@ func TestRolloutEndsWithTheRelease(t *testing.T) {
 		t.Fatalf("promoting an ended rollout: %v", err)
 	}
 }
+
+// Showing or saving an offer takes no run of a rollout, and shows the most
+// that either version can cost.
+func TestOffersDuringARollout(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	d := declared("two")
+	d[0].Spec.Rollout, d[0].Spec.TimeoutSec = fifth, 60
+	pins, err := r.s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setDeployment(t, r.pool, r.live, "superseded", "complete", 0)
+	r.live = deployment(t, r.pool, `{"triage":2}`, "live", "complete", 100)
+	if pins["triage"] != 2 {
+		t.Fatalf("version %d", pins["triage"])
+	}
+	usage := agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingUsage, ComputeMillicentsPerGBHour: 100_000}
+	saved, version, err := r.s.PutOffer(ctx, account, "triage", usage, 5)
+	if err != nil || version.Version != 2 || saved.MaxRunMillicents == nil {
+		t.Fatalf("offer %+v of version %d, %v", saved, version.Version, err)
+	}
+	var plan string
+	if err := r.pool.QueryRow(ctx, `SELECT plan FROM accounts WHERE id = $1`, account).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	next := agents.MaxRunMillicents(usage, version, api.Plan(plan))
+	version.TimeoutSec = spec().TimeoutSec
+	old := agents.MaxRunMillicents(usage, version, api.Plan(plan))
+	if old <= next || *saved.MaxRunMillicents != old {
+		t.Fatalf("shows at most %d, want the old version's %d, not %d", *saved.MaxRunMillicents, old, next)
+	}
+	if first := admit(t, r.s, agents.Admission{}); first.AgentVersion != 2 {
+		t.Fatalf("the first run got version %d", first.AgentVersion)
+	}
+	for range 5 {
+		if list, err := r.s.Offers(ctx, account); err != nil || len(list) != 1 || list[0].MaxRunMillicents == nil || *list[0].MaxRunMillicents != old {
+			t.Fatalf("offers %+v, %v", list, err)
+		}
+	}
+	if got := r.runs(4, 2); got != 0 {
+		t.Fatalf("version 2 took %d of the next 4 runs", got)
+	}
+	if _, err := r.s.ChangeRollout(ctx, account, "triage", api.AgentRolloutPromote); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.s.Offer(ctx, account, "triage"); err != nil || got.MaxRunMillicents == nil || *got.MaxRunMillicents != next {
+		t.Fatalf("after the rollout: %+v, %v; want %d", got, err, next)
+	}
+}

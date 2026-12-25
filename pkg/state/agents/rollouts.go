@@ -65,6 +65,24 @@ func (s *Store) rolloutVersion(ctx context.Context, tx pgx.Tx, accountID, agentI
 	return int(version), nil
 }
 
+// rolloutVersions are the versions rolloutVersion chooses from.
+func rolloutVersions(at sqlc.AgentRolloutPositionRow, released int) ([]int, error) {
+	settings, err := rolloutSettings(at.Rollout)
+	if err != nil {
+		return nil, err
+	}
+	current := int(at.CurrentVersion)
+	switch {
+	case current == released:
+		return []int{released}, nil
+	case at.WentBack:
+		return []int{current}, nil
+	case current == 0 || at.SettledBefore || settings == nil:
+		return []int{released}, nil
+	}
+	return []int{released, current}, nil
+}
+
 func (s *Store) settleVersion(ctx context.Context, tx pgx.Tx, accountID, agentID string, from, to int) error {
 	err := s.q.InsertSettledAgentVersion(ctx, tx, sqlc.InsertSettledAgentVersionParams{AccountID: accountID, AgentID: agentID,
 		FromVersion: optInt(from), ToVersion: int32(to)})

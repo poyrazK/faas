@@ -17,7 +17,7 @@ func TestResolveDeploymentPolicyNames(t *testing.T) {
 	pool, s := deployFixture(t)
 	ctx := context.Background()
 	const mcp, search, model = "c0000000-0000-4000-8000-000000000011", "c0000000-0000-4000-8000-000000000012", "c0000000-0000-4000-8000-000000000013"
-	if _, err := pool.Exec(ctx, `ALTER TABLE outbound_integrations ADD COLUMN origin text, ADD COLUMN provider_auth_mode text,
+	if _, err := pool.Exec(ctx, `ALTER TABLE outbound_integrations ADD COLUMN provider_auth_mode text,
  ADD COLUMN credential_source text, ADD COLUMN allowed_methods text[], ADD COLUMN allowed_path_prefixes text[],
  ADD COLUMN daily_request_limit bigint, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
  CREATE TABLE outbound_integration_credentials (integration_id uuid,account_id uuid,updated_at timestamptz NOT NULL DEFAULT now())`); err != nil {
