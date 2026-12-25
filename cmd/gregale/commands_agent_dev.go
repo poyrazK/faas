@@ -411,6 +411,9 @@ func printAgentDevResult(client *Client, id string) int {
 		}
 		return code
 	}
+	if outputs.Partial {
+		PrintWarn(osStdout, "The run did not succeed; its result and files may be incomplete")
+	}
 	if len(outputs.Result) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "\nresult.json\n%s\n", terminalSafe(string(outputs.Result)))
 	}

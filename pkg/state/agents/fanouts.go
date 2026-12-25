@@ -22,6 +22,9 @@ import (
 // claims; they deliver and announce nothing. AdvanceFanouts scores them and
 // ends the run with the winner's outputs.
 
+// ErrFanoutSold refuses a fan-out of a run charged under an offer.
+var ErrFanoutSold = errors.New("agents: a run sold to a customer does not fan out")
+
 // fanoutMember places a member run in its fan-out and says what it does
 // differently from its version.
 type fanoutMember struct {
@@ -112,7 +115,7 @@ func (s *Store) fanOut(ctx context.Context, tx pgx.Tx, a Admission, agentID stri
 		c.DedupeKey, c.Workflow, c.Callback, c.Issue, c.Fanout = "", nil, nil, nil, nil
 		c.member = &fanoutMember{fanoutRunID: id, role: api.AgentFanoutCandidate, ordinal: i + 1,
 			override: RunOverride{Preset: agentfanout.Variant(f, i), KeepWorkspace: f.Test != ""}}
-		if _, err := s.insertLinkedRun(ctx, tx, c, agentID, version); err != nil {
+		if _, err := s.insertLinkedRun(ctx, tx, c, agentID, version, Offer{}); err != nil {
 			return fmt.Errorf("fan-out candidate %d: %w", i+1, err)
 		}
 	}
@@ -327,7 +330,7 @@ func (s *Store) startTest(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	a.ContinueFrom, a.Checkout, a.InputUntrusted = candidates[i].ID, from.checkout, true
 	a.member = &fanoutMember{fanoutRunID: runID, role: api.AgentFanoutTest, ordinal: ordinal, override: RunOverride{TestCommand: spec.Test}}
-	if _, err := s.insertLinkedRun(ctx, tx, a, agentID, version); err != nil {
+	if _, err := s.insertLinkedRun(ctx, tx, a, agentID, version, Offer{}); err != nil {
 		return fmt.Errorf("start test of candidate %d: %w", ordinal, err)
 	}
 	return nil
@@ -355,7 +358,7 @@ func (s *Store) startJudge(ctx context.Context, tx pgx.Tx, a Admission, agentID 
 	prompt := agentfanout.JudgePrompt(ordinals, judge.Instructions)
 	a.Prompt, a.InputUntrusted = &prompt, true
 	a.member = &fanoutMember{fanoutRunID: runID, role: api.AgentFanoutJudgeRun, override: RunOverride{Preset: judge.Preset, ModelsOnly: true}}
-	if _, err := s.insertLinkedRun(ctx, tx, a, agentID, version); err != nil {
+	if _, err := s.insertLinkedRun(ctx, tx, a, agentID, version, Offer{}); err != nil {
 		return fmt.Errorf("start judge: %w", err)
 	}
 	return nil

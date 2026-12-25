@@ -250,6 +250,15 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// What a run knows about its own limits (ADR-20261027090010 amendment 2): how
+// long it may take, the Unix time it is stopped at, and what its model calls
+// may cost.
+const (
+	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
+	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
+	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
+)
+
 // AgentCapabilityBrowse is the capability gateway's gregale_browse tool
 // (ADR-20261027090016 amendment 4): the agent tool catalog's browse, which
 // apid admits as a browser sandbox task for the run.
@@ -307,6 +316,28 @@ type AgentCapabilityPolicy struct {
 type AgentCapabilityTool struct {
 	Name string `json:"name"`
 	Mode string `json:"mode"`
+	// Approver is who may decide a call that waits: only the seller, or also
+	// the platform tenant the run is for (ADR-20261222164500 §8). Empty is
+	// the seller.
+	Approver string `json:"approver,omitempty"`
+}
+
+// Who decides a tool's approvals.
+const (
+	AgentApproverSeller   = "seller"
+	AgentApproverCustomer = "customer"
+)
+
+// Approver is who may decide a waiting call of the tool.
+func (p *AgentCapabilityPolicy) Approver(tool string) string {
+	if p != nil {
+		for _, t := range p.Tools {
+			if t.Name == tool && t.Approver == AgentApproverCustomer {
+				return AgentApproverCustomer
+			}
+		}
+	}
+	return AgentApproverSeller
 }
 
 // AgentCapabilityBudgets are a run's capability budgets. ToolCalls 0 takes
@@ -464,9 +495,11 @@ type AgentRunApprovalRequestedWebhookPayload struct {
 	ArgumentsSHA256  string `json:"arguments_sha256"`
 	ArgumentsSummary string `json:"arguments_summary"`
 	// ArgumentsIncomplete says the summary is not all of what the call sends.
-	ArgumentsIncomplete bool      `json:"arguments_incomplete,omitempty"`
-	Reason              string    `json:"reason,omitempty"`
-	ExpiresAt           time.Time `json:"expires_at"`
+	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	// Approver is customer when the run's tenant may decide the call too.
+	Approver  string    `json:"approver,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // AgentRunArgumentsIncomplete reports whether an approval's summary differs
@@ -605,6 +638,9 @@ type AgentOutputFile struct {
 
 // AgentRunOutputs is a finished run's stored outputs.
 type AgentRunOutputs struct {
+	// Partial marks what a run that did not succeed left behind: it may be
+	// incomplete, and it is never delivered.
+	Partial      bool               `json:"partial,omitempty"`
 	Result       json.RawMessage    `json:"result,omitempty"`
 	Files        []AgentOutputFile  `json:"files"`
 	LogTail      string             `json:"log_tail"`

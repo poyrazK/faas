@@ -359,7 +359,7 @@ func attachBranchDeploymentTx(ctx context.Context, tx pgx.Tx, input projectEnvir
 }
 
 // copyBranchDeploymentArtifactTx stamps a source deployment's artifact,
-// sidecar layers and reload signals on a deployment that reuses it.
+// agent card, sidecar layers and reload signals on a deployment that reuses it.
 func copyBranchDeploymentArtifactTx(ctx context.Context, tx pgx.Tx, sourceID string, d Deployment, created *Deployment) error {
 	q := new(sqlc.Queries)
 	if err := q.SetProjectEnvironmentCloneDeploymentArtifact(ctx, tx, sqlc.SetProjectEnvironmentCloneDeploymentArtifactParams{
@@ -367,6 +367,11 @@ func copyBranchDeploymentArtifactTx(ctx context.Context, tx pgx.Tx, sourceID str
 		SignalKnown: d.SecretReloadSignalKnown, Signal: d.SecretReloadSignal, RuntimeBase: d.RuntimeBase,
 	}); err != nil {
 		return mapErr(err)
+	}
+	// Copies nothing for a sandbox of another app.
+	if err := q.CopyDeploymentAgentCard(ctx, tx, sqlc.CopyDeploymentAgentCardParams{
+		FromDeployment: mustPgUUID(sourceID), ToDeployment: mustPgUUID(created.ID)}); err != nil {
+		return fmt.Errorf("copy agent card to branch deployment: %w", mapErr(err))
 	}
 	layers, err := q.ReadProjectEnvironmentCloneSidecarLayers(ctx, tx, mustPgUUID(sourceID))
 	if err != nil {

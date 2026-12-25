@@ -466,7 +466,7 @@ func (f *fakeStore) RunOutputs(context.Context, string, string) (agentstore.Outp
 
 func TestGetRunOutputs(t *testing.T) {
 	path := map[string]string{"id": runID}
-	for state, want := range map[string]int{agentstore.StateSucceeded: http.StatusOK, agentstore.StateRunning: http.StatusConflict} {
+	for state, want := range map[string]int{agentstore.StateSucceeded: http.StatusOK, agentstore.StateTimedOut: http.StatusOK, agentstore.StateRunning: http.StatusConflict} {
 		store := &fakeStore{run: &agentstore.Run{ID: runID, State: state}}
 		rec := serve(newHandler(store).GetRunOutputs, api.PlanPro, http.MethodGet, "/v1/agent-runs/"+runID+"/outputs", "", path)
 		if rec.Code != want {
@@ -475,6 +475,7 @@ func TestGetRunOutputs(t *testing.T) {
 		if want == http.StatusOK {
 			var out api.AgentRunOutputs
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Files) != 2 || out.LogTail != "done" ||
+				out.Partial != (state != agentstore.StateSucceeded) ||
 				strings.Contains(rec.Body.String(), "agents/outputs") {
 				t.Fatalf("outputs %+v %v", out, err)
 			}

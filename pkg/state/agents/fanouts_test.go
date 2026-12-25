@@ -322,3 +322,33 @@ func TestVersionFanoutAppliesToItsRuns(t *testing.T) {
 		t.Errorf("count 1 fanned out: %+v", run)
 	}
 }
+
+// adr: 20261224162000 — an offer promises the price and the most of one run,
+// so a run charged under one does not fan out; the same agent's own runs do.
+func TestSoldRunsDoNotFanOut(t *testing.T) {
+	s, pool := offered(t)
+	ctx := context.Background()
+	fanned := spec()
+	fanned.Fanout = &api.AgentFanout{Count: 2, Pick: api.AgentFanoutPickCheapest}
+	if _, _, err := s.AddVersion(ctx, account, "triage", fanned, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PutOffer(ctx, account, "triage", offer(500), 5); err != nil {
+		t.Fatal(err)
+	}
+	sold, err := admitErr(s, agents.Admission{TenantID: tenant})
+	if err != nil || sold.Fanout != nil || sold.State != agents.StateQueued {
+		t.Fatalf("sold run %+v %v", sold, err)
+	}
+	if _, err := admitErr(s, agents.Admission{TenantID: tenant, Fanout: fanned.Fanout}); !errors.Is(err, agents.ErrFanoutSold) {
+		t.Fatalf("explicit fan-out of a sold run: %v", err)
+	}
+	own, err := admitErr(s, agents.Admission{})
+	if err != nil || own.Fanout == nil || len(own.Fanout.Members) != 2 {
+		t.Fatalf("own run %+v %v", own, err)
+	}
+	var charges int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_charge_queue`).Scan(&charges); err != nil || charges != 1 {
+		t.Fatalf("queued charges %d %v", charges, err)
+	}
+}

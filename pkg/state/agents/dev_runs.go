@@ -59,7 +59,7 @@ func (s *Store) AdmitDevRun(ctx context.Context, a Admission, target DeployTarge
 		if err := s.useDevSource(ctx, tx, &a); err != nil {
 			return err
 		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, Offer{})
 		return err
 	})
 	if err != nil {

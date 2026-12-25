@@ -117,7 +117,7 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 			return err
 		}
 		run, err := s.admitVersion(ctx, tx, Admission{AccountID: t.AccountID, Agent: t.Agent, Trigger: api.AgentRunTriggerTest,
-			Inputs: c.Inputs, Limits: limits}, agent.ID, number)
+			Inputs: c.Inputs, Limits: limits}, agent.ID, number, Offer{})
 		if err != nil {
 			return err
 		}

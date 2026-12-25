@@ -236,6 +236,8 @@ type MemStore struct {
 	abuseStrikes map[string][]AccountAbuseStrike
 	// signupFacts is each account's sign-up record (ADR-20261113160000).
 	signupFacts map[string]AccountSignupFacts
+	// docsFeedback is every docs page report (ADR-20261223190000).
+	docsFeedback []DocsFeedback
 	// heldLinks is each account's links to abuse-held accounts
 	// (ADR-20261114174600).
 	heldLinks map[string][]AccountHeldLink
@@ -629,6 +631,7 @@ type MemStore struct {
 	outboundAIRequestContent      map[string]OutboundAIRequestContent
 	outboundAIReplays             map[string]OutboundAIReplay
 	outboundAIEvaluations         map[string]OutboundAIEvaluation
+	outboundAIEvaluationSchedules map[outboundAIEvaluationScheduleKey]OutboundAIEvaluationSchedule
 	outboundAIPrompts             map[string]OutboundAIPrompt
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
@@ -1535,6 +1538,12 @@ type MemStore struct {
 	// tenants' health scores (ADR-20261220191127).
 	platformTenantHealth     map[string]PlatformTenantHealth
 	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// platformTenantRefusals counts refusals by tenant, day, kind and
+	// feature (ADR-20261223121500).
+	platformTenantRefusals map[memTenantRefusalKey]PlatformTenantRefusal
+	// platformTenantUpgradeSignals is when each tenant's upgrade signal was
+	// last published.
+	platformTenantUpgradeSignals map[string]PlatformTenantUpgradeMark
 	// customerHealthLocked is the health pass lock.
 	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
@@ -24228,7 +24237,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 	secret.UpdatedAt = now
 	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
-		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
+		m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, now)
 	}
 	return nil
 }
@@ -24245,11 +24254,31 @@ func (m *MemStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRe
 	for key, secret := range m.secrets {
 		if secret.ManagedCredentialRef == credentialRef {
 			m.deleteRuntimeAppSecretLocked(key)
-			m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, time.Now().UTC())
+			m.markManagedPostgresBindingChangedLocked(secret.AppID, secret.Scope, time.Now().UTC())
 			return nil
 		}
 	}
 	return nil
+}
+
+// markManagedPostgresBindingChangedLocked mirrors
+// stampManagedBindingRuntimeConfigChange.
+func (m *MemStore) markManagedPostgresBindingChangedLocked(appID, scope string, changedAt time.Time) {
+	live := scope == "" || scope == DefaultEnvScope
+	for _, d := range m.deployments {
+		live = live || d.AppID == appID && d.Scope == scope && d.Status == DeployLive && d.DeletedAt == nil
+	}
+	if live {
+		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(appID, changedAt)
+		return
+	}
+	if _, ok := m.runtimeConfigChangedAt[appID]; !ok {
+		if m.runtimeConfigChangedAt == nil {
+			m.runtimeConfigChangedAt = map[string]time.Time{}
+		}
+		m.runtimeConfigChangedAt[appID] = changedAt
+	}
+	m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, scope, changedAt)
 }
 
 // markAppRuntimeConfigChangedAndSnapshotsStaleLocked mirrors the transaction
@@ -25793,6 +25822,11 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 			delete(m.platformTenantConsumerPolicies, tid)
 		}
 	}
+	for key, r := range m.platformTenantRefusals {
+		if r.AccountID == id {
+			delete(m.platformTenantRefusals, key)
+		}
+	}
 	m.purgeAccountFeaturesLocked(id)
 	for surfaceID, tenantID := range m.platformTenantBySurface {
 		if _, exists := m.platformTenants[tenantID]; !exists {
@@ -26228,7 +26262,8 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 	}
 	delete(m.legalAcceptances, id) // ON DELETE CASCADE
 	delete(m.signupFacts, id)      // ON DELETE CASCADE
-	delete(m.heldLinks, id)        // ON DELETE CASCADE (as the new account)
+	m.docsFeedback = slices.DeleteFunc(m.docsFeedback, func(f DocsFeedback) bool { return f.AccountID == id })
+	delete(m.heldLinks, id) // ON DELETE CASCADE (as the new account)
 	for other, links := range m.heldLinks {
 		kept := links[:0]
 		for _, l := range links {

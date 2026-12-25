@@ -102,12 +102,19 @@ SELECT a.id::text AS app_id, a.slug,
   coalesce((SELECT jsonb_agg(jsonb_build_object('scope', e.scope, 'key', e.key, 'digest', md5(e.value)) ORDER BY e.scope, e.key)
     FROM app_envs e WHERE e.app_id = a.id AND e.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS variables,
   coalesce((SELECT jsonb_agg(jsonb_build_object('scope', s.scope, 'key', s.key, 'digest', coalesce(s.value_hash, md5(s.ciphertext)),
-      'managed', s.managed_postgres_binding_id IS NOT NULL OR s.managed_object_storage_credential_id IS NOT NULL) ORDER BY s.scope, s.key)
+      'managed', CASE WHEN s.managed_postgres_binding_id IS NOT NULL THEN 'postgres' WHEN s.managed_object_storage_credential_id IS NOT NULL THEN 'object_storage' ELSE '' END) ORDER BY s.scope, s.key)
     FROM app_secrets s WHERE s.app_id = a.id AND s.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS secrets,
   (SELECT count(*) FROM app_envs e WHERE e.app_id = a.id)::int AS variable_count,
-  (SELECT count(*) FROM app_secrets s WHERE s.app_id = a.id)::int AS secret_count,
+  (SELECT count(*) FROM app_secrets s WHERE s.app_id = a.id
+    AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL)::int AS secret_count,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'scope', b.scope, 'key', b.environment_key, 'database', b.database_id, 'access', b.access,
+      'blocked', CASE WHEN b.access NOT IN ('read_write', 'read_only', 'replica_only', 'migration', 'session') THEN 'access'
+        WHEN EXISTS (SELECT 1 FROM native_postgres_binding_timeouts t WHERE t.binding_id = b.id
+          AND (t.statement_timeout_ms > 0 OR t.lock_timeout_ms > 0 OR t.idle_in_transaction_session_timeout_ms > 0)) THEN 'timeouts'
+        WHEN b.state <> 'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN 'not_ready' ELSE '' END) ORDER BY b.scope, b.environment_key)
+    FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted'), '[]'::jsonb)::jsonb AS postgres_bindings,
+  (SELECT count(*) FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.state <> 'deleted')::int AS postgres_binding_count,
   array_remove(ARRAY[
-    CASE WHEN EXISTS (SELECT 1 FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted') THEN 'postgres' END,
     CASE WHEN EXISTS (SELECT 1 FROM object_storage_s3_credentials c WHERE c.managed_app_id = a.id AND c.managed_scope IN ('default', 'production') AND c.status = 'active') THEN 'object_storage' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,
@@ -158,6 +165,20 @@ WHERE e.app_id = copied.app_id AND e.key = copied.key AND e.scope = 'production'
 DELETE FROM app_secrets s USING (SELECT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id, unnest(sqlc.arg(keys)::text[]) AS key) copied
 WHERE s.app_id = copied.app_id AND s.key = copied.key AND s.scope = 'production'
   AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL;
+
+-- The binding reconciler revokes these. A current lease is kept, so a login
+-- still being made is not revoked before it exists.
+-- name: MarkProjectReleaseStartBindingsDeleting :exec
+UPDATE managed_postgres_bindings SET state = 'deleting', attempt_count = 0, last_error_code = NULL, retry_at = clock_timestamp(), updated_at = clock_timestamp()
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND account_id = sqlc.arg(account_id)::uuid AND scope = 'production' AND state NOT IN ('deleting', 'deleted');
+
+-- name: AppScopeHasLiveDeployment :one
+SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.scope = sqlc.arg(scope)::text
+  AND d.status = 'live' AND d.deleted_at IS NULL);
+
+-- name: EnsureAppRuntimeConfigChange :exec
+INSERT INTO app_runtime_config_changes(app_id, changed_at) VALUES (sqlc.arg(app_id)::uuid, clock_timestamp())
+ON CONFLICT (app_id) DO NOTHING;
 
 -- name: AppRevisionPinTTL :one
 SELECT coalesce((manifest->>'revision_pin_ttl_seconds')::int, 0)::int FROM apps WHERE id = sqlc.arg(app_id)::uuid;

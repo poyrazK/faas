@@ -5046,6 +5046,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -5440,6 +5441,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,
@@ -15656,6 +15658,24 @@ WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imag
 INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
 SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN deployments d ON d.app_id = c.app_id
  WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: SaveDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+-- source declares.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: CopyBuildArtifactAgentCard :exec
+-- A candidate that reuses a signed build serves the card of the deployment
+-- that was built.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = sqlc.arg(artifact_id)::uuid AND d.id = sqlc.arg(deployment_id)::uuid
 ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: StampDeploymentRuntimeBase :exec

@@ -181,6 +181,14 @@ Content is deleted after 7 days, even when the timeline stays longer. Each side
 of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
 events continue without content, and `content_dropped` counts them.
 
+## Results of a run that did not succeed
+
+When partial results are available, a run that failed, timed out or was cancelled
+still returns what it had written to `output/`.
+`GET /v1/agent-runs/{id}/outputs` then has `"partial": true`: the result and files
+may be incomplete. A `result.json` that is not valid JSON and files over the limits
+are left out. Partial results are never delivered or passed to a workflow step.
+
 ## Continue a run
 
 A run starts from nothing and its machine is destroyed when it ends. Set
@@ -260,6 +268,8 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - The test has no models and no tools. It gets the files the try left behind, so
   a try whose files are too large to keep fails it.
 - `"fanout": {"count": 1}` on a run turns off the agent's own fan-out.
+- A run of an agent you sell to your customers, charged to one of them, always
+  runs once.
 - Continuing the run continues the winner.
 - `gregale agent dev` and release test cases run the task once.
 

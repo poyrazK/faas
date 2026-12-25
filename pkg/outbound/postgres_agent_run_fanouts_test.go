@@ -55,11 +55,11 @@ func TestPostgresAgentRunFanoutBudget(t *testing.T) {
 	}
 	reserve := func(run int, lease string, cost int64) bool {
 		t.Helper()
-		fits, err := a.ReserveAgentRunSpend(ctx, runs[run].RunID, account, lease, 900, cost, time.Now().Add(time.Minute))
+		decision, err := a.ReserveAgentRunSpend(ctx, runs[run].RunID, account, lease, 900, cost, time.Now().Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fits
+		return decision.Granted
 	}
 	if !reserve(0, "a", 600) || reserve(1, "b", 600) || !reserve(1, "c", 400) {
 		t.Fatal("reservations of two members passed the shared budget")
