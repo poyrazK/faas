@@ -21518,6 +21518,12 @@
       "push_branches",
       "repository",
       "repository_id",
+      "schedule_branch",
+      "schedule_cron",
+      "schedule_error",
+      "schedule_next_at",
+      "schedule_timezone",
+      "schedule_try_at",
       "skip_pull_requests",
       "updated_at"
     ],

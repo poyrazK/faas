@@ -424,7 +424,15 @@ through a write link, neither carrying another credential; forwards a local
 port to a guest TCP echo server with `gregale sandbox session port-forward`;
 and reaches that server through a public TCP port (`tcp: true`), which
 survives the port being exposed again without `tcp` and closes once the port
-is removed. On its own persistent session (ADR-20261122132055) it pauses,
+is removed. Workspace sync (ADR-20261218140941) goes through the CLI: a two-way
+sync that sends only the changed chunks of a large file, conflicts and
+keep-both, merged edits, the bulk-delete stop, `undo`, and `sandbox dev`;
+`sync -- <program>` with a failing program's exit code and files, its time
+limit, and nothing run after a conflict; `--diff`, then `--only` with the
+reviewed version, refused once the file changed; and a fork's first sync
+starting from its source's record, then `transfer` back into the source (dry
+run, the source's own edit kept, a conflict that changes nothing), with the
+conflict settled by `gregale_transfer_sandbox_files` over hosted MCP. On its own persistent session (ADR-20261122132055) it pauses,
 resumes with a file and a running process kept (not `resumed_cold`), and
 forks one ephemeral session that holds both. On another it checks implicit
 resume: with the session paused its public TCP port refuses connections
