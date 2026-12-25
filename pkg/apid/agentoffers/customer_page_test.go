@@ -111,9 +111,6 @@ func (p fakePages) AgentPageHosts(context.Context, string) (map[string]string, e
 func (s fakeStore) Offers(context.Context, string) ([]agentstore.Offer, error) {
 	return s.f.offers, nil
 }
-func (s fakeStore) CustomerAgents(context.Context, string, string) ([]agentstore.CustomerAgent, error) {
-	return s.f.agents, nil
-}
 func (s fakeStore) CreateCustomerSchedule(_ context.Context, _, _ string, in agentstore.NewSchedule) (agentstore.Schedule, error) {
 	s.f.schedule = in
 	return agentstore.Schedule{ID: "s", AgentName: in.Agent, Cron: in.Cron, Timezone: in.Timezone, State: agentstore.ScheduleActive, NextAt: in.FirstAt}, in.CheckInputs(testSchema)
@@ -199,7 +196,7 @@ func TestOfferConnections(t *testing.T) {
 }
 
 func agentFor(title, connections string) agentstore.CustomerAgent {
-	return agentstore.CustomerAgent{Title: title, OfferSpec: agentstore.OfferSpec{Title: title, Connections: connections}}
+	return agentstore.CustomerAgent{OfferSpec: agentstore.OfferSpec{Title: title, Connections: connections}}
 }
 
 func TestCustomerConnections(t *testing.T) {
