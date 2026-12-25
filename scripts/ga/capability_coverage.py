@@ -284,6 +284,7 @@ RULES = [
     (r"logs?$|^log-|log-archive|tail|logarchive|/logs", "Logs, tail"),
     (r"metrics|analytics|request-telemetry|telemetry|long-lived-latency", "App, service and account metrics"),
     # --- data
+    (r"gregale-models|ai-models?-|ai-models$|^ai-supplied-|aimodels", "AI models supplied by Gregale"),
     (r"ai-gateway|ai-access|aigateway|^ai$|llm|moderation|prompt", "AI gateway"),
     (r"outbound|integration", "Outbound integrations"),
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
