@@ -4008,7 +4008,8 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches,
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
-       COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error
+       COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -4020,15 +4021,17 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
         sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
-        sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz)
+        sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz,
+        sqlc.arg(matrix)::jsonb)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
-    schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='', updated_at=now();
+    schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
+    matrix=excluded.matrix, updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
@@ -4068,13 +4071,13 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(rep
   AND (branch='' OR (event='push' AND head_sha=sqlc.arg(head_sha)::text AND stop_reason<>''));
 
 -- name: MatchSandboxJobPullRequestTriggers :many
-SELECT name FROM sandbox_job_pull_request_triggers
+SELECT name, matrix FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
   AND NOT skip_pull_requests AND (cardinality(base_branches)=0 OR sqlc.arg(base_branch)::text=ANY(base_branches))
 ORDER BY name;
 
 -- name: MatchSandboxJobPushTriggers :many
-SELECT name FROM sandbox_job_pull_request_triggers
+SELECT name, matrix FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
   AND sqlc.arg(branch)::text=ANY(push_branches)
 ORDER BY name;
@@ -4088,12 +4091,12 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='waiting';
 -- could give a verdict starts over under a new generation, so reopening the
 -- pull request or pushing the commit again tests it. A schedule tests its
 -- branch again whatever the last result was, unless that run is still going.
-INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,recheck,state,result,reason)
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,matrix,recheck,state,result,reason)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),
-        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),
+        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),sqlc.arg(matrix),
         sqlc.arg(event)='pull_request',CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END,
         NULLIF(sqlc.arg(result)::text,''),sqlc.arg(reason))
-ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha) DO UPDATE SET
+ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
@@ -4106,7 +4109,7 @@ SELECT r.id::text AS id FROM sandbox_job_pull_request_runs r
 WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.repository_id=sqlc.arg(repository_id) AND r.head_sha=sqlc.arg(head_sha)
   AND r.state='done' AND (sqlc.arg(run_id)::text='' OR (r.id::text=sqlc.arg(run_id)::text AND EXISTS (
     SELECT 1 FROM sandbox_job_pull_request_checks c WHERE c.run_id=r.id AND c.number=sqlc.arg(check_number)::int)))
-ORDER BY r.name, r.event, r.pull_number, r.branch FOR UPDATE OF r;
+ORDER BY r.name, r.event, r.pull_number, r.branch, r.matrix FOR UPDATE OF r;
 
 -- name: RerunSandboxJobPullRequestRun :exec
 -- Starts an ended run over, or ends the new attempt at once with a result.
@@ -4132,7 +4135,7 @@ UPDATE sandbox_job_pull_request_runs r
 SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>sqlc.arg(claim_seconds)::int), recheck=r.recheck AND r.stop_reason<>''
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
-    r.event, r.pull_number, r.branch, r.head_sha, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds;
 
@@ -4158,11 +4161,12 @@ WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND stat
 -- The caller has just seen its own commit at the head of the pull request, so
 -- every other live run of this trigger tests an old one. It waits for them. A
 -- push or a schedule lets a running job finish: a busy branch would otherwise
--- never get a result. That wait does not count against the time a run may wait.
+-- never get a result. Runs of the same commit, one per matrix combination, do
+-- not replace each other. That wait does not count against the time a run may wait.
 WITH other AS (
  SELECT o.id, o.stop_reason, o.event='pull_request' OR o.state='waiting' AS replaced FROM sandbox_job_pull_request_runs r
  JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
-   AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.id<>r.id AND o.state<>'done'
+   AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.head_sha<>r.head_sha AND o.state<>'done'
  WHERE r.id=sqlc.arg(id)::text::uuid AND r.claim=sqlc.arg(claim)::text::uuid
 ), stopped AS (
  UPDATE sandbox_job_pull_request_runs o SET stop_reason='superseded', next_at=now(), updated_at=now()
@@ -4229,7 +4233,7 @@ WITH open_run AS (
  ON CONFLICT (run_id) DO UPDATE SET claim=excluded.claim, next_at=excluded.next_at WHERE c.next_at<=now()
  RETURNING c.*
 )
-SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.state,
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.matrix, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
     -- The version GitHub last saw starts with the run's generation then.
     (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
@@ -4606,6 +4610,7 @@ SELECT j.id::text AS job_id, j.state,
  COALESCE(j.request #>> '{template_build,build_id}','')::text AS build_id,
  COALESCE(j.request->>'admitted_ram_mb','0')::int AS ram_mb,
  COALESCE((j.request->'effective_network')::text,'')::text AS network,
+ COALESCE(j.request->>'matrix','')::text AS matrix,
  (j.request ? 'previous_outputs' OR j.request ? 'workspace_source')::boolean AS extra_inputs,
  COALESCE((j.request #>> '{workflow_stage,infrastructure_retry}')::int,0)::int AS infrastructure_retry,
  jsonb_build_object('checkout',j.progress->'checkout','steps',j.progress->'steps',
