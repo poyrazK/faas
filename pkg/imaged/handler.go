@@ -145,6 +145,11 @@ type Handler struct {
 	// upstreamBasesReleased decides the upstream_shared_bases flag for a
 	// deployment's account (ADR-20261205152258); nil releases it to none.
 	upstreamBasesReleased func(platformflags.Subject) bool
+	// sharedImagesReleased decides the shared_sandbox_images flag for an
+	// account (ADR-20261225133000); nil releases it to none.
+	sharedImagesReleased func(platformflags.Subject) bool
+	// sharedImageBuilds serializes this process's work on one shared copy.
+	sharedImageBuilds sharedImageBuilds
 	// upstreamIndex caches the shared index of upstream base digests.
 	upstreamIndex upstreamIndexState
 	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
