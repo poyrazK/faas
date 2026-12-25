@@ -19,7 +19,7 @@ func TestAppFunctionImagePatch(t *testing.T) {
 		"gofn":   {Type: state.AppTypeFunction, Runtime: "go124"},
 		"web":    {Type: state.AppTypeApp, Runtime: "node24"},
 	} {
-		app.AccountID, app.Slug, app.RAMMB, app.Status = e.Acct().ID, slug, 256, state.AppActive
+		app.AccountID, app.Slug, app.RAMMB, app.MaxConcurrency, app.Status = e.Acct().ID, slug, 256, 2, state.AppActive
 		if _, err := store.CreateApp(t.Context(), app); err != nil {
 			t.Fatal(err)
 		}

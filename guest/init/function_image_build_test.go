@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -28,8 +29,8 @@ func TestFunctionImageBecomesTheDeployBase(t *testing.T) {
 			Base map[string]string `json:"base"`
 		} `json:"deploy"`
 		Steps map[string]struct {
-			Inputs        []map[string]string `json:"inputs"`
-			Commands      []map[string]string `json:"commands"`
+			Inputs        []any `json:"inputs"`
+			Commands      []map[string]any `json:"commands"`
 			Secrets       []string            `json:"secrets"`
 			DeployOutputs []any               `json:"deployOutputs"`
 		} `json:"steps"`
@@ -41,7 +42,7 @@ func TestFunctionImageBecomesTheDeployBase(t *testing.T) {
 	if got.Deploy.Base["step"] != functionImageStep || got.Deploy.Base["image"] != "" {
 		t.Errorf("deploy base = %v", got.Deploy.Base)
 	}
-	if len(step.Inputs) != 1 || step.Inputs[0]["image"] != m.RuntimeBaseRef {
+	if want := []any{map[string]any{"image": m.RuntimeBaseRef}}; !reflect.DeepEqual(step.Inputs, want) {
 		t.Errorf("step inputs = %v", step.Inputs)
 	}
 	if len(step.Commands) != 2 || step.Commands[1]["cmd"] != `sh -c 'echo '\''it'\'''` {

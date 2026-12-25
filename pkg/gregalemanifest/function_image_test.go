@@ -43,7 +43,7 @@ func TestFunctionImageSettingsUpdate(t *testing.T) {
 }
 
 func TestFunctionImageValidatedWithTheManifest(t *testing.T) {
-	m := &Manifest{Functions: []FunctionSpec{{Name: "thumbs", Runtime: "go124", Image: &api.FunctionImage{Packages: []string{"ffmpeg"}}}}}
+	m := &Manifest{Functions: []FunctionSpec{{Name: "thumbs", Root: "thumbs", Runtime: "go124", Image: &api.FunctionImage{Packages: []string{"ffmpeg"}}}}}
 	if err := m.validateFunctions(api.PlanPro); err == nil || !strings.Contains(err.Error(), "functions[0].image") {
 		t.Fatalf("err = %v", err)
 	}
