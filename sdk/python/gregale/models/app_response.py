@@ -200,6 +200,9 @@ class AppResponse:
     revision_pin_ttl_seconds: int | Unset = 0
     """Retain superseded live deployments for revision-pinned requests for up to this many seconds. Zero disables
     revision pinning."""
+    old_tab_protection: bool | Unset = False
+    """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
+    revision_pin_ttl_seconds."""
     release_policy: AppResponseReleasePolicy | Unset = UNSET
     """Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive
     health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast
@@ -460,6 +463,8 @@ class AppResponse:
 
         revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
 
+        old_tab_protection = self.old_tab_protection
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -678,6 +683,8 @@ class AppResponse:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -994,6 +1001,8 @@ class AppResponse:
 
         revision_pin_ttl_seconds = d.pop("revision_pin_ttl_seconds", UNSET)
 
+        old_tab_protection = d.pop("old_tab_protection", UNSET)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppResponseReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1252,6 +1261,7 @@ class AppResponse:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             route_metrics_enabled=route_metrics_enabled,

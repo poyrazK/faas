@@ -193,6 +193,10 @@ export type AppResponse = {
    */
   revision_pin_ttl_seconds?: number;
   /**
+   * Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds.
+   */
+  old_tab_protection?: boolean;
+  /**
    * Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';
