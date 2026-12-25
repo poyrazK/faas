@@ -207,7 +207,9 @@ class Bases:
     """The contents of one directory pair's record: a file per SHA-256, or
     many in a pack (pkg/wsync's bases.go)."""
 
-    def __init__(self, state_file: str) -> None:
+    def __init__(self, state_file: str, inherit: Optional["Bases"] = None) -> None:
+        #: Another pair's store, read for what this one does not hold.
+        self._from = inherit
         self._dir = (state_file[: -len(".json")] if state_file.endswith(".json") else state_file) + _BASES_EXT
         #: Where the packs hold each content: pack, offset and size.
         self._packed: Optional[Dict[str, Tuple[str, int, int]]] = None
@@ -243,7 +245,9 @@ class Bases:
 
     def get(self, digest: str) -> Optional[bytes]:
         data = _read(os.path.join(self._dir, digest))
-        return data if data is not None and sha256(data) == digest else self._unpack(digest)
+        if data is None or sha256(data) != digest:
+            data = self._unpack(digest)
+        return data if data is not None or self._from is None else self._from.get(digest)
 
     def put(self, digest: str, data: bytes) -> None:
         os.makedirs(self._dir, mode=0o700, exist_ok=True)
