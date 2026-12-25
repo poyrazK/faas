@@ -176,6 +176,25 @@
     "kind": "operational"
   },
   {
+    "table": "shared_image_layers",
+    "columns": [
+      "builder_node",
+      "created_at",
+      "format",
+      "guest_init_digest",
+      "id",
+      "image_cmd",
+      "image_digest",
+      "image_entrypoint",
+      "last_used_at",
+      "plan",
+      "ready_at",
+      "repository",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "tenant_connection_attempts",
     "columns": [
       "account_id",
@@ -21504,7 +21523,9 @@
       "revision",
       "state",
       "stop_reason",
-      "updated_at"
+      "updated_at",
+      "workflow",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },
@@ -21527,7 +21548,8 @@
       "schedule_timezone",
       "schedule_try_at",
       "skip_pull_requests",
-      "updated_at"
+      "updated_at",
+      "workflow"
     ],
     "kind": "operational"
   },

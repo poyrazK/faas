@@ -22453,6 +22453,8 @@ type SandboxJobPullRequestRun struct {
 	Event               string
 	Branch              string
 	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
 }
 
 type SandboxJobPullRequestTrigger struct {
@@ -22473,6 +22475,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
 	Matrix           []byte
+	Workflow         string
 }
 
 type SandboxJobSecret struct {
@@ -23741,6 +23744,23 @@ type Session struct {
 	LastSeenAt  pgtype.Timestamptz
 	RevokedAt   pgtype.Timestamptz
 	BindingHash pgtype.Text
+}
+
+// ADR-20261225133000: prepared copies of public images shared across accounts; imaged is the only writer. A copy with ready_at NULL is still being built.
+type SharedImageLayer struct {
+	ID              pgtype.UUID
+	StorageKey      string
+	Repository      string
+	ImageDigest     string
+	Plan            string
+	Format          int32
+	GuestInitDigest string
+	ImageEntrypoint []string
+	ImageCmd        []string
+	BuilderNode     string
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	LastUsedAt      pgtype.Timestamptz
 }
 
 type Snapshot struct {

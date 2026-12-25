@@ -1992,6 +1992,7 @@ type Querier interface {
 	DeleteSecretGroupValue(ctx context.Context, db DBTX, arg DeleteSecretGroupValueParams) (int64, error)
 	DeleteSecretRotationPolicy(ctx context.Context, db DBTX, arg DeleteSecretRotationPolicyParams) (int64, error)
 	DeleteSecretSync(ctx context.Context, db DBTX, arg DeleteSecretSyncParams) (int64, error)
+	DeleteSharedImageLayer(ctx context.Context, db DBTX, storageKey string) error
 	// One stage's cursor: a stage may reuse another environment's workflow name
 	// (ADR-20261104120000 amendment 2026-11-29).
 	DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error
@@ -2066,6 +2067,9 @@ type Querier interface {
 	DevBridgeWebhookReplayByID(ctx context.Context, db DBTX, arg DevBridgeWebhookReplayByIDParams) (DevBridgeWebhookReplay, error)
 	DevBridgeWebhookReplayByKey(ctx context.Context, db DBTX, arg DevBridgeWebhookReplayByKeyParams) (DevBridgeWebhookReplay, error)
 	DisableManagedPostgresWakeWithApp(ctx context.Context, db DBTX, databaseID pgtype.UUID) error
+	// The row stays until its artifact's deletion is claimed, so the collector
+	// finds what an interrupted cleanup leaves.
+	DiscardSharedImageReservation(ctx context.Context, db DBTX, storageKey string) error
 	DisconnectGitHubConnection(ctx context.Context, db DBTX, arg DisconnectGitHubConnectionParams) error
 	DisconnectGitHubConnectionApps(ctx context.Context, db DBTX, arg DisconnectGitHubConnectionAppsParams) error
 	DisconnectGitHubConnectionProjects(ctx context.Context, db DBTX, arg DisconnectGitHubConnectionProjectsParams) error
@@ -3067,6 +3071,10 @@ type Querier interface {
 	FindReleaseEventRoutingHandlerRetrySelection(ctx context.Context, db DBTX, arg FindReleaseEventRoutingHandlerRetrySelectionParams) (FindReleaseEventRoutingHandlerRetrySelectionRow, error)
 	FindReleaseEventRoutingRetryBatchSubmission(ctx context.Context, db DBTX, arg FindReleaseEventRoutingRetryBatchSubmissionParams) (FindReleaseEventRoutingRetryBatchSubmissionRow, error)
 	FindRuntimeRelease(ctx context.Context, db DBTX, arg FindRuntimeReleaseParams) (RuntimeRelease, error)
+	// ADR-20261225133000: prepared copies of public images shared by accounts.
+	// A copy with the node's own guest-init wins; an older one still boots, as an
+	// account's own cached image does.
+	FindSharedImageLayer(ctx context.Context, db DBTX, arg FindSharedImageLayerParams) (FindSharedImageLayerRow, error)
 	FindTenantHostnameWildcardOverlap(ctx context.Context, db DBTX, names []string) (string, error)
 	FinishAPISandboxRun(ctx context.Context, db DBTX, arg FinishAPISandboxRunParams) (bool, error)
 	FinishAgentApprovalNotifications(ctx context.Context, db DBTX, arg FinishAgentApprovalNotificationsParams) error
@@ -8330,6 +8338,7 @@ type Querier interface {
 	PublishRuntimeUpgradeOperationBuild(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeOperationBuildParams) (int64, error)
 	PublishRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradePublicEdgeRosterParams) (int64, error)
 	PublishSecretSyncEvent(ctx context.Context, db DBTX, arg PublishSecretSyncEventParams) error
+	PublishSharedImageLayer(ctx context.Context, db DBTX, arg PublishSharedImageLayerParams) (int64, error)
 	// What a pull request's branch copies per app: the source's plain values plus
 	// the pr-preview ones (an upper bound: an overlaid key replaces a copied one),
 	// and the pr-preview secrets that are not managed credentials.
@@ -10184,6 +10193,7 @@ type Querier interface {
 	ReserveProjectReleaseAddition(ctx context.Context, db DBTX, arg ReserveProjectReleaseAdditionParams) error
 	ReserveProjectSubmission(ctx context.Context, db DBTX, arg ReserveProjectSubmissionParams) (int64, error)
 	ReserveRuntimeUpgradeCandidate(ctx context.Context, db DBTX, arg ReserveRuntimeUpgradeCandidateParams) (pgtype.UUID, error)
+	ReserveSharedImageLayer(ctx context.Context, db DBTX, arg ReserveSharedImageLayerParams) error
 	ResetCustomerOperationDelivery(ctx context.Context, db DBTX, arg ResetCustomerOperationDeliveryParams) (int64, error)
 	ResetEnvironmentWorkloadServingReceipt(ctx context.Context, db DBTX, arg ResetEnvironmentWorkloadServingReceiptParams) (int64, error)
 	ResetLoginFailures(ctx context.Context, db DBTX, emailHash string) error
@@ -11017,6 +11027,7 @@ type Querier interface {
 	ShareRuntimeUpgradeExternalFenceAuthority(ctx context.Context, db DBTX, id pgtype.UUID) (RuntimeUpgradeExternalFenceAuthority, error)
 	ShareRuntimeUpgradeGatewayRosterHead(ctx context.Context, db DBTX) (pgtype.UUID, error)
 	ShareRuntimeUpgradePublicEdgeRosterHead(ctx context.Context, db DBTX) (pgtype.UUID, error)
+	SharedImageLayerInUse(ctx context.Context, db DBTX, arg SharedImageLayerInUseParams) (bool, error)
 	SkipAbortedApplicationStandardTargets(ctx context.Context, db DBTX, arg SkipAbortedApplicationStandardTargetsParams) error
 	SkipCancelledCustomerOperationWorkflowSteps(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	SkipPendingWorkflowStep(ctx context.Context, db DBTX, arg SkipPendingWorkflowStepParams) error
@@ -11239,6 +11250,7 @@ type Querier interface {
 	// Best-effort, fire-and-forget. Allowed on revoked rows (observability
 	// signal only; not authorization). pgx interface returns nothing.
 	TouchSessionLastSeen(ctx context.Context, db DBTX, id pgtype.UUID) error
+	TouchSharedImageLayer(ctx context.Context, db DBTX, storageKey string) (int64, error)
 	TrackCronActivationUpload(ctx context.Context, db DBTX, arg TrackCronActivationUploadParams) (int64, error)
 	TrackEnvironmentCronActivationUpload(ctx context.Context, db DBTX, arg TrackEnvironmentCronActivationUploadParams) (int64, error)
 	// adr: 20261217133700
@@ -11390,6 +11402,7 @@ type Querier interface {
 	UnlockTrafficPolicySessionShared(ctx context.Context, db DBTX, lockKey string) (bool, error)
 	UnpinManagedPostgresCutoverBindings(ctx context.Context, db DBTX, id string) error
 	UnpinManagedPostgresCutoverDatabases(ctx context.Context, db DBTX, id string) error
+	UnusedSharedImageLayers(ctx context.Context, db DBTX, arg UnusedSharedImageLayersParams) ([]string, error)
 	UpdateAccountPlan(ctx context.Context, db DBTX, arg UpdateAccountPlanParams) error
 	UpdateAccountStatus(ctx context.Context, db DBTX, arg UpdateAccountStatusParams) error
 	UpdateAgentPool(ctx context.Context, db DBTX, arg UpdateAgentPoolParams) (AgentWorkerPool, error)
