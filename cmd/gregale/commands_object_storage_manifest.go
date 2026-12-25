@@ -73,7 +73,7 @@ func createManifestBuckets(ctx context.Context, client manifestObjectStorageClie
 	}
 	var toCreate []missing
 	for i, dependency := range dependencies {
-		scope, err := manifestScopeForDeclared(dependency.Scope, environment)
+		scope, err := manifestBucketScope(dependency.Scope, environment, catalog)
 		if err != nil {
 			return catalog, fmt.Errorf("bucket dependency %d (%q): %w", i+1, dependency.Bucket, err)
 		}
@@ -109,6 +109,10 @@ func createManifestBuckets(ctx context.Context, client manifestObjectStorageClie
 			PrintProgress(osStderr, "Created bucket %s for %s", bucket.Name, slug)
 		}
 		catalog.Items = append(catalog.Items, bucket)
+		if want.scope == api.DefaultEnvScope && bucket.Scope == "production" {
+			// The project's first production release started since the list.
+			catalog.DefaultScope = bucket.Scope
+		}
 	}
 	return catalog, nil
 }
@@ -162,7 +166,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 	triggerOwners := map[string]bool{}
 	deriveOwners := map[string]bool{}
 	for i, dependency := range matching {
-		scope, err := manifestScopeForDeclared(dependency.Scope, environment)
+		scope, err := manifestBucketScope(dependency.Scope, environment, catalog)
 		if err != nil {
 			return fmt.Errorf("bucket dependency %d (%q): %w", i+1, dependency.Bucket, err)
 		}
@@ -324,6 +328,17 @@ func manifestDeploymentScope(slug, cwd string, environments ...string) (string, 
 		return "", nil
 	}
 	return scope, nil
+}
+
+// manifestBucketScope is the scope a declared bucket is in. A deploy without an
+// environment names the default scope, which is not where the buckets of an app
+// in a production release are (ADR-20261223170000).
+func manifestBucketScope(declared, environment string, catalog api.ObjectBucketList) (string, error) {
+	scope, err := manifestScopeForDeclared(declared, environment)
+	if err == nil && scope == api.DefaultEnvScope && catalog.DefaultScope != "" {
+		return catalog.DefaultScope, nil
+	}
+	return scope, err
 }
 
 func manifestScopeForDeclared(declared, environment string) (string, error) {
