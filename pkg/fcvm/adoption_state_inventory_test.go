@@ -153,6 +153,8 @@ var adoptionInstanceInventory = map[string]string{
 	"freezing":                        "reset",   // no freeze is in flight at startup
 	"parking":                         "reset",   // no park is in flight at startup
 	"parkHeld":                        "reset",   // nor a forward held on one
+	"reclaimYield":                    "reset",   // no reclaim runs at startup
+	"frozenWaiters":                   "reset",   // nor a call waiting on one
 	"IsJob":                           "rebuilt", // job kind
 	"JobStartGateEnabled":             "rebuilt",
 	"JobInteractive":                  "rebuilt",

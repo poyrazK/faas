@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -251,5 +252,54 @@ func TestCompressFrozenHoldsTheFreezeGate(t *testing.T) {
 	}
 	if err := m.ThawWith(t.Context(), "f", ThawOptions{}); err != nil {
 		t.Fatalf("thaw after the pass: %v", err)
+	}
+}
+
+// adr: 20261205174347 amendment 7 — a call that waits for a frozen guest ends
+// the reclaim running on it, in a freeze and in a later pass.
+func TestReclaimYieldsToAWaitingCall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(m *Manager) error
+	}{
+		{"freeze", func(m *Manager) error {
+			_, err := m.Freeze(context.Background(), "f", FreezeOptions{Reclaim: true})
+			return err
+		}},
+		{"later pass", func(m *Manager) error {
+			if _, err := m.Freeze(context.Background(), "f", FreezeOptions{}); err != nil {
+				return err
+			}
+			_, _, err := m.CompressFrozen(context.Background(), "f")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, v := newSwappingManager(t, true)
+			started := make(chan struct{})
+			v.reclaimUntil = func(ctx context.Context) {
+				close(started)
+				select {
+				case <-ctx.Done():
+				case <-time.After(10 * time.Second):
+					t.Error("the reclaim did not yield to the waiting call")
+				}
+			}
+			done := make(chan error, 1)
+			go func() { done <- tc.run(m) }()
+			<-started
+			frozen, err := m.AwaitFrozen(t.Context(), "f")
+			if err != nil || !frozen {
+				t.Fatalf("AwaitFrozen = %v, %v, want a frozen guest to thaw", frozen, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if inst := m.live["f"]; inst.frozenWaiters != 0 || inst.reclaimYield != nil {
+				t.Fatalf("left %d waiters, yield set %v", inst.frozenWaiters, inst.reclaimYield != nil)
+			}
+		})
 	}
 }
