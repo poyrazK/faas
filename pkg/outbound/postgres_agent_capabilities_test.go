@@ -159,6 +159,10 @@ func TestPostgresLostAttemptCannotAct(t *testing.T) {
 	}
 	start := func() AgentRunIdentity {
 		t.Helper()
+		// A restarted run waits before its next start.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET updated_at = now() - interval '1 hour' WHERE state = 'queued'`); err != nil {
+			t.Fatal(err)
+		}
 		lease := uuid.NewString()
 		claim, found, err := store.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 })
 		if err != nil || !found {
