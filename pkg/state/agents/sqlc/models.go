@@ -9,10 +9,20 @@ import (
 )
 
 type Account struct {
-	ID          pgtype.UUID
-	Plan        string
-	Status      string
-	AbuseHoldAt pgtype.Timestamptz
+	ID              pgtype.UUID
+	Plan            string
+	Status          string
+	SuspendedReason pgtype.Text
+	AbuseHoldAt     pgtype.Timestamptz
+	AbuseHoldReason pgtype.Text
+}
+
+type AccountAbuseStrike struct {
+	ID        int64
+	AccountID pgtype.UUID
+	Reason    string
+	AppID     pgtype.UUID
+	StruckAt  pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -1236,6 +1246,11 @@ type Org struct {
 	DeletedPending         bool
 	Plan                   string
 	Slug                   string
+	Status                 string
+	SuspendedReason        pgtype.Text
+	AbuseHoldAt            pgtype.Timestamptz
+	AbuseHoldReason        pgtype.Text
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiTagUsageDaily struct {

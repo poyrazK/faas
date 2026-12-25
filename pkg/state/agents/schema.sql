@@ -7,7 +7,16 @@ CREATE TABLE accounts (
  id uuid NOT NULL,
  plan text NOT NULL,
  status text NOT NULL,
- abuse_hold_at timestamptz
+ suspended_reason text,
+ abuse_hold_at timestamptz,
+ abuse_hold_reason text
+);
+CREATE TABLE account_abuse_strikes (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ account_id uuid NOT NULL,
+ reason text NOT NULL,
+ app_id uuid,
+ struck_at timestamptz NOT NULL
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,
@@ -15,7 +24,12 @@ CREATE TABLE orgs (
  personal_owner_account_id uuid,
  deleted_pending boolean NOT NULL,
  plan text NOT NULL,
- slug text NOT NULL
+ slug text NOT NULL,
+ status text NOT NULL,
+ suspended_reason text,
+ abuse_hold_at timestamptz,
+ abuse_hold_reason text,
+ updated_at timestamptz NOT NULL
 );
 CREATE TABLE api_consumers (
  id uuid NOT NULL DEFAULT gen_random_uuid(),
