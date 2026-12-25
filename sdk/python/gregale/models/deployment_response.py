@@ -101,6 +101,7 @@ class DeploymentResponse:
     kind: str
     status: str
     created_at: datetime.datetime
+    task_rollouts_enabled: bool | Unset = UNSET
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     """Retained-event evidence and the gate decision for a production promotion."""
     canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
@@ -348,6 +349,8 @@ class DeploymentResponse:
         status = self.status
 
         created_at = self.created_at.isoformat()
+
+        task_rollouts_enabled = self.task_rollouts_enabled
 
         event_loss_promotion: dict[str, Any] | Unset = UNSET
         if not isinstance(self.event_loss_promotion, Unset):
@@ -737,6 +740,8 @@ class DeploymentResponse:
                 "created_at": created_at,
             }
         )
+        if task_rollouts_enabled is not UNSET:
+            field_dict["task_rollouts_enabled"] = task_rollouts_enabled
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
         if canary_cache_preflight is not UNSET:
@@ -939,6 +944,8 @@ class DeploymentResponse:
         status = d.pop("status")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        task_rollouts_enabled = d.pop("task_rollouts_enabled", UNSET)
 
         _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
         event_loss_promotion: EventLossPromotionReport | Unset
@@ -1626,6 +1633,7 @@ class DeploymentResponse:
             kind=kind,
             status=status,
             created_at=created_at,
+            task_rollouts_enabled=task_rollouts_enabled,
             event_loss_promotion=event_loss_promotion,
             canary_cache_preflight=canary_cache_preflight,
             canary_cache_preparation=canary_cache_preparation,

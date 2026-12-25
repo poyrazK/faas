@@ -1554,7 +1554,7 @@ var cliCommands = []cliCommand{
 				{Name: "expires-in-hours", Short: "token lifetime for create, 1 to 2160 (default 168)", Value: "N"},
 				{Name: "integration", Short: "limit the token to this AI integration (repeat)", Value: "INTEGRATION"},
 			}},
-			{Name: "studies", Short: "Compare two AI routes by what an app's tasks cost and how they end (internal opt-in)", Notes: []string{
+			{Name: "studies", Short: "Compare two AI routes by what an app's tasks cost and how they end (beta)", Notes: []string{
 				"A study changes no traffic: your app starts each task, sends the task's AI calls to the route it is assigned with the trace it is given, and reports the outcome.",
 				"show prints both arms and a recommendation."},
 				Positionals: []string{"<list|create|show|start|outcome>", "[<study-id>]", "[<task-id>]"}, Flags: []cliFlag{
@@ -1570,8 +1570,8 @@ var cliCommands = []cliCommand{
 					{Name: "quality", Short: "outcome: passed or failed, for a completed task", Value: "RESULT", ClosedSet: []string{"passed", "failed"}},
 					{Name: "event", Short: "outcome: the event's UUID, so a retry is not a second report", Value: "UUID"},
 				}},
-			{Name: "task-canaries", Short: "Send a measured share of an app's tasks to a second AI route (internal opt-in)", Notes: []string{
-				"plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.",
+			{Name: "task-canaries", Short: "Send a measured share of an app's tasks to a second AI route (beta)", Notes: []string{
+				"plan forecasts the sample and spend and starts nothing; it is in private testing. launch is your approval to send measured tasks to the candidate route.",
 				"show prints the review; promote needs the --revision that review printed."},
 				Positionals: []string{"<list|plan|launch|show|promote|stop>", "[<canary-id>]"}, Flags: []cliFlag{
 					{Name: "app", Short: "the app whose tasks are measured", Value: "SLUG"},
@@ -1588,8 +1588,13 @@ var cliCommands = []cliCommand{
 					{Name: "enrollment-minutes", Short: "how long new tasks join the canary, 1 to 10080", Value: "N"},
 					{Name: "success-rule", Short: "a name for the rule your app uses to call a task completed", Value: "NAME"},
 					{Name: "comparison", Short: "launch: a passed model comparison of the two routes, as evidence", Value: "ID"},
-					{Name: "max-pass-loss", Short: "launch: most percentage points of quality passes the candidate may lose", Value: "POINTS"},
-					{Name: "agent-receipt", Short: "launch: the receipt of a passed agent rehearsal, where required", Value: "RECEIPT"},
+					{Name: "ci-run", Short: "launch: the numeric ID of the CI run that passed the fixture suite, as evidence", Value: "ID"},
+					{Name: "ci-suite", Short: "launch: the fixture suite approved with ai dev approve", Value: "NAME"},
+					{Name: "ci-version", Short: "launch: the approved suite version", Value: "N"},
+					{Name: "ci-file", Short: "launch: the suite's fixture file to take the SHA-256 of", Value: "PATH"},
+					{Name: "ci-digest", Short: "launch: the SHA-256 of the suite's fixture file, in hex", Value: "SHA256"},
+					{Name: "max-pass-loss", Short: "launch: most percentage points of quality passes the candidate may lose (private testing)", Value: "POINTS"},
+					{Name: "agent-receipt", Short: "launch: the receipt of a passed agent rehearsal, where required (private testing)", Value: "RECEIPT"},
 					{Name: "eligible-per-day", Short: "plan: tasks of this type the app starts per day", Value: "N"},
 					{Name: "expected-completion", Short: "plan: share of tasks you expect to complete, 1 to 100 percent", Value: "N"},
 					{Name: "quality-failures", Short: "plan: completed candidate tasks you expect to fail their quality check", Value: "N"},
@@ -1597,7 +1602,7 @@ var cliCommands = []cliCommand{
 					{Name: "candidate-cost", Short: "plan: average AI cost of one candidate task in US dollars", Value: "USD"},
 					{Name: "revision", Short: "promote: the canary's revision in the review you are approving", Value: "N"},
 				}},
-			{Name: "dev", Short: "Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)", Notes: []string{
+			{Name: "dev", Short: "Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (beta)", Notes: []string{
 				"A credential is limited to one app, integration, environment, model list and budget, and is shown once.",
 				"approve pins a reviewed fixture file by its SHA-256; check fails when the file is no longer that version."},
 				Positionals: []string{"<status|issue|revoke|approve|check>", "[<credential-id>]"}, Flags: []cliFlag{
@@ -6214,8 +6219,9 @@ var cliCommands = []cliCommand{
 					{Name: "schedule-branch", Short: "branch that the schedule tests", Value: "BRANCH"},
 					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
 					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
+					{Name: "matrix", Short: "run one job per value of this environment variable, for every combination", Value: "NAME=VALUE,VALUE", Repeatable: true},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main", "gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4"}},
 				{Name: "delete", Short: "Stop running a definition on its own", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
