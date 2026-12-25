@@ -67,6 +67,7 @@ type Execution struct {
 	Runtime          api.ExecutionRuntime
 	Status           api.ExecutionStatus
 	NetworkMode      api.ExecutionNetworkMode
+	NetworkAllow     []string // the domain names an allowlist Run may reach
 	Limits           api.ResolvedExecutionLimits
 	SourceBytes      int
 	InputBytes       int
@@ -368,7 +369,7 @@ func validateCreateExecution(params CreateExecutionParams) error {
 	if params.AccountID == "" {
 		return fmt.Errorf("%w: account id is required", ErrExecutionInvalid)
 	}
-	if !params.Request.Runtime.Valid() || params.Request.Network.Mode != api.ExecutionNetworkNone {
+	if !params.Request.Runtime.Valid() || params.Request.Network.Validate() != nil {
 		return fmt.Errorf("%w: unsupported runtime or network mode", ErrExecutionInvalid)
 	}
 	limits := params.Request.Limits

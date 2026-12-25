@@ -84,6 +84,8 @@ func cmdRun(args []string) int {
 	fs.Var(&inputFiles, "input-file", "data file at RELATIVE_PATH=LOCAL_FILE below context.input_dir (repeatable)")
 	artifactStorage := fs.String("artifact-storage", "", "output artifact storage (inline|stored)")
 	maxArtifactBytes := fs.Int64("max-artifact-bytes", 0, "stored output file byte budget")
+	var allowHosts executionOutputFileFlags
+	fs.Var(&allowHosts, "allow-host", "public domain the code may reach on ports 80 and 443; without one it has no network (repeatable)")
 	var outputFiles executionOutputFileFlags
 	fs.Var(&outputFiles, "output-file", "file below context.output_dir to export (repeatable)")
 	var artifactInputs executionArtifactInputFlags
@@ -174,7 +176,9 @@ func cmdRun(args []string) int {
 	// records unambiguous and prevents a future server default from widening
 	// the security posture of an older CLI binary.
 	req.EnvironmentID = *environmentID
-	req.Network = &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkNone}
+	if req.Network, err = executionNetworkFromFlags(allowHosts); err != nil {
+		return printErr("Invalid --allow-host", err)
+	}
 	if req.InputSchema, err = readExecutionSchema(*inputSchemaPath); err != nil {
 		return printErr("Invalid input schema", err)
 	}
@@ -575,6 +579,19 @@ func joinExecutionRuntimes(runtimes []api.ExecutionRuntime) string {
 		values[i] = string(runtime)
 	}
 	return strings.Join(values, ", ")
+}
+
+// executionNetworkFromFlags is deny-all without hosts, and an allowlist of
+// exactly those hosts with them.
+func executionNetworkFromFlags(hosts []string) (*api.ExecutionNetworkPolicy, error) {
+	if len(hosts) == 0 {
+		return &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkNone}, nil
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(hosts)
+	if err != nil {
+		return nil, err
+	}
+	return &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: allow}, nil
 }
 
 func networkModeStrings(modes []api.ExecutionNetworkMode) []string {
