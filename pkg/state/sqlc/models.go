@@ -16080,6 +16080,10 @@ type OutboundAiEvaluation struct {
 	CreatedAt               pgtype.Timestamptz
 	StartedAt               pgtype.Timestamptz
 	FinishedAt              pgtype.Timestamptz
+	Scheduled               bool
+	SamplesAfter            pgtype.Timestamptz
+	CandidateIntegrationID  pgtype.UUID
+	CandidateModel          pgtype.Text
 }
 
 type OutboundAiEvaluationItem struct {
@@ -16094,6 +16098,27 @@ type OutboundAiEvaluationItem struct {
 	BaselineTtfbMs          pgtype.Int4
 	BaselineOutputText      string
 	CandidateOutputText     string
+}
+
+type OutboundAiEvaluationSchedule struct {
+	RouteID                pgtype.UUID
+	Position               int16
+	AccountID              pgtype.UUID
+	CandidateIntegrationID pgtype.UUID
+	CandidateModel         string
+	JudgeIntegrationID     pgtype.UUID
+	JudgeModel             string
+	SampleSize             int16
+	MaxLossRate            int16
+	EveryHours             int16
+	PausedReason           pgtype.Text
+	SkipReason             pgtype.Text
+	LastEvaluationID       pgtype.UUID
+	LastRunAt              pgtype.Timestamptz
+	JudgedUntil            pgtype.Timestamptz
+	NextRunAt              pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiLogExport struct {
@@ -22680,6 +22705,7 @@ type SandboxSession struct {
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
+	IdentityName             pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

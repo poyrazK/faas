@@ -394,6 +394,10 @@ const (
 	// sandboxes:write includes reads.
 	ScopeSandboxesRead  = "sandboxes:read"
 	ScopeSandboxesWrite = "sandboxes:write"
+	// ScopeSandboxesIdentity starts and enters sessions that can mint OIDC
+	// identity tokens (ADR-20261223213000). No other sandbox scope includes
+	// it, and it grants no route on its own.
+	ScopeSandboxesIdentity = "sandboxes:identity"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -544,6 +548,7 @@ var validScopes = map[string]struct{}{
 	ScopeRunsWrite:                  {},
 	ScopeSandboxesRead:              {},
 	ScopeSandboxesWrite:             {},
+	ScopeSandboxesIdentity:          {},
 	ScopeEnvRead:                    {},
 	ScopeEnvWrite:                   {},
 	ScopeRegistryCredentialsRead:    {},
@@ -661,6 +666,10 @@ var (
 	// They keep apps:read and deploy:write compatibility.
 	ScopesSandboxesReadSurface  = []string{ScopeAdmin, ScopeAppsRead, ScopeSandboxesRead, ScopeSandboxesWrite}
 	ScopesSandboxesWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeSandboxesWrite}
+
+	// ScopesSandboxesIdentitySurface is needed on top of the write surface
+	// for a session with an OIDC identity (ADR-20261223213000).
+	ScopesSandboxesIdentitySurface = []string{ScopeAdmin, ScopeSandboxesIdentity}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the

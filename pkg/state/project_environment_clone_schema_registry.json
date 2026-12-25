@@ -16800,6 +16800,30 @@
     "kind": "operational"
   },
   {
+    "table": "outbound_ai_evaluation_schedules",
+    "columns": [
+      "account_id",
+      "candidate_integration_id",
+      "candidate_model",
+      "created_at",
+      "every_hours",
+      "judge_integration_id",
+      "judge_model",
+      "judged_until",
+      "last_evaluation_id",
+      "last_run_at",
+      "max_loss_rate",
+      "next_run_at",
+      "paused_reason",
+      "position",
+      "route_id",
+      "sample_size",
+      "skip_reason",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "outbound_ai_evaluations",
     "columns": [
       "account_id",
@@ -16810,6 +16834,8 @@
       "canary_started",
       "candidate_cost_millicents",
       "candidate_errors",
+      "candidate_integration_id",
+      "candidate_model",
       "candidate_ttfb_calls",
       "candidate_ttfb_ms_total",
       "created_at",
@@ -16825,6 +16851,8 @@
       "route_id",
       "sample_size",
       "samples",
+      "samples_after",
+      "scheduled",
       "started_at",
       "state",
       "ties",
@@ -21690,6 +21718,7 @@
       "geo_latitude",
       "geo_longitude",
       "id",
+      "identity_name",
       "idle_timeout_sec",
       "image_job_id",
       "image_ref",
