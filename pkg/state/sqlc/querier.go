@@ -374,6 +374,8 @@ type Querier interface {
 	AppExistsForWAFEmergencyExclusion(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
 	AppHealthHistoryTarget(ctx context.Context, db DBTX, arg AppHealthHistoryTargetParams) (string, error)
 	AppHealthNotificationRecipients(ctx context.Context, db DBTX, arg AppHealthNotificationRecipientsParams) (AppHealthNotificationRecipientsRow, error)
+	// Whether one of the app's canaries currently serves only chosen customers.
+	AppInCanaryAudienceStage(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
 	AppManagedPostgresBindingInventory(ctx context.Context, db DBTX, arg AppManagedPostgresBindingInventoryParams) ([]AppManagedPostgresBindingInventoryRow, error)
 	AppObjectStorageBindingInventory(ctx context.Context, db DBTX, arg AppObjectStorageBindingInventoryParams) ([]AppObjectStorageBindingInventoryRow, error)
 	AppOpenMonitorIncident(ctx context.Context, db DBTX, arg AppOpenMonitorIncidentParams) (AppOpenMonitorIncidentRow, error)
@@ -1616,8 +1618,8 @@ type Querier interface {
 	// Every tenant's AI gateway tokens and cost over the window, for the
 	// ranked list.
 	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
-	// Every tenant's finished hosted agent runs and their model spend over the
-	// window, for the ranked list (ADR-20261222164500).
+	// Every tenant's finished hosted agent runs, their model spend and their
+	// measured memory-time over the window, for the ranked list (ADR-20261222164500).
 	Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
@@ -3166,6 +3168,8 @@ type Querier interface {
 	// recent history starts.
 	FirstAuditLogAnchorEndingAfter(ctx context.Context, db DBTX, after pgtype.Timestamptz) ([]int64, error)
 	FirstCustomerOperationWorkflowEvent(ctx context.Context, db DBTX, arg FirstCustomerOperationWorkflowEventParams) (WorkflowEvent, error)
+	// When the current canary step was first held for a rule.
+	FirstRolloutHold(ctx context.Context, db DBTX, arg FirstRolloutHoldParams) (pgtype.Timestamptz, error)
 	// The keys of an environment's analytics cohorts that contain the customer,
 	// for `flag inspect` (ADR-20261217171317 amendment 1).
 	FlagCohortsForCustomer(ctx context.Context, db DBTX, arg FlagCohortsForCustomerParams) ([]string, error)
@@ -9094,6 +9098,9 @@ type Querier interface {
 	ReadPublicHostTenantBinding(ctx context.Context, db DBTX, host string) ([]byte, error)
 	ReadPublicHostTenantHostname(ctx context.Context, db DBTX, host string) ([]byte, error)
 	ReadPublicHostTenantSurface(ctx context.Context, db DBTX, host string) ([]byte, error)
+	// The in-flight canaries of one scope that start with chosen customers
+	// (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+	ReadPublicRoutingAudiences(ctx context.Context, db DBTX, arg ReadPublicRoutingAudiencesParams) ([]ReadPublicRoutingAudiencesRow, error)
 	ReadPublicRoutingHostPin(ctx context.Context, db DBTX, arg ReadPublicRoutingHostPinParams) (bool, error)
 	ReadPublicRoutingOwner(ctx context.Context, db DBTX, arg ReadPublicRoutingOwnerParams) (ReadPublicRoutingOwnerRow, error)
 	// ADR-570 production routing follows ProductionRoutingDeployments, as the
