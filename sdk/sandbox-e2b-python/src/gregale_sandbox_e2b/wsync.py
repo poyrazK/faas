@@ -21,6 +21,7 @@ import shutil
 import stat
 import sys
 import tarfile
+import time
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -1188,15 +1189,28 @@ def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
     return os.path.join(state_dir, s[:32] + ".json")
 
 
-def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, List[str], Optional[str]]:
+@dataclass
+class Agreed:
+    """The record of a sync."""
+
+    base: Index = field(default_factory=dict)
+    dirs: List[str] = field(default_factory=list)
+    git_head: Optional[str] = None
+    #: When it was saved, in Unix milliseconds.
+    synced_at: int = 0
+
+
+def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agreed]:
+    """The pair's record, or None when it was never synced here."""
     try:
         with open(file, "rb") as f:
             b = json.loads(f.read())
         if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
-            return {}, [], None
-        return new_index(Entry.from_json(e) for e in b.get("entries") or []), list(b.get("dirs") or []), b.get("git_head") or None
+            return None
+        entries = new_index(Entry.from_json(e) for e in b.get("entries") or [])
+        return Agreed(entries, list(b.get("dirs") or []), b.get("git_head") or None, int(b.get("synced_at_ms") or 0))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}, [], None
+        return None
 
 
 def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
@@ -1207,6 +1221,7 @@ def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[En
         body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
+    body["synced_at_ms"] = int(time.time() * 1000)
     tmp = os.path.join(d, f".sync-{uuid.uuid4()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:

@@ -151,7 +151,7 @@ func renderObjectStorage(b *strings.Builder) {
 // billed since 2026-12-21 (sandbox_running_billing_mode=live).
 func renderSandboxRunningTime(b *strings.Builder) {
 	b.WriteString("\n## Sandbox running time\n\n")
-	fmt.Fprintf(b, "A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a %d MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the %s per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).\n\n",
+	fmt.Fprintf(b, "A running sandbox session or hosted agent run counts as compute, like an app or a job: GiB of private memory held for an hour, with a %d MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the %s per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).\n\n",
 		api.AgentRunUsageFloorMB, formatPrice(api.OverageMillicentsPerGBHour))
 	b.WriteString("`gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session used and cost, and `gregale billing usage summary` shows the month's sandbox GB-hours.\n")
 }

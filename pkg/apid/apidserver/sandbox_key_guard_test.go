@@ -33,6 +33,8 @@ type fakeSandboxKeys struct {
 	closed  []closedByKey
 	stopped []string
 	modes   []api.SandboxRunningBillingMode
+	// runModes are the modes agent runs were metered under.
+	runModes []api.SandboxRunningBillingMode
 }
 
 func (f *fakeSandboxKeys) FreeQuotaSuspendedAccountsWithRunningSandboxes(context.Context, int) ([]string, error) {
@@ -80,6 +82,13 @@ func (f *fakeSandboxKeys) DeadKeysWithOpenSandboxes(context.Context, int) ([]str
 
 func (f *fakeSandboxKeys) ChargeSandboxBudgets(context.Context, int64, string, string) ([]agentstore.SandboxBudgetCharge, error) {
 	return f.charges, nil
+}
+
+func (f *fakeSandboxKeys) MeterAgentRunUse(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxRunningMetered, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runModes = append(f.runModes, mode)
+	return agentstore.SandboxRunningMetered{}, nil
 }
 
 func (f *fakeSandboxKeys) MeterSandboxRunningUse(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxRunningMetered, error) {
@@ -143,6 +152,11 @@ func TestSandboxKeyGuard(t *testing.T) {
 		// sets sandbox_running_billing_mode (ADR-20261214155209 am. 1).
 		if !slices.Equal(fake.modes, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
 			t.Fatalf("metered under %v, want [off]", fake.modes)
+		}
+		// Agent runs are metered in the same pass, under the same mode
+		// (amendment 3).
+		if !slices.Equal(fake.runModes, fake.modes) {
+			t.Fatalf("agent runs metered under %v, want %v", fake.runModes, fake.modes)
 		}
 	})
 
