@@ -64,6 +64,9 @@ class ProjectEnvironmentPromotionPreviewResponse:
     sync_config: bool | Unset = UNSET
     """Whether this exact promotion will copy the source's non-secret configuration to the target."""
     blocking_reasons: list[str] | Unset = UNSET
+    skipped_release_commands: list[str] | Unset = UNSET
+    """Changed workloads whose release command this promotion would not run in the target. Promoting then needs
+    skip_release_command."""
     from_release_set: ProjectReleaseSetResponse | Unset = UNSET
     """Immutable project deployment graph. Active sets do not expire; when replaced, their TTL starts and
     expires_at is set."""
@@ -141,6 +144,10 @@ class ProjectEnvironmentPromotionPreviewResponse:
         if not isinstance(self.blocking_reasons, Unset):
             blocking_reasons = self.blocking_reasons
 
+        skipped_release_commands: list[str] | Unset = UNSET
+        if not isinstance(self.skipped_release_commands, Unset):
+            skipped_release_commands = self.skipped_release_commands
+
         from_release_set: dict[str, Any] | Unset = UNSET
         if not isinstance(self.from_release_set, Unset):
             from_release_set = self.from_release_set.to_dict()
@@ -194,6 +201,8 @@ class ProjectEnvironmentPromotionPreviewResponse:
             field_dict["sync_config"] = sync_config
         if blocking_reasons is not UNSET:
             field_dict["blocking_reasons"] = blocking_reasons
+        if skipped_release_commands is not UNSET:
+            field_dict["skipped_release_commands"] = skipped_release_commands
         if from_release_set is not UNSET:
             field_dict["from_release_set"] = from_release_set
         if to_release_set is not UNSET:
@@ -304,6 +313,8 @@ class ProjectEnvironmentPromotionPreviewResponse:
 
         blocking_reasons = cast(list[str], d.pop("blocking_reasons", UNSET))
 
+        skipped_release_commands = cast(list[str], d.pop("skipped_release_commands", UNSET))
+
         _from_release_set = d.pop("from_release_set", UNSET)
         from_release_set: ProjectReleaseSetResponse | Unset
         if isinstance(_from_release_set, Unset):
@@ -351,6 +362,7 @@ class ProjectEnvironmentPromotionPreviewResponse:
             health=health,
             sync_config=sync_config,
             blocking_reasons=blocking_reasons,
+            skipped_release_commands=skipped_release_commands,
             from_release_set=from_release_set,
             to_release_set=to_release_set,
             release_ttl_seconds=release_ttl_seconds,
