@@ -49,6 +49,10 @@ func (b *observedBody) Read(p []byte) (int, error) {
 		if b.observer.runCapture != nil {
 			b.observer.runCapture.Write(p[:n])
 		}
+		b.observer.draft.Write(p[:n])
+	}
+	if errors.Is(err, io.EOF) {
+		b.observer.draft.end()
 	}
 	return n, err
 }

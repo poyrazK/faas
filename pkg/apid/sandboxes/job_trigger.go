@@ -96,6 +96,12 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, prob)
 		return
 	}
+	if trigger.Workflow != "" {
+		if prob := h.checkTriggerWorkflow(r.Context(), acct, def, trigger); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	// Events are matched by GitHub's repository ID, which a rename or a
 	// transfer keeps. The name is stored for display.
 	source, repositoryID, prob := h.TriggerRepository(r.Context(), acct, api.SandboxCheckoutRequest{Repository: trigger.Repository, InstallationID: trigger.InstallationID})
@@ -119,7 +125,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.auditTrigger(r.Context(), "sandbox.job_definition.trigger_set", acct.ID, map[string]any{
 		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
-		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule,
+		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix, "workflow": trigger.Workflow,
 	})
 	httpkit.WriteJSON(w, http.StatusOK, trigger)
 }

@@ -21,7 +21,8 @@ type SandboxJobPullRequestCheck struct {
 	RunID, AccountID, Definition string
 	Repository                   string
 	InstallationID               int64
-	Event, HeadSHA               string
+	Event, HeadSHA, Matrix       string
+	Workflow, WorkflowRunID      string
 	State, Result, Reason, JobID string
 	Revision                     int
 
@@ -53,7 +54,7 @@ func (s *Store) ClaimSandboxJobPullRequestCheck(ctx context.Context, start bool)
 	}
 	return SandboxJobPullRequestCheck{
 		RunID: row.ID, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, InstallationID: row.InstallationID,
-		Event: row.Event, HeadSHA: row.HeadSha, State: row.State, Result: row.Result, Reason: row.Reason, JobID: row.JobID, Revision: int(row.Revision),
+		Event: row.Event, HeadSHA: row.HeadSha, Matrix: row.Matrix, Workflow: row.Workflow, WorkflowRunID: row.WorkflowRunID, State: row.State, Result: row.Result, Reason: row.Reason, JobID: row.JobID, Revision: int(row.Revision),
 		ID: row.CheckID, Number: int(row.Number), Completed: row.Completed, Restarted: row.Restarted, Delivered: row.Delivered, Attempts: int(row.Attempts),
 		version: row.Version, claim: row.Claim,
 	}, nil
