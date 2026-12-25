@@ -49,6 +49,10 @@ async def handle(message):
 asyncio.run(consume_queue(app="my-worker", queue="jobs", handler=handle, concurrency=4))
 ```
 
+These import paths need an SDK newer than 0.1.15. In 0.1.15 and earlier, import
+from `@gregale/sdk-node/preview/queues/runtime` or
+`gregale.preview.queue_consumer`.
+
 Outside Gregale, pass `apiKey` / `api_key` (a key with `queues:consume`).
 `concurrency` is per process; the binding's `max_concurrency` still caps the
 whole app.

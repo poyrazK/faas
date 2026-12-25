@@ -164,6 +164,9 @@ consumeQueue({ app: 'orders-worker', queue: 'order-changes', concurrency: 4 }, a
 });
 ```
 
+This import path needs an SDK newer than 0.1.15; in 0.1.15 and earlier, import
+from `@gregale/sdk-node/preview/queues/runtime`.
+
 ## Guarantees
 
 - **At least once.** Make handlers idempotent; the envelope `id` is the same
