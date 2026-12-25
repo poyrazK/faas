@@ -40,7 +40,7 @@ import (
 //
 // Include private Python module filenames, which directory embedding omits.
 //
-//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-team-node agent-infinity-rust flags-node
+//go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-team-node agent-seller-node agent-infinity-rust flags-node
 //go:embed rest-api-postgres-python/runtime/*.py object-storage-python object-storage-python/runtime/*.py
 //go:embed web-watch
 //go:embed web-agent
@@ -140,6 +140,7 @@ var Names = []string{
 	"coding-agent",
 	"agent-stateless-node",
 	"agent-team-node",
+	"agent-seller-node",
 	"agent-infinity-rust",
 	"flags-node",
 	"web-watch",
@@ -153,7 +154,8 @@ var Names = []string{
 // application Auth, a dark launch (ADR-1190) that `gregale auth create`
 // materializes. agent-stateless-node and agent-infinity-rust scaffold a
 // stateless agent, behind the internal agents capability (ADR-20261030125501);
-// agent-team-node scaffolds several on one mission (ADR-20261218143724).
+// agent-team-node scaffolds several on one mission (ADR-20261218143724), and
+// agent-seller-node sells one to customers (ADR-20261222164500).
 // coding-agent needs the internal sandbox capability to run its checks.
 // The customer-operation-* starters install @gregale/sdk-node from npm. They
 // were unlisted while the SDK was unpublished (prod hunt r47); they stay
@@ -161,7 +163,7 @@ var Names = []string{
 // beta (ADR-20261017102231, Stage C).
 var unlisted = map[string]bool{
 	"coding-agent":        true,
-	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-team-node": true, "agent-infinity-rust": true,
+	"durable-entity-node": true, "auth": true, "agent-stateless-node": true, "agent-team-node": true, "agent-seller-node": true, "agent-infinity-rust": true,
 	"customer-operation-export": true, "customer-operation-job-export": true, "customer-operation-workflow-export": true,
 }
 
@@ -702,7 +704,7 @@ func CategoryFor(name string) string {
 		return "event-driven"
 	case "s3-uploader", "object-storage-node", "object-storage-python", "slack-bot", "rest-api-postgres", "rest-api-postgres-python", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform", "data-api", "data-api-starter", "data-api-teams", "data-api-support-console", "auth":
 		return "stateless-contract"
-	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-infinity-rust":
+	case "ai-chat", "web-agent", "coding-agent", "agent-stateless-node", "agent-team-node", "agent-seller-node", "agent-infinity-rust":
 		return "ai"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch":
 		return "mcp"
