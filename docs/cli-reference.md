@@ -6603,7 +6603,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6615,6 +6615,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
 | `--no-pull-requests` | do not run on pull requests |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
+| `--workflow <NAME>` | run this stored workflow of sandbox stages instead of the definition alone |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
@@ -6623,6 +6624,7 @@ Examples:
 gregale sandbox job trigger set ci --repo acme/api --base main --push main
 gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
 gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4
+gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci
 ```
 
 ##### sandbox job trigger delete

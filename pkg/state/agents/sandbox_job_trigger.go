@@ -39,7 +39,7 @@ func (s *Store) SandboxJobTriggerSource(ctx context.Context, account, name strin
 		return out, 0, ErrSandboxJobTriggerNotFound
 	}
 	out = api.SandboxJobTrigger{Repository: row.Repository, InstallationID: row.InstallationID, BaseBranches: row.BaseBranches,
-		PushBranches: row.PushBranches, SkipPullRequests: row.SkipPullRequests}
+		PushBranches: row.PushBranches, SkipPullRequests: row.SkipPullRequests, Workflow: row.Workflow}
 	if err := json.Unmarshal(row.Matrix, &out.Matrix); err != nil {
 		return out, 0, fmt.Errorf("decode sandbox job trigger matrix: %w", err)
 	}
@@ -95,7 +95,7 @@ func (s *Store) PutSandboxJobTrigger(ctx context.Context, account, name string, 
 		return s.q.PutSandboxJobTrigger(ctx, tx, sqlc.PutSandboxJobTriggerParams{
 			AccountID: account, Name: name, Repository: t.Repository, RepositoryID: repositoryID, InstallationID: t.InstallationID,
 			BaseBranches: append([]string{}, t.BaseBranches...), PushBranches: append([]string{}, t.PushBranches...), SkipPullRequests: t.SkipPullRequests,
-			ScheduleCron: schedule.ScheduleCron, ScheduleTimezone: schedule.ScheduleTimezone, ScheduleBranch: schedule.ScheduleBranch, ScheduleNextAt: schedule.ScheduleNextAt, Matrix: matrix,
+			ScheduleCron: schedule.ScheduleCron, ScheduleTimezone: schedule.ScheduleTimezone, ScheduleBranch: schedule.ScheduleBranch, ScheduleNextAt: schedule.ScheduleNextAt, Matrix: matrix, Workflow: t.Workflow,
 		})
 	})
 }
