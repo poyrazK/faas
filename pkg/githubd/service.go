@@ -246,6 +246,9 @@ type Service struct {
 	// AutomationEvents forwards pull_request deliveries to apid as
 	// gregale.github events (ADR-20261027090010 §9); nil forwards none.
 	AutomationEvents AutomationEventPublisher
+	// SandboxJobReruns hands apid GitHub's requests to run a sandbox job's
+	// Check again (ADR-20261223224611 §3); nil ignores them.
+	SandboxJobReruns AutomationEventPublisher
 	// PullRequestBranches asks apid for branch-backed PR previews
 	// (ADR-20261113121342); nil keeps every pull request on app previews.
 	PullRequestBranches PullRequestBranchClient

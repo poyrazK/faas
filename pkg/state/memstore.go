@@ -4683,6 +4683,9 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 			return ProjectEnvironment{}, ErrConflict
 		}
 	}
+	if err := m.checkProjectEnvironmentLimitLocked(env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
+	}
 	if env.ID == "" {
 		env.ID = newID()
 	}

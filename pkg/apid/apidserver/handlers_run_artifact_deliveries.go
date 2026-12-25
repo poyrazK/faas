@@ -17,8 +17,7 @@ import (
 func (s *server) runArtifactService(account state.Account) runartifacts.Service {
 	s.runArtifactDeliveryOnce.Do(func() { s.runArtifactDeliverySlots = make(chan struct{}, api.RunArtifactDeliveryConcurrency) })
 	st, _ := s.store.(runartifacts.Store)
-	limits, known := account.Plan.ExecutionLimits()
-	enabled := known && limits.Allowed && s.executionAPIEnabled && s.executionV2Enabled && s.object.ObjectStorageEnabled()
+	enabled := account.Plan.ExecutionExtensionsAllowed() && s.executionAPIEnabled && s.executionV2Enabled && s.object.ObjectStorageEnabled()
 	return runartifacts.Service{Store: st, Registry: s.objectStorage, Slots: s.runArtifactDeliverySlots, Enabled: enabled}
 }
 
