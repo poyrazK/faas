@@ -1,4 +1,4 @@
--- filename: 20261225223105100_platform_alert_rollback_failed.sql
+-- filename: 20261225234147100_platform_alert_rollback_failed.sql
 -- migration-compat: expand
 -- A rollback an alert asked for that did not happen emails the app's owner
 -- (ADR-602 amendment 2026-12-24): platform_alert_notices.kind gains
