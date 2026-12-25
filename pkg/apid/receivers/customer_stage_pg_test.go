@@ -37,30 +37,23 @@ func TestRequestTelemetryKeepsACustomerStageOnFree(t *testing.T) {
 	receiver := NewRequestTelemetryReceiver(store, nil, nil, true)
 	now := time.Now()
 	receiver.customerStages.now = func() time.Time { return now }
-	send := func() string {
-		t.Helper()
+	for _, step := range []struct{ name, update, want string }{
+		{"without a customer stage", `UPDATE deployments SET status = 'live' WHERE id = $1`, rtOutcomeNotRetained},
+		{"in a customer stage", `UPDATE deployments SET traffic_percent = 0, traffic_percent_explicit = true, rollout_state = 'rolling_out',
+			canary_preset = 'custom', canary_step = 0, canary_total_steps = 3, canary_step_started_at = now(),
+			canary_stages = '[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]' WHERE id = $1`, RtOutcomeInserted},
+		{"after the customer stage", `UPDATE deployments SET canary_step = 1, traffic_percent = 10 WHERE id = $1`, rtOutcomeNotRetained},
+	} {
+		if _, err := pool.Exec(ctx, step.update, dep.ID); err != nil {
+			t.Fatal(err)
+		}
 		now = now.Add(2 * api.CanaryAudienceStageCacheTTL)
 		stream := newTelemetryStream(ctx, []*apidpb.IncrementRequestTelemetryRequest{rollupTelemetryRequest(account.ID, app.ID, dep.ID, time.Now())}, false)
 		if err := receiver.IncrementRequestTelemetry(stream); err != nil {
 			t.Fatal(err)
 		}
-		return stream.outs[0].GetOutcome()
-	}
-	if got := send(); got != rtOutcomeNotRetained {
-		t.Fatalf("without a customer stage: %q, want %q", got, rtOutcomeNotRetained)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE deployments SET status = 'live', traffic_percent = 0, traffic_percent_explicit = true, rollout_state = 'rolling_out',
-		canary_preset = 'custom', canary_step = 0, canary_total_steps = 3, canary_step_started_at = now(),
-		canary_stages = '[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]' WHERE id = $1`, dep.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := send(); got != RtOutcomeInserted {
-		t.Fatalf("in a customer stage: %q, want %q", got, RtOutcomeInserted)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE deployments SET canary_step = 1, traffic_percent = 10 WHERE id = $1`, dep.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := send(); got != rtOutcomeNotRetained {
-		t.Fatalf("after the customer stage: %q, want %q", got, rtOutcomeNotRetained)
+		if got := stream.outs[0].GetOutcome(); got != step.want {
+			t.Fatalf("%s: %q, want %q", step.name, got, step.want)
+		}
 	}
 }
