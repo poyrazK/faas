@@ -3434,6 +3434,18 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[name] = healthDTOs[name]
 	}
 
+	// adr: 20261224150000 — a canary's audience lives with its ladder.
+	audienceDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "canary", "audience.go")})
+	if err != nil {
+		t.Fatalf("scan canary audience DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{"Audience": "CanaryAudience", "AudienceRequest": "CanaryAudienceRequest"} {
+		if audienceDTOs[goName] == nil {
+			t.Fatalf("missing canary audience DTO %s", goName)
+		}
+		dtos[schemaName] = audienceDTOs[goName]
+	}
+
 	var missingInSpec []string
 	for name := range dtos {
 		if dtoExclude[name] {
