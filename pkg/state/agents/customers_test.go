@@ -481,13 +481,15 @@ func TestCustomerApprovals(t *testing.T) {
 func TestCustomersCannotStartGitHubDeliveries(t *testing.T) {
 	s, _ := offered(t)
 	ctx := context.Background()
-	v := spec()
-	v.Deliveries = []agents.Delivery{{Type: api.AgentDeliveryGitHubComment}}
-	if _, _, err := s.AddVersion(ctx, account, "triage", v, 5); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.PutOffer(ctx, account, "triage", startable(1), 5); !errors.Is(err, agents.ErrDeliveryTargetMissing) {
-		t.Fatalf("offer: %v", err)
+	for _, delivery := range []string{api.AgentDeliveryGitHubComment, api.AgentDeliveryGitHubReview, api.AgentDeliveryGitHubCheck, api.AgentDeliveryGitHubPullRequest} {
+		v := spec()
+		v.Deliveries = []agents.Delivery{{Type: delivery}}
+		if _, _, err := s.AddVersion(ctx, account, "triage", v, 10); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.PutOffer(ctx, account, "triage", startable(1), 5); !errors.Is(err, agents.ErrDeliveryTargetMissing) {
+			t.Fatalf("offer with %s: %v", delivery, err)
+		}
 	}
 }
 
