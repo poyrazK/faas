@@ -138,7 +138,7 @@ internal hosting service and Gregale Agents are already unreachable.
 |---|---|---|---|---|---|
 | 24 | Rollback to a named revision | `rollback`, `gregale rollback` | `progressive-rollouts` beta | — | GA |
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
-| 185 | Old browser tab protection: open pages keep the files, and Next.js calls, of the release they loaded | `old-browser-tabs`, `gregale app update --old-tab-protection`, `pkg/gateway/old_tabs.go` | `old-tab-protection` preview | — | preview |
+| 188 | Old browser tab protection: open pages keep the files, and Next.js calls, of the release they loaded | `old-browser-tabs`, `gregale app update --old-tab-protection`, `pkg/gateway/old_tabs.go` | `old-tab-protection` preview | — | preview |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
 | 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |
