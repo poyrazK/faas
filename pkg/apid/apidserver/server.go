@@ -893,6 +893,7 @@ type server struct {
 	executionPipelinesEnabled    bool
 	executionExtendedEnabled     bool
 	executionPythonDataEnabled   bool
+	executionFreePlanEnabled     bool
 	executionEnvironmentsEnabled bool
 	executionEnvironmentBases    map[api.ExecutionRuntime]string
 	executionFileStorage         artifactstorage.StorageBackend
@@ -2594,7 +2595,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.listExecutions))))
 	mux.HandleFunc("GET /v1/execution-workflows/{workflow_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.getExecutionWorkflow))))
 	mux.HandleFunc("POST /v1/execution-workflows", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.idempotent(s.createManagedExecutionWorkflow)))))
-	mux.HandleFunc("POST /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.createExecution))))
+	mux.HandleFunc("POST /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.requireVerifiedEmail(s.createExecution)))))
 	mux.HandleFunc("GET /v1/run-controls/budgets/{kind}/{ref}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBudget))))
 	mux.HandleFunc("PUT /v1/run-controls/budgets/{kind}/{ref}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBudget))))
 	mux.HandleFunc("GET /v1/run-controls/bindings/{kind}/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBinding))))
@@ -2617,7 +2618,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/execution-files/{id}/content", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.downloadExecutionFile))))
 	mux.HandleFunc("DELETE /v1/execution-files/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.deleteExecutionFile))))
 	mux.HandleFunc("POST /v1/execution-files/{id}/agent-grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAgentExecutionFileGrant))))
-	mux.HandleFunc("POST /v2/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.createExecution))))
+	mux.HandleFunc("POST /v2/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.requireVerifiedEmail(s.createExecution)))))
 	mux.HandleFunc("POST /v2/execution-workflows", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.idempotent(s.createManagedExecutionWorkflow)))))
 	mux.HandleFunc("GET /v1/execution-pipelines/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.executionPipelineEvents))))
 	mux.HandleFunc("POST /v2/execution-pipelines/{id}/reruns", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.rerunExecutionPipeline))))
@@ -8559,6 +8560,14 @@ func (s *server) WithExtendedExecutionsEnabled(enabled bool) *server {
 // every such run fails before it starts (ADR-171 amendment 8).
 func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
 	s.executionPythonDataEnabled = enabled
+	return s
+}
+
+// WithFreePlanExecutionsEnabled opens plain Runs to the Free plan
+// (ADR-20261224120000). Turning it off refuses new and existing Free access;
+// Runs already admitted finish.
+func (s *server) WithFreePlanExecutionsEnabled(enabled bool) *server {
+	s.executionFreePlanEnabled = enabled
 	return s
 }
 
