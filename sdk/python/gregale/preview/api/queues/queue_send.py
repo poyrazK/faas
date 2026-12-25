@@ -54,6 +54,36 @@ def _parse_response(
 
         return response_201
 
+    if response.status_code == 400:
+        response_400 = Problem.from_dict(response.json())
+
+        return response_400
+
+    if response.status_code == 401:
+        response_401 = Problem.from_dict(response.json())
+
+        return response_401
+
+    if response.status_code == 402:
+        response_402 = Problem.from_dict(response.json())
+
+        return response_402
+
+    if response.status_code == 403:
+        response_403 = Problem.from_dict(response.json())
+
+        return response_403
+
+    if response.status_code == 404:
+        response_404 = Problem.from_dict(response.json())
+
+        return response_404
+
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 413:
         response_413 = Problem.from_dict(response.json())
 
@@ -63,6 +93,11 @@ def _parse_response(
         response_429 = Problem.from_dict(response.json())
 
         return response_429
+
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -90,11 +125,12 @@ def sync_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[Problem | QueueSendResponse]:
-    """Enqueue a row on the per-app FIFO queue.
+    """Send a message to one of the app's queues.
 
-     Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-    Scale 100). The drain re-checks at dispatch tick. API keys require
-    `queues:send`, `deploy:write`, or `admin`.
+     Refused with 429 when the app's pending messages are at the plan's
+    limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+    pending bytes are. API keys require `queues:send`, `deploy:write`,
+    or `admin`.
 
     Args:
         slug (str):
@@ -137,11 +173,12 @@ def sync(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Problem | QueueSendResponse | None:
-    """Enqueue a row on the per-app FIFO queue.
+    """Send a message to one of the app's queues.
 
-     Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-    Scale 100). The drain re-checks at dispatch tick. API keys require
-    `queues:send`, `deploy:write`, or `admin`.
+     Refused with 429 when the app's pending messages are at the plan's
+    limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+    pending bytes are. API keys require `queues:send`, `deploy:write`,
+    or `admin`.
 
     Args:
         slug (str):
@@ -179,11 +216,12 @@ async def asyncio_detailed(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Response[Problem | QueueSendResponse]:
-    """Enqueue a row on the per-app FIFO queue.
+    """Send a message to one of the app's queues.
 
-     Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-    Scale 100). The drain re-checks at dispatch tick. API keys require
-    `queues:send`, `deploy:write`, or `admin`.
+     Refused with 429 when the app's pending messages are at the plan's
+    limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+    pending bytes are. API keys require `queues:send`, `deploy:write`,
+    or `admin`.
 
     Args:
         slug (str):
@@ -224,11 +262,12 @@ async def asyncio(
     x_gregale_revision: UUID | Unset = UNSET,
     x_gregale_release: UUID | Unset = UNSET,
 ) -> Problem | QueueSendResponse | None:
-    """Enqueue a row on the per-app FIFO queue.
+    """Send a message to one of the app's queues.
 
-     Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-    Scale 100). The drain re-checks at dispatch tick. API keys require
-    `queues:send`, `deploy:write`, or `admin`.
+     Refused with 429 when the app's pending messages are at the plan's
+    limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+    pending bytes are. API keys require `queues:send`, `deploy:write`,
+    or `admin`.
 
     Args:
         slug (str):
