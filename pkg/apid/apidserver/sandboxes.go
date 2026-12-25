@@ -283,6 +283,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
 	h.BudgetExhausted = s.sandboxBudgetExhausted
+	// ADR-20261214155209 amendment 4: an account at its spend cap resumes no
+	// paused session.
+	h.SpendCapReached = s.sandboxSpendCapReached
 	// ADR-20261213183141 §1–§2: an agent connection, and a keyless run,
 	// hold a capped number of open sessions.
 	h.CreatorCaps = s.sandboxCreatorCaps
