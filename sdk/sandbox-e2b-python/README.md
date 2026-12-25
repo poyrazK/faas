@@ -2,7 +2,7 @@
 
 An E2B-compatible Python client for Gregale sandbox sessions. Code written against the E2B Python SDK moves by changing the import and the API key; supported calls keep their names and arguments. It uses only the standard library.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013 §12). Written from E2B's public documentation; it copies no E2B code, and "E2B" is used only to describe compatibility. The TypeScript twin is `sdk/sandbox-e2b`.
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client). Written from E2B's public documentation; it copies no E2B code, and "E2B" is used only to describe compatibility. The TypeScript twin is [`@gregale/sandbox-e2b`](https://github.com/poyrazK/faas/tree/main/sdk/sandbox-e2b).
 
 ```python
 from gregale_sandbox_e2b import Sandbox
@@ -28,7 +28,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
     print(sbx.files.list("downloads"))  # files the browser downloaded
 ```
 
-`docs/sandbox-migration.md` lists every call and difference. In short:
+[The migration guide](https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md) lists every call and difference. In short:
 
 - `AsyncSandbox` is the async twin: `sbx = await AsyncSandbox.create(...)` (or `async with await AsyncSandbox.create(...) as sbx`), and every `Sandbox` method is a coroutine except `get_host`, `get_tcp_address` and `preview_token`. It runs the same client in a thread pool of its own (`aio.MAX_THREADS`, 128), so a command you `wait()` on holds a thread until it ends. `on_stdout` and the other handlers may be plain or `async def`; both run on your event loop. Cancelling `create`, `create_many` or `fork` closes the sessions it started; cancelling `wait()` stops following the command, which keeps running. Times are in seconds, as in E2B's Python SDK. `AsyncSandbox.list_checkpoints`, `get_checkpoint` and `delete_checkpoint`, and `AsyncVolume` (Volume's methods), are the async twins of the Gregale-only checkpoint and volume calls.
 - `get_host(port)` answers only for exposed ports: pass `ports=` to `create`, or call `sandbox.expose_port(port)`.

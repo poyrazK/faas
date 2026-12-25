@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,6 +47,30 @@ func (r ExecutionRuntime) Valid() bool {
 type ExecutionNetworkMode string
 
 const ExecutionNetworkNone ExecutionNetworkMode = "none"
+
+// ExecutionNetworkAllowlist lets a Run reach the domain names it lists on TCP
+// 80 and 443, and nothing else (ADR-20261224160000).
+const ExecutionNetworkAllowlist ExecutionNetworkMode = "allowlist"
+
+// NormalizeExecutionNetworkAllow checks an allowlist Run's domain names and
+// returns them sorted without repeats. A name matches itself and every name
+// below it. No names is not an allowlist.
+func NormalizeExecutionNetworkAllow(allow []string) ([]string, error) {
+	if len(allow) == 0 {
+		return nil, errors.New("network.allow must name at least one domain")
+	}
+	if len(allow) > ExecutionNetworkAllowMax {
+		return nil, fmt.Errorf("network.allow holds %d domains; at most %d are allowed", len(allow), ExecutionNetworkAllowMax)
+	}
+	out := slices.Clone(allow)
+	for _, name := range out {
+		if !ValidSandboxEgressRule(name) {
+			return nil, fmt.Errorf("network.allow entry %q must be a lowercase public domain name such as api.example.com", name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
 
 // ExecutionNetworkPolicy is separate from the resource limits so a later ADR
 // can add a constrained allowlist without silently changing v1's deny-all
@@ -266,6 +291,9 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 	planLimits, ok := plan.ExecutionLimits()
 	if !ok || !planLimits.Allowed {
 		return ResolvedExecutionRequest{}, ErrExecutionsNotAllowed(plan)
+	}
+	if !plan.ExecutionExtensionsAllowed() && (r.UsesExtendedExecution() || r.EnvironmentID != "" || r.WorkflowID != "") {
+		return ResolvedExecutionRequest{}, ErrExecutionExtensionsNotAllowed(plan)
 	}
 	if !r.Runtime.Valid() {
 		return ResolvedExecutionRequest{}, executionInvalid(
@@ -599,6 +627,17 @@ func ErrExecutionsNotAllowed(plan Plan) *Problem {
 		CodeExecutionsNotAllowed,
 		"Executions are not available",
 		fmt.Sprintf("plan %q does not include disposable one-shot executions", plan),
+	).WithDocs(docsBase + "/plans")
+}
+
+// ErrExecutionExtensionsNotAllowed refuses a Run feature the plan lacks to an
+// account that may create plain Runs.
+func ErrExecutionExtensionsNotAllowed(plan Plan) *Problem {
+	return NewProblem(
+		http.StatusForbidden,
+		CodeExecutionsNotAllowed,
+		"Executions are not available",
+		fmt.Sprintf("plan %q includes plain runs only; stored files, dependency environments, the extended class, tasks and workflows need Hobby or above", plan),
 	).WithDocs(docsBase + "/plans")
 }
 
