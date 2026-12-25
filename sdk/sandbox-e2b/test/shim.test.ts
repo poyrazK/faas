@@ -714,6 +714,37 @@ test('a persistent session pauses, resumes on connect and forks', async () => {
   assert.deepEqual(forks.map((f) => f.sandboxId), [FORK]);
 });
 
+// adr: 20261218140941 amendment 20 — the target's data plane makes the
+// transfer; the source is named with its own token.
+test('transferTo brings a fork\'s changes into its source', async () => {
+  const fake = new FakeGregale();
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    if (new URL(String(input)).pathname !== `/v1/sandboxes/${ID}/files:transfer`) return fake.fetch(input, init);
+    bodies.push(JSON.parse(String(init.body)));
+    const answer =
+      bodies.length === 1
+        ? { from: FORK, to: ID, applied: true, changes: [{ op: 'put', path: 'a', version: 'f:1' }], written: 1, deleted: 0, bytes: 3, in_sync: 4, left_out: ['b'] }
+        : { from: FORK, to: ID, applied: false, changes: [], written: 0, deleted: 0, bytes: 0, held_deletes: { side: 'pull', lost: 60, of: 80, paths: ['x'] } };
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const sbx = await Sandbox.create({ ...setup().opts, fetch, kind: 'persistent' });
+  const [fork] = await sbx.fork();
+  const res = await fork!.transferTo(sbx, { dir: '/workspace/app', only: ['a', { path: 'src', version: 'f:2' }], merge: false });
+  assert.deepEqual(bodies[0], {
+    from: { sandbox_id: FORK, token: 'sbx-1', path: 'app' },
+    path: 'app',
+    only: [{ path: 'a' }, { path: 'src', version: 'f:2' }],
+    no_merge: true,
+  });
+  assert.equal(res.applied, true);
+  assert.deepEqual([res.changes[0]?.path, res.leftOut, res.conflicts, res.heldDeletes], ['a', ['b'], [], undefined]);
+  const held = await fork!.transferTo(sbx, { toDir: '/workspace/other', onConflict: 'from', dryRun: true });
+  assert.equal(held.heldDeletes?.lost, 60);
+  assert.deepEqual(bodies[1], { from: { sandbox_id: FORK, token: 'sbx-1', path: '.' }, path: 'other', on_conflict: 'from', dry_run: true });
+  await assert.rejects(fork!.transferTo(sbx, { dir: '/etc' }));
+});
+
 // adr: 20261122132055 §1 — an answer whose call resumed the session carries
 // a fresh token, which the next calls use without reading the session; an
 // upload refused with a fresh token is sent again with it at once.

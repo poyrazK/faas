@@ -38,6 +38,7 @@ from .sync import SyncResult, sync_workspace
 from .syncrun import RunSyncedResult, run_synced
 from .wsync import Selected as SyncSelected
 from .syncwatch import SyncWatch, watch_workspace
+from .transfer import TransferResult, transfer
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -762,6 +763,36 @@ class Sandbox:
         sync` for bigger ones and the git fast path.
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir, only=only)
+
+    def transfer_to(
+        self,
+        target: "Sandbox",
+        *,
+        dir: Optional[str] = None,
+        to_dir: Optional[str] = None,
+        on_conflict: str = "fail",
+        only: Optional[Sequence[Union[str, SyncSelected]]] = None,
+        allow_deletes: bool = False,
+        merge: bool = True,
+        dry_run: bool = False,
+    ) -> TransferResult:
+        """Gregale only: brings this sandbox's file changes into target, such as
+        a fork's work back into the sandbox it was forked from
+        (ADR-20261218140941).
+
+        Only files of dir (default /workspace) that changed here since the two
+        last had the same files are written or deleted, in to_dir (default
+        dir). A path changed in both is a conflict: on_conflict fail (default)
+        reports it in the result and changes nothing, from takes this
+        sandbox's, to keeps the target's. only, allow_deletes, merge and
+        dry_run are as sync has them.
+        """
+        # An AsyncSandbox holds the synchronous one that has the connection.
+        other = getattr(target, "_sync", target)
+        return transfer(
+            self._conn, other._conn, dir=dir, to_dir=to_dir, on_conflict=on_conflict, only=only,
+            allow_deletes=allow_deletes, merge=merge, dry_run=dry_run,
+        )
 
     def run_synced(self, local_dir: str, cmd: Union[str, List[str]], **options: Any) -> RunSyncedResult:
         """Gregale only: syncs local_dir, runs cmd in the synced directory as

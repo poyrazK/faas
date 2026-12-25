@@ -11,6 +11,7 @@ import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
 import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
+import { transfer, type TransferOpts, type TransferResult } from './transfer.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
 
@@ -353,6 +354,18 @@ export class Sandbox {
    */
   async syncWatch(localDir: string, opts?: SyncWatchOpts): Promise<SyncWatch> {
     return watchWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: brings this sandbox's file changes into target, such as a
+   * fork's work back into the sandbox it was forked from
+   * (ADR-20261218140941). Only files that changed here since the two last had
+   * the same files are written or deleted. A path changed in both stops it
+   * and is returned in conflicts (applied: false) unless onConflict says
+   * whose to take.
+   */
+  async transferTo(target: Sandbox, opts?: TransferOpts): Promise<TransferResult> {
+    return transfer(this.#conn, target.#conn, opts);
   }
 
   /** Creates a session and waits until it runs. */

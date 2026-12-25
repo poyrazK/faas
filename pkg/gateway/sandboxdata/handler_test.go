@@ -55,6 +55,9 @@ type fakeVmmd struct {
 	// paused makes that many calls miss the VM, as a paused session's do,
 	// before it answers again under the same instance name.
 	paused int
+	// trees are more sessions, by ID, whose VMs are vm-<ID> and whose files
+	// are real (transfer_test.go).
+	trees map[string]string
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -63,7 +66,9 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		return err
 	}
 	start := first.GetStart()
-	if start.GetInstance() != "vm-1" || start.GetSandboxId() != "sbx-1" {
+	tree, real := f.trees[start.GetSandboxId()]
+	real = real && start.GetInstance() == "vm-"+start.GetSandboxId()
+	if !real && (start.GetInstance() != "vm-1" || start.GetSandboxId() != "sbx-1") {
 		return status.Error(codes.NotFound, "no such sandbox session")
 	}
 	f.mu.Lock()
@@ -83,7 +88,11 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	f.seen = append(f.seen, req)
 	f.mu.Unlock()
 	host, guest := net.Pipe()
-	go func() { _ = sandboxproto.Serve(context.Background(), guest, f.guest) }()
+	serve := f.guest
+	if real {
+		serve = treeGuest(tree)
+	}
+	go func() { _ = sandboxproto.Serve(context.Background(), guest, serve) }()
 	conn := sandboxproto.NewConn(host)
 	defer func() { _ = conn.Close() }()
 	ctx := stream.Context()

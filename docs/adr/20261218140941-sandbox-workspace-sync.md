@@ -533,7 +533,7 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   be readable by the caller's own credential.
 - **Not included.** Merging edits of one text file and fork points of every
   fork (amendment 17), empty directories and chunked large files
-  (amendment 18), and the SDKs.
+  (amendment 18), and the SDKs (amendment 20).
 
 ### Fork points from the guest, and merging (amendment 17, owner 2026-12-25)
 
@@ -599,6 +599,27 @@ file.
   answer; only a fork that cannot be compared or run is an error, and it does
   not hide the others. An MCP call runs it for at most 60 seconds.
 - Nothing picks a winner: tests that pass say little of which change is best.
+
+### Transfers in the SDKs (amendment 20, owner 2026-12-25)
+
+- **One route, not three more planners.** `POST
+  /v1/sandboxes/{to}/files:transfer` on the session data plane runs
+  `pkg/sandboxtransfer` in gatewayd-internal, so Go (`Client.Transfer`),
+  TypeScript (`transferTo`) and Python (`transfer_to`) send one request and
+  cannot differ from the CLI in what they merge or refuse.
+- **Two tokens.** The target's session token is the call's credential, and
+  the body names the source with its own. Both must verify, for the sessions
+  named and one account; anything else answers as a missing session.
+- **Its reads and writes are calls of the same routes**, made in the process
+  over an `http.RoundTripper`, so each keeps its token check, plan limits,
+  traffic-security enrollment and implicit resume. The gateway reads no
+  database for it and keeps no file; the target's fresh token, if it resumed,
+  is on the answer.
+- **Bounds.** 50,000 files a side and 256 MiB sent, as an MCP call; 80
+  seconds, under the client's 90; four at once in a gateway, then 503 with
+  `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
+- The CLI and MCP tools keep running the transfer themselves: the CLI has
+  larger limits, and both work with gateways from before this route.
 
 ### Tool surfaces (slice 5b)
 
