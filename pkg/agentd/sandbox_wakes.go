@@ -106,40 +106,54 @@ type sandboxNudgeSource interface {
 // (amendment 20), until ctx ends. Run starts it; a caller driving sessions
 // with ClaimOnce starts it itself.
 func (s *Sandboxes) ListenRequests(ctx context.Context) {
+	if serve := s.subscribeRequests(ctx); serve != nil {
+		serve()
+	}
+}
+
+// subscribeRequests returns once requests are heard; serve then acts on them
+// until ctx ends. serve is nil when they cannot be heard.
+func (s *Sandboxes) subscribeRequests(ctx context.Context) (serve func()) {
 	if src, ok := s.store.(sandboxNudgeSource); ok {
 		nudges, err := src.SandboxSessionNudges(ctx, s.log)
 		if err != nil {
 			s.log.Warn("agentd: sandbox requests and actions arrive on renewals and ticks only", "err", err)
-			return
+			return nil
 		}
-		for n := range nudges {
-			if n.Channel == db.NotifySandboxSessionClaimable {
-				s.claimWake()
-				continue
+		return func() {
+			for n := range nudges {
+				s.nudged(n)
 			}
-			// An extraction's answer ends its action on the pump's next
-			// pass (ADR-20261210083758 §3), as a new action starts.
-			if n.Channel == db.NotifySandboxActionCreated || n.Channel == db.NotifySandboxExtractionDone {
-				if s.actions.holds(n.SessionID) {
-					s.actions.actionEnded(s.now())
-				}
-				continue
-			}
-			s.wakes.wake(n.SessionID)
 		}
-		return
 	}
 	src, ok := s.store.(sandboxRequestSource)
 	if !ok {
-		return
+		return nil
 	}
 	ids, err := src.SandboxSessionRequests(ctx, s.log)
 	if err != nil {
 		s.log.Warn("agentd: sandbox requests arrive at lease renewals only", "err", err)
-		return
+		return nil
 	}
-	for id := range ids {
-		s.wakes.wake(id)
+	return func() {
+		for id := range ids {
+			s.wakes.wake(id)
+		}
+	}
+}
+
+func (s *Sandboxes) nudged(n agentstore.SandboxNudge) {
+	switch n.Channel {
+	case db.NotifySandboxSessionClaimable:
+		s.claimWake()
+	case db.NotifySandboxActionCreated, db.NotifySandboxExtractionDone:
+		// An extraction's answer ends its action on the pump's next
+		// pass (ADR-20261210083758 §3), as a new action starts.
+		if s.actions.holds(n.SessionID) {
+			s.actions.actionEnded(s.now())
+		}
+	default:
+		s.wakes.wake(n.SessionID)
 	}
 }
 
