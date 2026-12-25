@@ -325,6 +325,7 @@
     {"path": "functions-call-another", "source": "docs/functions-call-another.md"},
     {"path": "functions-durable-workflow", "source": "docs/functions-durable-workflow.md"},
     {"path": "functions-concurrency", "source": "docs/functions-concurrency.md"},
+    {"path": "functions-batching", "source": "docs/functions-batching.md"},
     {"path": "gdpr", "source": "docs/account.md"},
     {"path": "handler-api", "source": "docs/handler-api.md"},
     {"path": "image-runs", "source": "docs/image-runs.md"},
