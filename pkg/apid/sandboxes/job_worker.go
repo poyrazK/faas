@@ -34,7 +34,8 @@ func (h *Handler) RunJobs(ctx context.Context) {
 		go h.runWorkflowStages(ctx)
 	}
 	if _, ok := h.Jobs.(pullRequestRunStore); ok && h.JobPullRequest != nil {
-		go h.runPullRequestJobs(ctx)
+		go h.runPullRequestJobs(ctx, "process sandbox job pull request run", h.ProcessPullRequestRun)
+		go h.runPullRequestJobs(ctx, "process sandbox job schedule", h.ProcessJobSchedule)
 	}
 	for range 3 {
 		go h.runJobLoop(ctx, h.Jobs.ClaimSandboxJob, false)
