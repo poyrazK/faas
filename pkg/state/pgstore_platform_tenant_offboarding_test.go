@@ -62,6 +62,17 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		t.Fatal(err)
 	}
 
+	// ADR-20261222164500: so do its model keys, and only its own.
+	neighbour, _, err := store.CreatePlatformTenant(ctx, accountID, "model-key-neighbour", "Neighbour", 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `insert into platform_tenant_model_keys (account_id, tenant_id, provider, authorization_sealed)
+		values ($1::uuid, $2::uuid, 'openai', 'sealed'::bytea), ($1::uuid, $3::uuid, 'openai', 'sealed'::bytea)`,
+		accountID, created.Tenant.ID, neighbour.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	plan, err := store.PlanPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +92,11 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		from tenant_connections where account_id = $1::uuid and tokens_sealed is null`, accountID).Scan(&connection, &toRevoke); err != nil ||
 		connection != "revoked tenant_offboarded" || toRevoke != 1 {
 		t.Fatalf("connection after offboarding = %q with %d to revoke, %v", connection, toRevoke, err)
+	}
+	var keyOwners []string
+	if err := pool.QueryRow(ctx, `select array_agg(tenant_id::text) from platform_tenant_model_keys where account_id = $1::uuid`, accountID).Scan(&keyOwners); err != nil ||
+		len(keyOwners) != 1 || keyOwners[0] != neighbour.ID {
+		t.Fatalf("model keys after offboarding belong to %v, want only %s, %v", keyOwners, neighbour.ID, err)
 	}
 	tenant, err := store.GetPlatformTenant(ctx, accountID, created.Tenant.ID)
 	if err != nil || tenant.Status != state.PlatformTenantSuspended {

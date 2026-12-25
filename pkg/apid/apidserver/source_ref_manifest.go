@@ -158,6 +158,21 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, allo
 	return m, nil
 }
 
+// loadProjectSourceManifest is loadSourceRefManifest for one workload of a
+// project apply, which applies a manifest's app settings but none of its
+// triggers. A realtime trigger without an app is refused there instead of
+// being dropped.
+func loadProjectSourceManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
+	m, problem := loadSourceRefManifest(sourcePath, app, plan, allowed)
+	if problem != nil {
+		return nil, problem
+	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
+		return nil, manifestValidationProblem(err)
+	}
+	return m, nil
+}
+
 // applyManifestWorkloads carries manifest companions and primary-workload
 // startup gates into the deployment request shared by source deploy paths.
 // The bool reports whether the caller must rebuild its deployment row after

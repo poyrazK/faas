@@ -145,6 +145,10 @@ export type AppResponse = {
    */
   allowed_service_callers?: Array<string>;
   /**
+   * Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do.
+   */
+  sandbox_caller_environments?: Array<string>;
+  /**
    * Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match.
    */
   allowed_service_call_scopes?: ServiceCallerScopes;

@@ -1,7 +1,7 @@
 from typing import Literal
 
 GetAppRequestAnalyticsTimeseriesGroupBy = Literal[
-    "consumer_id", "country", "referrer_host", "route", "status", "ua_family"
+    "consumer_id", "country", "referrer_host", "route", "status", "status_class", "ua_family"
 ]
 
 GET_APP_REQUEST_ANALYTICS_TIMESERIES_GROUP_BY_VALUES: set[GetAppRequestAnalyticsTimeseriesGroupBy] = {
@@ -10,6 +10,7 @@ GET_APP_REQUEST_ANALYTICS_TIMESERIES_GROUP_BY_VALUES: set[GetAppRequestAnalytics
     "referrer_host",
     "route",
     "status",
+    "status_class",
     "ua_family",
 }
 

@@ -45,19 +45,19 @@ func TestSandboxTypedCredential(t *testing.T) {
 	}
 	req := SandboxWakeRequest{CredentialsSealed: seal(ns), CredentialsSet: set}
 	for name, want := range map[string]string{"acme": "hunter2", "acme-2fa": "287082", "group": "from-a-group"} {
-		value, sites, err := m.SandboxTypedCredential(req, name, time.Unix(59, 0))
-		if err != nil || value != want || len(sites) != 1 {
+		value, sites, code, err := m.SandboxTypedCredential(req, name, time.Unix(59, 0))
+		if err != nil || value != want || len(sites) != 1 || code != (name == "acme-2fa") {
 			t.Fatalf("%s: %q %v %v; want %q", name, value, sites, err, want)
 		}
 	}
-	if _, _, err := m.SandboxTypedCredential(req, "other", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
+	if _, _, _, err := m.SandboxTypedCredential(req, "other", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
 		t.Fatalf("unknown name: %v", err)
 	}
 	other := SandboxWakeRequest{CredentialsSealed: seal(api.SandboxCredentialsNamespace("other-set")), CredentialsSet: set}
-	if _, _, err := m.SandboxTypedCredential(other, "acme", time.Now()); !errors.Is(err, ErrCredentialBrokerUnsupported) {
+	if _, _, _, err := m.SandboxTypedCredential(other, "acme", time.Now()); !errors.Is(err, ErrCredentialBrokerUnsupported) {
 		t.Fatalf("another session's blob: %v", err)
 	}
-	if _, _, err := m.SandboxTypedCredential(SandboxWakeRequest{}, "acme", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
+	if _, _, _, err := m.SandboxTypedCredential(SandboxWakeRequest{}, "acme", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
 		t.Fatalf("no credentials: %v", err)
 	}
 }
