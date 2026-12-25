@@ -265,7 +265,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
-		"20261225190857100_sandbox_browser_run_one_call.sql"} {
+		"20261225202927100_sandbox_browser_run_one_call.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -311,7 +311,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-	"20261224201203800_agent_page_sessions.sql"}
+	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
