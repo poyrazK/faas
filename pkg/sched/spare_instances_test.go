@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/sched/recentload"
@@ -159,7 +161,20 @@ func (g *spareGateway) ScrapeLoad(context.Context) (map[string]int64, map[string
 
 func spareTestApp(t *testing.T, store *state.MemStore, policy state.ScalingPolicy) state.App {
 	t.Helper()
-	_, app, _ := sched.SeedApp(t, store, api.PlanPro, 512, 5)
+	name := uuid.NewString()
+	account, err := store.CreateAccount(t.Context(), name+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(t.Context(), state.App{AccountID: account.ID, Slug: "app-" + name, RAMMB: 512, MaxConcurrency: 5, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateDeployment(t.Context(), state.Deployment{
+		AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:abc", Status: state.DeployLive,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	policy.Target = &state.ScalingTarget{Metric: api.ScalingMetricConcurrentRequests, Value: 10}
 	if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{SetScalingPolicy: true, ScalingPolicy: &policy}); err != nil {
 		t.Fatal(err)
@@ -228,7 +243,7 @@ func TestSpareInstancesIgnoreOtherEnvironments(t *testing.T) {
 		t.Fatalf("production asleep: %d instances, want 0", n)
 	}
 	if err := engine.Ledger().Admit(sched.Request{Instance: "stage", AppID: app.ID, DeploymentID: "stage-release",
-		DeploymentScope: "staging", Plan: api.PlanPro, RAMMB: 128, VCPU: 1}); err != nil {
+		DeploymentScope: "staging", EnvironmentKey: "scope:staging", Plan: api.PlanPro, RAMMB: 128, VCPU: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if n := tick(); n != 0 {
