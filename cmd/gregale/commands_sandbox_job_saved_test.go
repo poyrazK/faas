@@ -104,12 +104,22 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		t.Errorf("schedule: exit %d, output %s %s", code, stdout, stderr)
 	}
 
+	watch = api.SandboxJobTrigger{Repository: "acme/api", Matrix: api.SandboxJobMatrix{"NODE": {"20", "22"}, "SHARD": {"1", "2"}}}
+	answer = watch
+	stdout.Reset()
+	if code := main.Run(strings.Fields("sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2 --matrix NODE=20,22")); code != 0 ||
+		!strings.Contains(stdout.String(), "starts 4 jobs, with a Check for each: NODE=20,SHARD=1 | NODE=20,SHARD=2 | NODE=22,SHARD=1 | NODE=22,SHARD=2") {
+		t.Errorf("matrix: exit %d, output %s %s", code, stdout, stderr)
+	}
+
 	calls = nil
 	for _, args := range []string{
 		"definition set ci --file " + write("source.json", `{"version":1,"source":".","command":["make"]}`),
 		"definition set ci --file " + write("repo.json", `{"version":1,"repository":"acme/api","command":["make"]}`),
 		"definition set ci", "definition set Bad_Name --file " + file, "definition run ci", "definition run ci --repo acme/api --snapshot x",
-		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger set ci --repo acme/api --schedule-branch main", "trigger set ci --repo acme/api --timezone UTC", "trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
+		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger set ci --repo acme/api --schedule-branch main", "trigger set ci --repo acme/api --timezone UTC",
+		"trigger set ci --repo acme/api --matrix NODE", "trigger set ci --repo acme/api --matrix NODE=", "trigger set ci --repo acme/api --matrix NODE=20 --matrix NODE=22",
+		"trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
 	} {
 		if code := main.Run(append([]string{"sandbox", "job"}, strings.Fields(args)...)); code == 0 {
 			t.Errorf("accepted %q", args)
