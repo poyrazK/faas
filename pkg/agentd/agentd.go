@@ -78,6 +78,10 @@ type Config struct {
 	// (ADR-20261027090010 amendment 2). It stays off until every node's
 	// schedd, vmmd and guest know the request field.
 	PartialOutputs bool
+	// RunResults lets a preset's agent fix a result its schema refuses, and
+	// collects a checkout's changes for a pull request (ADR-20261224190100).
+	// It stays off for the same reason.
+	RunResults bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -123,6 +127,7 @@ type Agentd struct {
 	workspaces   *Workspaces
 	// workspaceCleanup deletes expired workspaces.
 	workspaceCleanup *workspaceCleanup
+	conversations    *conversations
 	metrics          *Metrics
 
 	mu           sync.Mutex
@@ -221,6 +226,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
+	queued := a.queuedRuns(ctx)
 	slots := make(chan struct{}, a.cfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -242,7 +248,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 			if err != nil && ctx.Err() == nil {
 				a.log.Warn("agentd: claim failed", "err", err)
 			}
-			if !sleep(ctx, a.cfg.PollInterval) {
+			if !a.waitQueued(ctx, &queued) {
 				return nil
 			}
 			continue
@@ -253,6 +259,47 @@ func (a *Agentd) Run(ctx context.Context) error {
 			defer func() { <-slots }()
 			a.drive(ctx, claim)
 		}()
+	}
+}
+
+// queuedRunSource is the store's notifications of queued runs
+// (ADR-20261224213000 amendment 1); without it claims wait out the poll.
+type queuedRunSource interface {
+	QueuedRunNudges(ctx context.Context, log *slog.Logger) (<-chan struct{}, error)
+}
+
+// queuedRuns receives as runs are queued; nil, which never receives, when
+// the store sends none.
+func (a *Agentd) queuedRuns(ctx context.Context) <-chan struct{} {
+	src, ok := a.store.(queuedRunSource)
+	if !ok {
+		return nil
+	}
+	queued, err := src.QueuedRunNudges(ctx, a.log)
+	if err != nil {
+		a.log.Warn("agentd: queued runs are claimed on the poll only", "err", err)
+		return nil
+	}
+	return queued
+}
+
+// waitQueued waits out the claim poll, or less when a run is queued. It
+// reports false once ctx ends.
+func (a *Agentd) waitQueued(ctx context.Context, queued *<-chan struct{}) bool {
+	t := time.NewTimer(a.cfg.PollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		case _, ok := <-*queued:
+			if ok {
+				return true
+			}
+			*queued = nil // closed: the poll goes on alone
+		}
 	}
 }
 
@@ -291,7 +338,7 @@ func (a *Agentd) SweepOnce(ctx context.Context) error {
 		a.log.Info("agentd: cancelled suspended tenants' queued runs", "cancelled", cancelled)
 	}
 	a.observeQueue(ctx)
-	return errors.Join(err, cancelErr)
+	return errors.Join(err, cancelErr, a.AdvanceConversationsOnce(ctx))
 }
 
 func (a *Agentd) sweep(ctx context.Context) {
@@ -377,6 +424,9 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// reply is the standard output of a conversation's turn; only receive
+	// uses it.
+	reply tailBuffer
 	// lateUsage is usage the store did not take yet; only receive uses it.
 	lateUsage *agentstore.Usage
 }
@@ -404,6 +454,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		return
 	}
 	req.PartialOutputs = a.cfg.PartialOutputs
+	repair := repairCommand(claim, req)
 	if claim.GitHub != nil && a.pullRequests != nil {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
 			a.addPullRequest(ctx, claim, &req)
@@ -436,6 +487,11 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 			return
 		}
+	}
+	a.wireRunResults(claim, repair, &req)
+	if err := req.Validate(); err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
+		return
 	}
 	var images agentcontexts.RunImages
 	if claim.Context != nil {
@@ -653,6 +709,7 @@ func (r *run) receive(ctx context.Context) {
 			r.spoolWorkspace(event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
+			r.noteReply(event.GetOutput().GetStream(), event.GetOutput().GetChunk())
 			r.noteOutput(ctx, event.GetOutput().GetChunk())
 		case event.GetUsage() != nil:
 			r.usage(ctx, event.GetUsage())
@@ -711,12 +768,14 @@ func (r *run) result(ctx context.Context, body []byte) {
 			OutcomeMessage: "schedd returned an unreadable result", LogTail: r.tail.String(), LogTruncated: r.tail.dropped})
 		return
 	}
+	r.refuseResult(&result)
 	exit, signal := int(result.ExitCode), int(result.Signal)
 	f := agentstore.Finish{State: string(result.Status), OutcomeCode: result.FailureCode, OutcomeMessage: result.FailureMessage,
 		ExitCode: &exit, Result: result.Result, LogTail: r.tail.String(), LogTruncated: result.LogTruncated || r.tail.dropped}
 	if signal != 0 {
 		f.Signal = &signal
 	}
+	f.Reply = savedReply(result.Result, r.reply.buf, r.reply.dropped)
 	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
@@ -729,7 +788,7 @@ func (r *run) result(ctx context.Context, body []byte) {
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
 				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,
-				Workspace: f.Workspace})
+				Workspace: f.Workspace, Reply: f.Reply})
 			return
 		}
 		f.Files = files
@@ -797,6 +856,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 	}
 	a.metrics.finished(f.State)
 	a.log.Info("agentd: run finished", "run_id", claim.RunID, "state", f.State, "outcome", f.OutcomeCode)
+	a.advanceConversation(ctx, claim)
 	return true
 }
 
