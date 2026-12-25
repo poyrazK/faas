@@ -26,14 +26,14 @@ const (
 	soldUsageRef = "e2e-agents-sold-usage"
 	// The prices keep a run far below a cent-sized total and still make every
 	// charged run more than 0.
-	soldPriceUSD               = "0.01"
-	soldPriceMillicents        = 1_000
-	soldComputeUSD             = "5"
-	soldComputeMillicents      = 500_000
-	soldTimeoutSec             = 120
-	soldChargeWait             = 5 * time.Minute // meterd charges once a minute
-	soldPageCookie             = "__Host-gregale_agents"
-	mbMillisPerGBHour    int64 = 1024 * 3_600_000
+	soldPriceUSD                = "0.01"
+	soldPriceMillicents         = 1_000
+	soldComputeUSD              = "5"
+	soldComputeMillicents       = 500_000
+	soldTimeoutSec              = 120
+	soldChargeWait              = 5 * time.Minute // meterd charges once a minute
+	soldPageCookie              = "__Host-gregale_agents"
+	mbMillisPerGBHour     int64 = 1024 * 3_600_000
 )
 
 // soldScript is the harness: it holds memory for a few seconds, so usage is
@@ -133,7 +133,7 @@ func (j *agentsSoldJourney) cleanUp(t *testing.T) {
 func (j *agentsSoldJourney) createAgents(t *testing.T) {
 	for _, c := range j.customers() {
 		r := j.tg.apiCall(http.MethodPost, "/v1/agents", map[string]any{"name": c.name,
-			"harness": map[string]any{"preset": "codex", "run": []string{"python3", "-c", soldScript, "/input/event.json", "/work/output/result.json"}},
+			"harness":         map[string]any{"preset": "codex", "run": []string{"python3", "-c", soldScript, "/input/event.json", "/work/output/result.json"}},
 			"prompt_template": "Echo the note in /input/event.json.", "timeout_sec": soldTimeoutSec}, c.key)
 		if r.status != http.StatusCreated {
 			t.Fatalf("create the agent: %s", r)
