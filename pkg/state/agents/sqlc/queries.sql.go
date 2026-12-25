@@ -3007,6 +3007,26 @@ func (q *Queries) AgentRunAccountPlan(ctx context.Context, db DBTX, accountID st
 	return plan, err
 }
 
+const agentRunBudgetStop = `-- name: AgentRunBudgetStop :one
+SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents
+  FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
+ WHERE s.run_id=$1::text::uuid AND s.refused_at IS NOT NULL
+`
+
+type AgentRunBudgetStopRow struct {
+	SpentMillicents  int64
+	BudgetMillicents int64
+}
+
+// ADR-20261224190100: what a run spent, when its latest model call was
+// refused by its cap.
+func (q *Queries) AgentRunBudgetStop(ctx context.Context, db DBTX, runID string) (AgentRunBudgetStopRow, error) {
+	row := db.QueryRow(ctx, agentRunBudgetStop, runID)
+	var i AgentRunBudgetStopRow
+	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents)
+	return i, err
+}
+
 const agentRunContextName = `-- name: AgentRunContextName :one
 SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
  FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
@@ -3055,7 +3075,7 @@ const agentRunFailureGroups = `-- name: AgentRunFailureGroups :many
 WITH failed AS (
   SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
     r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
-   FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, input_untrusted, source_sha256, source_bytes, offer_revision, customer_started FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
+   FROM (SELECT id, account_id, agent_id, agent_version, tenant_id, trigger, dedupe_key, prompt, inputs, state, ram_mb, timeout_sec, deadline_credit_max_sec, attempt, lease_token, lease_expires_at, cancel_requested_at, outcome_code, outcome_message, queued_at, started_at, running_at, finished_at, updated_at, lease_owner, node_id, instance_id, exit_code, signal, boot_ms, ai_budget_millicents, checkout_repository, checkout_commit, checkout_installation_id, github_repository, github_number, github_installation_id, workflow_run_id, workflow_step, workflow_event, input_untrusted, source_sha256, source_bytes, requested_ai_budget_millicents, offer_revision, customer_started FROM agent_runs x WHERE x.account_id=$1::text::uuid AND x.agent_id=$2::text::uuid
      AND x.queued_at > now()-make_interval(days=>$4::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
      ORDER BY x.queued_at DESC, x.id DESC LIMIT $5::integer) r
    LEFT JOIN LATERAL (
@@ -4651,7 +4671,10 @@ UPDATE agent_deliveries SET state='sending', lease_token=$1::text,
   installation_id,repository,number,body,attempts,deadline_at,
   coalesce(bucket_id::text, '')::text AS bucket_id,coalesce(bucket_app_id::text, '')::text AS bucket_app_id,
   coalesce(object_prefix, '')::text AS object_prefix,
-  coalesce((SELECT o.files FROM agent_run_outputs o WHERE o.run_id=agent_deliveries.run_id), '[]')::jsonb AS files
+  coalesce((SELECT o.files FROM agent_run_outputs o WHERE o.run_id=agent_deliveries.run_id), '[]')::jsonb AS files,
+  coalesce((SELECT ag.name FROM agent_runs r JOIN agents ag ON ag.id=r.agent_id WHERE r.id=agent_deliveries.run_id), '')::text AS agent_name,
+  coalesce((SELECT r.checkout_commit FROM agent_runs r WHERE r.id=agent_deliveries.run_id
+    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha
 `
 
 type ClaimAgentDeliveriesParams struct {
@@ -4676,6 +4699,8 @@ type ClaimAgentDeliveriesRow struct {
 	BucketAppID    string
 	ObjectPrefix   string
 	Files          []byte
+	AgentName      string
+	CommitSha      string
 }
 
 // Due deliveries, never two sends for one destination object at once. Rows
@@ -4705,6 +4730,8 @@ func (q *Queries) ClaimAgentDeliveries(ctx context.Context, db DBTX, arg ClaimAg
 			&i.BucketAppID,
 			&i.ObjectPrefix,
 			&i.Files,
+			&i.AgentName,
+			&i.CommitSha,
 		); err != nil {
 			return nil, err
 		}
@@ -11084,7 +11111,8 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   r.agent_version, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.prompt, r.inputs, r.ram_mb, r.timeout_sec, r.attempt,
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (v.memory IS NOT NULL)::boolean AS has_memory, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, v.keep_workspace, (v.memory IS NOT NULL)::boolean AS has_memory,
+  v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key
@@ -11094,41 +11122,44 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
 `
 
 type GetAgentRunClaimRow struct {
-	ID                     string
-	AccountID              string
-	Plan                   string
-	AgentID                string
-	AgentName              string
-	AgentVersion           int32
-	TenantID               string
-	Prompt                 pgtype.Text
-	Inputs                 []byte
-	RamMb                  pgtype.Int4
-	TimeoutSec             int32
-	Attempt                int32
-	HarnessPreset          pgtype.Text
-	HarnessImage           pgtype.Text
-	HarnessRun             []string
-	HarnessModels          []byte
-	PromptTemplate         string
-	ModelIntegrations      []byte
-	AiBudgetMillicents     pgtype.Int8
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	SourceSha256           pgtype.Text
-	SourceBytes            pgtype.Int8
-	QueuedAt               pgtype.Timestamptz
-	PauseDuringModelCalls  bool
-	GithubRepository       pgtype.Text
-	GithubNumber           pgtype.Int8
-	GithubInstallationID   pgtype.Int8
-	CapabilityPolicy       []byte
-	RecordContent          bool
-	KeepWorkspace          bool
-	HasMemory              bool
-	CancelRequested        bool
-	ImageKey               string
+	ID                          string
+	AccountID                   string
+	Plan                        string
+	AgentID                     string
+	AgentName                   string
+	AgentVersion                int32
+	TenantID                    string
+	Prompt                      pgtype.Text
+	Inputs                      []byte
+	RamMb                       pgtype.Int4
+	TimeoutSec                  int32
+	Attempt                     int32
+	HarnessPreset               pgtype.Text
+	HarnessImage                pgtype.Text
+	HarnessRun                  []string
+	HarnessModels               []byte
+	PromptTemplate              string
+	ModelIntegrations           []byte
+	AiBudgetMillicents          pgtype.Int8
+	CheckoutRepository          pgtype.Text
+	CheckoutCommit              pgtype.Text
+	CheckoutInstallationID      pgtype.Int8
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	QueuedAt                    pgtype.Timestamptz
+	PauseDuringModelCalls       bool
+	GithubRepository            pgtype.Text
+	GithubNumber                pgtype.Int8
+	GithubInstallationID        pgtype.Int8
+	CapabilityPolicy            []byte
+	RecordContent               bool
+	KeepWorkspace               bool
+	HasMemory                   bool
+	ResultSchema                []byte
+	Deliveries                  []byte
+	RequestedAiBudgetMillicents pgtype.Int8
+	CancelRequested             bool
+	ImageKey                    string
 }
 
 func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (GetAgentRunClaimRow, error) {
@@ -11168,6 +11199,9 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.HasMemory,
+		&i.ResultSchema,
+		&i.Deliveries,
+		&i.RequestedAiBudgetMillicents,
 		&i.CancelRequested,
 		&i.ImageKey,
 	)
@@ -11208,7 +11242,8 @@ func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID st
 const getAgentRunDeliveryPlan = `-- name: GetAgentRunDeliveryPlan :one
 
 SELECT v.deliveries,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
-  r.github_repository,r.github_number,r.github_installation_id
+  r.github_repository,r.github_number,r.github_installation_id,
+  r.checkout_repository,r.checkout_commit,r.checkout_installation_id
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
  WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
 `
@@ -11219,12 +11254,15 @@ type GetAgentRunDeliveryPlanParams struct {
 }
 
 type GetAgentRunDeliveryPlanRow struct {
-	Deliveries           []byte
-	TenantID             string
-	AgentID              string
-	GithubRepository     pgtype.Text
-	GithubNumber         pgtype.Int8
-	GithubInstallationID pgtype.Int8
+	Deliveries             []byte
+	TenantID               string
+	AgentID                string
+	GithubRepository       pgtype.Text
+	GithubNumber           pgtype.Int8
+	GithubInstallationID   pgtype.Int8
+	CheckoutRepository     pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutInstallationID pgtype.Int8
 }
 
 // Deliveries (ADR-20261027090010 §8). FinishRun writes a succeeded run's deliveries;
@@ -11239,6 +11277,9 @@ func (q *Queries) GetAgentRunDeliveryPlan(ctx context.Context, db DBTX, arg GetA
 		&i.GithubRepository,
 		&i.GithubNumber,
 		&i.GithubInstallationID,
+		&i.CheckoutRepository,
+		&i.CheckoutCommit,
+		&i.CheckoutInstallationID,
 	)
 	return i, err
 }
@@ -11422,7 +11463,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,result_schema FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -11450,6 +11491,7 @@ type GetAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Memory                []byte
+	ResultSchema          []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -11473,6 +11515,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.Memory,
+		&i.ResultSchema,
 	)
 	return i, err
 }
@@ -14837,42 +14880,44 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
   $14::text,$15::bigint,$16::bigint,
   $17::text::uuid,$18::text,$19::text,
   $20::boolean,$21::integer,$22::boolean,
-  $23::text,$24::bigint)
+  $23::text,$24::bigint,
+  $25::bigint)
  RETURNING id::text AS id
 `
 
 type InsertAgentRunParams struct {
-	AccountID              string
-	AgentID                string
-	AgentVersion           int32
-	TenantID               pgtype.Text
-	Trigger                string
-	DedupeKey              pgtype.Text
-	Prompt                 pgtype.Text
-	Inputs                 []byte
-	RamMb                  pgtype.Int4
-	TimeoutSec             int32
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	GithubRepository       pgtype.Text
-	GithubNumber           pgtype.Int8
-	GithubInstallationID   pgtype.Int8
-	WorkflowRunID          pgtype.Text
-	WorkflowStep           pgtype.Text
-	WorkflowEvent          pgtype.Text
-	InputUntrusted         bool
-	OfferRevision          pgtype.Int4
-	CustomerStarted        bool
-	SourceSha256           pgtype.Text
-	SourceBytes            pgtype.Int8
+	AccountID                   string
+	AgentID                     string
+	AgentVersion                int32
+	TenantID                    pgtype.Text
+	Trigger                     string
+	DedupeKey                   pgtype.Text
+	Prompt                      pgtype.Text
+	Inputs                      []byte
+	RamMb                       pgtype.Int4
+	TimeoutSec                  int32
+	CheckoutRepository          pgtype.Text
+	CheckoutCommit              pgtype.Text
+	CheckoutInstallationID      pgtype.Int8
+	GithubRepository            pgtype.Text
+	GithubNumber                pgtype.Int8
+	GithubInstallationID        pgtype.Int8
+	WorkflowRunID               pgtype.Text
+	WorkflowStep                pgtype.Text
+	WorkflowEvent               pgtype.Text
+	InputUntrusted              bool
+	OfferRevision               pgtype.Int4
+	CustomerStarted             bool
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	RequestedAiBudgetMillicents pgtype.Int8
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -14901,6 +14946,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.CustomerStarted,
 		arg.SourceSha256,
 		arg.SourceBytes,
+		arg.RequestedAiBudgetMillicents,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -15148,15 +15194,15 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests,result_schema)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
   $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::jsonb,
-  $19::text,$20::jsonb,$21::jsonb)
+  $19::text,$20::jsonb,$21::jsonb,$22::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,result_schema
 `
 
 type InsertAgentVersionParams struct {
@@ -15181,6 +15227,7 @@ type InsertAgentVersionParams struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	ResultSchema          []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -15201,6 +15248,7 @@ type InsertAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	Memory                []byte
+	ResultSchema          []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -15226,6 +15274,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.SpecDigest,
 		arg.Triggers,
 		arg.Tests,
+		arg.ResultSchema,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -15246,6 +15295,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.Memory,
+		&i.ResultSchema,
 	)
 	return i, err
 }

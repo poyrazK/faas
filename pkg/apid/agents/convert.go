@@ -34,7 +34,7 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
 			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
-			KeepWorkspace: v.KeepWorkspace, Memory: v.Memory,
+			KeepWorkspace: v.KeepWorkspace, Memory: v.Memory, ResultSchema: v.ResultSchema,
 		},
 		CreatedAt: v.CreatedAt,
 	}

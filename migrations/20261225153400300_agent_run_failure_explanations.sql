@@ -1,4 +1,4 @@
--- filename: 20261225140600300_agent_run_failure_explanations.sql
+-- filename: 20261225153400300_agent_run_failure_explanations.sql
 -- migration-compat: expand
 
 -- +goose Up

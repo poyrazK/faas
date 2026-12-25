@@ -113,7 +113,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql", "20261225140600100_agent_run_memories.sql", "20261225140600200_agent_run_memory_jobs.sql", "20261225140600300_agent_run_failure_explanations.sql"} {
+		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql", "20261225153400100_agent_run_memories.sql", "20261225153400200_agent_run_memory_jobs.sql", "20261225153400300_agent_run_failure_explanations.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -234,6 +234,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261225144905100_agent_run_results.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -306,6 +308,9 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// result and files, when set, replace those of a run that succeeds.
+	result json.RawMessage
+	files  []agentrunproto.OutputFile
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -359,6 +364,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	}
 	result := agentrunproto.Result{Status: agentrunproto.StatusSucceeded, Result: json.RawMessage(`{"verdict":"ok"}`),
 		Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("report.md", []byte("# ok"))}}
+	if f.result != nil {
+		result.Result = f.result
+	}
+	if f.files != nil {
+		result.Files = f.files
+	}
 	if run.Command[0] == "partial" {
 		result.Status, result.ExitCode = agentrunproto.StatusTimedOut, 143
 		if !run.PartialOutputs {

@@ -787,51 +787,52 @@ type AgentResourceLock struct {
 }
 
 type AgentRun struct {
-	ID                     pgtype.UUID
-	AccountID              pgtype.UUID
-	AgentID                pgtype.UUID
-	AgentVersion           int32
-	TenantID               pgtype.UUID
-	Trigger                string
-	DedupeKey              pgtype.Text
-	Prompt                 pgtype.Text
-	Inputs                 []byte
-	State                  string
-	RamMb                  pgtype.Int4
-	TimeoutSec             int32
-	DeadlineCreditMaxSec   int32
-	Attempt                int32
-	LeaseToken             pgtype.Text
-	LeaseExpiresAt         pgtype.Timestamptz
-	CancelRequestedAt      pgtype.Timestamptz
-	OutcomeCode            pgtype.Text
-	OutcomeMessage         pgtype.Text
-	QueuedAt               pgtype.Timestamptz
-	StartedAt              pgtype.Timestamptz
-	RunningAt              pgtype.Timestamptz
-	FinishedAt             pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	LeaseOwner             pgtype.Text
-	NodeID                 pgtype.Text
-	InstanceID             pgtype.Text
-	ExitCode               pgtype.Int4
-	Signal                 pgtype.Int4
-	BootMs                 pgtype.Int4
-	AiBudgetMillicents     pgtype.Int8
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	GithubRepository       pgtype.Text
-	GithubNumber           pgtype.Int8
-	GithubInstallationID   pgtype.Int8
-	WorkflowRunID          pgtype.UUID
-	WorkflowStep           pgtype.Text
-	WorkflowEvent          pgtype.Text
-	InputUntrusted         bool
-	SourceSha256           pgtype.Text
-	SourceBytes            pgtype.Int8
-	OfferRevision          pgtype.Int4
-	CustomerStarted        bool
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AgentID                     pgtype.UUID
+	AgentVersion                int32
+	TenantID                    pgtype.UUID
+	Trigger                     string
+	DedupeKey                   pgtype.Text
+	Prompt                      pgtype.Text
+	Inputs                      []byte
+	State                       string
+	RamMb                       pgtype.Int4
+	TimeoutSec                  int32
+	DeadlineCreditMaxSec        int32
+	Attempt                     int32
+	LeaseToken                  pgtype.Text
+	LeaseExpiresAt              pgtype.Timestamptz
+	CancelRequestedAt           pgtype.Timestamptz
+	OutcomeCode                 pgtype.Text
+	OutcomeMessage              pgtype.Text
+	QueuedAt                    pgtype.Timestamptz
+	StartedAt                   pgtype.Timestamptz
+	RunningAt                   pgtype.Timestamptz
+	FinishedAt                  pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	LeaseOwner                  pgtype.Text
+	NodeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	ExitCode                    pgtype.Int4
+	Signal                      pgtype.Int4
+	BootMs                      pgtype.Int4
+	AiBudgetMillicents          pgtype.Int8
+	CheckoutRepository          pgtype.Text
+	CheckoutCommit              pgtype.Text
+	CheckoutInstallationID      pgtype.Int8
+	GithubRepository            pgtype.Text
+	GithubNumber                pgtype.Int8
+	GithubInstallationID        pgtype.Int8
+	WorkflowRunID               pgtype.UUID
+	WorkflowStep                pgtype.Text
+	WorkflowEvent               pgtype.Text
+	InputUntrusted              bool
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	RequestedAiBudgetMillicents pgtype.Int8
+	OfferRevision               pgtype.Int4
+	CustomerStarted             bool
 }
 
 type AgentRunAiSpend struct {
@@ -840,6 +841,7 @@ type AgentRunAiSpend struct {
 	SpentMillicents int64
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
+	RefusedAt       pgtype.Timestamptz
 }
 
 type AgentRunApproval struct {
@@ -1115,6 +1117,7 @@ type AgentVersion struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	ResultSchema          []byte
 }
 
 type AgentWebhookReceipt struct {

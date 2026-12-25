@@ -134,10 +134,9 @@ const (
 	AgentDeliveryDefaultPrefix = "agent-runs/"
 )
 
-// AgentDelivery is one delivery a version declares. Field names the string
-// in result.json that becomes a comment's body ("comment" by default) or an
-// email's summary ("summary"); empty takes
-// "comment". Bucket and Prefix name a bucket delivery's bucket (an ID) and
+// AgentDelivery is one delivery a version declares. Field names what in
+// result.json it carries: a string for a comment or an email, an object for
+// a review, a check or a pull request; empty takes AgentDeliveryFieldFor. Bucket and Prefix name a bucket delivery's bucket (an ID) and
 // key prefix. Only a run that succeeded delivers.
 type AgentDelivery struct {
 	Type   string `json:"type"`
@@ -146,8 +145,8 @@ type AgentDelivery struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
-// AgentGitHubTarget is the issue or pull request a run's github_comment
-// deliveries go to. InstallationID 0 takes the account's most recent GitHub
+// AgentGitHubTarget is the issue or pull request a run's GitHub deliveries
+// go to. InstallationID 0 takes the account's most recent GitHub
 // installation, fixed when the run is admitted.
 type AgentGitHubTarget struct {
 	Repository     string `json:"repository"`
@@ -236,6 +235,10 @@ type AgentVersionSpec struct {
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
+	// ResultSchema is a JSON Schema (Draft 2020-12) that result.json must
+	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
+	// one turn to fix a result that does not.
+	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
 }
 
 // AgentCapabilitySearchMemory is the gateway's tool over what an agent
@@ -658,6 +661,9 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// AIBudgetMillicents caps this run's model spend in place of its
+	// version's cap, for example to continue a run that reached it.
+	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
 }
 
 // AgentRunWorkspace says whether a finished run can be continued. Status is
