@@ -1,4 +1,4 @@
--- filename: 20261225223117300_agent_seller_pages.sql
+-- filename: 20261225234122300_agent_seller_pages.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 8: the seller's name, colors, logo and domain
 -- for its customers' agents page. apid writes it; the edge reads the domain.

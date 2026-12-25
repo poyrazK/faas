@@ -5713,7 +5713,8 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
-  coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
+  coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
+  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -5729,6 +5730,7 @@ type ClaimSandboxDesktopRunRow struct {
 	TypedCredentials []byte
 	View             string
 	Confirm          string
+	StartUrl         string
 	ClaimedAt        pgtype.Timestamptz
 	Calls            int32
 	InputTokens      int64
@@ -5755,6 +5757,7 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.TypedCredentials,
 		&i.View,
 		&i.Confirm,
+		&i.StartUrl,
 		&i.ClaimedAt,
 		&i.Calls,
 		&i.InputTokens,
@@ -6681,6 +6684,23 @@ UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
 // link a run ever wrote: the links are kept with their sessions.
 func (q *Queries) CloseQueuedSandboxSessionsOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, closeQueuedSandboxSessionsOfEndedRuns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const closeQueuedSessionsOfEndedOneCallRuns = `-- name: CloseQueuedSessionsOfEndedOneCallRuns :execrows
+UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
+  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+ WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+   WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'))
+`
+
+// ADR-20261223230500 §6: a session a one-call run opened ends with the run.
+// A queued one has no VM, so it closes here.
+func (q *Queries) CloseQueuedSessionsOfEndedOneCallRuns(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, closeQueuedSessionsOfEndedOneCallRuns)
 	if err != nil {
 		return 0, err
 	}
@@ -10042,7 +10062,7 @@ func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailS
 
 const failSandboxDesktopRunsOfEndedSessions = `-- name: FailSandboxDesktopRunsOfEndedSessions :many
 UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the desktop session ended before the run did'
+  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
@@ -16709,14 +16729,15 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
-  $6::integer, $7::jsonb, $8::text, $9::text
+  $6::integer, $7::jsonb, $8::text, $9::text,
+  $10::text, $11::boolean
  FROM sandbox_sessions sb
- WHERE sb.id = $10::text::uuid AND sb.account_id = $11::text::uuid
+ WHERE sb.id = $12::text::uuid AND sb.account_id = $13::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $12::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $14::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -16731,6 +16752,8 @@ type InsertSandboxDesktopRunParams struct {
 	TypedCredentials []byte
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -16757,6 +16780,8 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.TypedCredentials,
 		arg.View,
 		arg.Confirm,
+		arg.StartUrl,
+		arg.ClosesSession,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -20505,7 +20530,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 const listSandboxDesktopRuns = `-- name: ListSandboxDesktopRuns :many
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
-  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -20535,6 +20560,7 @@ type ListSandboxDesktopRunsRow struct {
 	State            string
 	View             string
 	Confirm          string
+	StartUrl         string
 	HelpReason       string
 	HelpAskedAt      pgtype.Timestamptz
 	Answer           pgtype.Text
@@ -20574,6 +20600,7 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.State,
 			&i.View,
 			&i.Confirm,
+			&i.StartUrl,
 			&i.HelpReason,
 			&i.HelpAskedAt,
 			&i.Answer,
@@ -28382,6 +28409,39 @@ func (q *Queries) RequestSandboxSnapshotDelete(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const requestSessionsCloseOfEndedOneCallRuns = `-- name: RequestSessionsCloseOfEndedOneCallRuns :many
+UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
+  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+ WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
+ AND (cardinality($1::text[]) = 0 OR sb.id = ANY($1::text[]::uuid[]))
+ AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+   WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'))
+RETURNING sb.id::text AS id
+`
+
+// ...and a claimed one is asked to close, which its agentd carries out.
+// session_ids narrows the pass to the sessions a replica holds; empty is
+// every live session.
+func (q *Queries) RequestSessionsCloseOfEndedOneCallRuns(ctx context.Context, db DBTX, sessionIds []string) ([]string, error) {
+	rows, err := db.Query(ctx, requestSessionsCloseOfEndedOneCallRuns, sessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requeueAgentRun = `-- name: RequeueAgentRun :execrows
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
@@ -29932,7 +29992,7 @@ func (q *Queries) SandboxCheckpointWarmNodes(ctx context.Context, db DBTX, arg S
 const sandboxDesktopRun = `-- name: SandboxDesktopRun :one
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
-  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -29961,6 +30021,7 @@ type SandboxDesktopRunRow struct {
 	State            string
 	View             string
 	Confirm          string
+	StartUrl         string
 	HelpReason       string
 	HelpAskedAt      pgtype.Timestamptz
 	Answer           pgtype.Text
@@ -29994,6 +30055,7 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.State,
 		&i.View,
 		&i.Confirm,
+		&i.StartUrl,
 		&i.HelpReason,
 		&i.HelpAskedAt,
 		&i.Answer,

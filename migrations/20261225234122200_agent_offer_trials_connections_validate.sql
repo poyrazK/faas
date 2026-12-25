@@ -1,7 +1,7 @@
--- filename: 20261225223117200_agent_offer_trials_connections_validate.sql
+-- filename: 20261225234122200_agent_offer_trials_connections_validate.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 8: validates the wider checks of
--- 20261225223117100 and drops the ones they replace.
+-- 20261225234122100 and drops the ones they replace.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

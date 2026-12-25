@@ -828,6 +828,8 @@ CREATE TABLE sandbox_desktop_runs (
  finished_at timestamptz,
  view text,
  confirm text,
+ start_url text,
+ closes_session boolean NOT NULL DEFAULT false,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
@@ -2520,7 +2522,7 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 amendment 8 (migration 20261225223117400).
+-- ADR-20261222164500 amendment 8 (migration 20261225234122400).
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
