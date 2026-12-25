@@ -6983,6 +6983,12 @@ type Limits struct {
 	// locked off regardless.
 	MaxMinInstances int // Free 0, Hobby 1, Pro 3, Scale 10
 
+	// SpareInstancesMax bounds scaling_policy.spare_instances
+	// (ADR-20261225150000), the ready instances an app keeps above current
+	// demand while it is serving. The values follow MaxMinInstances: both are
+	// resident RAM against the §6.2-2 ceiling. 0 means the plan has none.
+	SpareInstancesMax int // Free 0, Hobby 0, Pro 3, Scale 10
+
 	// ScaleUpTargetRPSAllowed toggles `autoscale_target_rps` per plan
 	// (issue #169 / #172). Hobby + Pro + Scale opt in; Free does not
 	// (Free is single-concurrency and the per-request cost envelope
@@ -9374,7 +9380,8 @@ var planLimits = map[Plan]Limits{
 		// "always-warm fan-out for a customer-facing API" pattern
 		// without letting one Pro app reserve a quarter of the
 		// box's RAM ceiling.
-		MaxMinInstances: 3,
+		MaxMinInstances:   3,
+		SpareInstancesMax: 3,
 		// TrustedSignerCountMax: Pro covers a small-team rotation
 		// matrix (5-8 publishers). Enough for "every dev has their own
 		// key" workflows without letting the table grow unbounded.
@@ -9811,7 +9818,8 @@ var planLimits = map[Plan]Limits{
 		// comfortable headroom for live wakes while still
 		// delivering the "always-warm for traffic spikes" UX
 		// the tier promises.
-		MaxMinInstances: 10,
+		MaxMinInstances:   10,
+		SpareInstancesMax: 10,
 		// TrustedSignerCountMax: Scale is the regulated-workload
 		// tier; 16 publishers covers "every platform team's CI
 		// plus break-glass" without letting the table grow into
@@ -10491,6 +10499,15 @@ const (
 	// RAM-saturated box: a stuck ceiling produces at most ~6 FAILED
 	// rows per app per hour, not 3,600 (one per second).
 	MaxFloorBackoffSeconds = 60
+
+	// SpareInstancesWindow is how long an app's busiest recent moment holds
+	// its spare instances (ADR-20261225150000). Traffic with gaps shorter
+	// than this does not start and stop them.
+	SpareInstancesWindow = time.Minute
+	// SpareInstancesBusySamples is how many one-second readings one request
+	// must stay in flight for before it counts as load on its own. A health
+	// probe finishes well inside it.
+	SpareInstancesBusySamples = 3
 
 	// CPU (spec §1).
 	CPUOvercommit = 8

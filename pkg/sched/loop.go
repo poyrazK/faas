@@ -200,6 +200,7 @@ type Loop struct {
 	floor                 *floor.Trigger                          // issue #557 / ADR-071 proactive min-instances floor reconciler; nil opts out
 	prewarm               *prewarm.Trigger                        // scheduled/predicted demand-window capacity restore; nil opts out
 	cronPrewake           *cronPrewake                            // ADR-20261107122928 amendment 3: prewarm intents before HTTP cron fires; nil opts out
+	spare                 spareInstances                          // ADR-20261225150000 spare_instances demand windows; empty until an app sets it
 	recentLoad            *recentload.RecentLoad                  // issue #171 aggressive-reaper signal mirror; nil opts out
 	fleetRates            fleetRequestRates                       // H4-70 fleet-wide demand from instances.request_count
 	livenessWindow        *LivenessWindow                         // issue #554 / ADR-078 per-deployment liveness-restart tracker; nil opts out (Engine does not call ParkDeployment)
@@ -1442,6 +1443,7 @@ func (l *Loop) Run(ctx context.Context) error {
 			l.submitWork(workPrewarm, "tick", func() { l.runPrewarm(ctx) })
 		case <-recentLoadTick(recentLoadT):
 			l.submitWork(workRecentLoad, "tick", func() { l.runRecentLoad(ctx) })
+			l.submitWork(workSpare, "tick", func() { l.runSpareInstances(ctx) })
 		case <-migratingWatchdogTick(migratingWatchdogT):
 			l.runMigratingReconcile(ctx)
 		case <-deadNodeTick(deadNodeReconcilerT):
@@ -2977,6 +2979,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
 	managedCaches := l.reaperManagedCaches(ctx, store, apps)
+	spareApps := map[string]spareApp{}
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2984,6 +2987,9 @@ func (l *Loop) runReaper(ctx context.Context) {
 			plan = acct.Plan
 			// The subject meterd's quiet pause release decides with.
 			ladderHold = l.engine.idleLadderReleased(platformflags.Subject{AccountID: a.AccountID, Plan: string(acct.Plan), OrgID: a.OrgID})
+		}
+		if spare, ok := spareAppFor(a, plan); ok {
+			spareApps[a.ID] = spare
 		}
 		instances := liveByApp[a.ID]
 		if liveByApp == nil {
@@ -3101,6 +3107,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	// Select immutable workload settings and original lifetime once per
 	// deployment. Floors are shared within that lifetime, never across stages.
 	appDeploymentFloor := l.enrichReaperEnvironmentPolicies(ctx, apps, snapshot, appPrewarmFloor)
+	l.spare.replace(spareApps, snapshot)
 	snapshot = l.drainSupersededReaperRows(ctx, snapshot)
 	// Capture the causal snapshot before any park/eviction mutates the
 	// instance set. The observation is best-effort and never changes the

@@ -1134,6 +1134,14 @@ type ScalingConfig struct {
 	//	  max_instances: 3
 	//	  per_instance_concurrency: 2
 	PerInstanceConcurrency int `yaml:"per_instance_concurrency,omitempty"`
+	// SpareInstances keeps this many ready instances above what current
+	// requests need, while the app is serving (ADR-20261225150000). Pro and
+	// Scale only; spare instances are billed as running instances.
+	//
+	//	scaling:
+	//	  max_instances: 5
+	//	  spare_instances: 1
+	SpareInstances int `yaml:"spare_instances,omitempty"`
 	// Timezone is the IANA zone the schedules below are evaluated in
 	// (ADR-195). Empty means UTC.
 	Timezone string `yaml:"timezone,omitempty"`
@@ -1267,6 +1275,9 @@ func (s *ScalingConfig) Validate() error {
 	if s.PerInstanceConcurrency < 0 {
 		return fmt.Errorf("scaling: per_instance_concurrency must be >= 0; got %d", s.PerInstanceConcurrency)
 	}
+	if s.SpareInstances < 0 {
+		return fmt.Errorf("scaling: spare_instances must be >= 0; got %d", s.SpareInstances)
+	}
 	// The closed metric set and the per-metric value rules come from
 	// pkg/api (ADR-194) rather than being restated here. This file used to
 	// carry its own copy of the switch, and it drifted: it accepted `rps`
@@ -1350,6 +1361,7 @@ func (s *ScalingConfig) ToAPI() *api.ScalingPolicy {
 		WakeMaxQueueDepth:       s.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: s.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  s.PerInstanceConcurrency,
+		SpareInstances:          s.SpareInstances,
 	}
 	if s.MinInstances != nil {
 		out.MinInstances = *s.MinInstances

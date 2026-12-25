@@ -286,6 +286,40 @@ func ValidatePerInstanceConcurrency(plan Plan, requested int) *Problem {
 		WithDocs(docsBase + "/scaling-policy#scaling-signals")
 }
 
+// ValidateSpareInstances bounds scaling_policy.spare_instances
+// (ADR-20261225150000) to the plan's SpareInstancesMax and below the app's
+// instance ceiling: a spare instance that can never start would be a setting
+// that silently does nothing.
+func ValidateSpareInstances(plan Plan, requested, maxInstances int) *Problem {
+	if requested == 0 {
+		return nil
+	}
+	limits, _ := LimitsFor(plan)
+	limit := limits.SpareInstancesMax
+	if limit == 0 && requested > 0 {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Spare instances not on this plan",
+			fmt.Sprintf("spare_instances needs the Pro or Scale plan; this app is on %s.", plan)).
+			WithLimit(0, int64(requested)).
+			WithDocs(docsBase + "/scaling-policy#spare-instances")
+	}
+	if requested < 0 || requested > limit {
+		return NewProblem(http.StatusUnprocessableEntity, CodeValidation,
+			"Invalid scaling policy",
+			fmt.Sprintf("spare_instances must be between 0 and %d on the %s plan; got %d.", limit, plan, requested)).
+			WithLimit(int64(limit), int64(requested)).
+			WithDocs(docsBase + "/scaling-policy#spare-instances")
+	}
+	if requested >= maxInstances {
+		return NewProblem(http.StatusUnprocessableEntity, CodeValidation,
+			"Invalid scaling policy",
+			fmt.Sprintf("spare_instances (%d) must be lower than the most instances the app may run (%d); raise max_concurrency or max_instances.", requested, maxInstances)).
+			WithLimit(int64(maxInstances-1), int64(requested)).
+			WithDocs(docsBase + "/scaling-policy#spare-instances")
+	}
+	return nil
+}
+
 // validCustomMetricName mirrors the app_custom_metrics_name_shape CHECK in
 // the migration. Enforced in Go as well as in the database so a customer
 // gets a 422 naming the rule rather than a constraint violation, and so the
