@@ -97,7 +97,7 @@ func TestSandboxJobTrigger(t *testing.T) {
 
 	// The server fills in the timezone and the next run.
 	f.h.Now = func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) }
-	scheduled := want
+	scheduled := trigger
 	scheduled.Schedule = &api.SandboxJobSchedule{Cron: "0 3 * * *", Branch: "main", LastError: "missed"}
 	saved, err = c.PutSandboxJobTrigger(ctx, "ci", scheduled)
 	if got := saved.Schedule; err != nil || got == nil || got.Timezone != "UTC" || got.LastError != "" || !got.NextRunAt.Equal(time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)) {
