@@ -266,8 +266,11 @@ func TestBuildAISpendInCostAndMargin(t *testing.T) {
 	}
 }
 
-// adr: 20261222164500 — a customer's agent runs add their model spend to a
-// USD cost, failed runs included, and a customer without runs has no part.
+// gbHourMBMS is one GB-hour of measured memory in MB-milliseconds.
+const gbHourMBMS = 1024 * 3_600_000
+
+// adr: 20261222164500 — a customer's agent runs add their model spend and
+// their memory, at the overage rate, to a USD cost, failed runs included, and a customer without runs has no part.
 func TestBuildAgentRuns(t *testing.T) {
 	in := customers.Inputs{Tenant: state.PlatformTenant{ID: "t1"}, CostCurrency: api.BillingCurrency,
 		Statements: []state.PlatformTenantStatement{{ID: "s1", Status: "finalized", Currency: "USD", AmountMillicents: 50_000}}}
@@ -276,20 +279,23 @@ func TestBuildAgentRuns(t *testing.T) {
 	}
 	in.Agents = []state.Customer360AgentRuns{
 		{AgentID: "g1", AgentName: "triage", Runs: 5, Succeeded: 3, Cancelled: 1, ModelCalls: 9, AICostMillicents: 7_000,
-			UnsuccessfulAICostMillicents: 2_000, BillableMBMS: 600, ChargedMillicents: 30_000},
-		{AgentID: "g2", AgentName: "report", Runs: 1, Succeeded: 1, AICostMillicents: 1_000},
+			UnsuccessfulAICostMillicents: 2_000, BillableMBMS: 2 * gbHourMBMS, ChargedMillicents: 30_000},
+		{AgentID: "g2", AgentName: "report", Runs: 1, Succeeded: 1, AICostMillicents: 1_000, BillableMBMS: gbHourMBMS / 2},
 	}
+	const rate = int64(api.OverageMillicentsPerGBHour)
+	const compute = 2*rate + rate/2
 	out := customers.Build(in)
 	if a := out.Agents; a == nil || a.Runs != 6 || a.Succeeded != 4 || a.Failed != 1 || a.Cancelled != 1 || a.AICostMillicents != 8_000 || a.RevenueMillicents != 30_000 ||
-		len(a.Usage) != 2 || a.Usage[0].Failed != 1 || a.Usage[0].UnsuccessfulAICostMillicents != 2_000 || a.Usage[0].ComputeMBMS != 600 {
+		len(a.Usage) != 2 || a.Usage[0].Failed != 1 || a.Usage[0].UnsuccessfulAICostMillicents != 2_000 || a.Usage[0].ComputeMBMS != 2*gbHourMBMS ||
+		a.Usage[0].ComputeCostMillicents != 2*rate || a.Usage[1].ComputeCostMillicents != rate/2 || a.ComputeCostMillicents != compute {
 		t.Fatalf("agents = %+v", out.Agents)
 	}
-	if out.Cost.CostMillicents != 8_000 || out.Cost.AgentAICostMillicents != 8_000 || out.Cost.MarginMillicents == nil ||
-		*out.Cost.MarginMillicents != out.Billing.RevenueMillicents-8_000 {
+	if out.Cost.CostMillicents != 8_000+compute || out.Cost.AgentAICostMillicents != 8_000 || out.Cost.AgentComputeCostMillicents != compute || out.Cost.MarginMillicents == nil ||
+		*out.Cost.MarginMillicents != out.Billing.RevenueMillicents-8_000-compute {
 		t.Fatalf("cost = %+v, revenue %d", out.Cost, out.Billing.RevenueMillicents)
 	}
 	in.CostCurrency = "EUR"
-	if out := customers.Build(in); out.Cost.CostMillicents != 0 || out.Cost.AgentAICostMillicents != 8_000 {
+	if out := customers.Build(in); out.Cost.CostMillicents != 0 || out.Cost.AgentAICostMillicents != 8_000 || out.Cost.AgentComputeCostMillicents != compute {
 		t.Fatalf("EUR cost = %+v", out.Cost)
 	}
 }

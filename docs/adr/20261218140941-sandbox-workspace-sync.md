@@ -452,6 +452,88 @@ the record of the session it came from.
 - The CLI, the MCP tool and the three SDKs do the same (`pkg/wsync`'s
   `inherit.go`).
 
+### Sync, run, bring back (amendment 14, owner 2026-12-25)
+
+An agent's loop was three calls: sync, run the tests, sync again for what
+they wrote. `gregale sandbox session sync <id> [dir] -- <program>` is one.
+
+- **Order.** A sync both ways, the program in the synced directory, a second
+  sync. When the first sync stops (a conflict, held deletes) nothing runs,
+  so a program never tests a tree that is not the caller's.
+- **The program** is a background command followed to its end, so it may run
+  up to the plan's limit (`--timeout` shortens it) and a dropped connection
+  does not lose it. An interrupt stops it; the second sync still runs.
+- **The second sync** runs however the program ended. Bulk deletes are held
+  in the CLI while everything else syncs; the SDKs report them and stop.
+- **Outcome.** The exit code is the program's, 124 at its time limit, and 1
+  when it succeeded but its files could not all be brought back. `--json`
+  answers `command` (the last 48 KiB of each stream), `changed` (what the
+  second sync wrote here), `before` and `after`.
+- **MCP.** `gregale_sync_sandbox_workspace` takes `shell` or `command` and
+  `timeout_seconds` (300 by default) rather than being a second tool. A
+  failing program is an answer, not a tool error, and the tool is open-world.
+- **SDKs.** `runSynced` / `run_synced` / `RunSynced`; a non-zero exit is in
+  the result.
+
+### Review, then take some of it (amendment 15, owner 2026-12-25)
+
+A dry run named paths, not changes, and a sync took everything or nothing.
+
+- **`--diff`** plans like a dry run and prints what the sandbox would change
+  here as unified diffs. `--json` answers `changes` (`path`, `op`, the
+  sandbox's `version`, `diff`, or `no_diff` with the reason), `total`,
+  `outgoing` and `conflicts`, with 64 KiB of diffs in all and 500 paths. Only
+  text under the merge limit is shown.
+- **`--only [VERSION=]PATH`** (repeatable; a directory takes everything under
+  it) narrows the plan: every other path is planned as it was after the last
+  sync, on both sides, so nothing happens to it, the saved base keeps its old
+  entry, and it is still a change (or a conflict) to the next sync. Such paths
+  are reported as `left_out`. It applies to both directions of the sync.
+- **The version** makes the review binding: the sync stops before changing
+  anything when the sandbox's file is no longer the reviewed one.
+- Empty directories and the git fast path wait for a whole sync. `--diff` and
+  `--only` do not go with `--watch` or a program.
+- **MCP.** `diff` and `only` on `gregale_sync_sandbox_workspace`. Diffs are
+  the sandbox's text, so untrusted data.
+- **SDKs.** `only`, `leftOut` / `left_out` / `LeftOut`, and `version` on
+  planned pulls. No diff text: a program compares files itself.
+
+### Between two sandboxes (amendment 16, owner 2026-12-25)
+
+An agent on a remote connection has no local directory, and one that forked a
+session to try things had no way to bring a fork's work back.
+`gregale sandbox session transfer <from> <to>` and the MCP tool
+`gregale_transfer_sandbox_files` (listed on remote connections too) bring one
+session's file changes into another. Both run `pkg/sandboxtransfer`.
+
+- **One way, three-way.** The target is planned as the local side of a pull:
+  what changed only in the source is written or deleted, what changed only in
+  the target stays (`kept`), and a path changed in both stops it with nothing
+  changed. `--on-conflict from|to` picks a side; a path decided `to` is
+  recorded as seen, so it is not reported again until the source changes it.
+  `--only`, bulk-delete holds and dry runs are the sync's.
+- **The common state** is the newest of: the record of the last transfer
+  between the two, kept in both, and a fork point, the source's manifest
+  written just before `sandbox session fork` or the MCP fork tool forks a
+  running session (four are kept). A fork carries both kinds along, so a fork
+  and its source, two forks, or a fork's fork find one. A paused session, or
+  a fork made through the bare API, has no fork point: every differing file
+  is then a conflict and the answer says `first`.
+- **Where records live.** In the sandbox, as
+  `/workspace/.gregale-sync-<uuid>/record.json.gz`: a name every released
+  guest already leaves out of manifests, archives and diffs, so this needs no
+  new guest, gateway route or table. A sandbox could forge its record, but
+  versions are content hashes: it can make its own version win only over a
+  file whose contents it already knows.
+- **Data path.** The source's fetch stream is rewritten into the target's
+  apply stream as it passes (`wsync.Relay`), each file checked against its
+  planned version, and nothing is kept in between. An MCP call compares at
+  most 50,000 files a side and sends at most 256 MiB, because a remote one
+  runs in our MCP server; the CLI has the sync's limits. Both sessions must
+  be readable by the caller's own credential.
+- **Not included.** Merging edits of one text file (the tool tells the agent
+  how to join them), empty directories, chunked large files, and the SDKs.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
