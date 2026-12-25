@@ -142,10 +142,13 @@ func workflowAgentRequest(run *state.WorkflowRun, step *state.WorkflowStep, spec
 // fix; it is empty for success and for errors worth retrying.
 func agentAdmissionFailure(err error) string {
 	var limit *agentstore.LimitError
+	var spendCap *agentstore.SpendCapError
 	var customerKey *agentstore.CustomerKeyError
 	switch {
 	case err == nil:
 		return ""
+	case errors.As(err, &spendCap):
+		return "agent run refused: the account reached its monthly spend cap"
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "the agent step names an agent or version the account does not have"
 	case errors.Is(err, agentstore.ErrNotReleased):
