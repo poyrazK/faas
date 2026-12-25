@@ -882,7 +882,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -902,7 +902,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
   sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
   sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb,
-  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer)
+  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(identity_name)::text)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -927,7 +927,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -953,7 +953,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -3226,14 +3226,16 @@ SELECT sb.account_id, sb.id, 'browser', sqlc.arg(page_origin)::text, 'browser_he
 -- name: RecordSandboxDesktopHelp :execrows
 -- agentd asks a person to help a desktop session's agent (ADR-20261124075005
 -- amendment 27 §1), under the session's lease and at most once per interval
--- per session.
+-- per session. A hosted run (ADR-20261215080439 §5) asks each time: it waits
+-- for a hand-back, so a new request follows one a person answered.
 INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
 SELECT sb.account_id, sb.id, 'desktop', sqlc.arg(page_origin)::text, 'desktop_help', sqlc.arg(reason)::text
   FROM sandbox_sessions sb
  WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
-   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
-                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+   AND (EXISTS (SELECT 1 FROM sandbox_desktop_runs r WHERE r.session_id=sb.id AND r.state='acting')
+     OR NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                     WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                       AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer)));
 
 -- name: ClaimSandboxBrowserChallenges :many
 -- meterd leases due challenge notifications.
@@ -3930,6 +3932,24 @@ ON CONFLICT (account_id,name,repository_id,pull_number,head_sha) DO UPDATE SET
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY(sqlc.arg(repeatable)::text[]);
 
+-- name: ListRerunnableSandboxJobPullRequestRuns :many
+-- Ended runs of a commit: all of them, or the one a Check belongs to. A Check
+-- number that is no longer the run's latest names an earlier attempt.
+SELECT r.id::text AS id FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.repository_id=sqlc.arg(repository_id) AND r.head_sha=sqlc.arg(head_sha)
+  AND r.state='done' AND (sqlc.arg(run_id)::text='' OR (r.id::text=sqlc.arg(run_id)::text AND EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_checks c WHERE c.run_id=r.id AND c.number=sqlc.arg(check_number)::int)))
+ORDER BY r.name, r.pull_number FOR UPDATE OF r;
+
+-- name: RerunSandboxJobPullRequestRun :exec
+-- Starts an ended run over, or ends the new attempt at once with a result.
+UPDATE sandbox_job_pull_request_runs SET
+    repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
+    state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
+    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND state='done';
+
 -- name: ClaimSandboxJobPullRequestRun :one
 -- A waiting run is due when its delay ends. A running one is due only when
 -- its job ended, it must stop, or its pull request changed.
@@ -4039,6 +4059,8 @@ WITH open_run AS (
 )
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    -- The version GitHub last saw starts with the run's generation then.
+    (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
     due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
 FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id;
 
@@ -4531,6 +4553,29 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
    -- For persistent sessions expires_at schedules a pause attempt. A VM
    -- that remains ready after a refused pause is still serving the session.
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: ResolveSandboxIdentity :one
+-- ADR-20261223213000: the identity a live session may mint tokens for, while
+-- the platform allows it and the owner is in good standing. The placement
+-- predicate is ResolveSandboxCLI's; only ephemeral sessions have an identity.
+SELECT sb.identity_name::text AS identity_name
+  FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND sb.identity_name IS NOT NULL
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text AND sb.instance_id=sqlc.arg(instance_id)::text)
+     OR (sb.state='starting' AND sb.placed_node_id=sqlc.arg(node_id)::text AND sb.placed_instance_id=sqlc.arg(instance_id)::text))
+   AND sb.close_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now()
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND EXISTS (
+       SELECT 1 FROM runtime_config_entries
+       WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+   );
+
+-- name: SandboxIdentityEnabled :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_config_entries
+    WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+) AS enabled;
 
 -- name: InsertSandboxPrivateApp :execrows
 -- ADR-20261223130000 §1: an internal app the session may call, in one
@@ -6287,6 +6332,53 @@ WITH due AS (
 SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
        coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms;
 
+-- name: MeterAgentRunUse :one
+-- ADR-20261214155209 amendment 3: meters each hosted agent run's recorded
+-- compute once, in whole MB-seconds, under the billing mode in effect, as
+-- MeterSandboxRunningUse does for sessions: off records the run as metered
+-- only, shadow adds it to the account's shadow month, live writes a
+-- usage_minutes row of meter_kind 'sandbox' for the minute the usage was
+-- recorded, keyed by the run's id, so a run draws on the same allowance,
+-- overage rate and spend cap as a session. A run has one usage record
+-- (RecordAgentRunUsage keeps the first), so it is never metered again
+-- under another mode. Records older than a week were metered before (the
+-- migration seeded the earlier ones).
+WITH due AS (
+  SELECT u.run_id, u.account_id, date_trunc('minute', u.recorded_at) AS minute,
+         (u.billable_mb_ms / 1000) * 1000 AS delta_mb_ms
+    FROM agent_run_usage u
+   WHERE u.recorded_at > now() - interval '7 days'
+     AND NOT EXISTS (SELECT 1 FROM agent_run_billing b WHERE b.run_id = u.run_id)
+   ORDER BY u.recorded_at
+   LIMIT sqlc.arg(batch)::integer
+), cursor AS (
+  INSERT INTO agent_run_billing (run_id, account_id, mode, metered_mb_ms, billed_mb_ms)
+  SELECT run_id, account_id, sqlc.arg(mode)::text, delta_mb_ms,
+         CASE WHEN sqlc.arg(mode)::text = 'live' THEN delta_mb_ms ELSE 0 END
+    FROM due
+  ON CONFLICT (run_id) DO NOTHING
+  RETURNING run_id, account_id, metered_mb_ms
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT d.account_id, date_trunc('month', d.minute AT TIME ZONE 'UTC')::date,
+         sum(d.delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint)::bigint, now()
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE sqlc.arg(mode)::text = 'shadow' AND d.delta_mb_ms > 0
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT d.account_id, d.run_id, d.minute,
+         d.delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint, 'sandbox', d.run_id
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE sqlc.arg(mode)::text = 'live' AND d.delta_mb_ms > 0
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS runs,
+       coalesce((SELECT sum(metered_mb_ms) FROM cursor), 0)::bigint AS metered_mb_ms;
+
 -- name: SandboxRunningMonth :one
 -- adr: 20261214155209 amendment 1 — one account's month of sandbox running
 -- time: billed usage rows (meter_kind 'sandbox'), the sessions they came
@@ -6303,6 +6395,30 @@ SELECT
     coalesce((SELECT su.mb_seconds FROM sandbox_running_shadow_usage su
               WHERE su.account_id = sqlc.arg(account_id)::uuid
                 AND su.month = (sqlc.arg(month_start)::timestamptz AT TIME ZONE 'UTC')::date), 0)::bigint AS shadow_mb_seconds;
+
+-- name: SandboxRunningUseByLabel :many
+-- adr: 20261223210000 §3 — an account's billed sandbox running time in a
+-- window, grouped by one label's value, most use first. Every row repeats
+-- the window's totals and the number of groups, so a cut list still adds up.
+WITH used AS (
+  SELECT um.sandbox_id, sum(um.mb_seconds)::bigint AS mb_seconds FROM usage_minutes um
+   WHERE um.account_id = sqlc.arg(account_id)::uuid AND um.meter_kind = 'sandbox'
+     AND um.minute >= sqlc.arg(from_time)::timestamptz AND um.minute < sqlc.arg(to_time)::timestamptz
+   GROUP BY um.sandbox_id
+), grouped AS (
+  SELECT coalesce(sb.labels ->> sqlc.arg(label_key)::text, '')::text AS label_value,
+         (sb.labels ->> sqlc.arg(label_key)::text IS NOT NULL)::boolean AS labelled,
+         sum(used.mb_seconds)::bigint AS mb_seconds, count(*)::bigint AS sessions
+    FROM used LEFT JOIN sandbox_sessions sb ON sb.id = used.sandbox_id
+   GROUP BY 1, 2
+)
+SELECT g.label_value, g.labelled, g.mb_seconds, g.sessions,
+       (sum(g.mb_seconds) OVER ())::bigint AS total_mb_seconds,
+       (sum(g.sessions) OVER ())::bigint AS total_sessions,
+       (count(*) OVER ())::bigint AS group_count
+  FROM grouped g
+ ORDER BY g.mb_seconds DESC, g.labelled DESC, g.label_value
+ LIMIT sqlc.arg(max_groups)::int;
 
 -- name: SandboxSessionsAmong :many
 -- The ids among sqlc.arg(ids) that are the account's sandbox sessions, so

@@ -864,6 +864,15 @@ type AgentRunApprovalDecision struct {
 	DecidedAt  pgtype.Timestamptz
 }
 
+type AgentRunBilling struct {
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Mode        string
+	MeteredMbMs int64
+	BilledMbMs  int64
+	MeteredAt   pgtype.Timestamptz
+}
+
 type AgentRunCallback struct {
 	RunID          pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1921,6 +1930,7 @@ type SandboxSession struct {
 	PlacedNodeID                pgtype.Text
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
+	IdentityName                pgtype.Text
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedRegistryRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text

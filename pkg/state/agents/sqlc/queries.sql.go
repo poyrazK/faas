@@ -5490,6 +5490,8 @@ WITH open_run AS (
 )
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.head_sha, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
+    -- The version GitHub last saw starts with the run's generation then.
+    (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
     due.version, COALESCE(c.check_id,0)::bigint AS check_id, c.number, c.completed, c.delivered, c.attempts, c.claim::text AS claim
 FROM claimed c JOIN due ON due.id=c.run_id JOIN sandbox_job_pull_request_runs r ON r.id=c.run_id
 `
@@ -5512,6 +5514,7 @@ type ClaimSandboxJobPullRequestCheckRow struct {
 	Reason         string
 	Revision       int32
 	JobID          string
+	Restarted      bool
 	Version        string
 	CheckID        int64
 	Number         int32
@@ -5539,6 +5542,7 @@ func (q *Queries) ClaimSandboxJobPullRequestCheck(ctx context.Context, db DBTX, 
 		&i.Reason,
 		&i.Revision,
 		&i.JobID,
+		&i.Restarted,
 		&i.Version,
 		&i.CheckID,
 		&i.Number,
@@ -11767,7 +11771,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -11844,6 +11848,7 @@ type GetSandboxSessionRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
 }
@@ -11912,6 +11917,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.StaticEgress,
 		&i.Record,
 		&i.MaxActions,
+		&i.IdentityName,
 		&i.EgressProxy,
 		&i.StoredBytes,
 	)
@@ -15751,7 +15757,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -15771,7 +15777,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $48::text::uuid,$49::text,
   $50::text,$51::integer,
   $52::bytea,$53::text::uuid,$54::jsonb,
-  $55::text::uuid,$56::text::uuid,$57::integer)
+  $55::text::uuid,$56::text::uuid,$57::integer,$58::text)
 RETURNING id::text AS id
 `
 
@@ -15833,6 +15839,7 @@ type InsertSandboxSessionParams struct {
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
 	LifetimeSec                 pgtype.Int4
+	IdentityName                pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -15894,6 +15901,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.LifetimeSec,
+		arg.IdentityName,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -18270,6 +18278,50 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 	return items, nil
 }
 
+const listRerunnableSandboxJobPullRequestRuns = `-- name: ListRerunnableSandboxJobPullRequestRuns :many
+SELECT r.id::text AS id FROM sandbox_job_pull_request_runs r
+WHERE r.account_id=$1::text::uuid AND r.repository_id=$2 AND r.head_sha=$3
+  AND r.state='done' AND ($4::text='' OR (r.id::text=$4::text AND EXISTS (
+    SELECT 1 FROM sandbox_job_pull_request_checks c WHERE c.run_id=r.id AND c.number=$5::int)))
+ORDER BY r.name, r.pull_number FOR UPDATE OF r
+`
+
+type ListRerunnableSandboxJobPullRequestRunsParams struct {
+	AccountID    string
+	RepositoryID int64
+	HeadSha      string
+	RunID        string
+	CheckNumber  int32
+}
+
+// Ended runs of a commit: all of them, or the one a Check belongs to. A Check
+// number that is no longer the run's latest names an earlier attempt.
+func (q *Queries) ListRerunnableSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg ListRerunnableSandboxJobPullRequestRunsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listRerunnableSandboxJobPullRequestRuns,
+		arg.AccountID,
+		arg.RepositoryID,
+		arg.HeadSha,
+		arg.RunID,
+		arg.CheckNumber,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRetiredSandboxWarmSnapshots = `-- name: ListRetiredSandboxWarmSnapshots :many
 SELECT capture_id, node_id::text AS node_id, storage_key, vmstate_storage_key
   FROM sandbox_warm_snapshots
@@ -19239,7 +19291,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -19325,6 +19377,7 @@ type ListSandboxSessionsRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
 }
@@ -19407,6 +19460,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.StaticEgress,
 			&i.Record,
 			&i.MaxActions,
+			&i.IdentityName,
 			&i.EgressProxy,
 			&i.StoredBytes,
 		); err != nil {
@@ -22277,6 +22331,72 @@ func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBT
 	return items, nil
 }
 
+const meterAgentRunUse = `-- name: MeterAgentRunUse :one
+WITH due AS (
+  SELECT u.run_id, u.account_id, date_trunc('minute', u.recorded_at) AS minute,
+         (u.billable_mb_ms / 1000) * 1000 AS delta_mb_ms
+    FROM agent_run_usage u
+   WHERE u.recorded_at > now() - interval '7 days'
+     AND NOT EXISTS (SELECT 1 FROM agent_run_billing b WHERE b.run_id = u.run_id)
+   ORDER BY u.recorded_at
+   LIMIT $1::integer
+), cursor AS (
+  INSERT INTO agent_run_billing (run_id, account_id, mode, metered_mb_ms, billed_mb_ms)
+  SELECT run_id, account_id, $2::text, delta_mb_ms,
+         CASE WHEN $2::text = 'live' THEN delta_mb_ms ELSE 0 END
+    FROM due
+  ON CONFLICT (run_id) DO NOTHING
+  RETURNING run_id, account_id, metered_mb_ms
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT d.account_id, date_trunc('month', d.minute AT TIME ZONE 'UTC')::date,
+         sum(d.delta_mb_ms / 1000 * $3::bigint)::bigint, now()
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'shadow' AND d.delta_mb_ms > 0
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT d.account_id, d.run_id, d.minute,
+         d.delta_mb_ms / 1000 * $3::bigint, 'sandbox', d.run_id
+    FROM due d JOIN cursor c ON c.run_id = d.run_id
+   WHERE $2::text = 'live' AND d.delta_mb_ms > 0
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS runs,
+       coalesce((SELECT sum(metered_mb_ms) FROM cursor), 0)::bigint AS metered_mb_ms
+`
+
+type MeterAgentRunUseParams struct {
+	Batch      int32
+	Mode       string
+	Conversion int64
+}
+
+type MeterAgentRunUseRow struct {
+	Runs        int64
+	MeteredMbMs int64
+}
+
+// ADR-20261214155209 amendment 3: meters each hosted agent run's recorded
+// compute once, in whole MB-seconds, under the billing mode in effect, as
+// MeterSandboxRunningUse does for sessions: off records the run as metered
+// only, shadow adds it to the account's shadow month, live writes a
+// usage_minutes row of meter_kind 'sandbox' for the minute the usage was
+// recorded, keyed by the run's id, so a run draws on the same allowance,
+// overage rate and spend cap as a session. A run has one usage record
+// (RecordAgentRunUsage keeps the first), so it is never metered again
+// under another mode. Records older than a week were metered before (the
+// migration seeded the earlier ones).
+func (q *Queries) MeterAgentRunUse(ctx context.Context, db DBTX, arg MeterAgentRunUseParams) (MeterAgentRunUseRow, error) {
+	row := db.QueryRow(ctx, meterAgentRunUse, arg.Batch, arg.Mode, arg.Conversion)
+	var i MeterAgentRunUseRow
+	err := row.Scan(&i.Runs, &i.MeteredMbMs)
+	return i, err
+}
+
 const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
 WITH due AS (
   SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
@@ -24276,9 +24396,10 @@ INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_o
 SELECT sb.account_id, sb.id, 'desktop', $1::text, 'desktop_help', $2::text
   FROM sandbox_sessions sb
  WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
-   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
-                      AND c.created_at > now() - make_interval(secs => $5::integer))
+   AND (EXISTS (SELECT 1 FROM sandbox_desktop_runs r WHERE r.session_id=sb.id AND r.state='acting')
+     OR NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                     WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                       AND c.created_at > now() - make_interval(secs => $5::integer)))
 `
 
 type RecordSandboxDesktopHelpParams struct {
@@ -24291,7 +24412,8 @@ type RecordSandboxDesktopHelpParams struct {
 
 // agentd asks a person to help a desktop session's agent (ADR-20261124075005
 // amendment 27 §1), under the session's lease and at most once per interval
-// per session.
+// per session. A hosted run (ADR-20261215080439 §5) asks each time: it waits
+// for a hand-back, so a new request follows one a person answered.
 func (q *Queries) RecordSandboxDesktopHelp(ctx context.Context, db DBTX, arg RecordSandboxDesktopHelpParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxDesktopHelp,
 		arg.PageOrigin,
@@ -26050,6 +26172,35 @@ func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg Requeu
 	return result.RowsAffected(), nil
 }
 
+const rerunSandboxJobPullRequestRun = `-- name: RerunSandboxJobPullRequestRun :exec
+UPDATE sandbox_job_pull_request_runs SET
+    repository=$1, installation_id=$2,
+    state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
+    stop_reason='', recheck=true, generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
+WHERE id=$5::text::uuid AND state='done'
+`
+
+type RerunSandboxJobPullRequestRunParams struct {
+	Repository     string
+	InstallationID int64
+	Result         string
+	Reason         string
+	ID             string
+}
+
+// Starts an ended run over, or ends the new attempt at once with a result.
+func (q *Queries) RerunSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RerunSandboxJobPullRequestRunParams) error {
+	_, err := db.Exec(ctx, rerunSandboxJobPullRequestRun,
+		arg.Repository,
+		arg.InstallationID,
+		arg.Result,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
 const reserveAgentDevSource = `-- name: ReserveAgentDevSource :one
 INSERT INTO agent_dev_sources (account_id,sha256,bytes) VALUES ($1::text::uuid,$2::text,$3::bigint)
  ON CONFLICT (account_id,sha256) DO UPDATE SET last_used_at=now()
@@ -26248,6 +26399,43 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	var i ResolveSandboxCLIRow
 	err := row.Scan(&i.AppID, &i.Slug, &i.AppStatus)
 	return i, err
+}
+
+const resolveSandboxIdentity = `-- name: ResolveSandboxIdentity :one
+SELECT sb.identity_name::text AS identity_name
+  FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND sb.identity_name IS NOT NULL
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=$3::text AND sb.instance_id=$4::text)
+     OR (sb.state='starting' AND sb.placed_node_id=$3::text AND sb.placed_instance_id=$4::text))
+   AND sb.close_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now()
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND EXISTS (
+       SELECT 1 FROM runtime_config_entries
+       WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+   )
+`
+
+type ResolveSandboxIdentityParams struct {
+	SessionID  string
+	AccountID  string
+	NodeID     string
+	InstanceID string
+}
+
+// ADR-20261223213000: the identity a live session may mint tokens for, while
+// the platform allows it and the owner is in good standing. The placement
+// predicate is ResolveSandboxCLI's; only ephemeral sessions have an identity.
+func (q *Queries) ResolveSandboxIdentity(ctx context.Context, db DBTX, arg ResolveSandboxIdentityParams) (string, error) {
+	row := db.QueryRow(ctx, resolveSandboxIdentity,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var identity_name string
+	err := row.Scan(&identity_name)
+	return identity_name, err
 }
 
 const resolveSandboxPrivate = `-- name: ResolveSandboxPrivate :one
@@ -27735,6 +27923,20 @@ func (q *Queries) SandboxExtractionsToEnd(ctx context.Context, db DBTX, arg Sand
 	return items, nil
 }
 
+const sandboxIdentityEnabled = `-- name: SandboxIdentityEnabled :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_config_entries
+    WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+) AS enabled
+`
+
+func (q *Queries) SandboxIdentityEnabled(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, sandboxIdentityEnabled)
+	var enabled bool
+	err := row.Scan(&enabled)
+	return enabled, err
+}
+
 const sandboxJobDefinitionHistory = `-- name: SandboxJobDefinitionHistory :many
 SELECT d.revision,
        COALESCE(lag(d.revision) OVER (ORDER BY d.revision), 0)::int AS previous_active_revision,
@@ -28570,6 +28772,83 @@ func (q *Queries) SandboxRunningMonth(ctx context.Context, db DBTX, arg SandboxR
 	var i SandboxRunningMonthRow
 	err := row.Scan(&i.BilledMbSeconds, &i.Sessions, &i.ShadowMbSeconds)
 	return i, err
+}
+
+const sandboxRunningUseByLabel = `-- name: SandboxRunningUseByLabel :many
+WITH used AS (
+  SELECT um.sandbox_id, sum(um.mb_seconds)::bigint AS mb_seconds FROM usage_minutes um
+   WHERE um.account_id = $2::uuid AND um.meter_kind = 'sandbox'
+     AND um.minute >= $3::timestamptz AND um.minute < $4::timestamptz
+   GROUP BY um.sandbox_id
+), grouped AS (
+  SELECT coalesce(sb.labels ->> $5::text, '')::text AS label_value,
+         (sb.labels ->> $5::text IS NOT NULL)::boolean AS labelled,
+         sum(used.mb_seconds)::bigint AS mb_seconds, count(*)::bigint AS sessions
+    FROM used LEFT JOIN sandbox_sessions sb ON sb.id = used.sandbox_id
+   GROUP BY 1, 2
+)
+SELECT g.label_value, g.labelled, g.mb_seconds, g.sessions,
+       (sum(g.mb_seconds) OVER ())::bigint AS total_mb_seconds,
+       (sum(g.sessions) OVER ())::bigint AS total_sessions,
+       (count(*) OVER ())::bigint AS group_count
+  FROM grouped g
+ ORDER BY g.mb_seconds DESC, g.labelled DESC, g.label_value
+ LIMIT $1::int
+`
+
+type SandboxRunningUseByLabelParams struct {
+	MaxGroups int32
+	AccountID pgtype.UUID
+	FromTime  pgtype.Timestamptz
+	ToTime    pgtype.Timestamptz
+	LabelKey  string
+}
+
+type SandboxRunningUseByLabelRow struct {
+	LabelValue     string
+	Labelled       bool
+	MbSeconds      int64
+	Sessions       int64
+	TotalMbSeconds int64
+	TotalSessions  int64
+	GroupCount     int64
+}
+
+// adr: 20261223210000 §3 — an account's billed sandbox running time in a
+// window, grouped by one label's value, most use first. Every row repeats
+// the window's totals and the number of groups, so a cut list still adds up.
+func (q *Queries) SandboxRunningUseByLabel(ctx context.Context, db DBTX, arg SandboxRunningUseByLabelParams) ([]SandboxRunningUseByLabelRow, error) {
+	rows, err := db.Query(ctx, sandboxRunningUseByLabel,
+		arg.MaxGroups,
+		arg.AccountID,
+		arg.FromTime,
+		arg.ToTime,
+		arg.LabelKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxRunningUseByLabelRow{}
+	for rows.Next() {
+		var i SandboxRunningUseByLabelRow
+		if err := rows.Scan(
+			&i.LabelValue,
+			&i.Labelled,
+			&i.MbSeconds,
+			&i.Sessions,
+			&i.TotalMbSeconds,
+			&i.TotalSessions,
+			&i.GroupCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one

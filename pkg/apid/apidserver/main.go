@@ -1751,6 +1751,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionPipelinesEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PIPELINES_ENABLED")) == "1").
 		WithExtendedExecutionsEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_EXTENDED_ENABLED")) == "1").
 		WithPythonDataProfileEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED")) == "1").
+		WithExecutionNetworkAllowlistEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED")) == "1").
+		WithFreePlanExecutionsEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_FREE_PLAN_ENABLED")) == "1").
 		WithExecutionEnvironments(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED")) == "1", executionEnvironmentBases(deps.getenv)).
 		WithAppTaskAPIEnabled(appTaskAPIEnabledFromEnv(deps.getenv)).
 		WithListenersEnabled(strings.TrimSpace(deps.getenv("FAAS_TCP_LISTENERS_ENABLED")) == "1", strings.TrimSpace(deps.getenv("FAAS_UDP_LISTENERS_ENABLED")) == "1").
@@ -2908,7 +2910,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed, srv.rerunSandboxJobPullRequest)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -3665,7 +3667,7 @@ func runAdvisoryServer(ctx context.Context, drain *wire.StreamDrain, target stri
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool, checkReruns func(context.Context, state.Account, api.GitHubCheckRerunEvent) error) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3691,7 +3693,7 @@ func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target
 	// apid_githubd_bridge_enqueued_total on each landed build.
 	// The accessor is nil-receiver safe so the metric stays zero
 	// when ops is nil (test path).
-	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode)
+	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode, checkReruns)
 	return srv, lis, nil
 }
 

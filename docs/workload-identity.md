@@ -89,3 +89,45 @@ retiring it.
 
 The endpoint is unavailable while the key is unset (`identity_not_configured`)
 and never falls back to a static credential.
+
+## Sandbox sessions
+
+A sandbox session can have an identity too, so code in it can use a cloud role
+without a stored key. Sandbox identities are off until the platform operator
+turns them on, and need a paid plan.
+
+Name the identity when you create the session:
+
+```bash
+gregale sandbox session create --identity ci-runner
+```
+
+Then, inside the session:
+
+```bash
+gregale identity-token --audience sts.amazonaws.com > /tmp/token
+aws sts assume-role-with-web-identity \
+  --role-arn arn:aws:iam::123456789012:role/ci-runner \
+  --role-session-name ci-runner \
+  --web-identity-token file:///tmp/token
+```
+
+The token lasts five minutes at most. Run the command again for a new one. Its
+claims are:
+
+| Claim | Value |
+|---|---|
+| `sub` | `account:<account_id>:sandbox:<identity>`, the same for every session with that name |
+| `aud` | the `--audience` you gave; values that start with `gregale:` are refused |
+| `account_id`, `sandbox_id`, `sandbox_identity` | the account, the session and the name |
+
+Match the full `sub` in the trust policy. A policy that checks only the issuer
+and the audience admits every Gregale customer.
+
+An API key needs `sandboxes:identity` besides `sandboxes:write` to start such
+a session, and to connect to it or change it. A session with an identity is
+ephemeral, and cannot be forked, checkpointed or published as a tool.
+
+Everything that runs in the session can use its identity. Give the role only
+what that code may do, and control who can change the template or image the
+session starts from.

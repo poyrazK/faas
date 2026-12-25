@@ -258,6 +258,16 @@ CREATE TABLE agent_run_usage (
  cold_boot boolean NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT now()
 );
+-- ADR-20261214155209 amendment 3: apid's cursor over agent_run_usage; a run
+-- is metered once, under the sandbox_running_billing_mode then in effect.
+CREATE TABLE agent_run_billing (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ mode text NOT NULL CHECK (mode IN ('off', 'shadow', 'live')),
+ metered_mb_ms bigint NOT NULL CHECK (metered_mb_ms >= 0),
+ billed_mb_ms bigint NOT NULL CHECK (billed_mb_ms >= 0 AND billed_mb_ms <= metered_mb_ms),
+ metered_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_deliveries (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -358,6 +368,7 @@ CREATE TABLE sandbox_sessions (
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
  placed_instance_id text,
  requires_app_read boolean NOT NULL DEFAULT false,
+ identity_name text,
  pinned_template_rootfs_key text,
  pinned_registry_rootfs_key text,
  pinned_template_start_cmd text,

@@ -57,6 +57,7 @@ type sandboxKeyGuardStore interface {
 	SpendCapReachedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]agentstore.SpendCap, error)
 	AccountSpendCapReached(ctx context.Context, accountID string) (agentstore.SpendCap, bool, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
+	MeterAgentRunUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 }
 
@@ -209,7 +210,7 @@ func (s *server) sandboxSpendCapReached(ctx context.Context, acct state.Account)
 	return api.ErrSandboxSpendCapReached(reached.ObservedCents, reached.CapCents)
 }
 
-// meterSandboxRunningUse meters running sessions' use under the
+// meterSandboxRunningUse meters running sessions' and agent runs' use under the
 // sandbox_running_billing_mode in effect (ADR-20261214155209 amendment 1),
 // a batch per pass; a backlog drains over later passes.
 func (s *server) meterSandboxRunningUse(ctx context.Context, st sandboxKeyGuardStore) {
@@ -219,6 +220,11 @@ func (s *server) meterSandboxRunningUse(ctx context.Context, st sandboxKeyGuardS
 	}
 	if _, err := st.MeterSandboxRunningUse(ctx, mode, sandboxRunningBillingBatch); err != nil {
 		s.log.Warn("sandbox_key_guard.meter_running", "mode", mode, "err", err)
+	}
+	// Hosted agent runs bill into the same meter under the same mode
+	// (amendment 3): one record per run, when its VM ends.
+	if _, err := st.MeterAgentRunUse(ctx, mode, sandboxRunningBillingBatch); err != nil {
+		s.log.Warn("sandbox_key_guard.meter_agent_runs", "mode", mode, "err", err)
 	}
 }
 

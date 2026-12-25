@@ -53,6 +53,14 @@ class CoverageTests(unittest.TestCase):
         self.write("python-data", gate.SOURCE, tests[:-1])
         with self.assertRaises(ValueError): gate.python_data_verdict(self.host, self.root, exits)
 
+    def test_network_journey_requires_all_cases(self):
+        tests = ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in gate.NETWORK_CASES]
+        exits = {"network": 0, "leakcheck_before": 0, "leakcheck_after": 0}
+        self.write("network", gate.SOURCE, tests)
+        self.assertTrue(gate.network_verdict(self.host, self.root, exits)["functional_pass"])
+        self.write("network", gate.SOURCE, tests[:-1])
+        with self.assertRaises(ValueError): gate.network_verdict(self.host, self.root, exits)
+
     def test_extended_environment_journey_requires_all_cases(self):
         tests = ["TestSourceExtendedEnvironmentMetal"] + ["TestSourceExtendedEnvironmentMetal/" + name for name in gate.EXTENDED_ENVIRONMENT_CASES]
         exits = {"extended_environments": 0, "leakcheck_before": 0, "leakcheck_after": 0}

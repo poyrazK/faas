@@ -606,6 +606,22 @@ template jobs already admitted finish
 (`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
 reaches 0).
 
+## 13. Sandbox identities
+
+`sandbox_identity_enabled` lets paid accounts create sessions that mint OIDC
+tokens (ADR-20261223213000). Before turning it on:
+
+1. Check that every apid and every vmmd runs a release with this ADR. An older
+   apid does not check the `sandboxes:identity` scope.
+2. Check that each sandbox node has the workload identity key
+   ([workload identity](../workload-identity.md#provision-with-ansible-adr-1141))
+   and that the issuer URL serves the matching JWKS.
+3. Set the switch, create a session with `--identity test`, and run
+   `gregale identity-token --audience test` in it.
+
+Turning the switch off stops new tokens at once. Tokens already minted last up
+to five minutes.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions

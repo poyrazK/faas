@@ -687,7 +687,7 @@ func secretCellSummary(cell api.ProjectEnvironmentSecretCellResponse) string {
 }
 
 func cmdProjectsEnvironmentPromote(args []string) int {
-	flags, positional := splitArgsForFlags(args, "yes", "wait", "progress", "sync-config", "verify", "migrate", "workers", "interactive")
+	flags, positional := splitArgsForFlags(args, "yes", "wait", "progress", "sync-config", "verify", "migrate", "workers", "interactive", "skip-release-command")
 	fs := newFlagSet("projects-environments-promote", flag.ContinueOnError)
 	interactive := fs.Bool("interactive", false, "choose environments and review a promotion before confirming")
 	from := fs.String("from", "", "source environment")
@@ -704,6 +704,7 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	writerEvidenceArg := fs.String("postgres-writer-evidence", "", "require reviewed PostgreSQL writer evidence at promotion admission and queued dispatch")
 	releaseSecrets := fs.String("release-secrets-file", "", "complete production secret snapshots by workload (requires --sync-config --verify --yes)")
 	secretRequestID := fs.String("release-secrets-request-id", "", "replay the printed encrypted staging request")
+	skipReleaseCommand := fs.Bool("skip-release-command", false, "promote although the target does not run the services' release commands")
 	overrideFreeze := fs.String("override-freeze", "", "promote into production during a deploy freeze; the reason is audited (ADR-20261019071733)")
 	timeoutSeconds := secondsOrDurationFlag(fs, "timeout", defaultDeployWaitTimeoutSeconds, "maximum wait (seconds or a duration such as 10m) for promotion completion")
 	if err := fs.Parse(flags); err != nil {
@@ -821,9 +822,13 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	}
 	if !preview.CanPromote {
 		if jsonOutput {
-			return jsonOut(writeJSON(preview))
+			_ = writeJSON(preview)
+			return 1
 		}
 		return printErr("Promotion is blocked", errors.New(strings.Join(preview.BlockingReasons, "; ")))
+	}
+	if len(preview.SkippedReleaseCommands) > 0 && !*skipReleaseCommand {
+		return printErr("Release command would not run", skippedReleaseCommandError(preview))
 	}
 	if !jsonOutput {
 		renderPromotionSecretChanges(preview.Changes)
@@ -852,10 +857,17 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 			return printErr("Confirmation required", errors.New("project environment promotion requires --yes when stdin or stdout is not a TTY"))
 		}
 	}
-	return executeProjectPromotion(api.ContextWithOverrideFreeze(context.Background(), *overrideFreeze), client, positional[0], preview, *idempotencyKey, *wait, *progress, *timeoutSeconds)
+	return executeProjectPromotion(api.ContextWithOverrideFreeze(context.Background(), *overrideFreeze), client, positional[0], preview, *idempotencyKey, *wait, *progress, *skipReleaseCommand, *timeoutSeconds)
 }
 
-func executeProjectPromotion(ctx context.Context, client *Client, project string, preview api.ProjectEnvironmentPromotionPreviewResponse, idempotencyKey string, wait, progress bool, timeoutSeconds int) int {
+// skippedReleaseCommandError names the services whose release command the
+// promotion would leave out, and the flag that accepts it.
+func skippedReleaseCommandError(preview api.ProjectEnvironmentPromotionPreviewResponse) error {
+	return fmt.Errorf("this promotion puts %s live in %s without running its release command there; run it (for example a database migration) in %s first, then repeat with --skip-release-command",
+		strings.Join(preview.SkippedReleaseCommands, ", "), preview.ToEnvironment, preview.ToEnvironment)
+}
+
+func executeProjectPromotion(ctx context.Context, client *Client, project string, preview api.ProjectEnvironmentPromotionPreviewResponse, idempotencyKey string, wait, progress, skipReleaseCommand bool, timeoutSeconds int) int {
 	approvalToken := ""
 	key := strings.TrimSpace(idempotencyKey)
 	if key == "" {
@@ -874,7 +886,7 @@ func executeProjectPromotion(ctx context.Context, client *Client, project string
 	executeCtx := api.ContextWithIdempotencyKey(ctx, key)
 	promoted, err := client.PromoteProjectEnvironment(executeCtx, project, preview.ToEnvironment, api.PromoteProjectEnvironmentRequest{
 		FromEnvironment: preview.FromEnvironment, PromotionToken: preview.PromotionToken, ApprovalToken: approvalToken,
-		OverrideFreeze: api.OverrideFreezeFromContext(ctx),
+		OverrideFreeze: api.OverrideFreezeFromContext(ctx), SkipReleaseCommand: skipReleaseCommand,
 	})
 	if err != nil {
 		return printErr("Promotion failed", err)
@@ -1379,6 +1391,10 @@ func renderProjectEnvironment(environment api.ProjectEnvironmentResponse) int {
 			strings.Contains(strings.Join(environment.Clone.SharedResources, ","), "object_storage_bucket_data") {
 			_, _ = fmt.Fprintln(osStdout, "  warning: managed data is shared with the source; credentials are new and environment-scoped")
 		}
+		if len(environment.Clone.NotCopied) > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  not copied: %s; create the ones this environment needs\n",
+				strings.ReplaceAll(strings.Join(environment.Clone.NotCopied, ", "), "_", " "))
+		}
 	}
 	return 0
 }
@@ -1605,6 +1621,25 @@ func printProjectServices(w io.Writer, workloads []api.ProjectWorkloadResponse, 
 	_ = tw.Flush()
 }
 
+// printEnvironmentDeletionPlan names the data a delete destroys. A server
+// that does not send the plan gets a warning instead of silence.
+func printEnvironmentDeletionPlan(w io.Writer, plan *api.ProjectEnvironmentDeletionPlan) {
+	switch {
+	case plan == nil:
+		_, _ = fmt.Fprintln(w, "This server does not list managed data; databases and buckets copied for the environment are also deleted.")
+	case plan.BranchCopies:
+		_, _ = fmt.Fprintln(w, "The branch's own copies of databases and buckets are deleted with their data; the parent's stay.")
+	case len(plan.Databases)+len(plan.Buckets) > 0:
+		_, _ = fmt.Fprintln(w, "These copies are permanently deleted with their data:")
+		for _, database := range plan.Databases {
+			_, _ = fmt.Fprintf(w, "  database  %s\n", database.Name)
+		}
+		for _, bucket := range plan.Buckets {
+			_, _ = fmt.Fprintf(w, "  bucket    %s\n", bucket.Name)
+		}
+	}
+}
+
 // previewProjectEnvironmentDelete lists the deployments a confirmed delete
 // would stop and remove, then exits 1 without deleting anything.
 func previewProjectEnvironmentDelete(client *api.Client, project, environment string) int {
@@ -1618,14 +1653,19 @@ func previewProjectEnvironmentDelete(client *api.Client, project, environment st
 			live = append(live, workload)
 		}
 	}
+	planned, err := client.GetProjectEnvironmentDeletionPlan(context.Background(), project, environment)
+	if err != nil {
+		return printErr("Could not read what a delete would remove", err)
+	}
 	if jsonOutput {
-		_ = writeJSON(map[string]any{"project": project, "environment": environment, "deleted": false, "would_remove": live})
+		_ = writeJSON(map[string]any{"project": project, "environment": environment, "deleted": false, "would_remove": live, "would_delete_data": planned.Deletion})
 		return 1
 	}
 	_, _ = fmt.Fprintf(os.Stderr, "Deleting environment %s of project %s also stops and removes %d deployment(s):\n", environment, project, len(live))
 	for _, workload := range live {
 		_, _ = fmt.Fprintf(os.Stderr, "  %s  %s  %s\n", workload.WorkloadSlug, workload.DeploymentID, workload.Status)
 	}
+	printEnvironmentDeletionPlan(os.Stderr, planned.Deletion)
 	if caches := environmentRedisCaches(client, project, environment); len(caches) > 0 {
 		_, _ = fmt.Fprintf(os.Stderr, "Its Redis cache bindings go with it; the caches themselves stay (gregale redis delete NAME removes one):\n")
 		for _, cache := range caches {
