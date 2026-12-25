@@ -1,8 +1,8 @@
 # acp-gregale
 
-Run a coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in a Gregale sandbox session, with your ACP client connected to it. The Python twin of [`@gregale/acp-sandbox`](../acp-sandbox).
+Run a coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) in a Gregale sandbox session, with your ACP client connected to it. The Python twin of [`@gregale/acp-sandbox`](https://github.com/poyrazK/faas/tree/main/sdk/acp-sandbox).
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```python
 import acp

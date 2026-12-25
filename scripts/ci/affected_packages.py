@@ -59,7 +59,13 @@ EXCLUDED_TEST_PREFIXES = ("cmd/e2e", "migrations")
 # they import a changed package directly, and on every global-input change.
 # A text-contract package selected only by a text file (a docs page, a role)
 # does not count: its code did not change.
-INVARIANT_PACKAGES = ("tests/property",)
+#
+# pkg/apid/capgate checks that every route and setting has an owner in the
+# capability catalog. It was selected only when its own files changed, so main
+# gained 37 unowned routes and 3 settings unseen, and the next change to the
+# package failed on them. Here it follows the catalog, the app DTOs and the
+# manifest; TEXT_CONTRACT_PACKAGES makes it follow the route registrations.
+INVARIANT_PACKAGES = ("tests/property", "pkg/apid/capgate")
 
 # Suites too large for the light tier's 10-minute budget (thousands of tests
 # each). A pull request runs only the tests related to its change, without
@@ -94,7 +100,8 @@ SELECTIVE_WEIGHT = 6
 # the gregale.yaml examples in docs/ and pkg/legal the DPA. pkg/docsindex
 # checks that its shipped index (index.json.gz) matches docs/: a docs change
 # that skipped UPDATE_DOCS_INDEX=1 must fail on its own pull request.
-TEXT_CONTRACT_PACKAGES = ("cmd/gregalectl", "pkg/daemonunitspec", "pkg/db",
+# pkg/apid/capgate reads the route registrations under pkg/apid and cmd/apid.
+TEXT_CONTRACT_PACKAGES = ("cmd/gregalectl", "pkg/apid/capgate", "pkg/daemonunitspec", "pkg/db",
                           "pkg/docsindex", "pkg/gregalemanifest", "pkg/legal",
                           "pkg/mcpmanagement")
 
