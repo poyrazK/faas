@@ -22390,17 +22390,21 @@ type SandboxJobPullRequestRun struct {
 	NextAt              pgtype.Timestamptz
 	RecordedAt          pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	Event               string
+	Branch              string
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	PushBranches     []string
+	SkipPullRequests bool
 }
 
 type SandboxJobSecret struct {

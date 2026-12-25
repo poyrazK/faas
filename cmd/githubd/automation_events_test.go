@@ -50,13 +50,13 @@ func TestNewApidAutomationEvents(t *testing.T) {
 	}
 }
 
-func TestNewApidSandboxJobReruns(t *testing.T) {
+func TestNewApidSandboxJobEvents(t *testing.T) {
 	live := &liveApidBridgeClient{c: &publishGitHubEventClient{}}
-	if newApidSandboxJobReruns(false, live) != nil || newApidSandboxJobReruns(true, stubApidBridgeClient{}) != nil {
-		t.Fatal("re-runs without the switch or a live bridge")
+	if newApidSandboxJobEvents(false, live) != nil || newApidSandboxJobEvents(true, stubApidBridgeClient{}) != nil {
+		t.Fatal("events without the switch or a live bridge")
 	}
-	if newApidSandboxJobReruns(true, live) == nil {
-		t.Fatal("no re-runs with the switch and a live bridge")
+	if newApidSandboxJobEvents(true, live) == nil {
+		t.Fatal("no events with the switch and a live bridge")
 	}
 }
 
