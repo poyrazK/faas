@@ -14,11 +14,7 @@ import (
 // adr: 20261225160000
 func TestOldTabReleases(t *testing.T) {
 	pg, ctx, _ := pgWithPool(t)
-	for name, s := range map[string]interface {
-		state.Store
-		state.OldTabReleaseStore
-		state.RollbackOutcomeStore
-	}{"mem": state.NewMemStore(), "pg": pg} {
+	for name, s := range map[string]contractTestStore{"mem": state.NewMemStore(), "pg": pg} {
 		t.Run(name, func(t *testing.T) {
 			account, err := s.CreateAccount(ctx, "tabs-"+uuid.NewString()+"@example.com", api.PlanPro)
 			if err != nil {
