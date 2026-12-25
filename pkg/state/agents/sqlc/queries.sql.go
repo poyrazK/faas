@@ -24321,6 +24321,56 @@ func (q *Queries) MeterSandboxRunningUse(ctx context.Context, db DBTX, arg Meter
 	return i, err
 }
 
+const meterSandboxSessionEgress = `-- name: MeterSandboxSessionEgress :one
+WITH due AS (
+  SELECT e.sandbox_id, e.account_id, date_trunc('minute', e.observed_at) AS minute,
+         GREATEST(e.tx_bytes - e.internal_tx_bytes, 0) - e.metered_tx_bytes AS delta_bytes
+    FROM sandbox_session_egress e
+   WHERE GREATEST(e.tx_bytes - e.internal_tx_bytes, 0) > e.metered_tx_bytes
+   ORDER BY e.observed_at
+   LIMIT $1::integer
+   FOR UPDATE OF e SKIP LOCKED
+), cursor AS (
+  UPDATE sandbox_session_egress e SET metered_tx_bytes = e.metered_tx_bytes + d.delta_bytes
+    FROM due d WHERE e.sandbox_id = d.sandbox_id
+  RETURNING e.sandbox_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, net_tx_bytes, meter_kind, sandbox_id)
+  SELECT account_id, sandbox_id, minute, 0, delta_bytes, 'sandbox', sandbox_id
+    FROM due WHERE $2::text = 'live'
+  ON CONFLICT (instance_id, minute) DO UPDATE SET net_tx_bytes = m.net_tx_bytes + EXCLUDED.net_tx_bytes
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
+       coalesce((SELECT sum(delta_bytes) FROM due), 0)::bigint AS metered_bytes,
+       (SELECT count(*) FROM billed)::bigint AS rows_written
+`
+
+type MeterSandboxSessionEgressParams struct {
+	Batch int32
+	Mode  string
+}
+
+type MeterSandboxSessionEgressRow struct {
+	Sessions     int64
+	MeteredBytes int64
+	RowsWritten  int64
+}
+
+// ADR-20261214155209 amendment 5: meters each session's transmitted bytes
+// not yet metered, less those sent to Gregale's own addresses, under the
+// sandbox_running_billing_mode in effect. live adds them to the
+// usage_minutes row of meter_kind 'sandbox' for the minute they were
+// observed, where they count as the account's egress; off and shadow only
+// move the cursor, so bytes sent under one mode are never metered under
+// another.
+func (q *Queries) MeterSandboxSessionEgress(ctx context.Context, db DBTX, arg MeterSandboxSessionEgressParams) (MeterSandboxSessionEgressRow, error) {
+	row := db.QueryRow(ctx, meterSandboxSessionEgress, arg.Batch, arg.Mode)
+	var i MeterSandboxSessionEgressRow
+	err := row.Scan(&i.Sessions, &i.MeteredBytes, &i.RowsWritten)
+	return i, err
+}
+
 const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
 SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
 SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
@@ -26625,6 +26675,50 @@ func (q *Queries) RecordSandboxSessionDomains(ctx context.Context, db DBTX, arg 
 		arg.FirstSeen,
 		arg.SessionID,
 		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxSessionEgress = `-- name: RecordSandboxSessionEgress :execrows
+INSERT INTO sandbox_session_egress AS e (sandbox_id, account_id, node_id, counter_tx_bytes, counter_internal_tx_bytes,
+  tx_bytes, internal_tx_bytes, observed_at)
+SELECT s.id, s.account_id, $1::text, $2::bigint, $3::bigint,
+  $2::bigint, LEAST($3::bigint, $2::bigint), $4::timestamptz
+  FROM sandbox_sessions s WHERE s.id=$5::text::uuid
+ON CONFLICT (sandbox_id) DO UPDATE SET
+  tx_bytes = e.tx_bytes + CASE WHEN e.node_id=EXCLUDED.node_id AND EXCLUDED.counter_tx_bytes >= e.counter_tx_bytes
+    THEN EXCLUDED.counter_tx_bytes - e.counter_tx_bytes ELSE EXCLUDED.counter_tx_bytes END,
+  internal_tx_bytes = e.internal_tx_bytes + CASE WHEN e.node_id=EXCLUDED.node_id AND EXCLUDED.counter_tx_bytes >= e.counter_tx_bytes
+    THEN GREATEST(EXCLUDED.counter_internal_tx_bytes - e.counter_internal_tx_bytes, 0) ELSE EXCLUDED.internal_tx_bytes END,
+  node_id = EXCLUDED.node_id, counter_tx_bytes = EXCLUDED.counter_tx_bytes,
+  counter_internal_tx_bytes = EXCLUDED.counter_internal_tx_bytes, observed_at = EXCLUDED.observed_at
+ WHERE e.observed_at < EXCLUDED.observed_at
+`
+
+type RecordSandboxSessionEgressParams struct {
+	NodeID          string
+	TxBytes         int64
+	InternalTxBytes int64
+	ObservedAt      pgtype.Timestamptz
+	SandboxID       string
+}
+
+// ADR-20261214155209 amendment 5: schedd records a session VM's cumulative
+// transmit counters as vmmd reports them. What the session sent grows by the
+// counter's growth; a counter below the last one, or one from another node,
+// is a new VM's (a resume, a vmmd restart) and counts whole. A reading older
+// than the stored one changes nothing, so a late write cannot pass for a
+// reset. A session that no longer exists records nothing.
+func (q *Queries) RecordSandboxSessionEgress(ctx context.Context, db DBTX, arg RecordSandboxSessionEgressParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxSessionEgress,
+		arg.NodeID,
+		arg.TxBytes,
+		arg.InternalTxBytes,
+		arg.ObservedAt,
+		arg.SandboxID,
 	)
 	if err != nil {
 		return 0, err
