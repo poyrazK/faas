@@ -2577,9 +2577,9 @@
     },
     {
       "id": "environment-clones",
-      "name": "Environment clones",
+      "name": "Full environment clones",
       "category": "delivery",
-      "description": "Clone an environment, including its databases.",
+      "description": "Clone an environment as one operation you can follow, with an isolated copy of all its data.",
       "maturity": "preview",
       "plans": [
         "hobby",
@@ -2593,7 +2593,6 @@
         "/v1/projects/{}/environment-clones"
       ],
       "cli": [
-        "env create",
         "env clone-status"
       ]
     },
@@ -2616,14 +2615,17 @@
         "/dashboard/projects/{}/environments/{}/gitops",
         "/v1/environment-field-ownership",
         "/v1/projects/{}/environments/{}/gitops"
+      ],
+      "cli": [
+        "projects environments gitops"
       ]
     },
     {
       "id": "environment-promotions",
       "name": "Environment promotions",
       "category": "delivery",
-      "description": "Promote releases between environments with approvals.",
-      "maturity": "preview",
+      "description": "Promote the exact build that serves one environment into another, and roll it back.",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2641,7 +2643,16 @@
         "/v1/projects/{}/environments/{}/approvals",
         "/v1/projects/{}/environments/{}/promote",
         "/v1/projects/{}/environments/{}/promotion-preview",
-        "/v1/projects/{}/environments/{}/promotions"
+        "/v1/projects/{}/environments/{}/promotions",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotion-attempts",
+        "/v1/projects/{}/environments/{}/promotion-attempts"
+      ],
+      "cli": [
+        "projects environments history",
+        "projects environments preview",
+        "projects environments promote",
+        "projects environments rollback",
+        "projects environments status"
       ]
     },
     {
@@ -2660,25 +2671,33 @@
       "parent": "environments",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments/{}/release-sets",
-        "/v1/orgs/{}/projects/{}/environments/{}/releases",
         "/v1/projects/{}/environments/{}/release-sets",
-        "/v1/projects/{}/environments/{}/releases"
+        "/v1/orgs/{}/projects/{}/environments/{}/qualifications",
+        "/v1/projects/{}/environments/{}/qualifications"
+      ],
+      "cli": [
+        "projects environments abort",
+        "projects environments preflight",
+        "projects environments qualify",
+        "projects environments recover",
+        "projects environments recover-migration",
+        "projects environments release-sets"
       ]
     },
     {
       "id": "environments",
       "name": "Environments",
       "category": "delivery",
-      "description": "Run named project environments, clone them and manage them from Git.",
-      "maturity": "preview",
+      "description": "Run a project in named environments such as staging, each with its own deployments, variables and secrets, and copy one environment to start another.",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
-      "acceptance_test": "pkg/environmentsync/pgintegration/store_test.go::TestEnvironmentGitOpsApprovalAndScope",
+      "docs_url": "/docs/project-environments",
+      "acceptance_test": "tests/journeys/environment_promotion_test.go::TestEnvironmentPromotion",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments",
         "/v1/projects/{}/environments",
@@ -2686,6 +2705,7 @@
       ],
       "cli": [
         "diff",
+        "env create",
         "projects environments"
       ]
     },
@@ -4235,7 +4255,9 @@
         "postgres restore-drill",
         "postgres sessions",
         "postgres tables",
-        "postgres upgrade-rehearsal"
+        "postgres upgrade-rehearsal",
+        "projects environments backup-policy",
+        "projects environments writer-evidence"
       ]
     },
     {

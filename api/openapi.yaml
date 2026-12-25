@@ -57864,12 +57864,12 @@ paths:
         - name: sync_config
           in: query
           required: false
-          description: Opt in to copying the source's non-secret configuration atomically with the target release graph.
+          description: Preview, not covered by the beta. Opt in to copying the source's non-secret configuration atomically with the target release graph.
           schema: { type: boolean, default: false }
         - name: verify
           in: query
           required: false
-          description: Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
+          description: Preview, not covered by the beta. Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
           schema: { type: boolean, default: false }
         - name: migrate
           in: query
