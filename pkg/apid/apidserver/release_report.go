@@ -36,7 +36,7 @@ func (s *server) getReleaseReport(w http.ResponseWriter, r *http.Request, acct s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.ReleaseReportQueryTimeoutSecs*time.Second)
 	defer cancel()
-	until := time.Now().UTC().Truncate(time.Second)
+	until := time.Now().UTC()
 	outcomes, err := store.ReleaseOutcomes(ctx, state.ReleaseOutcomeQuery{AccountID: acct.ID, AppID: app.ID,
 		From: until.AddDate(0, 0, -2*days), Until: until, Limit: api.ReleaseReportMaxReleases + 1})
 	if err != nil {

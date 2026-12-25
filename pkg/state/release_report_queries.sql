@@ -15,7 +15,7 @@ SELECT a.slug, f.recorded_at AS started_at,
 FROM apps a
 JOIN deployments d ON d.app_id = a.id
 JOIN deployment_first_traffic f ON f.deployment_id = d.id
-WHERE a.account_id = sqlc.arg(account_id)::uuid AND a.status <> 'deleted' AND a.preview_of_slug = ''
+WHERE a.account_id = sqlc.arg(account_id)::uuid AND a.status <> 'deleted' AND COALESCE(a.preview_of_slug, '') = ''
   AND (sqlc.narg(app_id)::uuid IS NULL OR a.id = sqlc.narg(app_id)::uuid)
   AND d.scope IN ('', 'default', 'production')
   AND f.recorded_at >= sqlc.arg(window_from)::timestamptz AND f.recorded_at < sqlc.arg(window_until)::timestamptz
