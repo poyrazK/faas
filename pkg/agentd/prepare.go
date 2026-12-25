@@ -28,12 +28,16 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		return Machine{}, agentrunproto.Request{}, fmt.Errorf("the %q plan has no agent runs", claim.Plan)
 	}
 	idx := plan.PlanIndex()
+	claim = overridden(claim)
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
 	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs)
+	if claim.Override.ModelsOnly && claim.Prompt != nil {
+		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
+	}
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
@@ -64,6 +68,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
 	capabilityEnv(env, claim.CapabilityPolicy)
+	if claim.Override.TestCommand != "" {
+		env[testCommandEnv] = claim.Override.TestCommand
+	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
 	}

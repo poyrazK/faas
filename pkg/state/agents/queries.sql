@@ -120,19 +120,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,fanout)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
   sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,
-  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb)
+  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(fanout)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,fanout;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,fanout FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: AgentVersionByDigest :one
@@ -296,10 +296,12 @@ SELECT id::text AS id FROM agent_runs
  AND dedupe_key=sqlc.arg(dedupe_key)::text;
 
 -- name: CountAgentRunsToday :one
--- Runs admitted since the start of the database's current UTC day.
+-- Runs admitted since the start of the database's current UTC day. A run
+-- that fans out has no VM; its members count.
 SELECT count(*)::integer FROM agent_runs
  WHERE account_id=sqlc.arg(account_id)::text::uuid
- AND queued_at>=(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
+ AND queued_at>=(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=agent_runs.id);
 
 -- name: CountQueuedAgentRuns :one
 SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='queued';
@@ -353,7 +355,8 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentRuns :many
--- Newest first, keyset-paged on (queued_at, id).
+-- Newest first, keyset-paged on (queued_at, id). The members of a fan-out are
+-- left out, unless one of them waits for an approval.
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
@@ -376,6 +379,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
            AND p.expires_at > now()
            AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id=p.id)
       )))
+ AND (sqlc.arg(awaiting_approval)::boolean OR NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=r.id))
  AND (sqlc.narg(before_queued_at)::timestamptz IS NULL
       OR (r.queued_at,r.id)<(sqlc.narg(before_queued_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
  ORDER BY r.queued_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
@@ -419,7 +423,8 @@ WITH heads AS (
 )
 SELECT h.account_id::text AS account_id FROM heads h
  CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
-  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')
+   AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=l.id)) live
  WHERE h.cancel_requested_at IS NOT NULL OR (
   (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision))
   AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
@@ -460,12 +465,13 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(acco
 -- name: AccountAgentLoad :one
 -- Live sandbox sessions share the account's concurrency with live runs
 -- (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
--- those customers started.
+-- those customers started. A run that fans out has no VM; its members count.
 SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
   (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
-    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')
+     AND NOT EXISTS (SELECT 1 FROM agent_run_fanouts f WHERE f.run_id=r.id)) runs
  WHERE a.id=sqlc.arg(account_id)::text::uuid;
 
 -- name: StartAgentRun :execrows
@@ -548,6 +554,8 @@ SELECT count(*)::integer AS runs,
          WHERE u.account_id = sqlc.arg(account_id)::text::uuid AND r.agent_id = sqlc.arg(agent_id)::text::uuid
            AND r.agent_version = sqlc.arg(agent_version)::integer
            AND (r.checkout_repository IS NOT NULL OR r.source_sha256 IS NOT NULL) = sqlc.arg(checkout)::boolean
+           AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = r.id
+             AND (o.harness_preset IS NOT NULL OR o.test_command IS NOT NULL))
            AND u.samples::bigint * 100 >= u.expected_samples::bigint * (100 - sqlc.arg(max_gap_percent)::integer)
          ORDER BY u.recorded_at DESC
          LIMIT sqlc.arg(window_runs)::integer) h;
@@ -2457,6 +2465,7 @@ SELECT v.capability_policy
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.agent_id=sqlc.arg(agent_id)::text::uuid
  AND r.agent_version=sqlc.arg(agent_version)::integer AND coalesce(r.tenant_id::text, '')=sqlc.arg(tenant_id)::text
+ AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id=r.id AND (o.models_only OR o.test_command IS NOT NULL))
  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL;
 
 -- name: RunTainted :one
@@ -8323,6 +8332,92 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
+
+-- Fan-outs (ADR-20261224162000). A run that fans out stays running, without
+-- a lease, until agentd has picked a winner.
+
+-- name: InsertAgentRunFanout :exec
+INSERT INTO agent_run_fanouts (run_id, account_id, spec, ai_budget_millicents)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(spec)::jsonb, sqlc.narg(ai_budget_millicents)::bigint);
+
+-- name: StartAgentRunFanout :exec
+UPDATE agent_runs SET state='running', started_at=now(), running_at=now(), updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND state='queued';
+
+-- name: InsertAgentRunFanoutMember :exec
+INSERT INTO agent_run_fanout_members (run_id, fanout_run_id, account_id, role, ordinal)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(fanout_run_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  sqlc.arg(role)::text, sqlc.arg(ordinal)::smallint);
+
+-- name: InsertAgentRunOverride :exec
+INSERT INTO agent_run_overrides (run_id, account_id, harness_preset, test_command, keep_workspace, models_only)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.narg(harness_preset)::text,
+  sqlc.narg(test_command)::text, sqlc.arg(keep_workspace)::boolean, sqlc.arg(models_only)::boolean);
+
+-- name: GetAgentRunOverride :one
+SELECT coalesce(harness_preset, '')::text AS harness_preset, coalesce(test_command, '')::text AS test_command, keep_workspace, models_only
+ FROM agent_run_overrides WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: GetAgentRunFanoutMember :one
+SELECT fanout_run_id::text AS fanout_run_id, role, ordinal FROM agent_run_fanout_members WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: GetAgentRunFanout :one
+SELECT spec, coalesce(winner_run_id::text, '')::text AS winner_run_id, coalesce(picked_by, '')::text AS picked_by,
+  coalesce(reason, '')::text AS reason
+ FROM agent_run_fanouts WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListOpenAgentRunFanouts :many
+SELECT f.run_id::text AS run_id, f.account_id::text AS account_id
+ FROM agent_run_fanouts f WHERE f.decided_at IS NULL ORDER BY f.created_at, f.run_id
+ LIMIT sqlc.arg(max_rows)::integer OFFSET sqlc.arg(skip)::integer;
+
+-- name: LockOpenAgentRunFanout :one
+SELECT f.spec, r.agent_id::text AS agent_id, r.agent_version, a.plan, r.prompt, r.inputs, r.input_untrusted,
+  coalesce(r.tenant_id::text, '')::text AS tenant_id, r.trigger, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested
+ FROM agent_run_fanouts f JOIN agent_runs r ON r.id=f.run_id JOIN accounts a ON a.id=f.account_id
+ WHERE f.run_id=sqlc.arg(run_id)::text::uuid AND f.decided_at IS NULL AND r.state='running'
+ FOR UPDATE OF f SKIP LOCKED;
+
+-- name: ListAgentRunFanoutMembers :many
+SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at, o.result,
+  coalesce(s.spent_millicents, 0)::bigint AS spent_millicents,
+  coalesce(w.status, '')::text AS workspace_status, coalesce(w.reason, '')::text AS workspace_reason
+ FROM agent_run_fanout_members m JOIN agent_runs r ON r.id=m.run_id
+ LEFT JOIN agent_run_overrides v ON v.run_id=m.run_id
+ LEFT JOIN agent_run_outputs o ON o.run_id=m.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=m.run_id
+ LEFT JOIN agent_run_workspaces w ON w.run_id=m.run_id
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid ORDER BY m.ordinal, m.role;
+
+-- name: JudgeAgentRunFanoutCandidate :exec
+UPDATE agent_run_fanout_members SET verdict=sqlc.arg(verdict)::text, reason=sqlc.narg(reason)::text
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND verdict IS NULL;
+
+-- name: DecideAgentRunFanout :execrows
+UPDATE agent_run_fanouts SET winner_run_id=sqlc.narg(winner_run_id)::text::uuid, picked_by=sqlc.narg(picked_by)::text,
+  reason=sqlc.narg(reason)::text, decided_at=now()
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND decided_at IS NULL;
+
+-- name: EnterAgentRunFanoutDelivering :execrows
+UPDATE agent_runs SET state='delivering', exit_code=sqlc.narg(exit_code)::integer, updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND state='running' AND lease_token IS NULL;
+
+-- name: FinishAgentRunFanout :execrows
+UPDATE agent_runs SET state=sqlc.arg(state)::text, outcome_code=sqlc.narg(outcome_code)::text,
+  outcome_message=sqlc.narg(outcome_message)::text, exit_code=sqlc.narg(exit_code)::integer, finished_at=now(), updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND state='running' AND lease_token IS NULL;
+
+-- name: GetAgentRunFanoutTotals :one
+-- A run that fans out used what its members used.
+SELECT count(m.run_id)::bigint AS members, coalesce(sum(s.spent_millicents), 0)::bigint AS spent_millicents, coalesce(sum(s.calls), 0)::bigint AS model_calls,
+  coalesce(max(f.ai_budget_millicents), 0)::bigint AS budget_millicents,
+  coalesce(sum(c.tool_calls), 0)::integer AS tool_calls, coalesce(sum(c.refused_calls), 0)::integer AS refused_calls
+ FROM agent_run_fanouts f
+ LEFT JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=m.run_id
+ LEFT JOIN agent_run_capability_summaries c ON c.run_id=m.run_id
+ WHERE f.run_id=sqlc.arg(run_id)::text::uuid AND f.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: InsertPageLink :one
 INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)

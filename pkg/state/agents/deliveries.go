@@ -88,7 +88,8 @@ type DeliveryResult struct {
 // beginDelivering moves a run that succeeded into delivering when its
 // version declares deliveries, writing its outputs and its deliveries. It
 // reports false, changing nothing, when the run has nothing to deliver.
-func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID, token string, f Finish, outputs sqlc.InsertAgentRunOutputsParams) (bool, error) {
+// enter moves the run to delivering, fenced as its caller holds it.
+func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID string, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter func() (int64, error)) (bool, error) {
 	if f.State != StateSucceeded {
 		return false, nil
 	}
@@ -103,8 +104,7 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 	if len(declared) == 0 {
 		return false, nil
 	}
-	n, err := s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
-		Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+	n, err := enter()
 	if err := fenced(n, err, "enter delivering"); err != nil {
 		return false, err
 	}

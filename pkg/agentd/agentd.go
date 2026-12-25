@@ -218,6 +218,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	go a.advanceFanouts(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
@@ -403,6 +404,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
 		return
 	}
+	if err := a.addJudgeFiles(ctx, claim, &req); err != nil {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "judge_inputs_unavailable", OutcomeMessage: err.Error()})
+		return
+	}
 	req.PartialOutputs = a.cfg.PartialOutputs
 	if claim.GitHub != nil && a.pullRequests != nil {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
@@ -486,6 +491,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 // api.AgentSizeHistoryMinRuns measured runs of the run's input class. A
 // failed read is logged and sends 0, which books the run in full.
 func (a *Agentd) versionPeak(ctx context.Context, claim agentstore.Claim) int {
+	if claim.Override.Preset != "" || claim.Override.TestCommand != "" {
+		return 0 // the version's runs say nothing about another program
+	}
 	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil || claim.Source != nil)
 	if err != nil {
 		a.log.Warn("agentd: version peak", "run_id", claim.RunID, "err", err)

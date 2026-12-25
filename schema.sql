@@ -43292,6 +43292,63 @@ COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only met
 
 
 --
+-- Name: agent_run_fanout_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_fanout_members (
+    run_id uuid NOT NULL,
+    fanout_run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    role text NOT NULL,
+    ordinal smallint NOT NULL,
+    verdict text,
+    reason text,
+    CONSTRAINT agent_run_fanout_members_ordinal_check CHECK ((ordinal >= 0)),
+    CONSTRAINT agent_run_fanout_members_reason_check CHECK ((char_length(reason) <= 2048)),
+    CONSTRAINT agent_run_fanout_members_role_check CHECK ((role = ANY (ARRAY['candidate'::text, 'test'::text, 'judge'::text]))),
+    CONSTRAINT agent_run_fanout_members_verdict_check CHECK ((verdict = ANY (ARRAY['passed'::text, 'failed'::text]))),
+    CONSTRAINT agent_run_fanout_members_verdict_role_check CHECK (((verdict IS NULL) OR (role = 'candidate'::text)))
+);
+
+
+--
+-- Name: TABLE agent_run_fanout_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_fanout_members IS 'ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.';
+
+
+--
+-- Name: agent_run_fanouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_fanouts (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    spec jsonb NOT NULL,
+    ai_budget_millicents bigint,
+    winner_run_id uuid,
+    picked_by text,
+    reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT agent_run_fanouts_ai_budget_millicents_check CHECK ((ai_budget_millicents > 0)),
+    CONSTRAINT agent_run_fanouts_decided_check CHECK (((winner_run_id IS NULL) OR (decided_at IS NOT NULL))),
+    CONSTRAINT agent_run_fanouts_picked_by_check CHECK ((picked_by = ANY (ARRAY['only'::text, 'first'::text, 'cheapest'::text, 'judge'::text]))),
+    CONSTRAINT agent_run_fanouts_reason_check CHECK ((char_length(reason) <= 2048)),
+    CONSTRAINT agent_run_fanouts_spec_check CHECK ((jsonb_typeof(spec) = 'object'::text)),
+    CONSTRAINT agent_run_fanouts_winner_check CHECK (((winner_run_id IS NULL) = (picked_by IS NULL)))
+);
+
+
+--
+-- Name: TABLE agent_run_fanouts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_fanouts IS 'ADR-20261224162000: runs that fan out into member runs, and the member that won.';
+
+
+--
 -- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43335,6 +43392,29 @@ CREATE TABLE public.agent_run_outputs (
 --
 
 COMMENT ON TABLE public.agent_run_outputs IS 'ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.';
+
+
+--
+-- Name: agent_run_overrides; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_overrides (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    harness_preset text,
+    test_command text,
+    keep_workspace boolean DEFAULT false NOT NULL,
+    models_only boolean DEFAULT false NOT NULL,
+    CONSTRAINT agent_run_overrides_harness_preset_check CHECK ((harness_preset = ANY (ARRAY['codex'::text, 'opencode'::text, 'claude-code'::text]))),
+    CONSTRAINT agent_run_overrides_test_command_check CHECK (((octet_length(test_command) >= 1) AND (octet_length(test_command) <= 4096)))
+);
+
+
+--
+-- Name: TABLE agent_run_overrides; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_overrides IS 'ADR-20261224162000: a run on another preset than its version, a run of a test command (no models, no tools), or a judge (models only).';
 
 
 --
@@ -43697,8 +43777,10 @@ CREATE TABLE public.agent_versions (
     spec_digest text,
     triggers jsonb DEFAULT '[]'::jsonb NOT NULL,
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    fanout jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
+    CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
     CONSTRAINT agent_versions_harness_image_check CHECK (((harness_image IS NULL) OR ((char_length(harness_image) >= 1) AND (char_length(harness_image) <= 512)))),
     CONSTRAINT agent_versions_harness_models_check CHECK ((jsonb_typeof(harness_models) = 'object'::text)),
@@ -86797,6 +86879,30 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_fanout_members agent_run_fanout_members_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_key UNIQUE (fanout_run_id, role, ordinal);
+
+
+--
+-- Name: agent_run_fanout_members agent_run_fanout_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_fanouts agent_run_fanouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanouts
+    ADD CONSTRAINT agent_run_fanouts_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86810,6 +86916,14 @@ ALTER TABLE ONLY public.agent_run_issues
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_overrides agent_run_overrides_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_overrides
+    ADD CONSTRAINT agent_run_overrides_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -106859,6 +106973,13 @@ CREATE INDEX agent_run_continuations_from_idx ON public.agent_run_continuations 
 --
 
 CREATE INDEX agent_run_event_contents_created_idx ON public.agent_run_event_contents USING btree (created_at);
+
+
+--
+-- Name: agent_run_fanouts_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_fanouts_open_idx ON public.agent_run_fanouts USING btree (created_at) WHERE (decided_at IS NULL);
 
 
 --
@@ -133409,6 +133530,30 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_fanout_members agent_run_fanout_members_fanout_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_fanout_run_id_fkey FOREIGN KEY (fanout_run_id) REFERENCES public.agent_run_fanouts(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_fanout_members agent_run_fanout_members_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanout_members
+    ADD CONSTRAINT agent_run_fanout_members_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_fanouts agent_run_fanouts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_fanouts
+    ADD CONSTRAINT agent_run_fanouts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -133446,6 +133591,14 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_overrides agent_run_overrides_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_overrides
+    ADD CONSTRAINT agent_run_overrides_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

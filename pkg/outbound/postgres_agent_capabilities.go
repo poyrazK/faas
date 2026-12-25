@@ -23,7 +23,8 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 	var plan, taint string
 	var recordContent bool
 	err := a.pool.QueryRow(ctx, `
-		SELECT version.capability_policy, account.plan,
+		SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND (o.models_only OR o.test_command IS NOT NULL))
+		            THEN NULL ELSE version.capability_policy END, account.plan,
 		       CASE WHEN run.input_untrusted THEN '`+api.AgentRunTaintInput+`'
 		            WHEN run.github_repository IS NOT NULL THEN '`+api.AgentRunTaintGitHub+`'
 		            ELSE coalesce(summary.taint_source, '') END,

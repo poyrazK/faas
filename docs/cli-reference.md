@@ -22992,7 +22992,57 @@ If it stops halfway, run the same command again.
 
 ### agent run
 
-approval · approve · deny
+start · get · approval · approve · deny
+
+#### agent run start
+
+Start a run of a deployed agent and follow it
+
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prompt <TEXT>` | what to do, added to the agent&#39;s prompt |  |
+| `--input <JSON>` | inputs as a JSON object, or @FILE |  |
+| `--checkout <OWNER/REPO@COMMIT>` | GitHub commit the run works on |  |
+| `--github <OWNER/REPO#NUMBER>` | issue or pull request for github_comment deliveries |  |
+| `--fanout <N>` | try the task N times and keep the best result; 1 turns off the agent&#39;s own fan-out |  |
+| `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
+| `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
+| `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `judge` |
+| `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
+| `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
+| `--no-wait` | return once the run is queued |  |
+| `--json` | Print the run and its outputs as JSON |  |
+
+Examples:
+
+```sh
+gregale agent run start fixer --prompt "Fix issue 12"
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+```
+
+With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
+
+Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
+
+--test runs in a machine of its own on a copy of the try&#39;s files, without models or tools.
+
+#### agent run get
+
+Show a run and, when it fans out, its candidates
+
+`gregale agent run get [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run get 7f9c2ba4-0000-4000-8000-000000000000
+```
 
 #### agent run approval
 

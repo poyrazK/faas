@@ -229,6 +229,50 @@ Kept files are deleted after 7 days, or sooner when your account holds more than
 plan allows: the oldest go first. They are stored as the run left them and are not
 redacted, so leave the option off if your agent writes secrets to disk.
 
+## Run a task several times
+
+An agent can solve a task on one run and miss it on the next. A fan-out runs the
+task several times side by side, drops the tries that fail, and keeps one. Only
+that one's result is delivered.
+
+```sh
+gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
+gregale agent run get RUN_ID   # the candidates, their cost and the winner
+```
+
+The same in the API, as `fanout` on a run or on an agent version:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agents/fixer/runs \
+  -d '{"prompt": "Fix issue 12", "fanout": {"count": 3, "test": "npm test", "pick": "judge"}}'
+```
+
+| Field | Meaning |
+|---|---|
+| `count` | How many tries. Left out: one for each variant |
+| `variants` | Presets the tries take turns on. The agent needs a model integration for each |
+| `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
+| `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
+| `pick` | `cheapest` (default), `first` or `judge` |
+| `judge` | `preset` and `instructions` of the run that compares the tries |
+| `ai_budget_millicents` | Most that all the runs together may spend on models |
+
+- `first` takes the first try that passes and cancels the rest. `judge` starts
+  one more run that reads the results and gives a reason. If it gives no usable
+  answer, the cheapest try wins.
+- If no try passes, the run fails with `no_candidate_passed` and nothing is
+  delivered.
+- Each try, test and judge is a run that you pay for and that counts toward your
+  daily runs. Without a shared budget, each has the agent's own spend cap.
+- The test has no models and no tools. It gets the files the try left behind, so
+  a try whose files are too large to keep fails it.
+- `"fanout": {"count": 1}` on a run turns off the agent's own fan-out.
+- A run of an agent you sell to your customers, charged to one of them, always
+  runs once.
+- Continuing the run continues the winner.
+- `gregale agent dev` and release test cases run the task once.
+
 ## Explain an issue
 
 A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
@@ -266,6 +310,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
+| Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |

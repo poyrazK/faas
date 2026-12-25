@@ -45,6 +45,9 @@ type AgentConfig struct {
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
 	Tests []AgentTestConfig `yaml:"tests,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanoutConfig `yaml:"fanout,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -177,7 +180,11 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateTools(); err != nil {
 		return err
 	}
-	if err := a.validateModels(); err != nil {
+	fanout, err := a.validFanout(plan)
+	if err != nil {
+		return err
+	}
+	if err := a.validateModels(fanout); err != nil {
 		return err
 	}
 	if err := a.validateDeliver(); err != nil {
@@ -282,14 +289,14 @@ func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigg
 	return api.NewAgentScheduleTrigger(agent, n, t.Schedule, t.Timezone, t.Overlap, inputs)
 }
 
-func (a *AgentConfig) validateModels() error {
+func (a *AgentConfig) validateModels(fanout *api.AgentFanout) error {
 	variables := a.Harness.Models
 	if len(variables) == 0 {
 		preset, _ := agentpresets.Lookup(a.Harness.Preset)
 		variables = preset.Models
 	}
 	for provider, name := range a.Models {
-		if _, ok := variables[provider]; !ok {
+		if _, ok := variables[provider]; !ok && !fanoutReads(fanout, provider) {
 			return fmt.Errorf("models.%s: the harness reads no base URL for %q (harness.models)", provider, provider)
 		}
 		if name == "" {
@@ -366,16 +373,21 @@ func (a *AgentConfig) TimeoutSeconds() (int, error) {
 // BudgetMillicents is the declared budget, or 0 for the plan's default. One
 // USD is 100,000 millicents.
 func (a *AgentConfig) BudgetMillicents() (int64, error) {
-	if a.BudgetUSD == "" {
+	return AgentUSDMillicents("budget_usd", a.BudgetUSD)
+}
+
+// AgentUSDMillicents reads a USD amount of field exactly; "" is 0.
+func AgentUSDMillicents(field, usd string) (int64, error) {
+	if usd == "" {
 		return 0, nil
 	}
-	amount, ok := new(big.Rat).SetString(a.BudgetUSD)
-	if !agentBudgetAmount.MatchString(a.BudgetUSD) || !ok || amount.Sign() == 0 {
-		return 0, fmt.Errorf("budget_usd %q must be a positive amount with at most 5 decimals, such as 0.50", a.BudgetUSD)
+	amount, ok := new(big.Rat).SetString(usd)
+	if !agentBudgetAmount.MatchString(usd) || !ok || amount.Sign() == 0 {
+		return 0, fmt.Errorf("%s %q must be a positive amount with at most 5 decimals, such as 0.50", field, usd)
 	}
 	amount.Mul(amount, big.NewRat(100_000, 1))
 	if amount.Cmp(new(big.Rat).SetInt64(api.MaxOutboundAICostMillicents)) > 0 {
-		return 0, fmt.Errorf("budget_usd %q is too large", a.BudgetUSD)
+		return 0, fmt.Errorf("%s %q is too large", field, usd)
 	}
 	return amount.Num().Int64(), nil
 }

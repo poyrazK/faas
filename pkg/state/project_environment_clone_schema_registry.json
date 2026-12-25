@@ -26133,6 +26133,7 @@
       "capability_policy",
       "created_at",
       "deliveries",
+      "fanout",
       "harness_image",
       "harness_models",
       "harness_preset",
@@ -27198,6 +27199,46 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_fanout_members",
+    "columns": [
+      "account_id",
+      "fanout_run_id",
+      "ordinal",
+      "reason",
+      "role",
+      "run_id",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_fanouts",
+    "columns": [
+      "account_id",
+      "ai_budget_millicents",
+      "created_at",
+      "decided_at",
+      "picked_by",
+      "reason",
+      "run_id",
+      "spec",
+      "winner_run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_overrides",
+    "columns": [
+      "account_id",
+      "harness_preset",
+      "keep_workspace",
+      "models_only",
+      "run_id",
+      "test_command"
     ],
     "kind": "operational"
   },

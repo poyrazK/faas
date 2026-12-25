@@ -77,6 +77,9 @@ type Claim struct {
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
 	Continue      *Continuation
+	// Override is what a member of a fan-out does differently from its
+	// version (ADR-20261224162000).
+	Override RunOverride
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -141,6 +144,10 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
 				}
+				if claim.Override, err = s.override(ctx, tx, runID); err != nil {
+					return err
+				}
+				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
 			}
@@ -403,16 +410,10 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 	if !terminalState(f.State) {
 		return fmt.Errorf("agents: %q is not a terminal state", f.State)
 	}
-	files, err := json.Marshal(nonNilFiles(f.Files))
+	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {
-		return fmt.Errorf("encode output files: %w", err)
+		return err
 	}
-	var result []byte
-	if len(f.Result) > 0 {
-		result = f.Result
-	}
-	outputs := sqlc.InsertAgentRunOutputsParams{RunID: runID, AccountID: accountID, Result: result,
-		Files: files, LogTail: f.LogTail, LogTruncated: f.LogTruncated}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
@@ -420,9 +421,20 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
 			return err
 		}
-		delivering, err := s.beginDelivering(ctx, tx, accountID, runID, token, f, outputs)
-		if err != nil || delivering {
+		// A member of a fan-out delivers nothing: the winner's outputs are
+		// delivered by the run that fanned out.
+		member, err := s.member(ctx, tx, runID)
+		if err != nil {
 			return err
+		}
+		if member == nil {
+			delivering, err := s.beginDelivering(ctx, tx, accountID, runID, f, outputs, func() (int64, error) {
+				return s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
+					Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+			})
+			if err != nil || delivering {
+				return err
+			}
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
 			OutcomeMessage: optText(f.OutcomeMessage), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
@@ -439,8 +451,12 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 // notifyFinished fans agent_run.finished out to the account's subscribed
 // receivers in the finishing transaction, so a finished run is always
 // announced and never twice (ADR-20261027090010 §8). It reads what it announces from
-// the transaction: the run, its outputs and its deliveries.
+// the transaction: the run, its outputs and its deliveries. A member of a
+// fan-out is not announced; the run that fanned out is.
 func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID string) error {
+	if member, err := s.member(ctx, tx, runID); err != nil || member != nil {
+		return err
+	}
 	row, err := s.q.GetAgentRun(ctx, tx, sqlc.GetAgentRunParams{RunID: runID, AccountID: accountID})
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)

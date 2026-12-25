@@ -119,3 +119,23 @@ func TestManifestUSD(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261224162000 — a pulled fan-out deploys as the same fan-out.
+func TestPulledFanoutRoundTrips(t *testing.T) {
+	yes := true
+	in := api.AgentFanout{Count: 3, Variants: []string{"codex", "claude-code"}, Test: "npm test", Pick: "judge", AIBudgetMillicents: 250_000,
+		Checks: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`true`)}, {Pointer: "/n", Exists: &yes}},
+		Judge:  &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}}
+	section, err := pulledFanout(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := (&gregalemanifest.AgentConfig{Fanout: section}).AgentFanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(in)
+	if got, _ := json.Marshal(out); string(got) != string(want) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

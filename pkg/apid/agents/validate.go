@@ -97,7 +97,11 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if timeout == 0 || timeout > timeoutMax {
 		return agentstore.VersionSpec{}, api.ErrAgentLimit(plan, "AgentRunTimeoutMaxSec", timeoutMax, max(timeout, 1))
 	}
-	integrations, prob := validIntegrations(in.Integrations, harness.Models)
+	fanout, prob := validFanout(in.Fanout, plan, harness.Preset, in.Integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	integrations, prob := validIntegrations(in.Integrations, fanoutModels(harness.Models, fanout))
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -119,7 +123,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Fanout: fanout}, nil
 }
 
 // validDeliveries allows each known destination once. A comment or an email
@@ -333,6 +337,9 @@ func validContinuation(in api.CreateAgentRunRequest) *api.Problem {
 	}
 	if in.Version != 0 || in.Tenant != "" || in.Checkout != nil || in.Context != "" || in.GitHub != nil {
 		return api.ErrValidation("a run with continue_from takes its version, tenant, checkout and github target from that run; omit them, and context")
+	}
+	if in.Fanout != nil {
+		return api.ErrValidation("a run with continue_from goes on from one run's files; omit fanout")
 	}
 	if in.Prompt == nil || strings.TrimSpace(*in.Prompt) == "" {
 		return api.ErrValidation("a run with continue_from needs a prompt: what the agent should do next")

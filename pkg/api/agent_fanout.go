@@ -1,0 +1,92 @@
+package api
+
+// Fan-out of an agent run (ADR-20261224162000): several candidate runs of
+// one task, of which the best one's outputs are kept and delivered.
+
+// Ways to pick the winner among the candidates that passed.
+const (
+	// AgentFanoutPickCheapest takes the lowest model spend, then the
+	// shortest run. The default.
+	AgentFanoutPickCheapest = "cheapest"
+	// AgentFanoutPickFirst takes the first candidate that passes and
+	// cancels the others.
+	AgentFanoutPickFirst = "first"
+	// AgentFanoutPickJudge has one more run compare the candidates.
+	AgentFanoutPickJudge = "judge"
+	// AgentFanoutPickedOnly is reported when one candidate passed, so there
+	// was nothing to compare. It cannot be asked for.
+	AgentFanoutPickedOnly = "only"
+)
+
+// AgentFanout runs a task Count times and keeps one result. Variants names
+// the harness presets the candidates take turns on; empty: the agent's own
+// harness. Count 0 runs each variant once. Count 1 on a run turns off the
+// fan-out its agent version declares.
+type AgentFanout struct {
+	Count    int      `json:"count,omitempty"`
+	Variants []string `json:"variants,omitempty"`
+	// Checks must all hold for a candidate's result.json.
+	Checks []AgentTestExpect `json:"checks,omitempty"`
+	// Test is a shell command that runs on a copy of each candidate's files
+	// in a VM of its own, without models or tools. Exit code 0 passes.
+	Test string `json:"test,omitempty"`
+	Pick string `json:"pick,omitempty"`
+	// AIBudgetMillicents caps the model spend of all the runs together, the
+	// judge's included. 0: only the agent's cap on each run applies.
+	AIBudgetMillicents int64             `json:"ai_budget_millicents,omitempty"`
+	Judge              *AgentFanoutJudge `json:"judge,omitempty"`
+}
+
+// AgentFanoutJudge sets up the run that compares candidates. Preset is its
+// harness, the agent's own when empty; Instructions say what matters.
+type AgentFanoutJudge struct {
+	Preset       string `json:"preset,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// Roles of a fan-out's member runs.
+const (
+	AgentFanoutCandidate = "candidate"
+	AgentFanoutTest      = "test"
+	AgentFanoutJudgeRun  = "judge"
+)
+
+// Verdicts on a candidate.
+const (
+	AgentFanoutPassed = "passed"
+	AgentFanoutFailed = "failed"
+)
+
+// AgentRunFanout is the state of a run that fans out.
+type AgentRunFanout struct {
+	Pick               string                    `json:"pick"`
+	AIBudgetMillicents int64                     `json:"ai_budget_millicents,omitempty"`
+	Candidates         []AgentRunFanoutCandidate `json:"candidates"`
+	JudgeRunID         string                    `json:"judge_run_id,omitempty"`
+	WinnerRunID        string                    `json:"winner_run_id,omitempty"`
+	// PickedBy is how the winner was found: only, first, cheapest or judge.
+	// A judge that gave no usable answer leaves cheapest.
+	PickedBy string `json:"picked_by,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// AgentRunFanoutCandidate is one candidate. Verdict is empty until it is
+// scored.
+type AgentRunFanoutCandidate struct {
+	RunID                string `json:"run_id"`
+	Preset               string `json:"preset,omitempty"`
+	State                string `json:"state"`
+	Verdict              string `json:"verdict,omitempty"`
+	Reason               string `json:"reason,omitempty"`
+	TestRunID            string `json:"test_run_id,omitempty"`
+	ModelSpendMillicents int64  `json:"model_spend_millicents"`
+}
+
+// AgentRunFanoutMember says which fan-out a run belongs to and as what.
+type AgentRunFanoutMember struct {
+	RunID string `json:"run_id"`
+	Role  string `json:"role"`
+}
+
+// CodeAgentRunFanoutUnavailable refuses a fan-out while it is not released.
+const CodeAgentRunFanoutUnavailable = "agent_run_fanout_unavailable"

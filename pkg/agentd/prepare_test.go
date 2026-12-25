@@ -304,6 +304,51 @@ func TestPrepareContinuesASession(t *testing.T) {
 	}
 }
 
+// adr: 20261224162000 — a member of a fan-out runs its variant, the test
+// command or the judge's prompt instead of its version's harness.
+func TestPrepareFanoutMembers(t *testing.T) {
+	claude, _ := agentpresets.Lookup("claude-code")
+	codex, _ := agentpresets.Lookup("codex")
+	prompt := "look at {{prompt}}"
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "Triage: {{prompt}}", Prompt: &prompt,
+		Harness: agentstore.Harness{Preset: "codex", Run: codex.Run, Models: codex.Models}, Integrations: map[string]string{"openai": "i-1", "anthropic": "i-2"},
+		CapabilityPolicy: &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: "allow"}}}}
+
+	variant := claim
+	variant.Override.Preset = "claude-code"
+	_, req, err := prepare(variant)
+	if err != nil || req.Command[0] != claude.Run[0] || req.Env[claude.Models["anthropic"]] == "" || req.Env[codex.Models["openai"]] != "" {
+		t.Fatalf("variant %+v %v", req, err)
+	}
+
+	test := claim
+	test.Override.TestCommand = `echo "{prompt}" && npm test`
+	_, req, err = prepare(test)
+	if err != nil || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
+		t.Fatalf("test %+v %v", req, err)
+	}
+	for _, arg := range req.Command {
+		if strings.Contains(arg, "npm test") {
+			t.Errorf("the test command is in the argv, where placeholders are filled in: %q", arg)
+		}
+	}
+
+	judge := claim
+	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
+	if _, req, err = prepare(judge); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
+		t.Fatalf("judge %+v %v", req, err)
+	}
+	_, plain, err := prepare(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range plain.Env {
+		if strings.Contains(name, "MCP") && req.Env[name] != "" {
+			t.Errorf("the judge got the agent's tools through %s", name)
+		}
+	}
+}
+
 // adr: 20261027090010 amendment 1 — a preset run with a
 // repository starts in it with the permissions to edit it and write its
 // outputs; one without starts in /work, and a seller's command never changes.
