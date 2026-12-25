@@ -162,7 +162,7 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 	}
 	replica.WithConversations(f.store, storage.BackendFromEnvContext)
 	if deliveries {
-		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)
+		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics).WithGitHubResults(github, backend)
 		if buckets {
 			deliverer.WithBuckets(&agentd.Buckets{Grants: f.grants, Files: backend, Endpoint: endpoint,
 				HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
@@ -270,6 +270,7 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.ApprovalDeadlineCredit = strings.TrimSpace(getenv("FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT")) == "1"
 	// ADR-20261027090010 amendment 2: off until every node knows the field.
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
+	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"
