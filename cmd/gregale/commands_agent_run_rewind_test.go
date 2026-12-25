@@ -112,7 +112,7 @@ func TestAgentRunRewind(t *testing.T) {
 	}{
 		"confirmed": {args: []string{"--step", "1", "--yes"}, started: true, notErr: []string{"does not undo"}},
 		// Nobody can answer in a test, so the command stops at the question.
-		"asks": {args: []string{"--step", "1"}, wantErr: []string{"does not undo 2 tool calls", "web_fetch", "github.merge", "--yes"}},
+		"asks": {args: []string{"--step", "1"}, wantErr: []string{"does not undo 2 tool calls", "web_fetch", "github.merge", "going back to a step"}},
 		"asks about later calls only": {args: []string{"--step", "2"}, wantErr: []string{"does not undo 1 tool call made", "github.merge"},
 			notErr: []string{"web_fetch"}},
 		"incomplete timeline": {args: []string{"--step", "1"}, api: rewindAPI{dropped: 4}, wantErr: []string{"timeline is incomplete"}},
