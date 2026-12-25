@@ -373,8 +373,8 @@ const contextGitDir = "e2e-agent-context"
 // TestAgentContextGitSync is the journey of a package that follows a branch
 // (ADR-20261218233807 amendment 10), on the fixture repository
 // (GREGALE_E2E_GITHUB_REPO), which the account's GitHub App installation
-// must see. It drives GitHub with the gh CLI: connecting stores the branch's
-// package, a push that changes it stores a draft, a push that does not
+// must see. It drives GitHub with the gh CLI: connecting a pushed package
+// stores what the branch has as a draft, a push that changes it stores a draft, a push that does not
 // stores nothing, and a pull request gets one comment, updated in place.
 func TestAgentContextGitSync(t *testing.T) {
 	tg := needs(t, tierFull, true)
@@ -400,7 +400,7 @@ func TestAgentContextGitSync(t *testing.T) {
 	})
 	s := newStory(t)
 	s.step("make_branch", j.makeBranch)
-	s.step("connect_stores_the_package", j.connect)
+	s.step("connect_stores_a_draft", j.connect)
 	s.step("push_stores_a_draft", j.push)
 	s.check("unrelated_push_stores_nothing", j.unrelatedPush)
 	s.step("pull_request_comment", j.pullRequest)
@@ -424,15 +424,25 @@ func (j *contextGitJourney) createFile(t *testing.T, path, content string) strin
 		"-f", "content="+base64.StdEncoding.EncodeToString([]byte(content)), "--jq", ".commit.sha"))
 }
 
+// connect pushes the package first, as the guide does. Cleanup and the sweep
+// find a source through its package, so a failed first sync leaves nothing.
 func (j *contextGitJourney) connect(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "context.yaml"), []byte("name: "+j.name+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("# Rules\n\nPushed by hand.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j.tg.ok(t, time.Minute, "agent", "package", "push", dir)
 	src := object(t, j.tg.ok(t, 4*time.Minute, "agent", "package", "git", "connect", j.name,
 		"--repo", j.repo, "--branch", j.branch, "--path", contextGitDir).stdout)
-	if str(src, "state") != "done" || str(src, "synced_commit") != j.lastCommit || str(src, "synced_version") != "1" {
-		t.Fatalf("connect should store commit %s as version 1: %s", j.lastCommit, compact(src))
+	if str(src, "state") != "done" || str(src, "synced_commit") != j.lastCommit || str(src, "synced_version") != "2" {
+		t.Fatalf("connect should store commit %s as version 2: %s", j.lastCommit, compact(src))
 	}
-	version := j.version(t, "live")
-	if str(version, "version") != "1" || !strings.Contains(str(version, "note"), j.lastCommit[:7]) {
-		t.Errorf("version 1 should be live and its note should name the commit: %s", compact(version))
+	version := j.version(t, "2")
+	if str(version, "live") != "false" || !strings.Contains(str(version, "note"), j.lastCommit[:7]) {
+		t.Errorf("version 2 should be a draft and its note should name the commit: %s", compact(version))
 	}
 }
 
@@ -458,8 +468,8 @@ func (j *contextGitJourney) synced(t *testing.T, commit string) map[string]any {
 
 func (j *contextGitJourney) push(t *testing.T) {
 	commit := ghPutFile(t, j.repo, j.branch, contextGitDir+"/instructions/rules.md", "# Rules\n\nVersion two.\n", "e2e journeys context "+j.tg.runID)
-	if src := j.synced(t, commit); str(src, "synced_version") != "2" {
-		t.Fatalf("the push should store version 2: %s", compact(src))
+	if src := j.synced(t, commit); str(src, "synced_version") != "3" {
+		t.Fatalf("the push should store version 3: %s", compact(src))
 	}
 	if live := j.version(t, "live"); str(live, "version") != "1" {
 		t.Errorf("a push without --live should leave version 1 live: %s", compact(live))
@@ -468,7 +478,7 @@ func (j *contextGitJourney) push(t *testing.T) {
 
 func (j *contextGitJourney) unrelatedPush(t *testing.T) {
 	commit := j.createFile(t, "e2e-context-unrelated.txt", "not part of the package\n")
-	if src := j.synced(t, commit); str(src, "synced_version") != "2" {
+	if src := j.synced(t, commit); str(src, "synced_version") != "3" {
 		t.Errorf("a push outside the package should store nothing: %s", compact(src))
 	}
 }
@@ -500,10 +510,10 @@ func (j *contextGitJourney) commentSays(t *testing.T, what, text string) {
 func (j *contextGitJourney) updatePullRequest(t *testing.T) {
 	ghPutFile(t, j.repo, j.topic, contextGitDir+"/context.yaml", "name: "+j.name+"\ndescription: Changed in a pull request\n", "e2e journeys context "+j.tg.runID)
 	j.commentSays(t, "the same comment names the second change", "context.yaml")
-	if latest := j.version(t, "2"); str(latest, "live") != "false" {
+	if latest := j.version(t, "3"); str(latest, "live") != "false" {
 		t.Errorf("a pull request should not change the package: %s", compact(latest))
 	}
-	if res := j.tg.run(t, time.Minute, "agent", "package", "get", j.name, "--version", "3"); res.exit == 0 {
+	if res := j.tg.run(t, time.Minute, "agent", "package", "get", j.name, "--version", "4"); res.exit == 0 {
 		t.Errorf("a pull request should store no version: %s", tail(string(res.stdout), 300))
 	}
 }
