@@ -200,6 +200,7 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
+ workflow_wait_until timestamptz,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint,
@@ -2511,7 +2512,7 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 amendment 8 (migration 20261225193435400).
+-- ADR-20261222164500 amendment 8 (migration 20261225202613400).
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
