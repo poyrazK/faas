@@ -399,7 +399,7 @@ func TestCustomerOutreachTargetsPG(t *testing.T) {
 	f := newOutreachFixture(t)
 	org := uuid.NewString()
 	applied, err := f.s.ApplyAuthCustomerOrg(f.ctx, state.AuthCustomerOrgChange{AccountID: f.account, AppID: f.app, OrgID: org,
-		Slug: "acme", Name: "Acme"})
+		Slug: "acme", TenantLimit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

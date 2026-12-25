@@ -30061,6 +30061,65 @@
     "kind": "account_identity"
   },
   {
+    "table": "customer_outreach_keys",
+    "columns": [
+      "account_id",
+      "app_id",
+      "key_sealed",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "customer_outreach_messages",
+    "columns": [
+      "account_id",
+      "app_id",
+      "attempts",
+      "cause_at",
+      "claimed_at",
+      "contacted_at",
+      "created_at",
+      "expires_at",
+      "finished_at",
+      "id",
+      "lease_id",
+      "lease_until",
+      "next_attempt_at",
+      "org_id",
+      "payload_sealed",
+      "plan_id",
+      "reason",
+      "status",
+      "stop_token_hash",
+      "tenant_id",
+      "trigger"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "customer_outreach_opt_outs",
+    "columns": [
+      "account_id",
+      "opted_out_at",
+      "source",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "customer_outreach_settings",
+    "columns": [
+      "account_id",
+      "body",
+      "mode",
+      "title",
+      "trigger",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "account_subject_keys",
     "columns": [
       "account_id",
