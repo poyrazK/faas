@@ -39,6 +39,10 @@ export type StatementInvoiceExportResponse = {
   payment_status?: 'draft' | 'open' | 'paid' | 'void' | 'uncollectible' | 'deleted';
   amount_paid_minor?: number;
   amount_remaining_minor?: number;
+  /**
+   * What Stripe refunded of a paid invoice, as last read by Gregale. The status stays paid. Absent until it was read; Paddle and Lago refunds are not read.
+   */
+  amount_refunded_minor?: number;
   due_at?: string;
   paid_at?: string;
   /**
