@@ -1649,7 +1649,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if err := v.measureFinalRuntimeDrives(ctx, l, root, cfgBytes); err != nil {
 		return fmt.Errorf("vmm: measure runtime drive handoff: %w", err)
 	}
-	if err = writeConfigFIFO(ctx, cfgPath, cfgBytes); err != nil {
+	if err = writeConfigFIFO(ctx, cfgPath, cfgBytes, v.instanceExited(l.Instance)); err != nil {
 		return fmt.Errorf("vmm: write config: %w", err)
 	}
 	configWrittenAt := time.Now()
@@ -6808,11 +6808,14 @@ const configFIFOReaderFallbackTimeout = 30 * time.Second
 // CPU and disk contention can delay Firecracker's FIFO open beyond five
 // seconds even though the boot remains healthy. Background callers still get
 // a bounded fallback so a dead jailer cannot wedge vmmd indefinitely.
-func writeConfigFIFO(ctx context.Context, path string, body []byte) error {
-	return writeConfigFIFOWithFallback(ctx, path, body, configFIFOReaderFallbackTimeout)
+// exited closes when the jailer or Firecracker process is gone: nothing will
+// open the FIFO then, so the boot fails at once instead of using up its
+// deadline.
+func writeConfigFIFO(ctx context.Context, path string, body []byte, exited <-chan struct{}) error {
+	return writeConfigFIFOWithFallback(ctx, path, body, exited, configFIFOReaderFallbackTimeout)
 }
 
-func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, fallback time.Duration) error {
+func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, exited <-chan struct{}, fallback time.Duration) error {
 	if fallback <= 0 {
 		return fmt.Errorf("config reader fallback timeout must be positive")
 	}
@@ -6836,6 +6839,8 @@ func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, 
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("config reader did not open FIFO: %w", ctx.Err())
+		case <-exited:
+			return errVMProcessExitedEarly
 		case <-poll.C:
 		}
 	}
@@ -6861,8 +6866,8 @@ type bindTunTimings struct {
 	JournalChecks time.Duration
 	// WaitMntnsMs waits for jailer to unshare its mount namespace.
 	WaitMntnsMs int64
-	// WaitChrootMs waits for the jailed helper and /dev to appear, which
-	// proves /proc/<pid>/root has switched to this instance.
+	// WaitChrootMs waits for the jailer to finish the chroot and its device
+	// nodes and exec Firecracker inside it.
 	WaitChrootMs int64
 	// SetupJailMs covers the legacy nsenter invocation or the journaled
 	// native device handoff, excluding the namespace and chroot waits.
@@ -6901,11 +6906,62 @@ func (v *JailerVMM) bindTunDeviceInJailerForOwner(ctx context.Context, owner nat
 	return v.bindTunDeviceInJailerLegacy(ctx, root, instance, uid, gid)
 }
 
+// errVMProcessExitedEarly reports a jailer or Firecracker process that ended
+// before the VM was configured. The instance's console holds its last words.
+var errVMProcessExitedEarly = errors.New("vm process exited before it was configured")
+
+// instanceExited returns the channel that closes when the instance's process
+// has exited, or a closed one if vmmd holds no record of it.
+func (v *JailerVMM) instanceExited(instance string) <-chan struct{} {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if rec := v.recs[instance]; rec != nil && rec.done != nil {
+		return rec.done
+	}
+	gone := make(chan struct{})
+	close(gone)
+	return gone
+}
+
+// jailedFirecrackerRunning reports whether the process at procDir
+// (/proc/<pid>) now runs the Firecracker binary inside the jail at root,
+// <base>/<firecracker>/<instance>/root. The jailer execs it last, after its
+// own mknod calls, so this is the first moment vmmd may replace the jail's
+// /dev. Replacing it sooner makes the jailer's mknod fail with EEXIST, and
+// the jailer exits.
+func jailedFirecrackerRunning(procDir, root string) bool {
+	running, err := os.Stat(filepath.Join(procDir, "exe"))
+	if err != nil {
+		return false
+	}
+	jailed, err := os.Stat(filepath.Join(root, filepath.Base(filepath.Dir(filepath.Dir(root)))))
+	return err == nil && os.SameFile(running, jailed)
+}
+
+// waitForJailedFirecracker polls until the jailer has become Firecracker.
+func waitForJailedFirecracker(ctx context.Context, procDir, root string, exited <-chan struct{}, deadline <-chan time.Time) error {
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for !jailedFirecrackerRunning(procDir, root) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-exited:
+			return errVMProcessExitedEarly
+		case <-deadline:
+			return errors.New("jailer did not start firecracker in its chroot")
+		case <-poll.C:
+		}
+	}
+	return nil
+}
+
 // waitForJailerChroot waits until the jailer has unshared its mount
-// namespace and switched /proc/<pid>/root to this instance's chroot, then
-// returns its pid. The jailer joins its cgroup before either, so the pre-boot
-// fence may follow.
-func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (int, bindTunTimings, error) {
+// namespace, built the chroot at root and exec'd Firecracker there, then
+// returns its pid. Firecracker then waits for its config or its API socket
+// and opens no device before that. The jailer joins its cgroup before all of
+// this, so the pre-boot fence may follow.
+func (v *JailerVMM) waitForJailerChroot(ctx context.Context, root, instance string) (int, bindTunTimings, error) {
 	var timings bindTunTimings
 	pid, ok := v.InstancePID(instance)
 	if !ok {
@@ -6915,6 +6971,7 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 	if err != nil {
 		return 0, timings, fmt.Errorf("vmm: read vmmd mount namespace: %w", err)
 	}
+	exited := v.instanceExited(instance)
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	tWaitMntnsStart := time.Now()
@@ -6926,6 +6983,8 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 		select {
 		case <-ctx.Done():
 			return 0, timings, ctx.Err()
+		case <-exited:
+			return 0, timings, fmt.Errorf("vmm: wait for jailer mount namespace: %w", errVMProcessExitedEarly)
 		case <-deadline.C:
 			return 0, timings, fmt.Errorf("vmm: jailer did not create a private mount namespace")
 		case <-time.After(1 * time.Millisecond):
@@ -6933,26 +6992,11 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 	}
 	timings.WaitMntnsMs = time.Since(tWaitMntnsStart).Milliseconds()
 	tWaitChrootStart := time.Now()
-	// The jailer unshares its mount namespace before it finishes constructing
-	// the chroot. Under a concurrent boot burst that small gap is observable:
-	// nsenter succeeds, but /dev does not exist yet and the tmpfs mount fails
-	// with ENOENT. Wait for the jailed helper and device directory together;
-	// the helper proves /proc/<pid>/root has switched to this instance rather
-	// than still referring to the host root.
-	for {
-		procRoot := fmt.Sprintf("/proc/%d/root", pid)
-		_, helperErr := os.Stat(filepath.Join(procRoot, "faas-mount-helper"))
-		_, devErr := os.Stat(filepath.Join(procRoot, "dev"))
-		if helperErr == nil && devErr == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return 0, timings, ctx.Err()
-		case <-deadline.C:
-			return 0, timings, fmt.Errorf("vmm: jailer chroot device tree did not become ready")
-		case <-time.After(1 * time.Millisecond):
-		}
+	// The jailer unshares its mount namespace before it builds the chroot, and
+	// creates /dev before the device nodes in it. Only its exec of Firecracker
+	// proves it is done with both.
+	if err := waitForJailedFirecracker(ctx, fmt.Sprintf("/proc/%d", pid), root, exited, deadline.C); err != nil {
+		return 0, timings, fmt.Errorf("vmm: wait for jailed firecracker: %w", err)
 	}
 	timings.WaitChrootMs = time.Since(tWaitChrootStart).Milliseconds()
 	return pid, timings, nil
@@ -6982,7 +7026,7 @@ func (v *JailerVMM) prepareNetworklessJailDevices(ctx context.Context, root, ins
 		timings.JournalChecks += ownerCheck
 		return timings, err
 	}
-	pid, timings, err := v.waitForJailerChroot(ctx, instance)
+	pid, timings, err := v.waitForJailerChroot(ctx, root, instance)
 	if err != nil {
 		return timings, err
 	}
@@ -7015,7 +7059,7 @@ func (v *JailerVMM) bindTunDeviceInJailerLegacy(ctx context.Context, root, insta
 	if fi.Mode().Perm()&0o006 != 0o006 {
 		return timings, fmt.Errorf("vmm: TUN device %s must be accessible to jailer users (mode %04o)", source, fi.Mode().Perm())
 	}
-	pid, waits, err := v.waitForJailerChroot(ctx, instance)
+	pid, waits, err := v.waitForJailerChroot(ctx, root, instance)
 	if err != nil {
 		return timings, fmt.Errorf("vmm: bind TUN device: %w", err)
 	}
