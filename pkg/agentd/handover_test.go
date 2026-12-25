@@ -226,3 +226,21 @@ func TestConversationTurnSurvivesAnAgentdRestart(t *testing.T) {
 		t.Fatalf("reply %q, %d turns started; messages %+v", reply, turns, messages)
 	}
 }
+
+// With restarts on, a run whose machine went with schedd starts again as its
+// next attempt instead of failing (ADR-20261224110000).
+func TestAdoptedRunThatIsGoneStartsAgain(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	runner := &stepRunner{print: make(chan string, 8), started: make(chan struct{}), ended: make(chan struct{})}
+	id := queueRun(t, store, "codex")
+	startHandover(t, store, newSchedd(t, runner), runner, func(string) {})
+	restarted := newSchedd(t, &stepRunner{print: make(chan string), started: make(chan struct{}), ended: make(chan struct{})})
+	next := agentd.New(store, restarted, agentd.Config{Owner: "agentd-2", LeaseTTL: 3 * time.Second, RestartLostRuns: true}, nil)
+	if adopted, err := next.AdoptOnce(ctx); err != nil || !adopted {
+		t.Fatalf("adopt %v %v", adopted, err)
+	}
+	if run := runState(t, store, id); run.State != agentstore.StateQueued || run.Attempt != 2 {
+		t.Fatalf("run %+v", run)
+	}
+}

@@ -41,8 +41,8 @@ func TestHandOverRun(t *testing.T) {
 		run.ID).Scan(&valid); err != nil || !valid {
 		t.Fatalf("the lease between two agentds: %v %v", valid, err)
 	}
-	if _, failed, err := s.ExpireLeases(ctx); err != nil || failed != 0 {
-		t.Fatalf("the sweep ended %d waiting runs: %v", failed, err)
+	if expired, err := s.ExpireLeases(ctx, 1); err != nil || expired != (agents.Expired{}) {
+		t.Fatalf("the sweep ended waiting runs: %+v %v", expired, err)
 	}
 	got, found, err := s.AdoptRun(ctx, "agentd-2", ttl)
 	if err != nil || !found || got != (agents.HandedRun{RunID: run.ID, AccountID: account, LeaseToken: "tok-1"}) {
@@ -58,7 +58,7 @@ func TestHandOverRun(t *testing.T) {
 	if _, found, err := s.AdoptRun(ctx, "agentd-3", ttl); err != nil || found {
 		t.Fatalf("adopted an expired run: %v %v", found, err)
 	}
-	if _, failed, err := s.ExpireLeases(ctx); err != nil || failed != 1 {
-		t.Fatalf("the sweep ended %d expired runs: %v", failed, err)
+	if expired, err := s.ExpireLeases(ctx, 1); err != nil || expired.Failed != 1 {
+		t.Fatalf("the sweep on an expired run: %+v %v", expired, err)
 	}
 }

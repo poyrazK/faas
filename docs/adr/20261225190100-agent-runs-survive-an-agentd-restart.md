@@ -9,8 +9,8 @@ Amends: ADR-20261027090010 (agent runs, §4 leases and §6 the run stream)
 A run's VM lives as long as agentd's `RunAgent` stream to schedd. Every agentd
 restart, so every release, ends the runs in flight: schedd stops the VM, the
 lease expires, and the run fails with `lease_lost`. A run may be an hour old and
-have spent its model budget. It is never replayed, because it may have acted
-outside its VM.
+have spent its model budget. It starts again only when it did nothing outside its
+VM (ADR-20261224110000), and then from the beginning.
 
 ## Decision
 
@@ -21,8 +21,9 @@ running, and nothing is run twice.
    sent, and answers `detached`. The guest's output waits, so none is lost.
 2. agentd sends `hand_over` with a JSON note of at most
    `AgentRunHandoverStateMaxBytes`: the log so far, output not yet on the
-   timeline, and what the run's end needs, such as a conversation's reply. schedd keeps the note, does not read
-   it, and ends the stream without an error.
+   timeline, and what the run's end needs, such as a conversation's reply.
+   schedd keeps the note, does not read it, and ends the stream without an
+   error.
 3. agentd clears the run's `lease_owner` and gives the lease
    `AgentRunHandoverSec`. The run stays `running`.
 4. A replica looks for such runs every 2 seconds. It takes the lease, opens
@@ -36,8 +37,8 @@ the agent's calls keep working while none is attached.
 **What ends a run.** A stream that breaks without a completed hand-over stops
 the run, as before. A run handed over that nobody attaches to in
 `AgentRunHandoverSec` is stopped by schedd, and its lease expires at the same
-time. When schedd restarted too, it answers `NOT_FOUND` and the run fails at
-once with `transport_failed`.
+time. When schedd restarted too, it answers `NOT_FOUND`: the machine is lost, and
+the run starts again or fails at once with `transport_failed` (ADR-20261224110000).
 
 **What is not handed over.** A run schedd has not placed yet goes back to the
 queue, as before. A run that already sends its workspace or its result ignores
@@ -51,6 +52,8 @@ Adopted runs take no claim slot. For a moment a replica may drive more runs than
 
 - A crash or `SIGKILL` of agentd: there is no one to hand the run over.
 - A restart of schedd or vmmd: the VM's stream ends with them.
+
+Both are left to ADR-20261224110000.
 
 ## Rollout
 

@@ -75,6 +75,7 @@ func (a *Agentd) liveContext(ctx context.Context) (context.Context, context.Canc
 // replica ignores it.
 type handoverState struct {
 	RAMMB         int               `json:"ram_mb"`
+	Attempt       int               `json:"attempt"`
 	CreditMaxSec  int               `json:"credit_max_sec,omitempty"`
 	PlacedAt      time.Time         `json:"placed_at"`
 	RecordContent bool              `json:"record_content,omitempty"`
@@ -98,7 +99,7 @@ type handoverState struct {
 func (r *run) state() handoverState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return handoverState{RAMMB: r.ramMB, CreditMaxSec: r.creditMaxSec, PlacedAt: r.placedAt,
+	return handoverState{RAMMB: r.ramMB, Attempt: r.claim.Attempt, CreditMaxSec: r.creditMaxSec, PlacedAt: r.placedAt,
 		RecordContent: r.claim.RecordContent, KeepWorkspace: r.claim.KeepWorkspace, HasContext: r.claim.Context != nil,
 		ResultSchema: r.claim.ResultSchema, Log: r.tail.buf, LogDropped: r.tail.dropped, OutputBytes: r.output.bytes,
 		OutputText: r.output.text, OutputCut: r.output.cut, OutputNotedAt: r.output.notedAt, LateUsage: r.lateUsage,
@@ -116,7 +117,7 @@ func (r *run) restore(s handoverState) {
 	r.tail = logTail{buf: s.Log, dropped: s.LogDropped}
 	r.output = outputNote{bytes: s.OutputBytes, text: s.OutputText, cut: s.OutputCut, notedAt: s.OutputNotedAt}
 	r.lateUsage = s.LateUsage
-	r.claim.ConversationID = s.ConversationID
+	r.claim.ConversationID, r.claim.Attempt = s.ConversationID, s.Attempt
 	r.reply = tailBuffer{max: replyOutputBytes, buf: s.Reply, dropped: s.ReplyDropped}
 }
 
@@ -295,8 +296,9 @@ func (r *run) tryAttach() error {
 	return nil
 }
 
-// notAttached gives the run back when this replica stops too, and ends it
-// when schedd no longer has it.
+// notAttached gives the run back when this replica stops too. When schedd no
+// longer has it, the run starts again or fails, as when its machine is lost
+// (ADR-20261224110000).
 func (r *run) notAttached(ctx context.Context, err error) {
 	r.stopLease()
 	<-r.leaseDone
@@ -316,6 +318,9 @@ func (r *run) notAttached(ctx context.Context, err error) {
 	}
 	r.a.metrics.handover(handoverLost)
 	r.a.log.Warn("agentd: run handed over is gone", "run_id", r.claim.RunID, "err", err)
-	r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "transport_failed",
+	if r.restart(ctx) {
+		return
+	}
+	r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: agentstore.LostTransport,
 		OutcomeMessage: "the run's machine was lost while Gregale restarted"})
 }
