@@ -6354,6 +6354,54 @@ type CustomerOperationWorkflowStateReport struct {
 	ChangeReason       []byte
 }
 
+type CustomerOutreachKey struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	KeySealed []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Outreach emails to platform tenants and their outcome (ADR-20261224150000).
+type CustomerOutreachMessage struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	TenantID      pgtype.UUID
+	Trigger       string
+	Status        string
+	Reason        string
+	PlanID        pgtype.UUID
+	CauseAt       pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	Attempts      int32
+	LeaseID       pgtype.UUID
+	LeaseUntil    pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	ContactedAt   pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+	AppID         pgtype.UUID
+	OrgID         pgtype.UUID
+	PayloadSealed []byte
+	StopTokenHash []byte
+}
+
+type CustomerOutreachOptOut struct {
+	TenantID   pgtype.UUID
+	AccountID  pgtype.UUID
+	Source     string
+	OptedOutAt pgtype.Timestamptz
+}
+
+type CustomerOutreachSetting struct {
+	AccountID pgtype.UUID
+	Trigger   string
+	Mode      string
+	Title     string
+	Body      string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type CustomerWorkflowPlaybookProgress struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID

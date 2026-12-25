@@ -51402,6 +51402,97 @@ CREATE TABLE public.customer_operation_workflow_states (
 
 
 --
+-- Name: customer_outreach_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_outreach_keys (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    key_sealed bytea NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT customer_outreach_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 7168)))
+);
+
+
+--
+-- Name: customer_outreach_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_outreach_messages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    trigger text NOT NULL,
+    status text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    plan_id uuid,
+    cause_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    claimed_at timestamp with time zone,
+    contacted_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    app_id uuid,
+    org_id uuid,
+    payload_sealed bytea,
+    stop_token_hash bytea,
+    CONSTRAINT customer_outreach_messages_attempts_chk CHECK (((attempts >= 0) AND (attempts <= 5))),
+    CONSTRAINT customer_outreach_messages_bytes_chk CHECK (((payload_sealed IS NULL) OR ((finished_at IS NULL) AND (app_id IS NOT NULL) AND (org_id IS NOT NULL) AND (stop_token_hash IS NOT NULL)))),
+    CONSTRAINT customer_outreach_messages_expiry_chk CHECK ((expires_at > created_at)),
+    CONSTRAINT customer_outreach_messages_finished_chk CHECK (((status = ANY (ARRAY['draft'::text, 'queued'::text, 'sending'::text])) = (finished_at IS NULL))),
+    CONSTRAINT customer_outreach_messages_lease_chk CHECK ((((status = 'sending'::text) = (lease_id IS NOT NULL)) AND ((lease_id IS NULL) = (lease_until IS NULL)))),
+    CONSTRAINT customer_outreach_messages_payload_chk CHECK (((octet_length(payload_sealed) >= 1) AND (octet_length(payload_sealed) <= 16384))),
+    CONSTRAINT customer_outreach_messages_reason_chk CHECK ((reason = ANY (ARRAY[''::text, 'cause_gone'::text, 'too_soon'::text, 'opted_out'::text, 'trigger_off'::text, 'no_organization'::text, 'no_key'::text, 'key_refused'::text, 'rejected'::text, 'retry_exhausted'::text]))),
+    CONSTRAINT customer_outreach_messages_sent_chk CHECK (((status <> 'sent'::text) OR (contacted_at IS NOT NULL))),
+    CONSTRAINT customer_outreach_messages_status_chk CHECK ((status = ANY (ARRAY['draft'::text, 'queued'::text, 'sending'::text, 'sent'::text, 'failed'::text, 'dismissed'::text, 'expired'::text, 'canceled'::text]))),
+    CONSTRAINT customer_outreach_messages_stop_credhash_chk CHECK ((octet_length(stop_token_hash) = ANY (ARRAY[32, 33]))),
+    CONSTRAINT customer_outreach_messages_trigger_chk CHECK ((trigger = ANY (ARRAY['trial_ending'::text, 'statement_overdue'::text, 'upgrade'::text, 'health_drop'::text])))
+);
+
+
+--
+-- Name: TABLE customer_outreach_messages; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.customer_outreach_messages IS 'Outreach emails to platform tenants and their outcome (ADR-20261224150000).';
+
+
+--
+-- Name: customer_outreach_opt_outs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_outreach_opt_outs (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    source text NOT NULL,
+    opted_out_at timestamp with time zone NOT NULL,
+    CONSTRAINT customer_outreach_opt_outs_source_chk CHECK ((source = ANY (ARRAY['customer'::text, 'owner'::text])))
+);
+
+
+--
+-- Name: customer_outreach_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_outreach_settings (
+    account_id uuid NOT NULL,
+    trigger text NOT NULL,
+    mode text NOT NULL,
+    title text DEFAULT ''::text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT customer_outreach_settings_body_chk CHECK ((octet_length(body) <= 3000)),
+    CONSTRAINT customer_outreach_settings_mode_chk CHECK ((mode = ANY (ARRAY['off'::text, 'draft'::text, 'auto'::text]))),
+    CONSTRAINT customer_outreach_settings_title_chk CHECK ((char_length(title) <= 150)),
+    CONSTRAINT customer_outreach_settings_trigger_chk CHECK ((trigger = ANY (ARRAY['trial_ending'::text, 'statement_overdue'::text, 'upgrade'::text, 'health_drop'::text])))
+);
+
+
+--
 -- Name: customer_workflow_playbook_progress; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -90709,6 +90800,38 @@ ALTER TABLE ONLY public.customer_operations
 
 
 --
+-- Name: customer_outreach_keys customer_outreach_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_keys
+    ADD CONSTRAINT customer_outreach_keys_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: customer_outreach_messages customer_outreach_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_messages
+    ADD CONSTRAINT customer_outreach_messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: customer_outreach_opt_outs customer_outreach_opt_outs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_opt_outs
+    ADD CONSTRAINT customer_outreach_opt_outs_pkey PRIMARY KEY (tenant_id);
+
+
+--
+-- Name: customer_outreach_settings customer_outreach_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_settings
+    ADD CONSTRAINT customer_outreach_settings_pkey PRIMARY KEY (account_id, trigger);
+
+
+--
 -- Name: customer_workflow_playbook_progress customer_workflow_playbook_progress_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110307,6 +110430,69 @@ CREATE INDEX customer_operations_tenant_subject_history_idx ON public.customer_o
 --
 
 CREATE INDEX customer_operations_waiting_event_idx ON public.customer_operations USING btree ((((record -> 'waiting'::text) ->> 'event'::text))) WHERE (state = 'waiting'::text);
+
+
+--
+-- Name: customer_outreach_keys_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_keys_account_idx ON public.customer_outreach_keys USING btree (account_id);
+
+
+--
+-- Name: customer_outreach_messages_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_messages_account_idx ON public.customer_outreach_messages USING btree (account_id, created_at DESC, id DESC);
+
+
+--
+-- Name: customer_outreach_messages_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_messages_due_idx ON public.customer_outreach_messages USING btree (account_id, next_attempt_at) WHERE (status = ANY (ARRAY['queued'::text, 'sending'::text]));
+
+
+--
+-- Name: customer_outreach_messages_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_messages_expiry_idx ON public.customer_outreach_messages USING btree (expires_at) WHERE (status = ANY (ARRAY['draft'::text, 'queued'::text]));
+
+
+--
+-- Name: customer_outreach_messages_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_messages_finished_idx ON public.customer_outreach_messages USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: customer_outreach_messages_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX customer_outreach_messages_open_idx ON public.customer_outreach_messages USING btree (tenant_id, trigger) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: customer_outreach_messages_stop_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX customer_outreach_messages_stop_idx ON public.customer_outreach_messages USING btree (stop_token_hash) WHERE (stop_token_hash IS NOT NULL);
+
+
+--
+-- Name: customer_outreach_messages_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_messages_tenant_idx ON public.customer_outreach_messages USING btree (tenant_id, created_at DESC, id DESC);
+
+
+--
+-- Name: customer_outreach_opt_outs_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX customer_outreach_opt_outs_account_idx ON public.customer_outreach_opt_outs USING btree (account_id);
 
 
 --
@@ -138358,6 +138544,62 @@ ALTER TABLE ONLY public.customer_operations
 
 ALTER TABLE ONLY public.customer_operations
     ADD CONSTRAINT customer_operations_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES public.workflow_runs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: customer_outreach_keys customer_outreach_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_keys
+    ADD CONSTRAINT customer_outreach_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_keys customer_outreach_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_keys
+    ADD CONSTRAINT customer_outreach_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_messages customer_outreach_messages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_messages
+    ADD CONSTRAINT customer_outreach_messages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_messages customer_outreach_messages_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_messages
+    ADD CONSTRAINT customer_outreach_messages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_opt_outs customer_outreach_opt_outs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_opt_outs
+    ADD CONSTRAINT customer_outreach_opt_outs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_opt_outs customer_outreach_opt_outs_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_opt_outs
+    ADD CONSTRAINT customer_outreach_opt_outs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_outreach_settings customer_outreach_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_outreach_settings
+    ADD CONSTRAINT customer_outreach_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
