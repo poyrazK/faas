@@ -3417,11 +3417,12 @@ ON CONFLICT (run_id) DO NOTHING;
 
 -- name: LastSuccessfulSandboxPipelinePlan :one
 -- A run with a skipped stage is not a baseline. Otherwise a sequence of
--- filtered updates could hide changes that never actually ran.
+-- filtered updates could hide changes that never actually ran. A pull request's
+-- run is not one either: its changes may never reach the branch.
 SELECT p.plan FROM sandbox_pipeline_plans p
 JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id
 WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.app_id=sqlc.arg(app_id)::text::uuid
-  AND p.workflow_name=sqlc.arg(workflow_name) AND r.status='succeeded'
+  AND p.workflow_name=sqlc.arg(workflow_name) AND r.status='succeeded' AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0
   AND EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id)
   AND NOT EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id AND ws.status<>'succeeded')
 ORDER BY r.finished_at DESC NULLS LAST,p.run_id DESC LIMIT 1;
@@ -3647,7 +3648,7 @@ WITH target AS (
  JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
  WHERE p.run_id=t.run_id OR p.run_id=NULLIF(sqlc.arg(baseline_id)::text,'')::uuid
   OR (sqlc.arg(baseline_id)::text='' AND sqlc.arg(history_limit)::int > 0 AND p.created_at<t.created_at
-  AND r.status='succeeded' AND r.finished_at<=t.created_at)
+  AND r.status='succeeded' AND r.finished_at<=t.created_at AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0)
  ORDER BY is_target DESC, r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT (1+sqlc.arg(history_limit)::int)
 )
 SELECT b.run_id::text AS run_id,b.app_id::text AS app_id,b.workflow_name,b.status,
@@ -3697,7 +3698,7 @@ WITH anchor AS (
    SELECT p.run_id FROM sandbox_pipeline_plans p
    JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
    WHERE p.account_id=t.account_id AND p.app_id=t.app_id AND p.workflow_name=t.workflow_name
-   AND p.created_at<t.created_at AND r.status='succeeded' AND r.finished_at<=t.created_at
+   AND p.created_at<t.created_at AND r.status='succeeded' AND r.finished_at<=t.created_at AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0
    AND coalesce(t.gate->>'reason','')<>'no_baseline'
    AND (t.gate->>'baseline_run_id' IS NULL OR p.run_id::text=t.gate->>'baseline_run_id')
    ORDER BY r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT 1
@@ -3956,7 +3957,7 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -3968,17 +3969,17 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
         sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
         sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz,
-        sqlc.arg(matrix)::jsonb)
+        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow))
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, updated_at=now();
+    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
@@ -4018,13 +4019,13 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(rep
   AND (branch='' OR (event='push' AND head_sha=sqlc.arg(head_sha)::text AND stop_reason<>''));
 
 -- name: MatchSandboxJobPullRequestTriggers :many
-SELECT name, matrix FROM sandbox_job_pull_request_triggers
+SELECT name, matrix, workflow FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
   AND NOT skip_pull_requests AND (cardinality(base_branches)=0 OR sqlc.arg(base_branch)::text=ANY(base_branches))
 ORDER BY name;
 
 -- name: MatchSandboxJobPushTriggers :many
-SELECT name, matrix FROM sandbox_job_pull_request_triggers
+SELECT name, matrix, workflow FROM sandbox_job_pull_request_triggers
 WHERE account_id=sqlc.arg(account_id)::text::uuid AND repository_id=sqlc.arg(repository_id)
   AND sqlc.arg(branch)::text=ANY(push_branches)
 ORDER BY name;
@@ -4038,14 +4039,15 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='waiting';
 -- could give a verdict starts over under a new generation, so reopening the
 -- pull request or pushing the commit again tests it. A schedule tests its
 -- branch again whatever the last result was, unless that run is still going.
-INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,matrix,recheck,state,result,reason)
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,matrix,workflow,recheck,state,result,reason)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),
-        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),sqlc.arg(matrix),
+        sqlc.arg(event),sqlc.arg(pull_number),sqlc.arg(branch),sqlc.arg(head_sha),sqlc.arg(matrix),sqlc.arg(workflow),
         sqlc.arg(event)='pull_request',CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END,
         NULLIF(sqlc.arg(result)::text,''),sqlc.arg(reason))
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY(sqlc.arg(repeatable)::text[]));
 
@@ -4064,17 +4066,22 @@ UPDATE sandbox_job_pull_request_runs SET
     repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
     state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    workflow_run_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND state='done';
 
 -- name: ClaimSandboxJobPullRequestRun :one
 -- A waiting run is due when its delay ends. A running one is due only when
--- its job ended, it must stop, or its pull request changed.
+-- its job ended, it must stop, or its pull request changed. A pipeline has
+-- ended when its last stage's sandbox is gone too; ten minutes bound that wait.
 WITH candidate AS (
  SELECT r.id, r.recheck FROM sandbox_job_pull_request_runs r
  LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+ LEFT JOIN workflow_runs w ON w.id=r.workflow_run_id
  WHERE r.state<>'done' AND r.next_at<=now() AND (r.state='waiting' OR r.recheck OR r.stop_reason<>''
-    OR j.id IS NULL OR j.state IN ('succeeded','failed','cancelled'))
+    OR CASE WHEN r.workflow_run_id IS NULL THEN j.id IS NULL OR j.state IN ('succeeded','failed','cancelled')
+       ELSE w.id IS NULL OR w.status IN ('succeeded','failed','dead') AND (w.finished_at<now()-interval '10 minutes'
+         OR NOT EXISTS (SELECT 1 FROM sandbox_workflow_stages s WHERE s.run_id=w.id)) END)
  ORDER BY r.next_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
 )
 UPDATE sandbox_job_pull_request_runs r
@@ -4082,7 +4089,8 @@ UPDATE sandbox_job_pull_request_runs r
 SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>sqlc.arg(claim_seconds)::int), recheck=r.recheck AND r.stop_reason<>''
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
-    r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds;
 
@@ -4099,6 +4107,40 @@ WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND stat
 UPDATE sandbox_job_pull_request_runs
 SET state='running', job_id=sqlc.arg(job_id)::text::uuid, revision=sqlc.arg(revision), reason='', claim=NULL, next_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state='waiting';
+
+-- name: StartSandboxJobPullRequestWorkflow :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='running', workflow_run_id=sqlc.arg(workflow_run_id)::text::uuid, reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=sqlc.arg(id)::text::uuid AND claim=sqlc.arg(claim)::text::uuid AND state='waiting';
+
+-- name: FindSandboxJobPullRequestWorkflow :one
+-- The workflow run a pull request run started before it recorded it.
+SELECT w.id::text AS id FROM apps a JOIN workflow_runs w ON w.app_id=a.id
+WHERE a.account_id=sqlc.arg(account_id)::text::uuid AND w.workflow_name=sqlc.arg(workflow)
+  AND w.platform_tenant_id IS NULL AND w.create_idempotency_key=sqlc.arg(key)::text
+LIMIT 1;
+
+-- name: SandboxPipelineStages :one
+-- A run's own state and its stages in order, with their recorded results.
+SELECT w.status, (w.cancelled_at IS NOT NULL)::boolean AS cancelled, w.definition_snapshot,
+  (COALESCE(w.finished_at,now())>now()-interval '10 minutes'
+    AND EXISTS (SELECT 1 FROM sandbox_workflow_stages o WHERE o.run_id=w.id))::boolean AS open,
+  COALESCE((SELECT jsonb_object_agg(s.step_name,jsonb_build_object('status',s.status,'result',s.output,
+     'seconds',EXTRACT(EPOCH FROM s.finished_at-s.started_at))) FROM workflow_steps s WHERE s.run_id=w.id),'{}')::jsonb AS steps
+FROM workflow_runs w JOIN apps a ON a.id=w.app_id
+WHERE w.id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SandboxPipelineSource :one
+-- The GitHub run a pipeline was started for. A run whose key has the form of
+-- one but matches no current record must not fall back to a branch's code.
+SELECT (r.create_idempotency_key LIKE 'pull request sandbox %')::boolean AS linked, COALESCE(p.id::text,'')::text AS id,
+  COALESCE(p.event,'')::text AS event, COALESCE(p.pull_number,0)::bigint AS pull_number, COALESCE(p.branch,'')::text AS branch,
+  COALESCE(p.head_sha,'')::text AS head_sha, COALESCE(p.generation,0)::int AS generation, COALESCE(p.repository,'')::text AS repository,
+  COALESCE(p.installation_id,0)::bigint AS installation_id
+FROM workflow_runs r JOIN apps a ON a.id=r.app_id
+LEFT JOIN sandbox_job_pull_request_runs p ON p.account_id=a.account_id AND p.state<>'done' AND p.workflow=r.workflow_name
+  AND r.create_idempotency_key='pull request sandbox '||p.id::text||' '||p.generation::text
+WHERE r.id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: StopSandboxJobPullRequestRun :execrows
 UPDATE sandbox_job_pull_request_runs SET stop_reason=sqlc.arg(stop_reason), claim=NULL, next_at=now(), updated_at=now()
@@ -4139,6 +4181,7 @@ UPDATE sandbox_job_pull_request_runs SET
     reason=CASE WHEN recheck AND stop_reason<>'' THEN '' ELSE sqlc.arg(reason)::text END,
     generation=CASE WHEN recheck AND stop_reason<>'' THEN generation+1 ELSE generation END,
     job_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE job_id END,
+    workflow_run_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE workflow_run_id END,
     revision=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE revision END,
     attempts=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE attempts END,
     infrastructure_retry=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE infrastructure_retry END,
@@ -4167,7 +4210,9 @@ WITH open_run AS (
 ), run AS (
  -- An ended run's record is final, and its job may be pruned before it.
  SELECT r.id, r.recorded_at, concat_ws('/',r.generation,r.infrastructure_retry,r.state,r.result,r.reason,r.job_id,
-   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END)::text AS version
+   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END, r.workflow_run_id,
+   CASE WHEN r.state<>'done' AND r.workflow_run_id IS NOT NULL THEN (SELECT string_agg(s.status,',' ORDER BY s.step_name)
+     FROM workflow_steps s WHERE s.run_id=r.workflow_run_id) END)::text AS version
  FROM open_run o JOIN sandbox_job_pull_request_runs r ON r.id=o.id
  LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
 ), due AS (
@@ -4180,7 +4225,8 @@ WITH open_run AS (
  ON CONFLICT (run_id) DO UPDATE SET claim=excluded.claim, next_at=excluded.next_at WHERE c.next_at<=now()
  RETURNING c.*
 )
-SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.matrix, r.state,
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.matrix, r.workflow,
+    COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
     -- The version GitHub last saw starts with the run's generation then.
     (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
@@ -8585,7 +8631,7 @@ DELETE FROM agent_page_sessions WHERE id IN (
 -- name: ListCustomerSchedules :many
 -- A tenant's schedules, oldest first (ADR-20261222164500 amendment 8).
 SELECT s.id::text AS id, a.name AS agent_name, r.title, s.cron, s.timezone, s.inputs, s.state, s.paused_reason, s.last_refusal,
-  s.last_run_id::text AS last_run_id, s.due_at, s.created_at
+  coalesce(s.last_run_id::text, '')::text AS last_run_id, s.due_at, s.created_at
  FROM agent_customer_schedules s JOIN agents a ON a.id=s.agent_id JOIN agent_offers o ON o.agent_id=s.agent_id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.tenant_id=sqlc.arg(tenant_id)::text::uuid

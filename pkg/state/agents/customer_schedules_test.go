@@ -38,7 +38,7 @@ func TestTrialRunsAreCountedPerCustomerForLife(t *testing.T) {
 	}
 	trial := func(tenantID string) bool {
 		t.Helper()
-		run, _, err := start(s, tenantID, "")
+		run, _, err := start(s, tenantID, "") //nolint:contextcheck // the shared start helper uses its own background context
 		if err != nil {
 			t.Fatal(err)
 		}

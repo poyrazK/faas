@@ -1,4 +1,4 @@
--- filename: 20261225164427100_agent_offer_trials_connections.sql
+-- filename: 20261225174250100_agent_offer_trials_connections.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 8: an offer names the provider accounts its
 -- agent works on and how many runs each customer gets free. The next

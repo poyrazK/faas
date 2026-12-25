@@ -119,15 +119,15 @@ func agentPageRequestCookie(in *http.Request, out http.Header) {
 }
 
 // agentPageResponseCookie is the same for the cookies the API sets.
-func agentPageResponseCookie(resp *http.Response) {
-	cookies := resp.Header.Values("Set-Cookie")
-	resp.Header.Del("Set-Cookie")
-	if !onAgentPage(resp.Request.Context()) {
+func agentPageResponseCookie(req *http.Request, out http.Header) {
+	cookies := out.Values("Set-Cookie")
+	out.Del("Set-Cookie")
+	if !onAgentPage(req.Context()) {
 		return
 	}
 	for _, cookie := range cookies {
 		if strings.HasPrefix(cookie, agentPageCookie+"=") {
-			resp.Header.Add("Set-Cookie", cookie)
+			out.Add("Set-Cookie", cookie)
 		}
 	}
 }

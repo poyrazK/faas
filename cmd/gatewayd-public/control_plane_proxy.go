@@ -80,7 +80,7 @@ func newControlPlaneProxy(rawTarget string, next http.Handler, log *slog.Logger,
 			// The outer gatewayd-public middleware owns these headers.
 			httpsec.StripStaticHeaders(resp.Header)
 			if resp.Request != nil && !isPlatformSessionHost(resp.Request.Host, p.platformDomain) {
-				agentPageResponseCookie(resp)
+				agentPageResponseCookie(resp.Request, resp.Header)
 			}
 			// httputil.ReverseProxy copies response headers with Add.
 			// Drop apid's copy so the edge's already-stamped value is
