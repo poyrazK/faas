@@ -40,6 +40,7 @@ const (
 
 	SandboxJobEventPullRequest = "pull_request"
 	SandboxJobEventPush        = "push"
+	SandboxJobEventSchedule    = "schedule"
 )
 
 // repeatablePullRequestReasons stopped a run before it tested the commit, so a
@@ -69,7 +70,7 @@ type SandboxJobPullRequestEvent struct {
 }
 
 // SandboxJobPullRequestLink ties a job to the pull request run that started
-// it. The number separates its cache from every branch's. A push has none, and
+// it. The number separates its cache from every branch's. A push or a schedule has none, and
 // shares the cache of its Branch.
 type SandboxJobPullRequestLink struct {
 	RunID               string `json:"run_id"`
@@ -93,9 +94,10 @@ func (l SandboxJobPullRequestLink) Key() string {
 }
 
 // SandboxJobPullRequestRun is one trigger's claimed run for one head commit of
-// a pull request, or of the Branch that was pushed.
+// a pull request, or of a Branch that was pushed or is on a schedule.
 type SandboxJobPullRequestRun struct {
 	SandboxJobPullRequestLink
+	Event                     string
 	AccountID, Definition     string
 	Repository                string
 	RepositoryID              int64
@@ -223,7 +225,7 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 	}
 	return SandboxJobPullRequestRun{
 		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
-		AccountID:                 row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
+		Event:                     row.Event, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
 		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
 		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
 	}, nil
