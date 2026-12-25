@@ -13714,6 +13714,10 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// ADR-20261223230500 §7: a run on a browser session starts while the
+	// account's active runs, on browsers and desktops together, are fewer
+	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
+	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13740,6 +13744,10 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxBrowserRunCaptchaAlertSec: a hosted run's request for a person
+	// about a CAPTCHA sends nothing when the CAPTCHA's own alert went out
+	// this recently (ADR-20261223230500 §3).
+	SandboxBrowserRunCaptchaAlertSec = 120
 	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
 	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
 	// person is in the interactive view, until they leave or the request is

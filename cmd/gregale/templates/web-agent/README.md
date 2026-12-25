@@ -132,10 +132,21 @@ without loading a page, call `agent.user(...)` again, with `null` to sign out.
 |---|---|
 | `agent.md` | The agent's instructions |
 | `knowledge/` | Markdown or text files it answers from, up to 200 KB in all |
-| `agent.json` | Name, greeting, model and the sites that may show the chat |
+| `agent.json` | Name, greeting, model, limits and the sites that may show the chat |
 | `tools.js` | Functions the agent can call on the server |
-| `limits.js` | Message, conversation and rate limits |
-| `public/` | The chat page and the script tag |
+| `public/chat.css` | The look of the chat page |
+
+To change a limit from `limits.js`, name it in `agent.json`:
+
+```json
+"limits": { "messagesPerMinute": 20 }
+```
+
+**Updates.** `gregale agent update` brings the agent's code up to the newest
+starter. It never touches `agent.json`, `agent.md` or `knowledge/`, and keeps
+`tools.js`, `package.json` and `chat.css` once you have changed them. The other
+files are the agent's code: change one, and updates ask you to move your change
+over by hand.
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
 out, and keep the tools in `tools.js` read-only.
