@@ -24,14 +24,17 @@ type gregaleModelsJourney struct {
 	appID string
 	model map[string]any
 	name  string
+	// balance is what the account could spend before the first call. Other
+	// Gregale model calls on the account during the run would skew the check.
+	balance int64
 }
 
 // TestGregaleModels is a customer's journey with the AI models Gregale
 // supplies (ADR-20261223123851): it reads the price list, connects a probe
 // app without a provider key, and calls a real model through the OpenAI
 // settings `gregale add ai` wrote. It checks the answer, a stream, that
-// nothing names the supplier, and that the usage and the account's balance
-// both fall by the listed price. Each run spends well under a cent of the
+// no supplier header comes through, and that the usage and the account's
+// balance both move by the listed price. Each run spends well under a cent of the
 // account's allowance or credit.
 //
 // It skips while the gregale-models capability is not released to the account
@@ -88,8 +91,8 @@ func (j *gregaleModelsJourney) available(t *testing.T) int64 {
 
 func (j *gregaleModelsJourney) creditAvailable(t *testing.T) {
 	// One cent: far more than the journey's few short calls cost.
-	if got := j.available(t); got < 1000 {
-		t.Fatalf("the account has %d millicents for Gregale models; the journey needs 1,000 (allowance or credit)", got)
+	if j.balance = j.available(t); j.balance < 1000 {
+		t.Fatalf("the account has %d millicents for Gregale models; the journey needs 1,000 (allowance or credit)", j.balance)
 	}
 }
 
@@ -204,6 +207,7 @@ func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced in
 		}
 		requests += intField(t, item, "requests")
 		cost += intField(t, item, "cost_millicents")
+		// input_tokens counts cached ones too.
 		input, cached := intField(t, item, "input_tokens"), intField(t, item, "cached_input_tokens")
 		priced += (input-cached)*intField(t, j.model, "input_millicents_per_mtok") +
 			cached*intField(t, j.model, "cached_input_millicents_per_mtok") +
@@ -212,26 +216,29 @@ func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced in
 	return requests, cost, priced
 }
 
-// usageMatchesBalance makes one more call and compares what it added to the
-// usage with what it took from the balance.
+// usageMatchesBalance compares what the app's calls cost, by the price list
+// and by the recorded usage, with what left the account's balance. The app is
+// new, so its day is the whole journey. Whole millicents are charged and the
+// remainder carries over the day, so a cheap model needs a few calls to cost
+// anything.
 func (j *gregaleModelsJourney) usageMatchesBalance(t *testing.T) {
-	balance := j.available(t)
 	requests, cost, _ := j.appUsage(t)
-	if requests < 2 || cost <= 0 {
-		t.Fatalf("ai usage shows %d requests costing %d millicents under the public model name, want both answered calls", requests, cost)
+	if requests < 2 {
+		t.Fatalf("ai usage shows %d requests under the public model name, want both answered calls", requests)
 	}
-	doc, problem := j.call("", 32)
-	if problem != "" || str(doc, "status") != "200" {
-		t.Fatalf("%s %s", problem, compact(doc))
+	for calls := 0; cost == 0 && calls < 20; calls++ {
+		if doc, problem := j.call("", 32); problem != "" || str(doc, "status") != "200" {
+			t.Fatalf("%s %s", problem, compact(doc))
+		}
+		_, cost, _ = j.appUsage(t)
 	}
-	eventually(t, "the call is taken from the balance", time.Minute, 3*time.Second, func() (bool, string) {
-		now, nowCost, priced := j.appUsage(t)
-		spent, charged := balance-j.available(t), nowCost-cost
-		// input_tokens counts cached ones too, and each call's cost rounds up
-		// to a whole millicent.
-		diff := nowCost - priced/1_000_000
-		ok := now > requests && charged > 0 && spent == charged && diff >= 0 && diff <= now
-		return ok, "usage added " + strconv.FormatInt(charged, 10) + " millicents, the balance fell by " + strconv.FormatInt(spent, 10) +
-			", the day's calls cost " + strconv.FormatInt(nowCost, 10) + " and the price list says " + strconv.FormatInt(priced/1_000_000, 10)
+	if cost == 0 {
+		t.Fatal("22 answered calls cost nothing")
+	}
+	eventually(t, "usage, the price list and the balance agree", time.Minute, 3*time.Second, func() (bool, string) {
+		_, cost, priced := j.appUsage(t)
+		spent, listed := j.balance-j.available(t), priced/1_000_000
+		return cost == listed && cost == spent, "usage says " + strconv.FormatInt(cost, 10) + " millicents, the price list " +
+			strconv.FormatInt(listed, 10) + ", and the balance fell by " + strconv.FormatInt(spent, 10)
 	})
 }
