@@ -148,6 +148,22 @@ signs conversations.
 - A bad or expired token is refused. Falling back to anonymous would hide a
   broken setup.
 
+### 7. An agent is updated from the CLI, never by itself
+
+The files belong to the developer, so `gregale agent update` changes them only
+when asked, and deploying stays a separate step.
+
+- **No version is stored in the project.** The CLI carries the fingerprint of
+  every version each file has had. A file that matches one is only old; any
+  other is the developer's change. A lost or edited marker cannot mislead it.
+- **Three owners.** `agent.json`, `agent.md` and `knowledge/` are the
+  developer's and never touched. `tools.js`, `package.json`, `chat.css` and
+  similar files are updated until the developer changes them. The rest is the
+  agent's code, which works only as a set, so one changed file stops the whole
+  update unless `--replace-changed` is given, which keeps a copy.
+- **Limits moved to `agent.json`,** so changing one does not mean editing code.
+- A test fails when the starter changes and the history does not.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -197,14 +213,20 @@ signs conversations.
 
 ## Consequences
 
-- Agents already created do not get later fixes to the starter by themselves.
-  An update path is still needed before this is announced.
+- Agents already created do not get later fixes to the starter by themselves;
+  their developer runs `gregale agent update` (decision 7).
 - A developer needs a provider key before the first agent answers, and until
   the slice 3 flag is on, a paid plan for the gateway.
 - The starter supports Claude only. Other providers can follow through the
   gateway's OpenAI-format routes.
 
 ## Rejected alternatives
+
+- **The agent's code as an npm package,** updated with `npm update`. It hides
+  the loop and the chat page that developers are meant to read and change.
+- **Merging the developer's edits with new code.** It needs every old version in
+  the CLI, and a merge without conflicts can still be wrong in code that checks
+  tokens and signatures.
 
 - **Page tools described in the project, with only functions in the page.** The
   descriptions would be the developer's alone, but every tool would live in two

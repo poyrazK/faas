@@ -7152,6 +7152,18 @@ var cliCommands = []cliCommand{
 					"gregale agent create support --site https://www.example.com",
 					"gregale agent create support --prompt \"Answer questions about our store.\" --daily-cost 2",
 				}},
+			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
+				Notes: []string{
+					"Works on files only. Deploy the agent afterwards.",
+					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
+					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
+				},
+				Flags: []cliFlag{
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
+					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
+				},
+				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
 		},
 	},
 	{
