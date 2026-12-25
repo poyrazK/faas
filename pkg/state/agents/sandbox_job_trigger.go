@@ -2,7 +2,9 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,16 +38,42 @@ func (s *Store) SandboxJobTriggerSource(ctx context.Context, account, name strin
 	if row.Repository == "" {
 		return out, 0, ErrSandboxJobTriggerNotFound
 	}
-	return api.SandboxJobTrigger{Repository: row.Repository, InstallationID: row.InstallationID, BaseBranches: row.BaseBranches,
-		PushBranches: row.PushBranches, SkipPullRequests: row.SkipPullRequests}, row.RepositoryID, nil
+	out = api.SandboxJobTrigger{Repository: row.Repository, InstallationID: row.InstallationID, BaseBranches: row.BaseBranches,
+		PushBranches: row.PushBranches, SkipPullRequests: row.SkipPullRequests}
+	if err := json.Unmarshal(row.Matrix, &out.Matrix); err != nil {
+		return out, 0, fmt.Errorf("decode sandbox job trigger matrix: %w", err)
+	}
+	if len(out.Matrix) == 0 {
+		out.Matrix = nil
+	}
+	if row.ScheduleCron != "" {
+		out.Schedule = &api.SandboxJobSchedule{Cron: row.ScheduleCron, Timezone: row.ScheduleTimezone, Branch: row.ScheduleBranch,
+			NextRunAt: optTime(row.ScheduleNextAt), LastError: row.ScheduleError}
+	}
+	return out, row.RepositoryID, nil
 }
 
 // PutSandboxJobTrigger replaces the definition's trigger. limit
 // caps the account's triggers; replacing one never counts against it.
-// repositoryID is GitHub's own ID, which survives a rename or a transfer.
+// repositoryID is GitHub's own ID, which survives a rename or a transfer. The
+// caller has set a schedule's next run.
 func (s *Store) PutSandboxJobTrigger(ctx context.Context, account, name string, repositoryID int64, t api.SandboxJobTrigger, limit int) error {
 	if prob := t.Validate(); prob != nil {
 		return prob
+	}
+	matrix := []byte("{}")
+	if len(t.Matrix) > 0 {
+		var err error
+		if matrix, err = json.Marshal(t.Matrix); err != nil {
+			return fmt.Errorf("encode sandbox job trigger matrix: %w", err)
+		}
+	}
+	schedule := sqlc.PutSandboxJobTriggerParams{}
+	if c := t.Schedule; c != nil {
+		if c.NextRunAt == nil {
+			return errors.New("sandbox job schedule has no next run")
+		}
+		schedule.ScheduleCron, schedule.ScheduleTimezone, schedule.ScheduleBranch, schedule.ScheduleNextAt = c.Cron, c.Timezone, c.Branch, pgTime(*c.NextRunAt)
 	}
 	return s.locked(ctx, account, func(tx pgx.Tx) error {
 		row, err := s.q.GetSandboxJobTrigger(ctx, tx, sqlc.GetSandboxJobTriggerParams{AccountID: account, Name: name})
@@ -67,6 +95,7 @@ func (s *Store) PutSandboxJobTrigger(ctx context.Context, account, name string, 
 		return s.q.PutSandboxJobTrigger(ctx, tx, sqlc.PutSandboxJobTriggerParams{
 			AccountID: account, Name: name, Repository: t.Repository, RepositoryID: repositoryID, InstallationID: t.InstallationID,
 			BaseBranches: append([]string{}, t.BaseBranches...), PushBranches: append([]string{}, t.PushBranches...), SkipPullRequests: t.SkipPullRequests,
+			ScheduleCron: schedule.ScheduleCron, ScheduleTimezone: schedule.ScheduleTimezone, ScheduleBranch: schedule.ScheduleBranch, ScheduleNextAt: schedule.ScheduleNextAt, Matrix: matrix,
 		})
 	})
 }

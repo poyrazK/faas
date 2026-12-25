@@ -113,7 +113,12 @@ func jobCacheRefDigest(job *agentstore.SandboxJob, ref any, key, dir, fileHash s
 	if req.TemplateBuild != nil {
 		build = req.TemplateBuild.BuildID
 	}
-	fields, _ := json.Marshal([]any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash})
+	parts := []any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash}
+	if req.Matrix != "" {
+		// Another runtime version can install other files for one lock file.
+		parts = append(parts, req.Matrix)
+	}
+	fields, _ := json.Marshal(parts)
 	digest := sha256.Sum256(fields)
 	return hex.EncodeToString(digest[:])
 }

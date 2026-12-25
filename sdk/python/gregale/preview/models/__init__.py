@@ -202,6 +202,7 @@ from .ai_supplied_model_output_limit_field import AISuppliedModelOutputLimitFiel
 from .ai_task_agent_pins import AITaskAgentPins
 from .ai_task_assignment import AITaskAssignment
 from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
 from .ai_task_config import AITaskConfig
 from .ai_task_fallback_arm import AITaskFallbackArm
 from .ai_task_fallback_group import AITaskFallbackGroup
@@ -226,7 +227,6 @@ from .ai_task_recommendation_action import AITaskRecommendationAction
 from .ai_task_report import AITaskReport
 from .ai_task_rollout import AITaskRollout
 from .ai_task_rollout_config import AITaskRolloutConfig
-from .ai_task_rollout_config_ci import AITaskRolloutConfigCi
 from .ai_task_rollout_decision import AITaskRolloutDecision
 from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
 from .ai_task_rollout_launch import AITaskRolloutLaunch
@@ -9749,6 +9749,7 @@ __all__ = (
     "AITaskAgentPins",
     "AITaskAssignment",
     "AITaskAssignmentArm",
+    "AITaskCIEvidence",
     "AITaskConfig",
     "AITaskFallbackArm",
     "AITaskFallbackGroup",
@@ -9773,7 +9774,6 @@ __all__ = (
     "AITaskReport",
     "AITaskRollout",
     "AITaskRolloutConfig",
-    "AITaskRolloutConfigCi",
     "AITaskRolloutDecision",
     "AITaskRolloutDecisionAction",
     "AITaskRolloutLaunch",
