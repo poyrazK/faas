@@ -3,12 +3,16 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Network policy for a disposable run; v1 is loopback-only.
+ * Network policy for a disposable run. The default is loopback only.
  */
 export type ExecutionNetworkPolicy = {
   /**
-   * Loopback only; no tenant bridge, DNS, or public egress.
+   * none is loopback only, without DNS or public egress. allowlist reaches only the domains in allow, on TCP 80 and 443; it needs a paid plan and a control plane that lists it in network_modes.
    */
-  mode: 'none';
+  mode: 'none' | 'allowlist';
+  /**
+   * Lowercase public domain names an allowlist run may reach. A name covers every name below it. Addresses, ports and wildcards are refused.
+   */
+  allow?: Array<string>;
 };
 

@@ -3701,12 +3701,15 @@ export type { ProjectEnvironmentConfigDiffResponse } from './ProjectEnvironmentC
 export type { ProjectEnvironmentConfigResponse } from './ProjectEnvironmentConfigResponse.js';
 export type { ProjectEnvironmentConfigVersion } from './ProjectEnvironmentConfigVersion.js';
 export type { ProjectEnvironmentConfigVersionsResponse } from './ProjectEnvironmentConfigVersionsResponse.js';
+export type { ProjectEnvironmentDeletionPlan } from './ProjectEnvironmentDeletionPlan.js';
+export type { ProjectEnvironmentDeletionResource } from './ProjectEnvironmentDeletionResource.js';
 export type { ProjectEnvironmentDiffResponse } from './ProjectEnvironmentDiffResponse.js';
 export type { ProjectEnvironmentDomainDiffResponse } from './ProjectEnvironmentDomainDiffResponse.js';
 export type { ProjectEnvironmentDomainResponse } from './ProjectEnvironmentDomainResponse.js';
 export type { ProjectEnvironmentEdgePolicyDiffResponse } from './ProjectEnvironmentEdgePolicyDiffResponse.js';
 export type { ProjectEnvironmentEdgePolicyResponse } from './ProjectEnvironmentEdgePolicyResponse.js';
 export type { ProjectEnvironmentEdgeRuleResponse } from './ProjectEnvironmentEdgeRuleResponse.js';
+export type { ProjectEnvironmentInclude } from './ProjectEnvironmentInclude.js';
 export type { ProjectEnvironmentPromotionChange } from './ProjectEnvironmentPromotionChange.js';
 export type { ProjectEnvironmentPromotionListResponse } from './ProjectEnvironmentPromotionListResponse.js';
 export type { ProjectEnvironmentPromotionPreviewResponse } from './ProjectEnvironmentPromotionPreviewResponse.js';
