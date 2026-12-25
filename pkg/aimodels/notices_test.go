@@ -106,13 +106,49 @@ func TestBalanceNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	spend(5_200)
-	want("topped up and spent between checks", "")
+	finish(want("20% left of a top-up spent between checks", aimodels.LevelLow))
+	if _, err := s.Grant(ctx, id, "g3", 7_000, "test"); err != nil {
+		t.Fatal(err)
+	}
+	spend(8_300)
+	gone := want("all of a top-up spent between checks", aimodels.LevelOut)
+	exec(`UPDATE ai_model_balance_notices SET mail_after = now() WHERE account_id = $1`, id)
+	exec(`UPDATE accounts SET status = 'suspended' WHERE id = $1`, id)
+	want("suspended while an email waits", "")
+	exec(`UPDATE accounts SET status = 'active' WHERE id = $1`, id)
+	finish(want("active again", aimodels.LevelOut))
 
-	// A refund empties the balance without the owner using it.
+	// A retry says what the first try said, though more was spent since.
+	if _, err := s.Grant(ctx, id, "g4", 10_000, "test"); err != nil {
+		t.Fatal(err)
+	}
+	want("full", "")
+	spend(8_000)
+	first := want("20%", aimodels.LevelLow)
+	spend(500)
+	exec(`UPDATE ai_model_balance_notices SET mail_after = now() WHERE account_id = $1`, id)
+	if again := want("retried", aimodels.LevelLow); again != first || first.AvailableMillicents != 2_000 || gone.AvailableMillicents != 0 {
+		t.Fatalf("retry = %+v, first = %+v", again, first)
+	}
+	finish(first)
+
+	// A refund empties the balance without the owner using it. Its entry can
+	// carry a time before the last check, which it was not visible to.
 	if known, err := s.Refund(ctx, "polar", "o1", "r1", 100); err != nil || !known {
 		t.Fatal(known, err)
 	}
+	exec(`UPDATE ai_model_credit_entries SET created_at = now() - interval '1 hour' WHERE account_id = $1 AND kind = 'refund'`, id)
 	want("refunded", "")
+
+	// Credit already gone at an account's first check.
+	quick := newAccount(api.PlanScale)
+	if err := s.Purchase(ctx, quick, "polar", "o2", 100_000, 100); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE ai_model_wallets SET credit_millicents = 0 WHERE account_id = $1`, quick)
+	if n := claim()[quick]; n.Level != aimodels.LevelOut {
+		t.Fatalf("spent before the first check: %+v", n)
+	}
 
 	// The allowance renews every month, whatever the last month ended with.
 	if err := s.SetAllowances(ctx, aimodels.Allowances{ProMillicents: 50_000}); err != nil {

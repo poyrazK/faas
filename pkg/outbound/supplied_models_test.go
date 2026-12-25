@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/google/uuid"
@@ -455,6 +456,52 @@ func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
 	for outcome, want := range map[string]float64{supplierOK: 2, supplierBusy: 1, supplierFailed: 1, supplierRefused: 0} {
 		if got := testutil.ToFloat64(metrics.supplierCalls.WithLabelValues(supplier, outcome)); got != want {
 			t.Errorf("%s calls = %v, want %v", outcome, got, want)
+		}
+	}
+}
+
+type brokenBody struct{ io.Reader }
+
+func (brokenBody) Close() error { return nil }
+
+// An answer counts by how it ends, and a prompt the supplier's moderation
+// flags is not a refusal of Gregale's account.
+func TestObserveSupplierCall(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	broken := io.MultiReader(strings.NewReader("data: x"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		status int
+		body   io.Reader
+		read   bool
+		want   string
+	}{
+		"complete":            {context.Background(), 200, strings.NewReader("data: x"), true, supplierOK},
+		"broken off":          {context.Background(), 200, broken, true, supplierFailed},
+		"caller left":         {gone, 200, iotest.ErrReader(context.Canceled), true, ""},
+		"closed early":        {context.Background(), 200, strings.NewReader("data: x"), false, supplierOK},
+		"flagged prompt":      {context.Background(), 403, strings.NewReader(`{"error":{"code":"content_policy_violation"}}`), false, supplierRequest},
+		"account not allowed": {context.Background(), 403, strings.NewReader(`{"error":{"message":"Your account is flagged"}}`), false, supplierRefused},
+	} {
+		metrics, err := NewMetrics(prometheus.NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := &http.Response{StatusCode: tc.status, Body: brokenBody{tc.body}}
+		(&Handler{Metrics: metrics}).observeSupplierCall(tc.ctx, "s", resp, nil)
+		if tc.read {
+			_, _ = io.Copy(io.Discard, resp.Body)
+		}
+		_ = resp.Body.Close()
+		for _, outcome := range []string{supplierOK, supplierRequest, supplierBusy, supplierRefused, supplierFailed} {
+			want := 0.0
+			if outcome == tc.want {
+				want = 1
+			}
+			if got := testutil.ToFloat64(metrics.supplierCalls.WithLabelValues("s", outcome)); got != want {
+				t.Errorf("%s: %s = %v, want %v", name, outcome, got, want)
+			}
 		}
 	}
 }

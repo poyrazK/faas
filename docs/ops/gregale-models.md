@@ -65,8 +65,8 @@ at `$GREGALE_AI_GREGALE_BASE_URL/v1`.
 
 ## Stop it
 
-- One model or supplier: run its command again without `--enabled`. The next
-  call is refused.
+- One model or supplier: run its command again without `--enabled`, with all its
+  other settings: the command replaces them. The next call is refused.
 - Everything: turn off `gregale_models`. Credit is kept.
 
 ## Money

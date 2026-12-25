@@ -130,7 +130,8 @@ learned of a failing supplier from customers.
 **The customer.** meterd compares each paid account's balance with what it had
 when money last came in: a pack, a grant or a new month's allowance. It emails
 the account once at 20% left and once at 1%. The second is not at zero, since a
-call whose longest answer no longer fits is refused first. A refund starts over
+call whose longest answer no longer fits is refused first. Credit spent before
+a check still counts, because the check adds up the ledger. A refund starts over
 without an email. meterd keeps its own table, `ai_model_balance_notices`, so a
 check never waits for a settlement or delays one. The email goes to the
 account's verified address; there is no setting for it.

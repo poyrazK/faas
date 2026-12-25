@@ -297,7 +297,7 @@ func (h *Handler) prepareSuppliedCall(ctx context.Context, w http.ResponseWriter
 		if h.Log != nil {
 			h.Log.Warn("outbound: supplier credential unavailable", "supplier_id", model.SupplierID, "err", err)
 		}
-		if ctx.Err() == nil {
+		if errors.Is(err, errSupplierKeyUnusable) {
 			h.Metrics.ObserveSupplierCall(model.Supplier, supplierRefused)
 		}
 		return unavailable()
@@ -323,6 +323,71 @@ const (
 	supplierRefused = "refused" // Gregale's account, key or model name
 	supplierFailed  = "failed"  // an outage: 5xx or no answer
 )
+
+// errSupplierKeyUnusable is a stored key no call can use until an operator
+// enters it again.
+var errSupplierKeyUnusable = errors.New("supplier key is unusable")
+
+// observeSupplierCall counts a call by how it ended. An answer that has begun
+// is counted when its body ends, since a supplier can break off part way. It
+// runs before hideSupplier replaces an error's body.
+func (h *Handler) observeSupplierCall(ctx context.Context, supplier string, resp *http.Response, err error) {
+	outcome := supplierOutcome(ctx, resp, err)
+	switch {
+	case outcome == supplierOK:
+		resp.Body = &supplierBody{ReadCloser: resp.Body, ended: func(readErr error) {
+			if readErr != nil {
+				h.Metrics.ObserveSupplierCall(supplier, supplierOutcome(ctx, nil, readErr))
+				return
+			}
+			h.Metrics.ObserveSupplierCall(supplier, supplierOK)
+		}}
+		return
+	case outcome == supplierRefused && refusesContent(resp):
+		outcome = supplierRequest
+	}
+	h.Metrics.ObserveSupplierCall(supplier, outcome)
+}
+
+// supplierBody reports once how a supplier's answer ended: nil at its end or
+// when the gateway stopped reading, or the error that broke it off.
+type supplierBody struct {
+	io.ReadCloser
+	once  sync.Once
+	ended func(error)
+}
+
+func (b *supplierBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		b.once.Do(func() { b.ended(nil) })
+	} else if err != nil {
+		b.once.Do(func() { b.ended(err) })
+	}
+	return n, err
+}
+
+func (b *supplierBody) Close() error {
+	b.once.Do(func() { b.ended(nil) })
+	return b.ReadCloser.Close()
+}
+
+// refusesContent reports a 403 or 451 about the caller's prompt, as some
+// suppliers answer when their moderation flags it. It uses up the body, which
+// hideSupplier replaces for these statuses.
+func refusesContent(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusUnavailableForLegalReasons {
+		return false
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	text := strings.NewReplacer("_", " ", "-", " ").Replace(strings.ToLower(string(body)))
+	for _, sign := range []string{"content policy", "content filter", "moderation"} {
+		if strings.Contains(text, sign) {
+			return true
+		}
+	}
+	return false
+}
 
 // supplierOutcome classifies a finished call. It is empty for a call its
 // caller ended or whose own body was too large, which says nothing about the
@@ -413,12 +478,12 @@ func (r *PostgresSealedCredentialResolver) SupplierAuthorization(ctx context.Con
 	}
 	namespace, plaintext, err := secretbox.OpenBytesMulti(r.identities, sealed)
 	if err != nil {
-		return "", fmt.Errorf("supplier credential cannot be opened: %w", err)
+		return "", fmt.Errorf("supplier credential cannot be opened: %w: %w", errSupplierKeyUnusable, err)
 	}
 	defer clear(plaintext)
 	value := string(plaintext)
 	if namespace != ManagedAuthorizationSealNamespace || !ValidManagedAuthorization(value) {
-		return "", errors.New("supplier credential namespace or value is invalid")
+		return "", fmt.Errorf("supplier credential namespace or value is invalid: %w", errSupplierKeyUnusable)
 	}
 	return value, nil
 }

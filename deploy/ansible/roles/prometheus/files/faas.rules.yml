@@ -4687,8 +4687,10 @@ groups:
       # ADR-20261223123851 amendment 1: one supplier account serves every
       # customer of its models, so a fault there is Gregale's to fix. A
       # refused request of the caller's own (outcome "request") never counts.
+      # A counter starts at its first call, which increase() cannot see, so a
+      # series younger than the window counts with its whole value.
       - alert: FaasAIModelSupplierRefusing
-        expr: sum by (supplier) (increase(outbound_ai_supplier_calls_total{outcome="refused"}[15m])) >= 3
+        expr: sum by (supplier) ((outbound_ai_supplier_calls_total{outcome="refused"} unless outbound_ai_supplier_calls_total{outcome="refused"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome="refused"}[15m])) >= 3
         labels:
           severity: page
           component: outboundd
@@ -4699,7 +4701,7 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
 
       - alert: FaasAIModelSupplierFailing
-        expr: (sum by (supplier) (increase(outbound_ai_supplier_calls_total{outcome=~"failed|busy"}[15m])) / sum by (supplier) (increase(outbound_ai_supplier_calls_total[15m])) > 0.2) and sum by (supplier) (increase(outbound_ai_supplier_calls_total[15m])) >= 10
+        expr: (sum by (supplier) ((outbound_ai_supplier_calls_total{outcome=~"failed|busy"} unless outbound_ai_supplier_calls_total{outcome=~"failed|busy"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome=~"failed|busy"}[15m])) / sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) > 0.2) and sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) >= 10
         for: 5m
         labels:
           severity: warn

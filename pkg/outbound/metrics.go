@@ -184,7 +184,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}, []string{"integration_id"}),
 		supplierCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_supplier_calls_total",
-			Help: "Calls to the suppliers of Gregale's AI models by outcome: ok, request (the caller's request was refused), busy (429), refused (Gregale's account, key or model) or failed (5xx or no answer). ADR-20261223123851.",
+			Help: "Calls to the suppliers of Gregale's AI models by outcome: ok, request (the caller's request was refused), busy (429), refused (Gregale's account, key or model) or failed (5xx, no answer or one broken off). ADR-20261223123851.",
 		}, []string{"supplier", "outcome"}),
 		aiToolUses: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_tool_uses_total",

@@ -8,16 +8,16 @@ tests:
   interval: 1m
   input_series:
   - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="refused"}
-    values: 0x10 1+1x30
+    values: _x10 5x5 6x25
   - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="other",outcome="request"}
     values: 0+5x40
   - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="other",outcome="ok"}
     values: 0+1x40
   alert_rule_test:
-  - eval_time: 10m
+  - eval_time: 9m
     alertname: FaasAIModelSupplierRefusing
     exp_alerts: []
-  - eval_time: 20m
+  - eval_time: 12m
     alertname: FaasAIModelSupplierRefusing
     exp_alerts:
     - exp_labels:
@@ -29,6 +29,9 @@ tests:
         summary: AI model supplier acme refuses Gregale's account
         description: 'Supplier acme refused at least three calls in 15m for a reason that is not the customer''s: Gregale''s key, its balance there, or a model name it no longer serves. Customers get 502 or 503.'
         runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
+  - eval_time: 38m
+    alertname: FaasAIModelSupplierRefusing
+    exp_alerts: []
   - eval_time: 40m
     alertname: FaasAIModelSupplierFailing
     exp_alerts: []
@@ -60,6 +63,24 @@ tests:
   - eval_time: 30m
     alertname: FaasAIModelSupplierRefusing
     exp_alerts: []
+- name: an outage that starts with a new outboundd warns
+  interval: 1m
+  input_series:
+  - series: outbound_ai_supplier_calls_total{job="outboundd",instance="cp",supplier="acme",outcome="failed"}
+    values: _x5 12x20
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: FaasAIModelSupplierFailing
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: outboundd
+        family: ai_gateway
+        supplier: acme
+      exp_annotations:
+        summary: AI model supplier acme is failing calls
+        description: More than a fifth of the calls to supplier acme failed, timed out or hit its rate limit over 15m. Customers of its models see the errors.
+        runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md
 - name: a few failures and tiny traffic stay quiet
   interval: 1m
   input_series:

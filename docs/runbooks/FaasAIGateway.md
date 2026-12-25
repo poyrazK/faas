@@ -89,7 +89,19 @@ Act only if errors come from the gateway itself, such as
 These alerts are about the suppliers behind the models Gregale sells
 ([operator guide](../ops/gregale-models.md)). One supplier account serves every
 customer of its models, so Gregale has to fix the cause. `gregalectl ai-models
-list` shows the suppliers, their models and today's cost.
+list` shows the suppliers, their settings and today's cost.
+
+`gregalectl ai-models supplier` replaces every setting except the key. Take the
+current values from the list and pass them all: without `--enabled` it turns the
+supplier off for every customer.
+
+```sh
+gregalectl auth step-up
+gregalectl ai-models supplier --name <name> --origin <origin> \
+  --resale-approval "<reference>" --daily-limit <usd> --enabled
+```
+
+Add `--key-stdin` to enter a new key.
 
 ### FaasAIModelSupplierRefusing
 
@@ -97,11 +109,11 @@ Page. The supplier refused at least three calls in 15 minutes for a reason that
 is not the customer's request. Customers get `502 gregale_model_unavailable`, or
 `503 outbound_provider_credential_unavailable` when outboundd cannot read the key.
 
-1. Look for `supplier credential unavailable` in outboundd's log. If it is
-   there, enter the key again with `gregalectl ai-models supplier --key-stdin`.
+1. Look for `supplier key is unusable` in outboundd's log. If it is there, enter
+   the key again: the full command above with `--key-stdin`.
 2. Sign in to the supplier: is the key valid, is the account paid up, and does it
    still serve the `--supplier-model` names? Correct the key, balance or model.
-3. If that takes time, run the supplier's command without `--enabled`. Its
+3. If that takes time, run the full command without `--enabled`. Its
    models leave the price list, and AI routes use their next target.
 
 ### FaasAIModelSupplierFailing
@@ -115,7 +127,7 @@ the supplier off as above.
 ### FaasAIModelSupplierNearDailyLimit
 
 Warn. The supplier has cost 80% of its daily limit. If the use is real customer
-demand, raise `--daily-limit`; check first that no single account explains it:
+demand, run the full command above with a higher `--daily-limit`; check first that no single account explains it:
 
 ```sql
 SELECT integration.account_id, sum(usage.cost_millicents) / 100000.0 AS usd
