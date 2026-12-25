@@ -34,7 +34,10 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
+			overage_cap_cents bigint);
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE account_abuse_strikes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, account_id uuid NOT NULL,
 			reason text NOT NULL, app_id uuid, struck_at timestamptz NOT NULL);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
@@ -43,7 +46,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
-			updated_at timestamptz NOT NULL DEFAULT now());
+			overage_cap_cents bigint, updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
@@ -78,7 +81,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
 			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
 			scheduled_for timestamptz NOT NULL DEFAULT now());
-		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text, ADD COLUMN create_idempotency_key text;
 		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
 			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
 		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
@@ -206,6 +209,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// Kind CHECK v17: the artifact actions.
+		"20261217122042090_agent_artifact_actions.sql", "20261217122042100_agent_artifact_actions_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
 		"20261219140324100_sandbox_network_ipv6.sql",
 		"20261219195938010_sandbox_job_cache_entries.sql",
@@ -227,6 +232,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
 		"20261224143726254_sandbox_job_pull_request_checks.sql",
+		"20261225103616366_sandbox_job_push_triggers.sql",
+		"20261225145148856_sandbox_job_schedules.sql",
+		"20261225155219680_sandbox_job_matrix.sql",
+		"20261225165643438_sandbox_job_pipelines.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -242,12 +251,19 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224213000: conversations.
+		"20261225155208100_agent_conversations.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
+		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		// ADR-20261223213000: a session's OIDC identity.
-		"20261225022833100_sandbox_session_identity.sql"} {
+		"20261225022833100_sandbox_session_identity.sql",
+		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261225144905100_agent_run_results.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

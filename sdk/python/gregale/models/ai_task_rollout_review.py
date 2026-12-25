@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+if TYPE_CHECKING:
+    from ..models.ai_task_report import AITaskReport
+    from ..models.ai_task_rollout import AITaskRollout
+    from ..models.ai_task_rollout_review_targets_item import AITaskRolloutReviewTargetsItem
+
+
+T = TypeVar("T", bound="AITaskRolloutReview")
+
+
+@_attrs_define
+class AITaskRolloutReview:
+    """A rollout's measured results and recommendation."""
+
+    rollout: AITaskRollout
+    """A task rollout and its current state."""
+    report: AITaskReport
+    """A task study's measured results and recommendation."""
+    matures_at: datetime.datetime
+    eligible_tasks: int
+    open_calls: int
+    control_fallback_percent: float
+    candidate_fallback_percent: float
+    targets: list[AITaskRolloutReviewTargetsItem]
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        rollout = self.rollout.to_dict()
+
+        report = self.report.to_dict()
+
+        matures_at = self.matures_at.isoformat()
+
+        eligible_tasks = self.eligible_tasks
+
+        open_calls = self.open_calls
+
+        control_fallback_percent = self.control_fallback_percent
+
+        candidate_fallback_percent = self.candidate_fallback_percent
+
+        targets = []
+        for targets_item_data in self.targets:
+            targets_item = targets_item_data.to_dict()
+            targets.append(targets_item)
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "rollout": rollout,
+                "report": report,
+                "matures_at": matures_at,
+                "eligible_tasks": eligible_tasks,
+                "open_calls": open_calls,
+                "control_fallback_percent": control_fallback_percent,
+                "candidate_fallback_percent": candidate_fallback_percent,
+                "targets": targets,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.ai_task_report import AITaskReport
+        from ..models.ai_task_rollout import AITaskRollout
+        from ..models.ai_task_rollout_review_targets_item import AITaskRolloutReviewTargetsItem
+
+        d = dict(src_dict)
+        rollout = AITaskRollout.from_dict(d.pop("rollout"))
+
+        report = AITaskReport.from_dict(d.pop("report"))
+
+        matures_at = datetime.datetime.fromisoformat(d.pop("matures_at"))
+
+        eligible_tasks = d.pop("eligible_tasks")
+
+        open_calls = d.pop("open_calls")
+
+        control_fallback_percent = d.pop("control_fallback_percent")
+
+        candidate_fallback_percent = d.pop("candidate_fallback_percent")
+
+        targets = []
+        _targets = d.pop("targets")
+        for targets_item_data in _targets:
+            targets_item = AITaskRolloutReviewTargetsItem.from_dict(targets_item_data)
+
+            targets.append(targets_item)
+
+        ai_task_rollout_review = cls(
+            rollout=rollout,
+            report=report,
+            matures_at=matures_at,
+            eligible_tasks=eligible_tasks,
+            open_calls=open_calls,
+            control_fallback_percent=control_fallback_percent,
+            candidate_fallback_percent=candidate_fallback_percent,
+            targets=targets,
+        )
+
+        ai_task_rollout_review.additional_properties = d
+        return ai_task_rollout_review
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

@@ -7312,6 +7312,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		CanaryStep:          d.CanaryStep,
 		CanaryTotalSteps:    d.CanaryTotalSteps,
 		CanaryStepStartedAt: d.CanaryStepStartedAt,
+		CanaryAudience:      release.AudienceView(d),
 		// Issue #976 / ADR-122 / SAFE-RELEASES-F: rollout state machine echo.
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,

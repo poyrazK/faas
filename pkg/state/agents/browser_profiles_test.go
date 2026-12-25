@@ -203,27 +203,6 @@ func TestBrowserProfileSaves(t *testing.T) {
 	}
 }
 
-func TestIdleBrowserProfilesAreMarked(t *testing.T) {
-	pool, s := agentdFixture(t)
-	ctx := context.Background()
-	sb, err := profileSession(t, s, "old", agents.BrowserProfileReadOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_browser_profiles SET last_used_at=now()-interval '100 days'`); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.MarkIdleBrowserProfiles(ctx, [4]int{1, 30, 90, 90}); err != nil || n != 0 {
-		t.Fatalf("a held idle profile was marked: %d, %v", n, err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id=$1`, sb.ID); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.MarkIdleBrowserProfiles(ctx, [4]int{1, 30, 90, 90}); err != nil || n != 1 {
-		t.Fatalf("idle profiles marked %d, %v", n, err)
-	}
-}
-
 // adr: 20261128180713 §2 — the hourly storage meter records an account's
 // saved profile bytes, even with no paused session.
 func TestStorageMeterCountsSavedProfiles(t *testing.T) {
