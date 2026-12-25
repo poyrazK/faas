@@ -1,13 +1,14 @@
-// Package webproxy recognises requests that Gregale's own web tier (the
-// faas-web dashboard on Vercel) proxies to apid, and recovers the visitor
-// address it forwards (ADR-20261129074240).
+// Package webproxy recognises browser requests that reached apid through
+// gregale.dev, and recovers the visitor address Cloudflare vouches for on
+// them (ADR-20261129074240, amendment 2).
 //
-// A browser on gregale.dev reaches apid through Vercel's proxy, so the
-// address apid's edge sees is Vercel's egress, not the visitor's. Vercel
-// sends the visitor address in X-Real-IP, but anyone can send that header
-// to api.gregale.dev directly. The web tier therefore also sets a shared
-// secret header from a Vercel environment variable; only a request that
-// carries the secret has its X-Real-IP believed.
+// Such a request travels browser, Cloudflare (gregale.dev), Vercel
+// (faas-web), Cloudflare (api.gregale.dev), apid, so the client address
+// apid's edge sees is Vercel's egress. Only the first Cloudflare hop knows
+// the visitor. A Cloudflare rule on gregale.dev sets the visitor address and
+// a shared secret, replacing anything the visitor sent, and Vercel forwards
+// both. Anyone can send the address header to api.gregale.dev, or to Vercel
+// past Cloudflare, so it is believed only next to the secret.
 package webproxy
 
 import (
@@ -22,13 +23,14 @@ import (
 )
 
 const (
-	// SecretHeader carries the shared secret the web tier sets on every
-	// request it proxies. The middleware removes it from every request,
+	// SecretHeader carries the shared secret Cloudflare sets on gregale.dev
+	// requests bound for apid. The middleware removes it from every request,
 	// matching or not, so it never reaches a handler, a log or a further hop.
 	SecretHeader = "X-Gregale-Web-Proxy-Secret"
-	// VisitorIPHeader is the header Vercel's proxy fills with the visitor's
-	// public address.
-	VisitorIPHeader = "X-Real-Ip"
+	// VisitorIPHeader is the header Cloudflare fills with the visitor's
+	// address on the same requests. It cannot be X-Real-IP: Cloudflare drops
+	// that in front of api.gregale.dev. Removed like SecretHeader.
+	VisitorIPHeader = "X-Gregale-Visitor-Ip"
 	// MinSecretBytes is the shortest secret accepted.
 	MinSecretBytes = 32
 )
@@ -36,8 +38,8 @@ const (
 // ErrSecretTooShort refuses a configured secret shorter than MinSecretBytes.
 var ErrSecretTooShort = errors.New("webproxy: secret must be at least 32 bytes")
 
-// Trust holds the web tier's shared secret. A nil *Trust trusts nothing but
-// still removes SecretHeader.
+// Trust holds the shared secret. A nil *Trust trusts nothing but still
+// removes both headers.
 type Trust struct {
 	secret []byte
 	limits bool
@@ -58,8 +60,8 @@ func New(secret string) (*Trust, error) {
 // WithLimits makes the vouched visitor address also key per-address rate
 // limits (middleware.RateLimitClientIP): the signup caps, the auth failure
 // limiter and the failed-password budget (ADR-20261129074240 amendment 1).
-// Turn it on only once production shows the web tier replaces a visitor's
-// own X-Real-IP. Nil stays nil.
+// Turn it on only once production shows a visitor's own VisitorIPHeader is
+// never believed. Nil stays nil.
 func (t *Trust) WithLimits() *Trust {
 	if t == nil {
 		return nil
@@ -71,19 +73,16 @@ func (t *Trust) WithLimits() *Trust {
 
 type visitorKey struct{}
 
-// Middleware removes SecretHeader from every request. When the secret
-// matches and VisitorIPHeader holds one public address, that address is
+// Middleware removes SecretHeader and VisitorIPHeader from every request.
+// When the secret matches and VisitorIPHeader held one public address, it is
 // stored in the request context for VisitorIP and, WithLimits, for
 // middleware.RateLimitClientIP.
 func (t *Trust) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		presented := r.Header.Values(SecretHeader)
-		if len(presented) == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
+		presented, visitorIP := r.Header.Values(SecretHeader), r.Header.Values(VisitorIPHeader)
 		r.Header.Del(SecretHeader)
-		if addr, ok := t.visitor(presented, r.Header.Values(VisitorIPHeader)); ok {
+		r.Header.Del(VisitorIPHeader)
+		if addr, ok := t.visitor(presented, visitorIP); ok {
 			r = r.WithContext(context.WithValue(r.Context(), visitorKey{}, addr))
 			if t.limits {
 				r = middleware.WithRateLimitClientIP(r, addr)
@@ -111,7 +110,7 @@ func (t *Trust) visitor(presented, visitorIP []string) (netip.Addr, bool) {
 	return addr, true
 }
 
-// VisitorIP returns the visitor address the web tier vouched for on this
+// VisitorIP returns the visitor address Cloudflare vouched for on this
 // request, if any.
 func VisitorIP(ctx context.Context) (netip.Addr, bool) {
 	addr, ok := ctx.Value(visitorKey{}).(netip.Addr)

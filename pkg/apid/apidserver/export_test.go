@@ -2939,7 +2939,7 @@ func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.I
 	s.signupGeo = &signupGeo{country: country, asn: asn}
 }
 
-// SetWebProxySecretForTest configures the web tier's shared secret
+// SetWebProxySecretForTest configures the gregale.dev shared secret
 // (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would, and with limits
 // FAAS_WEB_PROXY_TRUST_LIMITS=1 (amendment 1).
 func (s *server) SetWebProxySecretForTest(secret string, limits bool) {

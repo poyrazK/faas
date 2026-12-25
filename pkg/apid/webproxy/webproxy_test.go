@@ -53,7 +53,7 @@ func TestMiddlewareVisitorIP(t *testing.T) {
 		want    string // "" means no vouched visitor address
 	}{
 		{
-			name:    "web tier secret and visitor address are used",
+			name:    "secret and visitor address are used",
 			trust:   trust,
 			headers: map[string][]string{webproxy.SecretHeader: {testSecret}, webproxy.VisitorIPHeader: {"203.0.113.7"}},
 			want:    "203.0.113.7",
@@ -74,6 +74,11 @@ func TestMiddlewareVisitorIP(t *testing.T) {
 			name:    "spoofed visitor address from the internet is ignored",
 			trust:   trust,
 			headers: map[string][]string{webproxy.VisitorIPHeader: {"203.0.113.7"}},
+		},
+		{
+			name:    "X-Real-IP is not the visitor header",
+			trust:   trust,
+			headers: map[string][]string{webproxy.SecretHeader: {testSecret}, "X-Real-Ip": {"203.0.113.7"}},
 		},
 		{
 			name:    "wrong secret is ignored",
@@ -140,13 +145,13 @@ func TestMiddlewareVisitorIP(t *testing.T) {
 			var (
 				got         string
 				vouched     bool
-				secretAfter []string
+				headerAfter int
 			)
 			h := tc.trust.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				if addr, ok := webproxy.VisitorIP(r.Context()); ok {
 					got, vouched = addr.String(), true
 				}
-				secretAfter = r.Header.Values(webproxy.SecretHeader)
+				headerAfter = len(r.Header.Values(webproxy.SecretHeader)) + len(r.Header.Values(webproxy.VisitorIPHeader))
 			}))
 			r := httptest.NewRequest(http.MethodPost, "/signup", nil)
 			for k, vs := range tc.headers {
@@ -158,8 +163,8 @@ func TestMiddlewareVisitorIP(t *testing.T) {
 			if got != tc.want || vouched != (tc.want != "") {
 				t.Fatalf("visitor = %q (vouched %v), want %q", got, vouched, tc.want)
 			}
-			if len(secretAfter) != 0 {
-				t.Fatalf("secret header reached the handler: %d values", len(secretAfter))
+			if headerAfter != 0 {
+				t.Fatalf("secret or visitor header reached the handler: %d values", headerAfter)
 			}
 		})
 	}

@@ -124,8 +124,8 @@ func TestSignupLinksToHeldAccount(t *testing.T) {
 
 // adr: 20261129074240 — a browser sign-up reaches apid through the web
 // tier's proxy, so the edge's client address is the proxy's egress. The
-// record keeps the visitor address the web tier forwards in X-Real-IP, but
-// only when the request carries the web tier's shared secret; anything else
+// record keeps the visitor address Cloudflare sets in X-Gregale-Visitor-IP,
+// but only when the request carries the shared secret; anything else
 // keeps the edge's address, so nobody can choose the recorded address.
 func TestSignupFactsWebTierVisitorAddress(t *testing.T) {
 	const (
@@ -141,21 +141,21 @@ func TestSignupFactsWebTierVisitorAddress(t *testing.T) {
 		country    string
 	}{
 		{
-			name:       "web tier secret: visitor address recorded",
+			name:       "secret: visitor address recorded",
 			configured: secret,
-			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Real-IP": visitor},
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Gregale-Visitor-IP": visitor},
 			want:       visitor, country: "NL",
 		},
 		{
 			name:       "spoofed visitor address without the secret is ignored",
 			configured: secret,
-			headers:    map[string]string{"X-Real-IP": visitor},
+			headers:    map[string]string{"X-Gregale-Visitor-IP": visitor},
 			want:       edge,
 		},
 		{
 			name:       "wrong secret is ignored",
 			configured: secret,
-			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret + "-guess", "X-Real-IP": visitor},
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret + "-guess", "X-Gregale-Visitor-IP": visitor},
 			want:       edge,
 		},
 		{
@@ -167,7 +167,7 @@ func TestSignupFactsWebTierVisitorAddress(t *testing.T) {
 		{
 			name:       "apid without a configured secret ignores the header",
 			configured: "",
-			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Real-IP": visitor},
+			headers:    map[string]string{"X-Gregale-Web-Proxy-Secret": secret, "X-Gregale-Visitor-IP": visitor},
 			want:       edge,
 		},
 	} {
