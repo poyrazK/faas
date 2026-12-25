@@ -1441,10 +1441,12 @@ func cmdQueueDispatch(args []string) int {
 		return cmdQueuePeek(args[1:])
 	case "dead-letter":
 		return cmdQueueDeadLetter(args[1:])
+	case "dead-letter-replay":
+		return cmdQueueDeadLetterReplay(args[1:])
 	case "dlq":
-		// `queue dlq list <slug>` is rewritten to dead-letter before this
-		// switch. list is dlq's only verb, so `queue dlq <slug>` lists too;
-		// it printed the pre-rename usage on prod (hunt 2026-11-21).
+		// `queue dlq list|replay` are rewritten before this switch.
+		// `queue dlq <slug>` lists too; it printed the pre-rename usage on
+		// prod (hunt 2026-11-21).
 		return cmdQueueDeadLetter(args[1:])
 	case "ack":
 		return cmdQueueAck(args[1:])
@@ -1468,6 +1470,7 @@ const queueDispatchUsage = "usage: gregale queue <subcommand> <slug> [args]\n\n"
 	"  status <slug>          queue depth, scaling, bindings, and liveness\n" +
 	"  peek <slug> [--limit N] inspect up to N rows without draining\n" +
 	"  dlq list <slug>        rows that exhausted attempts\n" +
+	"  dlq replay <slug> <row-id> send one of them again\n" +
 	"  ack <slug> <row-id>    acknowledge a processed message's result\n" +
 	"  setup <slug>           configure push delivery (needs an HTTP listener) + queue-depth scaling\n" +
 	"  bindings <verb> <slug> manage queue bindings\n"
@@ -1900,8 +1903,42 @@ func cmdQueueDeadLetter(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", next)
 	}
 	if len(resp.Messages) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "Replay one: gregale dlq replay %s ID (all: gregale dlq replay %s --all)\n", slug, slug)
+		_, _ = fmt.Fprintf(osStdout, "Replay one: gregale queue dlq replay %s ID\n", slug)
 	}
+	return 0
+}
+
+// cmdQueueDeadLetterReplay sends one dead-lettered queue message again. It
+// uses the queue's own route, so it works for an account that has queues but
+// not the account-wide dead-letter console (`gregale dlq`).
+func cmdQueueDeadLetterReplay(args []string) int {
+	fs := newFlagSet("queue dlq replay", flag.ContinueOnError)
+	appFlag := fs.String("app", "", appSlugFlagUsage)
+	flags, pos := splitArgsForFlags(args)
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	pos, mergeErr := mergeAppFlag(pos, strings.TrimSpace(*appFlag), 2)
+	if mergeErr != nil {
+		return printErr("Invalid arguments", mergeErr)
+	}
+	pos = withLinkedApp(pos, 2)
+	if len(pos) != 2 {
+		PrintUsage(os.Stderr, "usage: gregale queue dlq replay <slug> <row-id>", "queue")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	resp, err := client.ReplayQueueDeadLetter(context.Background(), pos[0], pos[1])
+	if err != nil {
+		return printErr("Queue replay failed", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(resp))
+	}
+	PrintOK(osStdout, "Message %s queued again.", pos[1])
 	return 0
 }
 

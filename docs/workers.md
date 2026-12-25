@@ -149,7 +149,7 @@ To hear when a worker falls behind, alert on `queue_backlog` or
 
 A message that waits longer than its plan allows moves to the dead-letter queue,
 where `gregale queue dlq list <app>` lists it and
-`POST /v1/apps/{slug}/queues/dead_letter/{id}/replay` sends it again. See
+`gregale queue dlq replay <app> <row-id>` sends it again. See
 [queue limits](event-driven.md#queue-limits) for message size, delivery
 attempts and the errors a send returns at a limit.
 

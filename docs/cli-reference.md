@@ -18211,7 +18211,7 @@ Tail the wake queue
 
 ### queue dlq
 
-Inspect the dead-letter queue
+List a queue&#39;s dead-lettered messages and send them again
 
 #### queue dlq list
 
@@ -18226,6 +18226,16 @@ Inspect the dead-letter queue
 | `--cursor <CURSOR>` | opaque continuation cursor |  |
 | `--before <CURSOR>` | alias for --cursor |  |
 | `--all` | walk every page using --limit and --cursor |  |
+
+#### queue dlq replay
+
+Send a dead-lettered queue message again
+
+`gregale queue dlq replay [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
 
 ### queue send
 

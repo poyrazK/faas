@@ -855,6 +855,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket usage", "usage object-storage"},
 	{"cron run get", "crons fire-now"},
 	{"queue dlq list", "queue dead-letter"},
+	{"queue dlq replay", "queue dead-letter-replay"},
 	{"event delivery fail", "events delivery-dead-letter"},
 	{"event delivery alerts", "events delivery-health-alerts"},
 	{"mcp readiness attention reopen", "mcp readiness attention release"},
@@ -996,6 +997,7 @@ var cliTreeAliases = []cliTreeAlias{
 // the path names.
 var cliTreeShorts = map[string]string{
 	"mcp server":                  "Scaffold, deploy and check the MCP servers you host",
+	"queue dlq":                   "List a queue's dead-lettered messages and send them again",
 	"event backfill":              "Deliver retained events to a subscription again, and track the jobs",
 	"event subscription-capacity": "Set, list and read a subscription's live-delivery limit commands",
 	// Both verbs printed the parent's "Show or change …" (prod hunt r28).
