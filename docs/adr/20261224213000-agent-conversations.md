@@ -1,0 +1,112 @@
+# ADR-20261224213000 · Conversations with hosted agents
+
+- **Status:** accepted (owner decisions 2026-12-24), dark until released and switched on
+- **Date:** 2026-12-24
+- **Extends:** ADR-20261027090010 (agent runs), ADR-20261223080000 (continue a run)
+
+## Context
+
+A hosted agent answers one prompt per run. A product built on it, such as a support or
+coding assistant, needs a back and forth: several messages, one history, replies that
+appear while the agent works. `continue_from` gives the mechanism, but leaves the
+caller to track the newest run, wait for it to end, queue what the user types
+meanwhile, find the answer in a log, and handle a workspace that was not kept.
+
+## Decision
+
+Owner decisions: live text **and** a saved reply; a **fresh VM for every turn**; kept
+for **30 days** after the last message; callers are backends **and browsers**.
+
+1. **A conversation sits above runs.** It belongs to one agent and at most one tenant.
+   Each message from the user is one turn, and each turn is one ordinary agent run with
+   its own VM, budget, timeout, timeline and place in the queue. Nothing new runs in a
+   VM, and limits, billing and approvals apply as they do to runs.
+2. **One turn at a time.** A message sent while a turn runs waits, up to
+   `AgentConversationQueuedMax`. `stop` cancels the running turn and the messages
+   waiting behind it; the conversation goes on. A message that is refused when it is
+   sent is not saved. One refused later, when its turn comes, fails with the reason.
+3. **The transcript is the truth, the workspace is a cache.** A turn continues the
+   newest earlier turn whose workspace is kept, so the harness resumes its own session.
+   Messages that session does not hold are put in front of the new one, as JSON lines
+   and within `AgentConversationHistoryMaxBytes`: the turns after a failed VM, or all of
+   them when no workspace is left or the harness cannot resume. So an expired or
+   missing workspace costs files, never the conversation (compare ADR-005).
+4. **Every turn ends with one saved reply**, written in the transaction that ends the
+   run, on every path that ends one. Its state is the run's. The text is, in order:
+   the string `reply` in the run's `result.json`; `result` in the JSON object Claude
+   Code prints; otherwise standard output. Standard error is never part of it.
+   Credentials are redacted as in run content, and a long reply keeps its end.
+5. **The next turn starts in its own transaction.** Admission takes the account lock
+   before any run; ending a run already holds the run. Doing both at once deadlocks with
+   a cancel. agentd starts the next turn right after a run ends, and its sweep starts
+   any that was missed.
+6. **The version is fixed when the conversation starts**, so a release does not change
+   an agent in the middle of a conversation. New conversations use the new version.
+7. **Taint is sticky.** Once a turn has read untrusted content, every later turn starts
+   tainted, whether it got the workspace or only the transcript.
+8. **Files.** Conversation turns keep their workspace whatever the version's
+   `keep_workspace` says, but only the newest per conversation. These have their own
+   count per plan (`AgentConversationWorkspacesKept`) and do not push out the account's
+   kept runs. Past the count, the longest idle conversation goes on from its transcript.
+9. **Deleting removes the content.** A deleted conversation is gone from the API at
+   once. agentd then removes its messages and, from its runs, the prompts, inputs,
+   outputs, output files, logs and timelines. The runs stay as rows with their usage,
+   because bills refer to them. Expiry does the same.
+10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
+    time, in messages and to named web origins. It reads, sends, streams and stops under
+    `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
+    token, and can revoke it, which also ends its open streams. What a page sends is
+    untrusted (rule 7). Pages see no run IDs, agent names, or the account's own limits.
+    The origin check stops other sites, not a stolen token; the message count bounds
+    what one can cost. These paths carry no account key, so the handler, not the
+    capability gate, checks that conversations are released to the token's account.
+11. **Live text** comes from the model gateway, which already reads the streams, and not
+    from the harness, whose output differs by preset. It is saved every 300 ms, redacted,
+    from calls that declare tools and contain the turn's message, so title and summary
+    calls stay out. It is a preview: the saved reply replaces it.
+
+| Limit (`pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
+|---|---|
+| `AgentConversationsPerAccount` | 0 / 100 / 1,000 / 10,000 |
+| `AgentConversationStreamsPerAccount`, per apid | 0 / 25 / 100 / 300 |
+| `AgentConversationWorkspacesKept` | 0 / 20 / 200 / 1,000 |
+| `AgentConversationMessagesMax` | 2,000 per conversation |
+| `AgentConversationQueuedMax` | 10 |
+| `AgentConversationMessageMaxBytes` | 32 KiB |
+| `AgentConversationHistoryMaxBytes` | 24 KiB |
+| `AgentConversationReplyMaxBytes` | 64 KiB |
+| `AgentConversationRetentionDays` | 30 |
+| `AgentConversationDraftMaxBytes` | 32 KiB |
+| `AgentConversationTokenTTLSec`, `…MaxTTLSec` | 1 hour, at most 24 |
+| `AgentConversationTokenMessages`, `…MaxMessages` | 50, at most 500 |
+| `AgentConversationTokensMax`, `AgentConversationTokenOriginsMax` | 20 per conversation, 10 origins |
+| `AgentConversationTokenStreams` | 3 |
+| `AgentConversationBrowserPerMinute` | 10 messages per conversation |
+| `AgentConversationTokenRequestsPerSecond`, `…RequestBurst` | 5, 20 (per apid) |
+
+## Rollout
+
+The capability `agent-conversations` (internal, under `agents`) shows the routes to an
+account. The flag `agent_conversation_turns` guards creating conversations and sending messages. Turn
+it on only once every agentd runs a release that saves replies: an older one ends a
+turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
+whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the
+rest of `/v1/agents` does. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
+it conversations work from the transcript alone. Do not turn it off while conversations
+hold kept workspaces: their next turn would fail with `workspace_unavailable`.
+
+## Not decided here
+
+- Keeping a VM between messages. Turn latency is measured first.
+- Moving a conversation to another version, agent contexts, and GitHub comment
+  deliveries in a conversation.
+- Memory across conversations.
+
+## Alternatives
+
+- **A paused VM per conversation**: faster turns, but it costs RAM or disk while the
+  user thinks, breaks on host changes, and needs the transcript fallback anyway.
+- **Our own agent loop**, as in workflow agent sessions: would not
+  run the customer's harness.
+- **The last model call as the reply**: harnesses also call models for titles and
+  summaries, so the last call is not always the answer.
