@@ -222,7 +222,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
 		// §11: gradual rollouts. Not at the end, where every branch adds its own.
-		"20261225072048100_agent_rollouts.sql",
+		"20261225095511100_agent_rollouts.sql",
 		"20261223202430200_agents_as_code.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",

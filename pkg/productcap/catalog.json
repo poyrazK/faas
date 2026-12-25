@@ -2551,7 +2551,6 @@
       "description": "Clone an environment, including its databases.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -2595,12 +2594,11 @@
       "description": "Promote releases between environments with approvals.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
+      "docs_url": "/docs/environment-promotion",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_promotion_test.go::TestProjectEnvironmentPromotionBlockedWhilePastDue",
       "parent": "environments",
       "routes": [
@@ -2622,7 +2620,6 @@
       "description": "Release several services together as a release set.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"

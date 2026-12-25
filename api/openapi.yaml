@@ -54006,6 +54006,8 @@ paths:
       tags: [projects]
       operationId: getProjectEnvironment
       summary: Inspect one project environment.
+      parameters:
+        - $ref: '#/components/parameters/ProjectEnvironmentInclude'
       responses:
         '200':
           description: Project environment.
@@ -57984,9 +57986,10 @@ paths:
         Revalidates the supplied promotion token against current live
         deployments and environment configuration before promoting immutable
         source artifacts. Protected targets also require an approval token
-        issued for that exact promotion. After cutover, every target artifact
-        is verified against its source release and target environment. A
-        failed verification automatically rolls back the promotion. Target
+        issued for that exact promotion. After cutover, the recorded target
+        deployments are compared with the source release. This sends no
+        request to the application; set `verify` in the preview for HTTP
+        health checks. A failed comparison rolls back the promotion. Target
         configuration remains target-scoped unless the token was created with
         `sync_config=true`; secrets are never copied from the source environment.
         A health-gated promotion returns 202 with status=running. A leased worker
@@ -89027,6 +89030,8 @@ paths:
       tags: [projects]
       operationId: getOrgProjectEnvironment
       summary: "Inspect a registered company project environment."
+      parameters:
+        - $ref: '#/components/parameters/ProjectEnvironmentInclude'
       responses:
         '200':
           description: "Company environment metadata and current release state."
@@ -99834,6 +99839,12 @@ components:
       schema:
         type: string
         pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+    ProjectEnvironmentInclude:
+      name: include
+      in: query
+      required: false
+      description: Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+      schema: { type: string, enum: [deletion] }
     OrgProjectEnvironment:
       name: environment
       in: path
@@ -152214,6 +152225,30 @@ components:
         clone: { $ref: '#/components/schemas/ProjectEnvironmentCloneResponse' }
         clone_operation: { $ref: '#/components/schemas/ProjectEnvironmentCloneOperationResponse' }
         branch: { $ref: '#/components/schemas/ProjectEnvironmentBranchResponse' }
+        deletion: { $ref: '#/components/schemas/ProjectEnvironmentDeletionPlan' }
+
+    ProjectEnvironmentDeletionPlan:
+      description: Managed data that deleting the environment permanently removes. Returned only for include=deletion.
+      type: object
+      required: [databases, buckets]
+      properties:
+        branch_copies:
+          type: boolean
+          description: Set for a branch, whose own copies of databases and buckets are deleted with it.
+        databases:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentDeletionResource' }
+        buckets:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentDeletionResource' }
+
+    ProjectEnvironmentDeletionResource:
+      description: One database or bucket.
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
 
     SeedDevSessionFromEnvironmentBranchRequest:
       description: "Deploys one workload of a simulated environment branch into a rehearsal member's developer session, reusing the branch's build."
@@ -152418,6 +152453,10 @@ components:
           type: array
           items: { type: string }
           description: Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
+        not_copied:
+          type: array
+          items: { type: string, enum: [crons, event_subscriptions, consumers, alert_rules, stored_workflows] }
+          description: What the source environment has and this clone did not copy. Create the ones the new environment needs.
 
     ProjectEnvironmentReleaseListResponse:
       description: Current non-secret release inventory for a project environment.
@@ -155647,6 +155686,10 @@ components:
         blocking_reasons:
           type: array
           items: { type: string }
+        skipped_release_commands:
+          type: array
+          items: { type: string }
+          description: Changed workloads whose release command this promotion would not run in the target. Promoting then needs skip_release_command.
         config_diff: { $ref: '#/components/schemas/ProjectEnvironmentConfigDiffResponse' }
         changes:
           type: array
@@ -156167,6 +156210,7 @@ components:
           pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'
         promotion_token: { type: string, minLength: 1, description: Exact promotion token returned by the preview endpoint. }
         approval_token: { type: string, minLength: 1, description: Short-lived approval for a protected target environment. }
+        skip_release_command: { type: boolean, description: "Promote although the preview lists skipped_release_commands. Run them in the target environment first." }
         override_freeze: { type: string, minLength: 1, maxLength: 200, description: "Promote into production while a deploy freeze covers one of the apps; the reason is audited." }
 
     ProjectEnvironmentPromotionWorkloadResponse:
@@ -171360,7 +171404,7 @@ components:
           items: { $ref: '#/components/schemas/ExecutionProfileCapability' }
         network_modes:
           type: array
-          items: { type: string, enum: [none] }
+          items: { type: string, enum: [none, allowlist] }
         limits: { $ref: '#/components/schemas/ExecutionCapabilityLimits' }
 
     ExecutionProfileCapability:
@@ -171704,12 +171748,18 @@ components:
         max_output_bytes: { type: integer, minimum: 0, description: "Combined result/stdout/stderr/serialized-artifacts cap; zero uses the plan default." }
 
     ExecutionNetworkPolicy:
-      description: Network policy for a disposable run; v1 is loopback-only.
+      description: Network policy for a disposable run. The default is loopback only.
       type: object
       required: [mode]
       additionalProperties: false
       properties:
-        mode: { type: string, enum: [none], description: "Loopback only; no tenant bridge, DNS, or public egress." }
+        mode: { type: string, enum: [none, allowlist], description: "none is loopback only, without DNS or public egress. allowlist reaches only the domains in allow, on TCP 80 and 443; it needs a paid plan and a control plane that lists it in network_modes." }
+        allow:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, maxLength: 253 }
+          description: Lowercase public domain names an allowlist run may reach. A name covers every name below it. Addresses, ports and wildcards are refused.
 
     ResolvedExecutionLimits:
       description: Immutable limits admitted and enforced for one execution.
@@ -171900,6 +171950,7 @@ components:
         step_label: { type: string, maxLength: 128, description: "Optional step label, when assigned." }
         status: { type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled] }
         runtime: { type: string, enum: [node22, node24, python312, python313] }
+        network: { $ref: '#/components/schemas/ExecutionNetworkPolicy' }
         limits: { $ref: '#/components/schemas/ResolvedExecutionLimits' }
         artifacts:
           type: array

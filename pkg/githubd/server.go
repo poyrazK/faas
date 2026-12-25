@@ -422,11 +422,15 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 		observe(nil)
 		return
 	}
+	if eventType == "check_run" || eventType == "check_suite" {
+		s.handleCheckEvent(w, r, eventType, body, start)
+		return
+	}
 	if eventType != "" && eventType != "issues" && eventType != "issue_comment" && eventType != "push" && eventType != "pull_request" &&
 		eventType != "installation" && eventType != "installation_repositories" && eventType != "repository" &&
 		eventType != "installation_target" {
-		// An authenticated event githubd does not route (check_suite,
-		// workflow_run, ... when the App subscribes to more than it needs) is
+		// An authenticated event githubd does not route (workflow_run,
+		// check_run without a re-run, ... when the App subscribes to more than it needs) is
 		// not a failure: a 4xx would show as a failed delivery in GitHub's log
 		// and trip the delivery-health alert.
 		w.Header().Set("Content-Type", "application/json")
@@ -551,7 +555,8 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 // Stable githubd_ops_total{op="webhook_push"} codes for deliveries the
 // listener refuses. Each names its fix: signature_invalid is a secret out of
 // sync with the GitHub App, too_large and invalid_payload are a sender bug,
-// enqueue_failed and ci_journal_unavailable are githubd's own database.
+// enqueue_failed and ci_journal_unavailable are githubd's own database, and
+// check_rerun_unavailable is apid.
 const (
 	webhookCodeIgnored          = "ignored"
 	webhookRejectMethod         = "method_not_allowed"
@@ -562,6 +567,7 @@ const (
 	webhookRejectScope          = "scope_mismatch"
 	webhookRejectEnqueue        = "enqueue_failed"
 	webhookRejectCIJournal      = "ci_journal_unavailable"
+	webhookRejectCheckRerun     = "check_rerun_unavailable"
 )
 
 // webhookRejectLogEvery bounds the rejected-delivery warning to one line per
