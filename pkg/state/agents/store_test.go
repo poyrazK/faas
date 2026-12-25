@@ -230,6 +230,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
 		"20261224143726254_sandbox_job_pull_request_checks.sql",
+		"20261225103616366_sandbox_job_push_triggers.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.

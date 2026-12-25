@@ -81,7 +81,7 @@ func (s *Server) handleCheckEvent(w http.ResponseWriter, r *http.Request, eventT
 		}
 	}
 	// Only the App's own secret proves which installation a delivery is for.
-	if s.Service == nil || s.Service.SandboxJobReruns == nil || len(s.WebhookSecret) == 0 {
+	if s.Service == nil || s.Service.SandboxJobEvents == nil || len(s.WebhookSecret) == 0 {
 		answer("ignored", webhookCodeIgnored)
 		return
 	}
@@ -108,6 +108,35 @@ func (s *Server) handleCheckEvent(w http.ResponseWriter, r *http.Request, eventT
 	answer("accepted", "ok")
 }
 
+// forwardSandboxJobPush hands apid a branch's new head commit. Only a failure
+// a retry may fix fails the delivery.
+func (s *Service) forwardSandboxJobPush(ctx context.Context, push PushEvent) error {
+	branch, ok := strings.CutPrefix(push.Ref, "refs/heads/")
+	deliveryID := strings.ToLower(webhookDeliveryID(ctx))
+	if s.SandboxJobEvents == nil || !ok || push.Deleted || deliveryID == "" {
+		return nil
+	}
+	event := api.GitHubPushEvent{InstallationID: push.Installation.ID, Branch: branch, HeadSHA: strings.ToLower(push.After),
+		Repository: api.GitHubEventRepository{ID: push.Repository.ID, FullName: push.Repository.FullName}}
+	err := event.Validate()
+	if err == nil {
+		var data []byte
+		if data, err = json.Marshal(event); err != nil {
+			return fmt.Errorf("githubd: encode push: %w", err)
+		}
+		err = s.SandboxJobEvents.PublishAutomationEvent(ctx, AutomationEvent{DeliveryID: deliveryID,
+			InstallationID: event.InstallationID, Type: api.GitHubPushEventType, Data: data})
+	}
+	if errors.Is(err, api.ErrGitHubEventInvalid) || errors.Is(err, ErrAutomationEventRejected) {
+		s.Log.Warn("githubd: push not handed to sandbox jobs", "delivery_id", deliveryID, "err", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("githubd: hand push to sandbox jobs: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) publishSandboxJobRerun(ctx context.Context, deliveryID string, event api.GitHubCheckRerunEvent) error {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -116,6 +145,6 @@ func (s *Service) publishSandboxJobRerun(ctx context.Context, deliveryID string,
 	// GitHub gives up on a delivery after ten seconds.
 	ctx, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
-	return s.SandboxJobReruns.PublishAutomationEvent(ctx, AutomationEvent{DeliveryID: deliveryID,
+	return s.SandboxJobEvents.PublishAutomationEvent(ctx, AutomationEvent{DeliveryID: deliveryID,
 		InstallationID: event.InstallationID, Type: api.GitHubCheckRerunEventType, Data: data})
 }

@@ -358,7 +358,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	webhookSvc.AutomationEvents = newApidAutomationEvents(os.Getenv, apidBridge, log)
 	sandboxJobPullRequests := strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1"
-	webhookSvc.SandboxJobReruns = newApidSandboxJobReruns(sandboxJobPullRequests, apidBridge)
+	webhookSvc.SandboxJobEvents = newApidSandboxJobEvents(sandboxJobPullRequests, apidBridge)
 	// A missing GitHub App credential must stop push dispatch before source
 	// fetch; the branch-head check is a production freshness boundary.
 	webhookSvc.BranchHeads = githubd.NewUnavailableBranchHeads()
