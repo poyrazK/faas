@@ -852,6 +852,13 @@ type SandboxEgressPolicy struct {
 	Deny  []string `json:"deny"`
 }
 
+// SandboxPreviewPolicy is the account's default IP allowlist of sandbox
+// ports (ADR-20261224140700 §2): a client must be on it, besides a port's own
+// list, to reach any port of any session. Empty is no restriction.
+type SandboxPreviewPolicy struct {
+	AllowedIPs []string `json:"allowed_ips"`
+}
+
 // SandboxEgress is a session's egress record (ADR-20261117091026 §4): the
 // policy it was admitted under and the domains it was granted or refused.
 type SandboxEgress struct {
@@ -1491,11 +1498,15 @@ const (
 // changes an exposed port's visibility. TCP also gives the port a public TCP
 // port on the edge, within SandboxTCPPublicPortsMax (ADR-20261027090013
 // item 17). Left out, a TCP port the port holds is kept; false gives it up.
-// tcp: true is taken only by the ports route, not at create.
+// tcp: true is taken only by the ports route, not at create. AllowedIPs
+// limits who reaches the port, over its preview and its TCP port, to these
+// addresses and CIDR ranges (ADR-20261224140700); a private port still needs
+// its token. Left out, the port keeps the list it has; empty clears it.
 type ExposeSandboxPortRequest struct {
-	Port       int    `json:"port"`
-	Visibility string `json:"visibility,omitempty"`
-	TCP        *bool  `json:"tcp,omitempty"`
+	Port       int       `json:"port"`
+	Visibility string    `json:"visibility,omitempty"`
+	TCP        *bool     `json:"tcp,omitempty"`
+	AllowedIPs *[]string `json:"allowed_ips,omitempty"`
 }
 
 // WantsTCP reports whether the request asks for a public TCP port.
@@ -1517,6 +1528,9 @@ type SandboxPort struct {
 	// paused session refuses its connections until it resumes.
 	TCPPublicPort int    `json:"tcp_public_port,omitempty"`
 	TCPAddress    string `json:"tcp_address,omitempty"`
+	// AllowedIPs are the only client addresses the port answers; empty is
+	// no restriction.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
 }
 
 // CreateSandboxPreviewTokenRequest mints a private port's preview token for
@@ -1852,9 +1866,12 @@ type SaveSandboxBrowserProfileResponse struct {
 
 // SandboxLiveRequest opens a browser session's live view
 // (ADR-20261128180713 §1): control lets the person take over the browser;
-// without it they only watch.
+// without it they only watch. AllowedIPs limits the addresses that may open
+// the session's live view links, as on an exposed port
+// (ADR-20261224140700).
 type SandboxLiveRequest struct {
-	Control bool `json:"control,omitempty"`
+	Control    bool      `json:"control,omitempty"`
+	AllowedIPs *[]string `json:"allowed_ips,omitempty"`
 }
 
 // SandboxLive is a live view link: URL opens it in a browser once, with

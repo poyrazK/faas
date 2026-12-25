@@ -68,11 +68,17 @@ func (f *fakeAgentRunner) Run(ctx context.Context, a sched.AgentRunAdmission, ru
 
 func agentRunScheddClient(t *testing.T, runner scheddgrpc.AgentRunRunner) scheddpb.ScheddClient {
 	t.Helper()
+	return agentRunScheddClientWith(t, runner, func(*scheddgrpc.Server) {})
+}
+
+func agentRunScheddClientWith(t *testing.T, runner scheddgrpc.AgentRunRunner, tune func(*scheddgrpc.Server)) scheddpb.ScheddClient {
+	t.Helper()
 	srv := grpc.NewServer()
 	impl := scheddgrpc.New(&fakeEngine{}, wire.NewOpsMetrics("schedd_agent_test"), nil)
 	if runner != nil {
 		impl.WithAgentRunner(runner)
 	}
+	tune(impl)
 	impl.Register(srv)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
