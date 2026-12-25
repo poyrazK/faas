@@ -102,6 +102,9 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if err != nil {
 		return Decision{}, err
 	}
+	if spec.CustomerKey {
+		policy.traceLimits.cost = 0
+	}
 	if policy.notAttached {
 		return Decision{Reason: ReasonAppNotAttached}, nil
 	}
@@ -152,10 +155,16 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 			return Decision{}, fmt.Errorf("%w: AI customer must be a UUID", ErrInvalidIntegration)
 		}
 	}
+	var supplierID uuid.UUID
+	if spec.SupplierID != "" {
+		if supplierID, err = uuid.Parse(spec.SupplierID); err != nil {
+			return Decision{}, fmt.Errorf("%w: supplier must be a UUID", ErrInvalidIntegration)
+		}
+	}
 	state, err := lockAdmissionState(ctx, tx, admissionLock{
 		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID, search: spec.RequireDailyLimit,
 		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited, customer: customer,
-		tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
+		supplierID: supplierID, accountID: policy.accountID, plan: policy.plan, tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
 	})
 	if err != nil {
 		return Decision{}, err
@@ -308,6 +317,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 type admissionPolicy struct {
 	now                                                     time.Time
 	plan, ownerKind                                         string
+	accountID                                               uuid.UUID
 	notAttached                                             bool
 	bindingDailyRequestLimit, bindingAITokenLimit           int64
 	bindingRequestsPerMinute, bindingTokensPerMinute        int64
@@ -327,7 +337,7 @@ type admissionPolicy struct {
 func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingAppID uuid.UUID, unbound bool) (admissionPolicy, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(`
-		SELECT now(), account.plan, integration.owner_kind
+		SELECT now(), account.plan, integration.owner_kind, account.id
 		  FROM accounts account
 		  JOIN outbound_integrations integration ON integration.account_id = account.id
 		 WHERE integration.id = $1
@@ -362,7 +372,7 @@ func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingA
 
 func scanAdmissionPolicy(results pgx.BatchResults, bindingAppID uuid.UUID, unbound bool) (admissionPolicy, error) {
 	var policy admissionPolicy
-	if err := results.QueryRow().Scan(&policy.now, &policy.plan, &policy.ownerKind); err != nil {
+	if err := results.QueryRow().Scan(&policy.now, &policy.plan, &policy.ownerKind, &policy.accountID); err != nil {
 		return policy, err
 	}
 	// An app's call always names its binding, whose budget it must not
@@ -414,6 +424,10 @@ type admissionLock struct {
 	// customer is the call's platform tenant, whose limits and day
 	// admission reads (ADR-20261212122309).
 	customer uuid.UUID
+	// supplierID is a Gregale-supplied model's supplier; plan decides the
+	// account's monthly allowance.
+	supplierID, accountID uuid.UUID
+	plan                  string
 	// tags are the call's usage tags, whose limits admission reads
 	// (ADR-1436).
 	tags []string
@@ -450,6 +464,7 @@ type lockedAdmission struct {
 	customer                                            aiCustomerState
 	tags                                                []aiTagState
 	trace                                               aiTraceState
+	supplied                                            suppliedState
 }
 
 // lockAdmissionState creates the state row on first use, locks it, and reads
@@ -532,6 +547,9 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 	if lock.traceID != "" {
 		queueAITraceState(batch, lock.integrationID, lock.today, lock.now, lock.traceID)
 	}
+	if lock.supplierID != uuid.Nil {
+		queueSuppliedState(batch, lock.integrationID, lock.supplierID, lock.accountID, lock.plan)
+	}
 	results := tx.SendBatch(ctx, batch)
 	state, err := scanLockedAdmission(results, lock)
 	if closeErr := results.Close(); err == nil {
@@ -592,6 +610,11 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 		}
 		state.trace = trace
 	}
+	if lock.supplierID != uuid.Nil {
+		if err := scanSuppliedState(results, &state.supplied); err != nil {
+			return state, err
+		}
+	}
 	return state, nil
 }
 
@@ -622,6 +645,9 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 	case limits.bindingDaily != nil && state.bindingDailyRequestCount >= *limits.bindingDaily:
 		return ReasonDailyLimit, untilTomorrow, nil, nil
 	}
+	if spec.SupplierID != "" && !state.supplied.open {
+		return ReasonSupplierPaused, untilTomorrow, nil, nil
+	}
 	// Tokens and cost settle after each response (ADR-988, ADR-990); live
 	// reservations make the stored limits hard caps (ADR-991).
 	ai := limits.ai
@@ -638,8 +664,14 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		userUntracked: state.user.userUntracked,
 		tags:          state.tags,
 	}
+	if spec.SupplierID != "" {
+		ai.suppliedCredit = &state.supplied.available
+	}
 	if spec.AICustomer != "" {
 		state.customer.applyCustomer(&budget, &ai)
+	}
+	if spec.CustomerKey {
+		ai.dropCosts(&budget)
 	}
 	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, ai, reserve); limited {
 		return reason, retry, left, aiCustomerRefusal(reason, budget, ai)

@@ -563,6 +563,9 @@ type SandboxControl struct {
 	// DeltaBaseKey is a pause's delta base: the mem key of the session's
 	// previous capture (memory delta amendment), or empty.
 	DeltaBaseKey string
+	// CutCalls makes a pause end the calls in flight instead of being
+	// refused while one runs (ADR-20261224160500).
+	CutCalls bool
 	// DiskOnly asks a pause for the disk without the memory
 	// (ADR-20261224185300).
 	DiskOnly bool
@@ -1324,7 +1327,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpPause:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey, DiskOnly: req.DiskOnly}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey,
+				CutCalls: req.CutCalls, DiskOnly: req.DiskOnly}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {

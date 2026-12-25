@@ -253,9 +253,9 @@ type sandboxCreateWithCheckout struct {
 // passes through the model.
 type mcpSandboxCredential struct {
 	Env string `json:"env,omitempty" jsonschema:"Variable the session sees, holding the placeholder, e.g. OPENAI_API_KEY (a brokered credential)"`
-	// Use, Name and TOTP make a desktop's typed credential
+	// Use, Name and TOTP make a browser's or desktop's typed credential
 	// (ADR-20261124075005 amendment 27).
-	Use     string   `json:"use,omitempty" jsonschema:"broker (default) or type: a preset desktop's typed credential, which gregale_act_sandbox_desktop's type_secret types by name into the focused field of a page on its hosts, without anyone seeing the value"`
+	Use     string   `json:"use,omitempty" jsonschema:"broker (default) or type: a browser's or preset desktop's typed credential, which gregale_sandbox_browser_type_secret or gregale_act_sandbox_desktop's type_secret types by name into a field of a page on its hosts, without anyone seeing the value"`
 	Name    string   `json:"name,omitempty" jsonschema:"A typed credential's name, e.g. crm-password: lower-case letters, digits, - and _"`
 	TOTP    bool     `json:"totp,omitempty" jsonschema:"A typed credential whose value is a TOTP seed (base32): type_secret types its current 6-digit code"`
 	Hosts   []string `json:"hosts" jsonschema:"Hosts the value may go to, e.g. api.openai.com or *.example.com; for a typed credential, the sites whose pages it may be typed into"`

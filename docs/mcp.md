@@ -1165,8 +1165,14 @@ A typical loop:
    `gregale sandbox session sync` does (ADR-20261218140941). A text
    file edited on both sides is merged when the edits are on different lines
    (`merged` lists such files). Any other path changed on both sides answers
-   `applied: false` with the `conflicts`; call again
-   with `on_conflict` `local`, `remote` or `keep-both`. A sync
+   `applied: false` with the `conflicts`, each with the lines that disagree
+   (`places`: the `base`, `local` and `remote` text). Edit the local file to
+   what both sides should hold and call again with `resolved`
+   (`[{"path": ..., "remote": ...}]`, the conflict's remote version), or call
+   again with `on_conflict` `local`, `remote` or `keep-both`. If the sandbox
+   changed the file again since, it is reported again.
+   `gregale_undo_sandbox_sync` lists and brings back local files a sync
+   replaced or deleted in the last 7 days. A sync
    that would delete more than 50 files on one side, or over a quarter of the
    synced files, changes nothing and answers `sandbox_sync_bulk_delete`; check
    with the user, then call again with `allow_deletes`. A first sync of a Git
@@ -1769,6 +1775,7 @@ higher) with the same tools. Create one with `gregale_create_sandbox`,
 | `gregale_sandbox_browser_tabs` | `browser_tabs` |
 | `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
 | `gregale_sandbox_browser_request_help` | none: asks a person to help in the live view |
+| `gregale_sandbox_browser_type_secret` | none: types a credential by name (`use: "type"`, as for a desktop above) into the field a CSS selector names; no one sees the value |
 
 Snapshot refs such as `e12` stay valid from one call to the next. Each call
 is a browser action: it counts against the session's actions, is recorded on

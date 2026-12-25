@@ -1428,10 +1428,15 @@ message SandboxRunPause {
   // base its memory may upload as a delta against (ADR-20261122132055
   // memory delta amendment). Empty uploads the whole image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
   // disk_only: capture the session's disk without its memory (filesystem
   // pause, ADR-20261224185300). A node from before it, or one whose guest
   // could not sync, captures the memory too; the answer's disk_only tells.
-  bool disk_only = 3;
+  bool disk_only = 4;
 }
 
 // SandboxRunResume restores a paused session from its capture

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -40,16 +41,23 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
-		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
+			status text NOT NULL DEFAULT 'active', suspended_reason text, deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
-			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text);
+			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text, origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -101,7 +109,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
-		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql"} {
+		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
+		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -208,6 +217,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261221232534100_sandbox_tools.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
+		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -216,8 +226,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
+		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
+		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261224185300: filesystem pauses.
-		"20261224215924100_sandbox_filesystem_pause.sql", "20261224215924200_sandbox_filesystem_pause_validate.sql",
+		"20261225083151100_sandbox_filesystem_pause.sql", "20261225083151200_sandbox_filesystem_pause_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -390,12 +402,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	return stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Result{Result: &scheddpb.AgentRunResult{Result: body}}})
 }
 
-func newAgentd(t *testing.T, store *agentstore.Store, fake *fakeSchedd) *agentd.Agentd {
+func newAgentd(t *testing.T, store agentd.Store, fake *fakeSchedd) *agentd.Agentd {
 	t.Helper()
 	return newAgentdWith(t, store, fake, func(*agentd.Config) {})
 }
 
-func newAgentdWith(t *testing.T, store *agentstore.Store, fake *fakeSchedd, tune func(*agentd.Config)) *agentd.Agentd {
+func newAgentdWith(t *testing.T, store agentd.Store, fake *fakeSchedd, tune func(*agentd.Config)) *agentd.Agentd {
 	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
@@ -420,6 +432,52 @@ func runState(t *testing.T, s *agentstore.Store, id string) agentstore.Run {
 		t.Fatal(err)
 	}
 	return run
+}
+
+// A run no node has room for does not pause the replica: the next account's
+// run starts at once (ADR-20261027090010 §4).
+func TestNoCapacityDoesNotPauseOtherAccounts(t *testing.T) {
+	pool, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	other := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'pro')`, other); err != nil {
+		t.Fatal(err)
+	}
+	queueRun(t, store, "full")
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
+		PromptTemplate: "{{prompt}}", RAMMB: 1024, TimeoutSec: 60}
+	if _, _, err := store.CreateAgent(ctx, other, "ok", "", spec, 10); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "be brief"
+	run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: other, Agent: "ok", Trigger: "api", Prompt: &prompt,
+		Limits: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One slot, and a pause far longer than the test waits.
+	a := newAgentdWith(t, store, &fakeSchedd{}, func(c *agentd.Config) { c.Concurrency, c.PollInterval = 1, time.Hour })
+	loop := make(chan error, 1)
+	go func() { loop <- a.Run(ctx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := store.Run(ctx, other, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State == agentstore.StateSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the other account's run is %s behind one no node has room for", got.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-loop; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunSucceeds(t *testing.T) {
@@ -893,6 +951,33 @@ func TestRunRecordsUsage(t *testing.T) {
 	for measure, gbSeconds := range map[string]float64{"private": 6, "unpaused_private": 3.6, "configured": 2 * 10 * 1032.0 / 1024} {
 		if got := counterValue(t, reg, "agent_run_memory_gb_seconds_total", map[string]string{"measure": measure}); got != gbSeconds {
 			t.Errorf("%s = %v GB-s, want %v", measure, got, gbSeconds)
+		}
+	}
+}
+
+// usageDown is a store whose usage write fails while the run runs.
+type usageDown struct{ *agentstore.Store }
+
+func (usageDown) RecordUsage(context.Context, string, string, agentstore.Usage) error {
+	return errors.New("connection reset")
+}
+
+// A sold run is charged for its memory by its usage record, so a failed write
+// is made up when the run ends (ADR-20261222164500).
+func TestUsageWriteIsMadeUpAtFinish(t *testing.T) {
+	_, store := openStore(t)
+	fake := &fakeSchedd{usage: &scheddpb.AgentRunUsage{Method: 1, Samples: 9, ExpectedSamples: 10, MeasuredMs: 10_000, BillableMbMs: 1_892_352}}
+	a := newAgentd(t, usageDown{store}, fake)
+	for script, state := range map[string]string{"ok": agentstore.StateSucceeded, "drop-measured": agentstore.StateFailed} {
+		id := queueRun(t, store, script)
+		if claimed, err := a.ClaimOnce(context.Background()); err != nil || !claimed {
+			t.Fatalf("%s: claim %v %v", script, claimed, err)
+		}
+		if run := runState(t, store, id); run.State != state {
+			t.Fatalf("%s: state %s, want %s", script, run.State, state)
+		}
+		if got, found, err := store.Usage(context.Background(), account, id); err != nil || !found || got.BillableMBMillis != 1_892_352 {
+			t.Fatalf("%s: usage %+v %v %v", script, got, found, err)
 		}
 	}
 }

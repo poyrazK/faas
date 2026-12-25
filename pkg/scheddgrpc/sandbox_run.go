@@ -238,7 +238,7 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				req = sched.SandboxControl{Op: sched.SandboxOpAction, Action: sandboxActionFromProto(frame.GetAction())}
 			case frame.GetPause() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpPause, CaptureID: frame.GetPause().GetCaptureId(),
-					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey(), DiskOnly: frame.GetPause().GetDiskOnly()}
+					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey(), CutCalls: frame.GetPause().GetCutCalls(), DiskOnly: frame.GetPause().GetDiskOnly()}
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}

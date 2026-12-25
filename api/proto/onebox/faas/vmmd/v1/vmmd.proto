@@ -3707,10 +3707,15 @@ message RunSandboxPause {
   // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
   // on, for a Diff capture over at most half the image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
   // disk_only: sync the guest and capture its private drive alone
   // (filesystem pause, ADR-20261224185300). A guest that cannot sync is
   // captured with its memory, which holds the unwritten files.
-  bool disk_only = 3;
+  bool disk_only = 4;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location

@@ -1034,6 +1034,9 @@ type Manager struct {
 	paths              Paths
 	fcVersion          string // the running Firecracker version; snapshots load only on a match
 	log                *slog.Logger
+	// sandboxIdentitySigner is set once at startup, after the vsock
+	// receivers are registered.
+	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance

@@ -58,6 +58,9 @@ type ServiceDiscoveryDNSHandler struct {
 	// forwards one question for an allowed name and refuses everything else,
 	// private service names included.
 	allowedHost func(name string) bool
+	// ownerPolicyFirst asks the query's network owner about a name before
+	// forwarding it (WithOwnerPolicyFirst).
+	ownerPolicyFirst bool
 }
 
 // databaseRoute answers <database-id>.<suffix> with the platform database
@@ -120,6 +123,28 @@ func (h *ServiceDiscoveryDNSHandler) WithPrivateServiceNamesOnly() *ServiceDisco
 func (h *ServiceDiscoveryDNSHandler) WithAllowedNamesOnly(allowed func(name string) bool) *ServiceDiscoveryDNSHandler {
 	h.allowedHost = allowed
 	return h
+}
+
+// WithOwnerPolicyFirst makes the resolver report a name to the ADR-373 hook
+// with no addresses before it forwards the question, and refuse the question
+// when the hook does. A web-mode session's domain policy must stop the lookup
+// itself, not only the connection: the queried name reaches whoever runs the
+// domain, so a forwarded lookup can carry data out (ADR-20261117091026 §3).
+// A question whose owner cannot be captured is refused too.
+func (h *ServiceDiscoveryDNSHandler) WithOwnerPolicyFirst() *ServiceDiscoveryDNSHandler {
+	h.ownerPolicyFirst = true
+	return h
+}
+
+// ownerRefusesName reports whether the query's owner may not resolve name.
+func (h *ServiceDiscoveryDNSHandler) ownerRefusesName(ctx context.Context, hook ResolvedEgressHook, qtype uint16, remote, name string) bool {
+	if hook == nil {
+		return true
+	}
+	started := time.Now()
+	err := hook(ctx, remote, name, nil, 0)
+	h.observeDNS(qtype, "policy", dnsHookOutcome(err), started)
+	return err != nil
 }
 
 // serveAllowedOnly answers a query on an allowed-names listener.
@@ -471,6 +496,9 @@ func (h *ServiceDiscoveryDNSHandler) resolveForwardedDNS(ctx context.Context, w 
 				h.log.Warn("guest DNS owner capture failed", "remote", remote, "err", err)
 			}
 		}
+	}
+	if h.ownerPolicyFirst && h.ownerRefusesName(ctx, hook, qtype, remote, name) {
+		return new(dns.Msg).SetRcode(req, dns.RcodeRefused), "", "refused"
 	}
 	deadline, bounded := ctx.Deadline()
 	for _, upstream := range h.upstream {

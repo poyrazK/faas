@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -239,9 +240,12 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 		plan.ToReleaseSet = &toReleaseSet
 	}
 	if syncConfig && toReleaseSet.ID == "" {
-		blockingReasons = append(blockingReasons, "configuration sync requires an active target release graph so config and workload cutover can commit atomically")
+		blockingReasons = append(blockingReasons, fmt.Sprintf("configuration sync (--sync-config) needs an active release set in %s, so that configuration and services switch together; promote without --sync-config, or publish a release set there first", toEnvironment))
 	}
-	plan.ReleaseGraphMode = plan.FromReleaseSet != nil || plan.ToReleaseSet != nil
+	plan.ReleaseGraphMode, err = promotionapi.UsesReleaseGraph(ctx, s.store, acct.ID, toEnvironment, plan.FromReleaseSet, plan.ToReleaseSet)
+	if err != nil {
+		return plan, api.ErrCapacity("could not inspect target environment deployments")
+	}
 	if plan.ReleaseGraphMode {
 		switch {
 		case plan.FromReleaseSet != nil && plan.ToReleaseSet != nil:
@@ -267,7 +271,7 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 		plan.Apps[app.Slug] = app
 		if plan.ReleaseGraphMode && app.Manifest.RevisionPinTTLSeconds < plan.ReleaseTTLSeconds {
 			blockingReasons = append(blockingReasons, fmt.Sprintf(
-				"workload %q revision pin TTL is shorter than the promoted release graph TTL", app.Slug))
+				"workload %q revision pin TTL is shorter than the promoted release graph TTL; set at least %ds with `gregale app %s --revision-pin-ttl`", app.Slug, plan.ReleaseTTLSeconds, app.Slug))
 		}
 		source, sourceErr := projectEnvironmentPromotionSelectedDeployment(ctx, s.store, app, fromEnvironment, plan.FromReleaseSet)
 		if sourceErr != nil && !errors.Is(sourceErr, state.ErrNotFound) {
@@ -306,6 +310,24 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 			} else if fallback.ID != "" {
 				plan.FallbackTargetMembers = append(plan.FallbackTargetMembers,
 					state.ProjectReleaseMember{AppID: app.ID, DeploymentID: fallback.ID})
+			}
+		}
+		if !plan.ReleaseGraphMode {
+			reason, err := promotionapi.DirectTargetBlock(ctx, s.store, app, toEnvironment)
+			if err != nil {
+				return plan, api.ErrCapacity("could not inspect target environment routes")
+			}
+			if reason != "" {
+				blockingReasons = append(blockingReasons, reason)
+			}
+		}
+		if targetErr == nil {
+			reason, err := promotionapi.UnfinishedPromotionBlock(ctx, s.store, acct.ID, project.Slug, toEnvironment, target)
+			if err != nil {
+				return plan, api.ErrCapacity("could not inspect an earlier environment promotion")
+			}
+			if reason != "" && !slices.Contains(blockingReasons, reason) {
+				blockingReasons = append(blockingReasons, reason)
 			}
 		}
 		change := projectEnvironmentPromotionChange(app, source, sourceErr == nil, target, targetErr == nil)
@@ -419,6 +441,9 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 		QualificationRequired: plan.QualificationRequired,
 		Qualification:         projectEnvironmentQualificationResponsePtr(plan.Qualification),
 		PromotionHash:         promotionHash, PromotionToken: promotionToken,
+	}
+	if plan.HealthPolicy == nil {
+		plan.Preview.SkippedReleaseCommands = promotionapi.SkippedReleaseCommands(plan.Preview.Changes, plan.Sources)
 	}
 	return plan, nil
 }
@@ -730,6 +755,8 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, problem)
 		return
 	}
+	attemptCtx, cancel := promotionapi.DetachRequest(attemptCtx)
+	defer cancel()
 	projectSlug := r.PathValue("slug")
 	toEnvironment := strings.TrimSpace(r.PathValue("environment"))
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -774,6 +801,10 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 			api.WriteProblem(w, problem)
 			return
 		}
+		if problem := promotionapi.RolledBackProblem(existing); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		if existing.Status == "succeeded" {
 			writeJSON(w, http.StatusOK, projectEnvironmentPromotionResponse(existing, existingWorkloads))
 			return
@@ -783,7 +814,7 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		if existing.ReleaseGraphMode {
 			plan, problem = s.buildProjectEnvironmentPromotionResumePlan(attemptCtx, acct, existing, existingWorkloads)
 		} else {
-			plan, problem = s.buildProjectEnvironmentPromotionSecretPlan(attemptCtx, acct, projectSlug, fromEnvironment, toEnvironment, wire.SyncConfig, wire.ReleaseSecrets, wire.Verify, wire.Migrate, wire.Workers)
+			plan, problem = s.buildDirectPromotionResumePlan(attemptCtx, acct, wire, existing, existingWorkloads)
 		}
 		if problem == nil {
 			problem = validateProjectEnvironmentPromotionResume(wire, existing, existingWorkloads, plan)
@@ -852,6 +883,11 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, problem)
 		return
 	}
+	if problem := promotionapi.ReleaseCommandProblem(plan.Preview.SkippedReleaseCommands, req.SkipReleaseCommand); problem != nil {
+		httpkit.SkipIdempotentReplay(w)
+		api.WriteProblem(w, problem)
+		return
+	}
 	if problem := s.promotionFreezeProblem(r, acct, plan, toEnvironment, req.OverrideFreeze); problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -869,8 +905,15 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		}
 		// The approval stands in for each app's own release approval policy,
 		// so it is held to it: who approved, against who promotes.
-		if approval, err := s.store.ProjectEnvironmentApprovalByToken(attemptCtx, acct.ID, projectSlug, toEnvironment,
-			hashProjectEnvironmentApprovalMaterial(promotionToken), hashProjectEnvironmentApprovalMaterial(approvalToken)); err == nil {
+		approval, err := s.store.ProjectEnvironmentApprovalByToken(attemptCtx, acct.ID, projectSlug, toEnvironment,
+			hashProjectEnvironmentApprovalMaterial(promotionToken), hashProjectEnvironmentApprovalMaterial(approvalToken))
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+			// Admission below refuses an approval that does not exist.
+		case err != nil:
+			api.WriteProblem(w, api.ErrCapacity("could not load environment approval"))
+			return
+		default:
 			if problem := s.protectedPromotionApprovalProblem(attemptCtx, plan, toEnvironment, approval.ApprovedByAccountID, actorAccount(r, acct).ID); problem != nil {
 				api.WriteProblem(w, problem)
 				return
@@ -954,6 +997,11 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 			api.WriteProblem(w, problem)
 			return
 		}
+		if errors.Is(err, state.ErrProjectEnvironmentPromotionRunning) {
+			httpkit.SkipIdempotentReplay(w)
+			api.WriteProblem(w, promotionapi.AlreadyRunningProblem(toEnvironment))
+			return
+		}
 		if promotionapi.WriteAdmissionError(w, err) {
 			return
 		}
@@ -989,7 +1037,7 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		if promotion.ReleaseGraphMode {
 			plan, problem = s.buildProjectEnvironmentPromotionResumePlan(attemptCtx, acct, promotion, workloads)
 		} else {
-			plan, problem = s.buildProjectEnvironmentPromotionSecretPlan(attemptCtx, acct, projectSlug, fromEnvironment, toEnvironment, wire.SyncConfig, wire.ReleaseSecrets, wire.Verify, wire.Migrate, wire.Workers)
+			plan, problem = s.buildDirectPromotionResumePlan(attemptCtx, acct, wire, promotion, workloads)
 		}
 		if problem == nil {
 			problem = validateProjectEnvironmentPromotionResume(wire, promotion, workloads, plan)
@@ -1069,6 +1117,8 @@ func (s *server) rollbackProjectEnvironmentPromotion(w http.ResponseWriter, r *h
 		api.WriteProblem(w, problem)
 		return
 	}
+	attemptCtx, cancel := promotionapi.DetachRequest(attemptCtx)
+	defer cancel()
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idempotencyKey == "" || len(idempotencyKey) > 255 {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
@@ -1086,9 +1136,23 @@ func (s *server) rollbackProjectEnvironmentPromotion(w http.ResponseWriter, r *h
 		return
 	}
 	if promotion.Status == "running" {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
-			"Promotion is still running", "wait for the promotion to finish before requesting a rollback"))
-		return
+		interrupted, err := s.promotionInterrupted(attemptCtx, acct, promotion)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not inspect environment promotion"))
+			return
+		}
+		if !interrupted {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
+				"Promotion is still running", "wait for the promotion to finish before requesting a rollback"))
+			return
+		}
+		// Its request ended without a result, so nothing will finish it.
+		now := time.Now().UTC()
+		promotion, err = s.store.UpdateProjectEnvironmentPromotion(attemptCtx, acct.ID, promotion.ID, "failed", "the promotion was interrupted before it finished", &now)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not update environment promotion"))
+			return
+		}
 	}
 	started, err := s.store.StartProjectEnvironmentPromotionRollback(attemptCtx, acct.ID, promotion.ID, idempotencyKey)
 	if err != nil {
@@ -1453,7 +1517,7 @@ func validateProjectEnvironmentPromotionResume(wire projectEnvironmentPromotionT
 				if target.ID != workload.TargetDeploymentID || target.Reason != projectEnvironmentPromotionDeploymentReason(promotion.ID) {
 					return promotionResumeConflict("a promoted workload deployment changed; inspect the promotion")
 				}
-			} else if change.TargetDeploymentID != workload.TargetDeploymentID {
+			} else if plan.Targets[workload.WorkloadSlug].ID != workload.TargetDeploymentID {
 				return api.NewProblem(http.StatusConflict, api.CodeProjectEnvironmentApprovalInvalid,
 					"Promotion target changed", "the target workload changed after promotion; inspect the promotion before retrying")
 			}
@@ -1766,7 +1830,7 @@ func projectEnvironmentPromotionExecutionProblem(plan projectEnvironmentPromotio
 			return api.NewProblem(http.StatusConflict, api.CodeValidation,
 				"Promotion artifact unavailable", fmt.Sprintf("workload %q has no immutable rootfs artifact", change.WorkloadSlug))
 		}
-		if source.CanaryTotalSteps > 0 || state.IsServiceRollout(source) {
+		if promotionapi.RolloutActive(source) {
 			return api.NewProblem(http.StatusConflict, api.CodeValidation,
 				"Promotion is blocked", fmt.Sprintf("workload %q has an active rollout", change.WorkloadSlug))
 		}

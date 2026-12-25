@@ -631,6 +631,7 @@ type MemStore struct {
 	outboundAIRequestContent      map[string]OutboundAIRequestContent
 	outboundAIReplays             map[string]OutboundAIReplay
 	outboundAIEvaluations         map[string]OutboundAIEvaluation
+	outboundAIEvaluationSchedules map[outboundAIEvaluationScheduleKey]OutboundAIEvaluationSchedule
 	outboundAIPrompts             map[string]OutboundAIPrompt
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
@@ -4681,6 +4682,9 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 		if existing.ProjectID == env.ProjectID && existing.Slug == env.Slug {
 			return ProjectEnvironment{}, ErrConflict
 		}
+	}
+	if err := m.checkProjectEnvironmentLimitLocked(env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
 	}
 	if env.ID == "" {
 		env.ID = newID()

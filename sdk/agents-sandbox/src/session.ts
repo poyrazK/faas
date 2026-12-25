@@ -66,7 +66,8 @@ export type GregaleBrowserAction = {
     | 'extract'
     | 'drag'
     | 'check'
-    | 'request_help';
+    | 'request_help'
+    | 'type_secret';
   url?: string;
   ref?: number;
   /**
@@ -89,6 +90,12 @@ export type GregaleBrowserAction = {
    * (ADR-20261202083459 amendment 1).
    */
   reason?: 'payment' | 'sign_in' | 'verification_code' | 'captcha' | 'confirmation' | 'other';
+  /**
+   * The typed credential (`use: 'type'`) a type_secret types into its ref or
+   * selector; the value is never sent or returned (ADR-20261202083459
+   * amendment 2).
+   */
+  name?: string;
   text?: string;
   submit?: boolean;
   key?: string;
@@ -460,6 +467,7 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     to_selector: a.toSelector,
     checked: a.checked,
     reason: a.reason,
+    name: a.name,
   };
 }
 

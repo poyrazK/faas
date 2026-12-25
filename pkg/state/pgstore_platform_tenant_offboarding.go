@@ -302,6 +302,11 @@ func applyPlatformTenantOffboardingTx(ctx context.Context, tx pgx.Tx, accountID,
 		where account_id = $1::uuid and platform_tenant_id = $2::uuid and state <> 'revoked'`, accountID, tenantID, now); err != nil {
 		return err
 	}
+	// ADR-20261222164500 slice 3: a former customer's model keys go too.
+	if _, err := tx.Exec(ctx, `delete from platform_tenant_model_keys
+		where account_id = $1::uuid and tenant_id = $2::uuid`, accountID, tenantID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `update platform_tenant_credential_policies set
 		allowed_scopes = ARRAY[]::text[], max_keys_per_consumer = 0, updated_at = $3
 		where account_id = $1::uuid and tenant_id = $2::uuid
