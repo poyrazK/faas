@@ -17,6 +17,8 @@ class PutOutboundAIPromptCanaryRequest:
 
     version: int
     percent: int
+    max_cost_increase_percent: int | Unset = UNSET
+    max_flagged_rate_increase: int | Unset = UNSET
     max_error_rate_increase: int | Unset = UNSET
     max_latency_increase_percent: int | Unset = UNSET
     min_calls: int | Unset = UNSET
@@ -27,6 +29,10 @@ class PutOutboundAIPromptCanaryRequest:
         version = self.version
 
         percent = self.percent
+
+        max_cost_increase_percent = self.max_cost_increase_percent
+
+        max_flagged_rate_increase = self.max_flagged_rate_increase
 
         max_error_rate_increase = self.max_error_rate_increase
 
@@ -44,6 +50,10 @@ class PutOutboundAIPromptCanaryRequest:
                 "percent": percent,
             }
         )
+        if max_cost_increase_percent is not UNSET:
+            field_dict["max_cost_increase_percent"] = max_cost_increase_percent
+        if max_flagged_rate_increase is not UNSET:
+            field_dict["max_flagged_rate_increase"] = max_flagged_rate_increase
         if max_error_rate_increase is not UNSET:
             field_dict["max_error_rate_increase"] = max_error_rate_increase
         if max_latency_increase_percent is not UNSET:
@@ -62,6 +72,10 @@ class PutOutboundAIPromptCanaryRequest:
 
         percent = d.pop("percent")
 
+        max_cost_increase_percent = d.pop("max_cost_increase_percent", UNSET)
+
+        max_flagged_rate_increase = d.pop("max_flagged_rate_increase", UNSET)
+
         max_error_rate_increase = d.pop("max_error_rate_increase", UNSET)
 
         max_latency_increase_percent = d.pop("max_latency_increase_percent", UNSET)
@@ -73,6 +87,8 @@ class PutOutboundAIPromptCanaryRequest:
         put_outbound_ai_prompt_canary_request = cls(
             version=version,
             percent=percent,
+            max_cost_increase_percent=max_cost_increase_percent,
+            max_flagged_rate_increase=max_flagged_rate_increase,
             max_error_rate_increase=max_error_rate_increase,
             max_latency_increase_percent=max_latency_increase_percent,
             min_calls=min_calls,
