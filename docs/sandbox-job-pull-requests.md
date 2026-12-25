@@ -113,6 +113,33 @@ run every combination.
   secret in one.
 - The matrix belongs to the trigger, so `definition run` does not set the variables.
 
+## Run a pipeline
+
+A trigger can run a [pipeline of saved definitions](sandbox-jobs.md) instead of
+one job: for example unit tests, then a build, then tests of the built files.
+The pipeline is a stored workflow whose steps are all `sandbox` stages. Give the
+definition a `workflow` binding with the workflow's app and this repository, then
+name the workflow:
+
+```sh
+gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
+```
+
+- Every stage that checks out a branch of this repository tests the commit
+  instead. A stage of another repository, or one that names a commit, keeps its
+  own source. At least one stage must test the commit.
+- The run gets one Check, `Gregale / unit-tests (pipeline ci)`, with a table of
+  its stages. The names of the workflow and its stages are public if the
+  repository is.
+- On a pull request, a stage's `changes` filter looks at the files that the pull
+  request changes. If the filters leave nothing to run, the Check passes and says
+  so.
+- A pull request's run is never the baseline of a later run's filters or
+  regression gate.
+- **Re-run** starts the whole pipeline again.
+- No stage's definition may use secrets. A trigger with `--workflow` takes no
+  `--matrix`.
+
 ## Read the result
 
 | Check | Meaning |
