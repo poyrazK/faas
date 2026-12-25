@@ -69,6 +69,17 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 		case "POST /v1/agent-context-packages/broken/git/sync":
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(api.AgentContextGitSource{Package: "broken", State: "failed", ErrorCode: "agent_context_empty", Error: "no files"})
+		case "PUT /v1/agent-context-packages/frontend/git/checks":
+			var req api.PutAgentContextChecksRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(api.AgentContextChecks{Package: "frontend", Enabled: true, Suite: &req.Suite, MaxCostMillicents: req.MaxCostMillicents,
+				Checks: []api.AgentContextCheck{{ID: "c-1", PullRequest: 12, Commit: "abcdef0123456789", State: "done", Conclusion: "failure", Title: "50% passed, 100% before"}}})
+		case "GET /v1/agent-context-packages/frontend/git/checks/c-1":
+			_ = json.NewEncoder(w).Encode(api.AgentContextCheck{ID: "c-1", Repository: "acme/shop", PullRequest: 12, Commit: "abcdef0123456789", State: "done", Conclusion: "failure",
+				Title: "50% passed, 100% before", Result: &api.AgentContextSuite{Live: &api.AgentContextSuiteArm{SuccessRate: 100}, Candidate: &api.AgentContextSuiteArm{SuccessRate: 50},
+					TrialList: []api.AgentContextSuiteTrial{{N: 2, Arm: "candidate", State: "failed", Task: "dialog"}}}})
+		case "DELETE /v1/agent-context-packages/frontend/git/checks":
+			w.WriteHeader(http.StatusNoContent)
 		case "DELETE /v1/agent-context-packages/frontend/git":
 			w.WriteHeader(http.StatusNoContent)
 		case "PUT /v1/agent-context-agent-bindings/pr-triage":

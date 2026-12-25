@@ -54,6 +54,10 @@ func (s *server) runAgentContextGitSync(ctx context.Context) {
 			return err
 		},
 	}
+	if checks, ok := s.agentContexts.Store.(agentcontextsapi.CheckStore); ok {
+		w.Checks = checks
+		go agentcontextsapi.RunChecks(ctx, checks, s.log)
+	}
 	w.Run(ctx)
 }
 

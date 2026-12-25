@@ -610,6 +610,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// ADR-20261223224611 §7: the worker always runs, so Checks it already
 		// follows get their result after the switch goes off.
 		go githubd.RunSandboxJobCheckWorker(ctx, agentstore.New(pool), checks, sandboxJobPullRequests, log)
+		go githubd.RunAgentContextCheckWorker(ctx, agentcontexts.New(pool), checks, log)
 	}
 
 	// The gRPC server hands out the RealService (full slice 8

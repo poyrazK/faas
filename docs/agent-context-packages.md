@@ -164,6 +164,47 @@ gregale agent package git connect shop --repo acme/shop --path agent-context
   the status shows the sync as failed. Install the App again and connect it to
   your account, and the package follows the branch as before.
 
+### Check pull requests
+
+A comment says what changed. A check says whether agents still do the work.
+Write a few tasks in a suite file:
+
+```yaml
+checkpoint: shop-agent        # a sandbox checkpoint with your agent installed
+run: [./agent.sh]             # reads $GREGALE_TASK_PROMPT and $GREGALE_CONTEXT_DIR
+trials: 3
+max_success_rate_drop: 10     # points the success rate may drop
+tasks:
+  - name: dialog
+    prompt: Add a delete button with a confirmation.
+    check: [npm, test]
+```
+
+```sh
+gregale agent package git checks set shop --file suite.yaml --max-cost 5
+```
+
+Every push to a pull request that changes the package now runs the suite on
+the package before and after the change. The result is a GitHub check with
+both success rates, tokens and cost.
+
+- `gregale agent package git checks show shop` lists the checks. Add a
+  check's ID to see its trials. `checks off` turns them off.
+- A new push that changes the package again cancels the check that runs. One
+  that leaves the package as it was gets the same result without a new run.
+- `--max-cost` is the model cost in USD that all checks of one pull request
+  may use together (default 2). At the limit the check stops with a neutral
+  result. Only model calls through the Gregale AI gateway are counted, so
+  send the run key as in step 3. Sandbox time is billed as usual.
+- An account can start 20 checks a day.
+- A check that reaches no verdict is neutral and does not block merging. Pull
+  requests that do not change the package get no check, so do not make it a
+  required check on GitHub.
+- The suite is the one you set, not a file of the pull request. Pull requests
+  from forks get no check.
+- On a public repository the check is public. It holds numbers only, no task
+  names or output.
+
 You can also skip step 1. Without `--path`, or for a directory with no
 `context.yaml`, Gregale imports the repository's agent instructions as
 `init` does. Then `AGENTS.md` stays the only copy.

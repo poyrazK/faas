@@ -30232,9 +30232,40 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_checks",
+    "columns": [
+      "account_id",
+      "check_run_id",
+      "commit_sha",
+      "conclusion",
+      "cost_millicents",
+      "created_at",
+      "deliver_after",
+      "delivered_seq",
+      "delivery_attempts",
+      "finished_at",
+      "id",
+      "inputs_digest",
+      "installation_id",
+      "max_cost_millicents",
+      "package",
+      "pr_number",
+      "repository",
+      "result",
+      "scratch_package_id",
+      "seq",
+      "state",
+      "suite_id",
+      "summary",
+      "title"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_packages",
     "columns": [
       "account_id",
+      "check_of",
       "created_at",
       "description",
       "id",
@@ -30314,6 +30345,7 @@
     "columns": [
       "account_id",
       "branch",
+      "checks",
       "created_at",
       "installation_id",
       "live",

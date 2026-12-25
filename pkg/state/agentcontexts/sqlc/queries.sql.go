@@ -266,6 +266,77 @@ func (q *Queries) CancelQueuedSuiteTrials(ctx context.Context, db DBTX, suiteID 
 	return err
 }
 
+const checkWithInputs = `-- name: CheckWithInputs :one
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE account_id = $1 AND package = $2 AND pr_number = $3
+  AND inputs_digest = $4 AND conclusion IN ('success', 'failure')
+ORDER BY created_at DESC LIMIT 1
+`
+
+type CheckWithInputsParams struct {
+	AccountID    pgtype.UUID
+	Package      string
+	PrNumber     int32
+	InputsDigest string
+}
+
+// An earlier verdict of the pull request on the same package contents and
+// suite.
+func (q *Queries) CheckWithInputs(ctx context.Context, db DBTX, arg CheckWithInputsParams) (AgentContextCheck, error) {
+	row := db.QueryRow(ctx, checkWithInputs,
+		arg.AccountID,
+		arg.Package,
+		arg.PrNumber,
+		arg.InputsDigest,
+	)
+	var i AgentContextCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Package,
+		&i.InstallationID,
+		&i.Repository,
+		&i.PrNumber,
+		&i.CommitSha,
+		&i.InputsDigest,
+		&i.ScratchPackageID,
+		&i.SuiteID,
+		&i.State,
+		&i.Conclusion,
+		&i.Title,
+		&i.Summary,
+		&i.Result,
+		&i.MaxCostMillicents,
+		&i.CostMillicents,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Seq,
+		&i.DeliveredSeq,
+		&i.CheckRunID,
+		&i.DeliveryAttempts,
+		&i.DeliverAfter,
+	)
+	return i, err
+}
+
+const checksCost = `-- name: ChecksCost :one
+SELECT COALESCE(sum(c.cost_millicents), 0)::bigint FROM agent_context_checks c
+WHERE c.account_id = $1 AND c.package = $2 AND c.pr_number = $3
+`
+
+type ChecksCostParams struct {
+	AccountID pgtype.UUID
+	Package   string
+	PrNumber  int32
+}
+
+// What the pull request's checks have cost so far, open suites included.
+func (q *Queries) ChecksCost(ctx context.Context, db DBTX, arg ChecksCostParams) (int64, error) {
+	row := db.QueryRow(ctx, checksCost, arg.AccountID, arg.Package, arg.PrNumber)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const claimBuild = `-- name: ClaimBuild :one
 UPDATE agent_context_builds b SET state = 'resolving', owner = $1,
   lease_until = now() + make_interval(secs => $2::int)
@@ -301,6 +372,51 @@ func (q *Queries) ClaimBuild(ctx context.Context, db DBTX, arg ClaimBuildParams)
 		&i.Error,
 		&i.RequestedAt,
 		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const claimCheckDelivery = `-- name: ClaimCheckDelivery :one
+
+UPDATE agent_context_checks c SET delivery_attempts = c.delivery_attempts + 1,
+  deliver_after = now() + make_interval(secs => $1::int)
+FROM (
+  SELECT id FROM agent_context_checks WHERE delivered_seq < seq AND deliver_after <= now()
+  ORDER BY deliver_after FOR UPDATE SKIP LOCKED LIMIT 1) due
+WHERE c.id = due.id
+RETURNING c.id, c.account_id, c.package, c.installation_id, c.repository, c.pr_number, c.commit_sha, c.inputs_digest, c.scratch_package_id, c.suite_id, c.state, c.conclusion, c.title, c.summary, c.result, c.max_cost_millicents, c.cost_millicents, c.created_at, c.finished_at, c.seq, c.delivered_seq, c.check_run_id, c.delivery_attempts, c.deliver_after
+`
+
+// githubd: delivery of the checks to GitHub.
+// Leases one check whose newest state GitHub does not have yet.
+func (q *Queries) ClaimCheckDelivery(ctx context.Context, db DBTX, leaseSeconds int32) (AgentContextCheck, error) {
+	row := db.QueryRow(ctx, claimCheckDelivery, leaseSeconds)
+	var i AgentContextCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Package,
+		&i.InstallationID,
+		&i.Repository,
+		&i.PrNumber,
+		&i.CommitSha,
+		&i.InputsDigest,
+		&i.ScratchPackageID,
+		&i.SuiteID,
+		&i.State,
+		&i.Conclusion,
+		&i.Title,
+		&i.Summary,
+		&i.Result,
+		&i.MaxCostMillicents,
+		&i.CostMillicents,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Seq,
+		&i.DeliveredSeq,
+		&i.CheckRunID,
+		&i.DeliveryAttempts,
+		&i.DeliverAfter,
 	)
 	return i, err
 }
@@ -617,6 +733,22 @@ func (q *Queries) ContextVersionByNumber(ctx context.Context, db DBTX, arg Conte
 	return i, err
 }
 
+const countCheckSuitesSince = `-- name: CountCheckSuitesSince :one
+SELECT count(*)::int FROM agent_context_checks WHERE account_id = $1 AND suite_id IS NOT NULL AND created_at >= $2::timestamptz
+`
+
+type CountCheckSuitesSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+func (q *Queries) CountCheckSuitesSince(ctx context.Context, db DBTX, arg CountCheckSuitesSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countCheckSuitesSince, arg.AccountID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countContextChange = `-- name: CountContextChange :exec
 UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $1
 `
@@ -687,9 +819,10 @@ func (q *Queries) CountOpenNeeds(ctx context.Context, db DBTX, accountID pgtype.
 }
 
 const countPackages = `-- name: CountPackages :one
-SELECT count(*)::int FROM agent_context_packages WHERE account_id = $1
+SELECT count(*)::int FROM agent_context_packages WHERE account_id = $1 AND check_of IS NULL
 `
 
+// Scratch packages of pull request checks (check_of) are not the customer's.
 func (q *Queries) CountPackages(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, countPackages, accountID)
 	var column_1 int32
@@ -726,7 +859,8 @@ func (q *Queries) CountRunNeeds(ctx context.Context, db DBTX, arg CountRunNeedsP
 
 const countSuitesSince = `-- name: CountSuitesSince :one
 
-SELECT count(*)::int FROM agent_context_suites WHERE account_id = $1 AND created_at >= $2::timestamptz
+SELECT count(*)::int FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id
+WHERE s.account_id = $1 AND s.created_at >= $2::timestamptz AND p.check_of IS NULL
 `
 
 type CountSuitesSinceParams struct {
@@ -735,11 +869,27 @@ type CountSuitesSinceParams struct {
 }
 
 // ADR-20261218233807 §7.3 suite evaluations.
+// Suites of pull request checks have their own limit.
 func (q *Queries) CountSuitesSince(ctx context.Context, db DBTX, arg CountSuitesSinceParams) (int32, error) {
 	row := db.QueryRow(ctx, countSuitesSince, arg.AccountID, arg.Since)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const delayCheckDelivery = `-- name: DelayCheckDelivery :exec
+UPDATE agent_context_checks SET deliver_after = now() + make_interval(secs => $1::int) WHERE id = $2 AND seq = $3
+`
+
+type DelayCheckDeliveryParams struct {
+	DelaySeconds int32
+	ID           pgtype.UUID
+	Seq          int64
+}
+
+func (q *Queries) DelayCheckDelivery(ctx context.Context, db DBTX, arg DelayCheckDeliveryParams) error {
+	_, err := db.Exec(ctx, delayCheckDelivery, arg.DelaySeconds, arg.ID, arg.Seq)
+	return err
 }
 
 const deleteAgentBinding = `-- name: DeleteAgentBinding :execrows
@@ -1194,6 +1344,34 @@ func (q *Queries) FailImageBuild(ctx context.Context, db DBTX, arg FailImageBuil
 	return result.RowsAffected(), nil
 }
 
+const finishCheck = `-- name: FinishCheck :execrows
+UPDATE agent_context_checks SET state = 'done', conclusion = $1, title = $2, summary = $3, result = $4,
+  finished_at = now(), seq = seq + 1, delivery_attempts = 0, deliver_after = now()
+WHERE id = $5 AND state = 'running'
+`
+
+type FinishCheckParams struct {
+	Conclusion string
+	Title      string
+	Summary    string
+	Result     []byte
+	ID         pgtype.UUID
+}
+
+func (q *Queries) FinishCheck(ctx context.Context, db DBTX, arg FinishCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, finishCheck,
+		arg.Conclusion,
+		arg.Title,
+		arg.Summary,
+		arg.Result,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishDraft = `-- name: FinishDraft :exec
 UPDATE agent_context_proposals
 SET status = $1, version = $2, error_code = $3, draft_diff = '', updated_at = now()
@@ -1407,6 +1585,48 @@ func (q *Queries) GetBlobs(ctx context.Context, db DBTX, arg GetBlobsParams) ([]
 	return items, nil
 }
 
+const getCheck = `-- name: GetCheck :one
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE account_id = $1 AND package = $2 AND id = $3
+`
+
+type GetCheckParams struct {
+	AccountID pgtype.UUID
+	Package   string
+	ID        pgtype.UUID
+}
+
+func (q *Queries) GetCheck(ctx context.Context, db DBTX, arg GetCheckParams) (AgentContextCheck, error) {
+	row := db.QueryRow(ctx, getCheck, arg.AccountID, arg.Package, arg.ID)
+	var i AgentContextCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Package,
+		&i.InstallationID,
+		&i.Repository,
+		&i.PrNumber,
+		&i.CommitSha,
+		&i.InputsDigest,
+		&i.ScratchPackageID,
+		&i.SuiteID,
+		&i.State,
+		&i.Conclusion,
+		&i.Title,
+		&i.Summary,
+		&i.Result,
+		&i.MaxCostMillicents,
+		&i.CostMillicents,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Seq,
+		&i.DeliveredSeq,
+		&i.CheckRunID,
+		&i.DeliveryAttempts,
+		&i.DeliverAfter,
+	)
+	return i, err
+}
+
 const getContext = `-- name: GetContext :one
 SELECT id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at FROM agent_contexts WHERE account_id = $1 AND name = $2 AND deleted_at IS NULL
 `
@@ -1495,7 +1715,7 @@ func (q *Queries) GetEvaluation(ctx context.Context, db DBTX, arg GetEvaluationP
 }
 
 const getGitSource = `-- name: GetGitSource :one
-SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at FROM agent_context_git_sources s
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, s.checks, y.account_id, y.name, y.pr_number, y.commit_sha, y.seq, y.state, y.attempts, y.owner, y.lease_until, y.run_after, y.commented, y.error_code, y.error, y.finished_at FROM agent_context_git_sources s
 JOIN agent_context_git_syncs y ON y.account_id = s.account_id AND y.name = s.name AND y.pr_number = 0
 WHERE s.account_id = $1 AND s.name = $2
 `
@@ -1528,6 +1748,7 @@ func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourcePar
 		&i.AgentContextGitSource.SyncedAt,
 		&i.AgentContextGitSource.CreatedAt,
 		&i.AgentContextGitSource.UpdatedAt,
+		&i.AgentContextGitSource.Checks,
 		&i.AgentContextGitSync.AccountID,
 		&i.AgentContextGitSync.Name,
 		&i.AgentContextGitSync.PrNumber,
@@ -1733,6 +1954,22 @@ func (q *Queries) GetVersion(ctx context.Context, db DBTX, arg GetVersionParams)
 	return i, err
 }
 
+const gitChecks = `-- name: GitChecks :one
+SELECT checks FROM agent_context_git_sources WHERE account_id = $1 AND name = $2
+`
+
+type GitChecksParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) GitChecks(ctx context.Context, db DBTX, arg GitChecksParams) ([]byte, error) {
+	row := db.QueryRow(ctx, gitChecks, arg.AccountID, arg.Name)
+	var checks []byte
+	err := row.Scan(&checks)
+	return checks, err
+}
+
 const gitSourceBefore = `-- name: GitSourceBefore :one
 SELECT (lower(repository) <> lower($1::text) OR branch <> $2::text OR path <> $3::text)::boolean AS moved,
        ($4::boolean AND NOT live)::boolean AS now_live
@@ -1770,7 +2007,7 @@ func (q *Queries) GitSourceBefore(ctx context.Context, db DBTX, arg GitSourceBef
 }
 
 const gitSourceForWork = `-- name: GitSourceForWork :one
-SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, s.checks, a.plan FROM agent_context_git_sources s JOIN accounts a ON a.id = s.account_id
 WHERE s.account_id = $1 AND s.name = $2
 `
 
@@ -1802,6 +2039,7 @@ func (q *Queries) GitSourceForWork(ctx context.Context, db DBTX, arg GitSourceFo
 		&i.AgentContextGitSource.SyncedAt,
 		&i.AgentContextGitSource.CreatedAt,
 		&i.AgentContextGitSource.UpdatedAt,
+		&i.AgentContextGitSource.Checks,
 		&i.Plan,
 	)
 	return i, err
@@ -1836,6 +2074,53 @@ func (q *Queries) HeldGitSync(ctx context.Context, db DBTX, arg HeldGitSyncParam
 	row := db.QueryRow(ctx, heldGitSync, arg.AccountID, arg.Name, arg.Owner)
 	var i HeldGitSyncRow
 	err := row.Scan(&i.Live, &i.SyncedVersion, &i.SyncedDigest)
+	return i, err
+}
+
+const heldPullRequestSync = `-- name: HeldPullRequestSync :one
+SELECT s.account_id, s.name, s.installation_id, s.repository, s.branch, s.path, s.live, s.synced_commit, s.synced_kind, s.synced_reads, s.synced_version, s.synced_at, s.created_at, s.updated_at, s.checks FROM agent_context_git_syncs y
+JOIN agent_context_git_sources s ON s.account_id = y.account_id AND s.name = y.name
+WHERE y.account_id = $1 AND y.name = $2 AND y.pr_number = $3 AND y.owner = $4 AND y.state = 'running'
+FOR UPDATE OF y
+`
+
+type HeldPullRequestSyncParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	PrNumber  int32
+	Owner     string
+}
+
+type HeldPullRequestSyncRow struct {
+	AgentContextGitSource AgentContextGitSource
+}
+
+// The source of a pull request sync that its worker still holds.
+func (q *Queries) HeldPullRequestSync(ctx context.Context, db DBTX, arg HeldPullRequestSyncParams) (HeldPullRequestSyncRow, error) {
+	row := db.QueryRow(ctx, heldPullRequestSync,
+		arg.AccountID,
+		arg.Name,
+		arg.PrNumber,
+		arg.Owner,
+	)
+	var i HeldPullRequestSyncRow
+	err := row.Scan(
+		&i.AgentContextGitSource.AccountID,
+		&i.AgentContextGitSource.Name,
+		&i.AgentContextGitSource.InstallationID,
+		&i.AgentContextGitSource.Repository,
+		&i.AgentContextGitSource.Branch,
+		&i.AgentContextGitSource.Path,
+		&i.AgentContextGitSource.Live,
+		&i.AgentContextGitSource.SyncedCommit,
+		&i.AgentContextGitSource.SyncedKind,
+		&i.AgentContextGitSource.SyncedReads,
+		&i.AgentContextGitSource.SyncedVersion,
+		&i.AgentContextGitSource.SyncedAt,
+		&i.AgentContextGitSource.CreatedAt,
+		&i.AgentContextGitSource.UpdatedAt,
+		&i.AgentContextGitSource.Checks,
+	)
 	return i, err
 }
 
@@ -1943,6 +2228,89 @@ func (q *Queries) InsertCanary(ctx context.Context, db DBTX, arg InsertCanaryPar
 		&i.Reason,
 		&i.StartedAt,
 		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const insertCheck = `-- name: InsertCheck :exec
+INSERT INTO agent_context_checks (account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest,
+  scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, finished_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+  $8, $9, $10::text, $11, $12, $13, $14, $15,
+  CASE WHEN $10::text = 'done' THEN now() END)
+`
+
+type InsertCheckParams struct {
+	AccountID         pgtype.UUID
+	Package           string
+	InstallationID    int64
+	Repository        string
+	PrNumber          int32
+	CommitSha         string
+	InputsDigest      string
+	ScratchPackageID  pgtype.UUID
+	SuiteID           pgtype.UUID
+	State             string
+	Conclusion        string
+	Title             string
+	Summary           string
+	Result            []byte
+	MaxCostMillicents int64
+}
+
+func (q *Queries) InsertCheck(ctx context.Context, db DBTX, arg InsertCheckParams) error {
+	_, err := db.Exec(ctx, insertCheck,
+		arg.AccountID,
+		arg.Package,
+		arg.InstallationID,
+		arg.Repository,
+		arg.PrNumber,
+		arg.CommitSha,
+		arg.InputsDigest,
+		arg.ScratchPackageID,
+		arg.SuiteID,
+		arg.State,
+		arg.Conclusion,
+		arg.Title,
+		arg.Summary,
+		arg.Result,
+		arg.MaxCostMillicents,
+	)
+	return err
+}
+
+const insertCheckPackage = `-- name: InsertCheckPackage :one
+INSERT INTO agent_context_packages (account_id, name, description, check_of)
+VALUES ($1, $2, $3, $4::text)
+RETURNING id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at, check_of
+`
+
+type InsertCheckPackageParams struct {
+	AccountID   pgtype.UUID
+	Name        string
+	Description string
+	CheckOf     string
+}
+
+func (q *Queries) InsertCheckPackage(ctx context.Context, db DBTX, arg InsertCheckPackageParams) (AgentContextPackage, error) {
+	row := db.QueryRow(ctx, insertCheckPackage,
+		arg.AccountID,
+		arg.Name,
+		arg.Description,
+		arg.CheckOf,
+	)
+	var i AgentContextPackage
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Description,
+		&i.LiveVersion,
+		&i.PreviousLiveVersion,
+		&i.NextVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckOf,
 	)
 	return i, err
 }
@@ -2192,7 +2560,7 @@ func (q *Queries) InsertNeed(ctx context.Context, db DBTX, arg InsertNeedParams)
 const insertPackage = `-- name: InsertPackage :one
 INSERT INTO agent_context_packages (account_id, name, description)
 VALUES ($1, $2, $3)
-RETURNING id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at
+RETURNING id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at, check_of
 `
 
 type InsertPackageParams struct {
@@ -2214,6 +2582,7 @@ func (q *Queries) InsertPackage(ctx context.Context, db DBTX, arg InsertPackageP
 		&i.NextVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckOf,
 	)
 	return i, err
 }
@@ -2521,6 +2890,49 @@ func (q *Queries) LatestCanary(ctx context.Context, db DBTX, packageID pgtype.UU
 	return i, err
 }
 
+const latestCheck = `-- name: LatestCheck :one
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE account_id = $1 AND package = $2 AND pr_number = $3
+ORDER BY created_at DESC, id LIMIT 1
+`
+
+type LatestCheckParams struct {
+	AccountID pgtype.UUID
+	Package   string
+	PrNumber  int32
+}
+
+func (q *Queries) LatestCheck(ctx context.Context, db DBTX, arg LatestCheckParams) (AgentContextCheck, error) {
+	row := db.QueryRow(ctx, latestCheck, arg.AccountID, arg.Package, arg.PrNumber)
+	var i AgentContextCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Package,
+		&i.InstallationID,
+		&i.Repository,
+		&i.PrNumber,
+		&i.CommitSha,
+		&i.InputsDigest,
+		&i.ScratchPackageID,
+		&i.SuiteID,
+		&i.State,
+		&i.Conclusion,
+		&i.Title,
+		&i.Summary,
+		&i.Result,
+		&i.MaxCostMillicents,
+		&i.CostMillicents,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Seq,
+		&i.DeliveredSeq,
+		&i.CheckRunID,
+		&i.DeliveryAttempts,
+		&i.DeliverAfter,
+	)
+	return i, err
+}
+
 const latestContextVersion = `-- name: LatestContextVersion :one
 SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
 `
@@ -2706,6 +3118,61 @@ func (q *Queries) ListBuilds(ctx context.Context, db DBTX, arg ListBuildsParams)
 	return items, nil
 }
 
+const listChecks = `-- name: ListChecks :many
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE account_id = $1 AND package = $2 ORDER BY created_at DESC, id LIMIT $3
+`
+
+type ListChecksParams struct {
+	AccountID pgtype.UUID
+	Package   string
+	Lim       int32
+}
+
+func (q *Queries) ListChecks(ctx context.Context, db DBTX, arg ListChecksParams) ([]AgentContextCheck, error) {
+	rows, err := db.Query(ctx, listChecks, arg.AccountID, arg.Package, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextCheck{}
+	for rows.Next() {
+		var i AgentContextCheck
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Package,
+			&i.InstallationID,
+			&i.Repository,
+			&i.PrNumber,
+			&i.CommitSha,
+			&i.InputsDigest,
+			&i.ScratchPackageID,
+			&i.SuiteID,
+			&i.State,
+			&i.Conclusion,
+			&i.Title,
+			&i.Summary,
+			&i.Result,
+			&i.MaxCostMillicents,
+			&i.CostMillicents,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Seq,
+			&i.DeliveredSeq,
+			&i.CheckRunID,
+			&i.DeliveryAttempts,
+			&i.DeliverAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listContextVersions = `-- name: ListContextVersions :many
 SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
 `
@@ -2838,11 +3305,11 @@ func (q *Queries) ListEvaluations(ctx context.Context, db DBTX, arg ListEvaluati
 }
 
 const listPackages = `-- name: ListPackages :many
-SELECT p.id, p.account_id, p.name, p.description, p.live_version, p.previous_live_version, p.next_version, p.created_at, p.updated_at,
+SELECT p.id, p.account_id, p.name, p.description, p.live_version, p.previous_live_version, p.next_version, p.created_at, p.updated_at, p.check_of,
        (SELECT count(*) FROM agent_context_package_versions v WHERE v.package_id = p.id)::int AS version_count,
        (SELECT max(v.version) FROM agent_context_package_versions v WHERE v.package_id = p.id)::int AS latest_version
 FROM agent_context_packages p
-WHERE p.account_id = $1
+WHERE p.account_id = $1 AND p.check_of IS NULL
 ORDER BY p.name
 `
 
@@ -2856,6 +3323,7 @@ type ListPackagesRow struct {
 	NextVersion         int32
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	CheckOf             pgtype.Text
 	VersionCount        int32
 	LatestVersion       int32
 }
@@ -2879,6 +3347,7 @@ func (q *Queries) ListPackages(ctx context.Context, db DBTX, accountID pgtype.UU
 			&i.NextVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CheckOf,
 			&i.VersionCount,
 			&i.LatestVersion,
 		); err != nil {
@@ -3353,7 +3822,7 @@ func (q *Queries) OrphanContextImages(ctx context.Context, db DBTX, lim int32) (
 }
 
 const packageByID = `-- name: PackageByID :one
-SELECT id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at FROM agent_context_packages WHERE account_id = $1 AND id = $2
+SELECT id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at, check_of FROM agent_context_packages WHERE account_id = $1 AND id = $2
 `
 
 type PackageByIDParams struct {
@@ -3374,12 +3843,13 @@ func (q *Queries) PackageByID(ctx context.Context, db DBTX, arg PackageByIDParam
 		&i.NextVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckOf,
 	)
 	return i, err
 }
 
 const packageByName = `-- name: PackageByName :one
-SELECT id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at FROM agent_context_packages WHERE account_id = $1 AND name = $2
+SELECT id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at, check_of FROM agent_context_packages WHERE account_id = $1 AND name = $2
 `
 
 type PackageByNameParams struct {
@@ -3400,6 +3870,7 @@ func (q *Queries) PackageByName(ctx context.Context, db DBTX, arg PackageByNameP
 		&i.NextVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckOf,
 	)
 	return i, err
 }
@@ -3746,6 +4217,25 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	return i, err
 }
 
+const refreshCheckCosts = `-- name: RefreshCheckCosts :exec
+UPDATE agent_context_checks c SET cost_millicents = u.cost
+FROM (
+  SELECT k.id, COALESCE(sum(r.cost_millicents), 0)::bigint AS cost
+    FROM agent_context_packages p
+    JOIN agent_context_checks k ON k.scratch_package_id = p.id
+    JOIN agent_context_suite_trials t ON t.suite_id = k.suite_id
+    JOIN agent_context_runs r ON r.account_id = k.account_id AND r.run_key = t.run_key
+   WHERE p.check_of IS NOT NULL
+   GROUP BY k.id) u
+WHERE c.id = u.id AND c.cost_millicents < u.cost
+`
+
+// The model cost of every check whose scratch package still exists.
+func (q *Queries) RefreshCheckCosts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, refreshCheckCosts)
+	return err
+}
+
 const requestGitSync = `-- name: RequestGitSync :execrows
 INSERT INTO agent_context_git_syncs AS y (account_id, name)
 SELECT s.account_id, s.name FROM agent_context_git_sources s WHERE s.account_id = $1 AND s.name = $2
@@ -3771,6 +4261,9 @@ const requestGitSyncs = `-- name: RequestGitSyncs :execrows
 INSERT INTO agent_context_git_syncs AS y (account_id, name, pr_number, commit_sha)
 SELECT s.account_id, s.name, $1::int, $2::text FROM agent_context_git_sources s
 WHERE s.installation_id = $3 AND lower(s.repository) = lower($4::text) AND s.branch = $5
+  -- A closed pull request only matters to a check that still runs.
+  AND (NOT $6::boolean OR EXISTS (SELECT 1 FROM agent_context_checks c
+       WHERE c.account_id = s.account_id AND c.package = s.name AND c.pr_number = $1::int AND c.state = 'running'))
 ON CONFLICT (account_id, name, pr_number) DO UPDATE SET commit_sha = excluded.commit_sha, seq = y.seq + 1, attempts = 0, run_after = now(),
   state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = ''
 `
@@ -3781,6 +4274,7 @@ type RequestGitSyncsParams struct {
 	InstallationID int64
 	Repository     string
 	Branch         string
+	Closed         bool
 }
 
 // githubd: a push to, or a pull request into, a branch that packages follow.
@@ -3791,6 +4285,7 @@ func (q *Queries) RequestGitSyncs(ctx context.Context, db DBTX, arg RequestGitSy
 		arg.InstallationID,
 		arg.Repository,
 		arg.Branch,
+		arg.Closed,
 	)
 	if err != nil {
 		return 0, err
@@ -4105,6 +4600,130 @@ func (q *Queries) RunTurns(ctx context.Context, db DBTX, arg RunTurnsParams) ([]
 	return items, nil
 }
 
+const runningChecks = `-- name: RunningChecks :many
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE state = 'running' ORDER BY created_at LIMIT $1
+`
+
+func (q *Queries) RunningChecks(ctx context.Context, db DBTX, lim int32) ([]AgentContextCheck, error) {
+	rows, err := db.Query(ctx, runningChecks, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextCheck{}
+	for rows.Next() {
+		var i AgentContextCheck
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Package,
+			&i.InstallationID,
+			&i.Repository,
+			&i.PrNumber,
+			&i.CommitSha,
+			&i.InputsDigest,
+			&i.ScratchPackageID,
+			&i.SuiteID,
+			&i.State,
+			&i.Conclusion,
+			&i.Title,
+			&i.Summary,
+			&i.Result,
+			&i.MaxCostMillicents,
+			&i.CostMillicents,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Seq,
+			&i.DeliveredSeq,
+			&i.CheckRunID,
+			&i.DeliveryAttempts,
+			&i.DeliverAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const runningChecksOf = `-- name: RunningChecksOf :many
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks
+WHERE account_id = $1 AND package = $2 AND state = 'running' AND ($3::int = 0 OR pr_number = $3::int)
+`
+
+type RunningChecksOfParams struct {
+	AccountID pgtype.UUID
+	Package   string
+	PrNumber  int32
+}
+
+// A package's running checks; pr_number 0 means those of every pull request.
+func (q *Queries) RunningChecksOf(ctx context.Context, db DBTX, arg RunningChecksOfParams) ([]AgentContextCheck, error) {
+	rows, err := db.Query(ctx, runningChecksOf, arg.AccountID, arg.Package, arg.PrNumber)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextCheck{}
+	for rows.Next() {
+		var i AgentContextCheck
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Package,
+			&i.InstallationID,
+			&i.Repository,
+			&i.PrNumber,
+			&i.CommitSha,
+			&i.InputsDigest,
+			&i.ScratchPackageID,
+			&i.SuiteID,
+			&i.State,
+			&i.Conclusion,
+			&i.Title,
+			&i.Summary,
+			&i.Result,
+			&i.MaxCostMillicents,
+			&i.CostMillicents,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Seq,
+			&i.DeliveredSeq,
+			&i.CheckRunID,
+			&i.DeliveryAttempts,
+			&i.DeliverAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveCheckDelivery = `-- name: SaveCheckDelivery :exec
+UPDATE agent_context_checks SET check_run_id = GREATEST(check_run_id, $1), delivered_seq = GREATEST(delivered_seq, $2),
+  deliver_after = now(), delivery_attempts = 0
+WHERE id = $3
+`
+
+type SaveCheckDeliveryParams struct {
+	CheckRunID   int64
+	DeliveredSeq int64
+	ID           pgtype.UUID
+}
+
+// A state recorded while this one was sent is due at once.
+func (q *Queries) SaveCheckDelivery(ctx context.Context, db DBTX, arg SaveCheckDeliveryParams) error {
+	_, err := db.Exec(ctx, saveCheckDelivery, arg.CheckRunID, arg.DeliveredSeq, arg.ID)
+	return err
+}
+
 const saveSuiteTrial = `-- name: SaveSuiteTrial :execrows
 UPDATE agent_context_suite_trials
    SET phase = $1, outcome = $2, sandbox_id = $3, handle = $4, run_exit = $5, check_exit = $6,
@@ -4142,6 +4761,26 @@ func (q *Queries) SaveSuiteTrial(ctx context.Context, db DBTX, arg SaveSuiteTria
 		arg.N,
 		arg.Owner,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setGitChecks = `-- name: SetGitChecks :execrows
+
+UPDATE agent_context_git_sources SET checks = $1, updated_at = now() WHERE account_id = $2 AND name = $3
+`
+
+type SetGitChecksParams struct {
+	Checks    []byte
+	AccountID pgtype.UUID
+	Name      string
+}
+
+// ADR-20261218233807 amendment 11: checks on pull requests.
+func (q *Queries) SetGitChecks(ctx context.Context, db DBTX, arg SetGitChecksParams) (int64, error) {
+	result, err := db.Exec(ctx, setGitChecks, arg.Checks, arg.AccountID, arg.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -4210,13 +4849,44 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	return column_1, err
 }
 
+const suiteByID = `-- name: SuiteByID :one
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE id = $1
+`
+
+func (q *Queries) SuiteByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextSuite, error) {
+	row := db.QueryRow(ctx, suiteByID, id)
+	var i AgentContextSuite
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.Checkpoint,
+		&i.Runner,
+		&i.Spec,
+		&i.Trials,
+		&i.TimeoutSeconds,
+		&i.MaxSuccessRateDrop,
+		&i.State,
+		&i.Pass,
+		&i.ErrorCode,
+		&i.CancelRequested,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const suiteForWork = `-- name: SuiteForWork :one
-SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, p.name FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = $1
+SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, p.name, p.check_of FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = $1
 `
 
 type SuiteForWorkRow struct {
 	AgentContextSuite AgentContextSuite
 	Name              string
+	CheckOf           pgtype.Text
 }
 
 func (q *Queries) SuiteForWork(ctx context.Context, db DBTX, id pgtype.UUID) (SuiteForWorkRow, error) {
@@ -4242,6 +4912,7 @@ func (q *Queries) SuiteForWork(ctx context.Context, db DBTX, id pgtype.UUID) (Su
 		&i.AgentContextSuite.StartedAt,
 		&i.AgentContextSuite.FinishedAt,
 		&i.Name,
+		&i.CheckOf,
 	)
 	return i, err
 }
@@ -4345,6 +5016,24 @@ DELETE FROM agent_context_builds WHERE finished_at < $1::timestamptz
 
 func (q *Queries) SweepBuilds(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
 	result, err := db.Exec(ctx, sweepBuilds, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepChecks = `-- name: SweepChecks :execrows
+DELETE FROM agent_context_checks WHERE id IN (
+  SELECT id FROM agent_context_checks WHERE finished_at < $1::timestamptz ORDER BY finished_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+`
+
+type SweepChecksParams struct {
+	Cutoff pgtype.Timestamptz
+	Batch  int32
+}
+
+func (q *Queries) SweepChecks(ctx context.Context, db DBTX, arg SweepChecksParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepChecks, arg.Cutoff, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
@@ -4482,6 +5171,47 @@ func (q *Queries) TouchRun(ctx context.Context, db DBTX, arg TouchRunParams) (To
 	return i, err
 }
 
+const unusedCheckPackages = `-- name: UnusedCheckPackages :many
+SELECT p.id, p.account_id, p.name, p.description, p.live_version, p.previous_live_version, p.next_version, p.created_at, p.updated_at, p.check_of FROM agent_context_packages p
+WHERE p.check_of IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_context_suites s WHERE s.package_id = p.id AND s.state IN ('pending', 'running'))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_checks c WHERE c.account_id = p.account_id AND c.package = p.check_of
+                  AND c.scratch_package_id = p.id AND c.state = 'running')
+ORDER BY p.created_at LIMIT $1
+`
+
+// Scratch packages whose suite has ended and whose check has its result.
+func (q *Queries) UnusedCheckPackages(ctx context.Context, db DBTX, lim int32) ([]AgentContextPackage, error) {
+	rows, err := db.Query(ctx, unusedCheckPackages, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextPackage{}
+	for rows.Next() {
+		var i AgentContextPackage
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.Description,
+			&i.LiveVersion,
+			&i.PreviousLiveVersion,
+			&i.NextVersion,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CheckOf,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateContext = `-- name: UpdateContext :one
 UPDATE agent_contexts SET description = $1, sources = $2, permissions = $3,
   refresh = $4, updated_at = now()
@@ -4529,7 +5259,7 @@ SET description = $1,
     previous_live_version = $4,
     updated_at = now()
 WHERE id = $5
-RETURNING id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at
+RETURNING id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at, check_of
 `
 
 type UpdatePackageParams struct {
@@ -4559,6 +5289,7 @@ func (q *Queries) UpdatePackage(ctx context.Context, db DBTX, arg UpdatePackageP
 		&i.NextVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CheckOf,
 	)
 	return i, err
 }

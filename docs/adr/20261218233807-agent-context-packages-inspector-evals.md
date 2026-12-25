@@ -454,6 +454,19 @@ The owner asked on 2026-12-23 for the four steps that make packages easy to star
 - **Gregale's own use.** Gregale's agents run on packages through the same binding a customer uses, with no private path. The steps are in `docs/runbooks/AgentsDogfood.md`.
 - **Not in this amendment.** `refresh: push` of a code drive (ADR-20261027090019) is still stored and not acted on.
 
+## Amendment 11 (2026-12-25): checks on pull requests
+
+The owner decided on 2026-12-25 that a pull request which changes a package can be checked before it is merged: opt-in per package, with a suite and a spending limit, then automatic on every push.
+
+- **Settings.** `PUT`, `GET` and `DELETE /v1/agent-context-packages/{name}/git/checks` on a package that follows a branch: `{"suite", "max_cost_millicents"}`. The suite is §7.3's request without `version` and `proposal`. It is the owner's setting and is never read from the pull request, whose author could otherwise choose the command. `GET …/checks/{id}` shows a check with its trials. CLI: `gregale agent package git checks set|show|off`.
+- **What runs.** The sync that writes amendment 10's comment also requests the check, for the package at the merge base and the one at the pull request's head. The suite needs stored versions, and a pull request never stores one, so apid puts both into a scratch package as versions 1 and 2 (`agent_context_packages.check_of` names the real one). A scratch package is left out of lists and of the plan's package count, and is deleted when its suite has ended. Its bytes count toward the plan's storage while it exists. A hosted agent's trial sees the files under the package's real name.
+- **One check at a time.** A pull request has at most one running check per package. A commit with another package, or new settings, cancels it; one with the same package and settings gets the earlier verdict without a run. Closing the pull request, turning checks off, and disconnecting, re-pointing or deleting the package cancel it too. githubd forwards a closed pull request only when a check runs for it. One whose base branch changes keeps its check until its next push.
+- **Conclusions.** `success` and `failure` are the suite's verdict; an invalid package is a `failure`. No verdict is `neutral`, which GitHub does not count against merging: nothing to compare with, no change left, a limit reached, or trials that could not run. A cancelled check is `cancelled`.
+- **Limits.** `AgentContextChecksPerDay` 20 suites per account, apart from `AgentContextSuitesPerDay`. `max_cost_millicents` bounds the model cost of all checks of one pull request, by default $2. apid adds up the trials' context runs every few seconds and stops the suite at the limit, so calls already under way can go over it. Calls that do not go through the AI gateway are not known and not counted. Sandbox time is bounded by trials × timeout.
+- **Delivery.** apid writes `agent_context_checks`; githubd sends each new state as the GitHub check `Gregale / context <name>` and writes only the delivery columns. A check on a public repository is public, so its text holds numbers and the package's name, never a task, prompt or output.
+- **Forks** get none, as they get no comment.
+- **Not in this amendment.** GitHub's Re-run button does nothing. A pull request that does not change the package has no check, so it cannot be a required one.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

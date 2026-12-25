@@ -6,7 +6,8 @@
 SELECT pg_advisory_xact_lock(hashtextextended('agent_contexts:' || sqlc.arg(account_key)::text, 0));
 
 -- name: CountPackages :one
-SELECT count(*)::int FROM agent_context_packages WHERE account_id = @account_id;
+-- Scratch packages of pull request checks (check_of) are not the customer's.
+SELECT count(*)::int FROM agent_context_packages WHERE account_id = @account_id AND check_of IS NULL;
 
 -- name: PackageByName :one
 SELECT * FROM agent_context_packages WHERE account_id = @account_id AND name = @name;
@@ -19,7 +20,7 @@ SELECT p.*,
        (SELECT count(*) FROM agent_context_package_versions v WHERE v.package_id = p.id)::int AS version_count,
        (SELECT max(v.version) FROM agent_context_package_versions v WHERE v.package_id = p.id)::int AS latest_version
 FROM agent_context_packages p
-WHERE p.account_id = @account_id
+WHERE p.account_id = @account_id AND p.check_of IS NULL
 ORDER BY p.name;
 
 -- name: InsertPackage :one
@@ -671,7 +672,9 @@ UPDATE agent_run_contexts SET version_id = @version_id, pinned_at = now() WHERE 
 -- ADR-20261218233807 §7.3 suite evaluations.
 
 -- name: CountSuitesSince :one
-SELECT count(*)::int FROM agent_context_suites WHERE account_id = @account_id AND created_at >= @since::timestamptz;
+-- Suites of pull request checks have their own limit.
+SELECT count(*)::int FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id
+WHERE s.account_id = @account_id AND s.created_at >= @since::timestamptz AND p.check_of IS NULL;
 
 -- name: InsertSuite :one
 INSERT INTO agent_context_suites (account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials,
@@ -741,7 +744,7 @@ RETURNING t.*;
 UPDATE agent_context_suites SET state = 'running', started_at = now() WHERE id = @id AND state = 'pending';
 
 -- name: SuiteForWork :one
-SELECT sqlc.embed(s), p.name FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = @id;
+SELECT sqlc.embed(s), p.name, p.check_of FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = @id;
 
 -- name: SaveSuiteTrial :execrows
 -- Records a step and when the trial is next visited; zero rows means the
@@ -832,6 +835,9 @@ RETURNING s.account_id, s.name;
 INSERT INTO agent_context_git_syncs AS y (account_id, name, pr_number, commit_sha)
 SELECT s.account_id, s.name, @pr_number::int, @commit_sha::text FROM agent_context_git_sources s
 WHERE s.installation_id = @installation_id AND lower(s.repository) = lower(@repository::text) AND s.branch = @branch
+  -- A closed pull request only matters to a check that still runs.
+  AND (NOT @closed::boolean OR EXISTS (SELECT 1 FROM agent_context_checks c
+       WHERE c.account_id = s.account_id AND c.package = s.name AND c.pr_number = @pr_number::int AND c.state = 'running'))
 ON CONFLICT (account_id, name, pr_number) DO UPDATE SET commit_sha = excluded.commit_sha, seq = y.seq + 1, attempts = 0, run_after = now(),
   state = CASE WHEN y.state = 'running' THEN 'running' ELSE 'pending' END, finished_at = NULL, error_code = '', error = '';
 
@@ -924,3 +930,118 @@ SELECT r.id, CASE a.state WHEN 'succeeded' THEN 'success' WHEN 'cancelled' THEN 
    AND NOT EXISTS (SELECT 1 FROM agent_context_run_outcomes o WHERE o.run_id = r.id)
  ORDER BY r.last_at LIMIT @lim
 ON CONFLICT (run_id) DO NOTHING;
+
+-- ADR-20261218233807 amendment 11: checks on pull requests.
+
+-- name: SetGitChecks :execrows
+UPDATE agent_context_git_sources SET checks = @checks, updated_at = now() WHERE account_id = @account_id AND name = @name;
+
+-- name: GitChecks :one
+SELECT checks FROM agent_context_git_sources WHERE account_id = @account_id AND name = @name;
+
+-- name: HeldPullRequestSync :one
+-- The source of a pull request sync that its worker still holds.
+SELECT sqlc.embed(s) FROM agent_context_git_syncs y
+JOIN agent_context_git_sources s ON s.account_id = y.account_id AND s.name = y.name
+WHERE y.account_id = @account_id AND y.name = @name AND y.pr_number = @pr_number AND y.owner = @owner AND y.state = 'running'
+FOR UPDATE OF y;
+
+-- name: InsertCheckPackage :one
+INSERT INTO agent_context_packages (account_id, name, description, check_of)
+VALUES (@account_id, @name, @description, @check_of::text)
+RETURNING *;
+
+-- name: InsertCheck :exec
+INSERT INTO agent_context_checks (account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest,
+  scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, finished_at)
+VALUES (@account_id, @package, @installation_id, @repository, @pr_number, @commit_sha, @inputs_digest,
+  sqlc.narg('scratch_package_id'), sqlc.narg('suite_id'), @state::text, @conclusion, @title, @summary, @result, @max_cost_millicents,
+  CASE WHEN @state::text = 'done' THEN now() END);
+
+-- name: LatestCheck :one
+SELECT * FROM agent_context_checks WHERE account_id = @account_id AND package = @package AND pr_number = @pr_number
+ORDER BY created_at DESC, id LIMIT 1;
+
+-- name: CheckWithInputs :one
+-- An earlier verdict of the pull request on the same package contents and
+-- suite.
+SELECT * FROM agent_context_checks WHERE account_id = @account_id AND package = @package AND pr_number = @pr_number
+  AND inputs_digest = @inputs_digest AND conclusion IN ('success', 'failure')
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: ChecksCost :one
+-- What the pull request's checks have cost so far, open suites included.
+SELECT COALESCE(sum(c.cost_millicents), 0)::bigint FROM agent_context_checks c
+WHERE c.account_id = @account_id AND c.package = @package AND c.pr_number = @pr_number;
+
+-- name: CountCheckSuitesSince :one
+SELECT count(*)::int FROM agent_context_checks WHERE account_id = @account_id AND suite_id IS NOT NULL AND created_at >= @since::timestamptz;
+
+-- name: RefreshCheckCosts :exec
+-- The model cost of every check whose scratch package still exists.
+UPDATE agent_context_checks c SET cost_millicents = u.cost
+FROM (
+  SELECT k.id, COALESCE(sum(r.cost_millicents), 0)::bigint AS cost
+    FROM agent_context_packages p
+    JOIN agent_context_checks k ON k.scratch_package_id = p.id
+    JOIN agent_context_suite_trials t ON t.suite_id = k.suite_id
+    JOIN agent_context_runs r ON r.account_id = k.account_id AND r.run_key = t.run_key
+   WHERE p.check_of IS NOT NULL
+   GROUP BY k.id) u
+WHERE c.id = u.id AND c.cost_millicents < u.cost;
+
+-- name: RunningChecks :many
+SELECT * FROM agent_context_checks WHERE state = 'running' ORDER BY created_at LIMIT @lim;
+
+-- name: RunningChecksOf :many
+-- A package's running checks; pr_number 0 means those of every pull request.
+SELECT * FROM agent_context_checks
+WHERE account_id = @account_id AND package = @package AND state = 'running' AND (@pr_number::int = 0 OR pr_number = @pr_number::int);
+
+-- name: SuiteByID :one
+SELECT * FROM agent_context_suites WHERE id = @id;
+
+-- name: FinishCheck :execrows
+UPDATE agent_context_checks SET state = 'done', conclusion = @conclusion, title = @title, summary = @summary, result = @result,
+  finished_at = now(), seq = seq + 1, delivery_attempts = 0, deliver_after = now()
+WHERE id = @id AND state = 'running';
+
+-- name: ListChecks :many
+SELECT * FROM agent_context_checks WHERE account_id = @account_id AND package = @package ORDER BY created_at DESC, id LIMIT @lim;
+
+-- name: GetCheck :one
+SELECT * FROM agent_context_checks WHERE account_id = @account_id AND package = @package AND id = @id;
+
+-- name: UnusedCheckPackages :many
+-- Scratch packages whose suite has ended and whose check has its result.
+SELECT p.* FROM agent_context_packages p
+WHERE p.check_of IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_context_suites s WHERE s.package_id = p.id AND s.state IN ('pending', 'running'))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_checks c WHERE c.account_id = p.account_id AND c.package = p.check_of
+                  AND c.scratch_package_id = p.id AND c.state = 'running')
+ORDER BY p.created_at LIMIT @lim;
+
+-- name: SweepChecks :execrows
+DELETE FROM agent_context_checks WHERE id IN (
+  SELECT id FROM agent_context_checks WHERE finished_at < @cutoff::timestamptz ORDER BY finished_at LIMIT @batch FOR UPDATE SKIP LOCKED);
+
+-- githubd: delivery of the checks to GitHub.
+
+-- name: ClaimCheckDelivery :one
+-- Leases one check whose newest state GitHub does not have yet.
+UPDATE agent_context_checks c SET delivery_attempts = c.delivery_attempts + 1,
+  deliver_after = now() + make_interval(secs => @lease_seconds::int)
+FROM (
+  SELECT id FROM agent_context_checks WHERE delivered_seq < seq AND deliver_after <= now()
+  ORDER BY deliver_after FOR UPDATE SKIP LOCKED LIMIT 1) due
+WHERE c.id = due.id
+RETURNING c.*;
+
+-- name: SaveCheckDelivery :exec
+-- A state recorded while this one was sent is due at once.
+UPDATE agent_context_checks SET check_run_id = GREATEST(check_run_id, @check_run_id), delivered_seq = GREATEST(delivered_seq, @delivered_seq),
+  deliver_after = now(), delivery_attempts = 0
+WHERE id = @id;
+
+-- name: DelayCheckDelivery :exec
+UPDATE agent_context_checks SET deliver_after = now() + make_interval(secs => @delay_seconds::int) WHERE id = @id AND seq = @seq;

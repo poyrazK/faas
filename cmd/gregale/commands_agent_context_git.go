@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	agentContextGitUsage        = "usage: gregale agent package git <connect|status|sync|disconnect> <name> [flags]"
+	agentContextGitUsage        = "usage: gregale agent package git <connect|status|sync|checks|disconnect> <name> [flags]"
 	agentContextGitConnectUsage = "usage: gregale agent package git connect <name> --repo OWNER/REPO [--branch BRANCH] [--path DIR] [--installation ID] [--live] [--no-wait]"
 	agentContextGitWait         = 3 * time.Minute
 )
@@ -30,6 +30,8 @@ func cmdAgentContextGit(args []string) int {
 		return cmdAgentContextGitConnect(args[1:])
 	case "sync":
 		return cmdAgentContextGitSync(args[1:])
+	case "checks":
+		return cmdAgentContextGitChecks(args[1:])
 	case "status", "disconnect":
 	default:
 		printCommandValidation(os.Stderr, "unknown agent package git subcommand %q\n", action)
@@ -163,6 +165,9 @@ func printAgentContextGit(src api.AgentContextGitSource) int {
 			version = fmt.Sprintf(" as version %d", *src.SyncedVersion)
 		}
 		_, _ = fmt.Fprintf(osStdout, "Synced %.12s%s\n", src.SyncedCommit, version)
+	}
+	if src.Checks {
+		_, _ = fmt.Fprintf(osStdout, "Pull requests that change it get a check; see gregale agent package git checks show %s\n", src.Package)
 	}
 	switch src.State {
 	case api.AgentContextGitSyncFailed:

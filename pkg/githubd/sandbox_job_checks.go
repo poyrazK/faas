@@ -136,9 +136,22 @@ func retrySandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, check
 	return store.DelaySandboxJobPullRequestCheck(ctx, check, min(5*time.Second<<min(check.Attempts, 8), 15*time.Minute))
 }
 
-// writeSandboxJobCheck creates or updates the Check and returns its ID. The
-// external ID finds a Check whose create was answered but never recorded.
 func (c *ChecksAPI) writeSandboxJobCheck(ctx context.Context, check agentstore.SandboxJobPullRequestCheck, payload checkRunRequest) (int64, error) {
+	return c.writeCheckRun(ctx, checkRunTarget{InstallationID: check.InstallationID, Repository: check.Repository, HeadSHA: check.HeadSHA, ID: check.ID}, payload)
+}
+
+// checkRunTarget is the commit a Check belongs to, and the Check's ID once
+// GitHub gave it one.
+type checkRunTarget struct {
+	InstallationID int64
+	Repository     string
+	HeadSHA        string
+	ID             int64
+}
+
+// writeCheckRun creates or updates the Check and returns its ID. The
+// external ID finds a Check whose create was answered but never recorded.
+func (c *ChecksAPI) writeCheckRun(ctx context.Context, check checkRunTarget, payload checkRunRequest) (int64, error) {
 	token, err := c.Tokens.Token(ctx, check.InstallationID)
 	if err != nil {
 		return 0, fmt.Errorf("%w: installation token: %w", ci.ErrGitHubUnavailable, err)
@@ -156,11 +169,11 @@ func (c *ChecksAPI) writeSandboxJobCheck(ctx context.Context, check agentstore.S
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return 0, fmt.Errorf("encode sandbox job Check: %w", err)
+		return 0, fmt.Errorf("encode Check: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return 0, fmt.Errorf("build sandbox job Check request: %w", err)
+		return 0, fmt.Errorf("build Check request: %w", err)
 	}
 	setGitHubHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")
