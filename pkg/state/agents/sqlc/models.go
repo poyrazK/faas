@@ -15,6 +15,7 @@ type Account struct {
 	SuspendedReason pgtype.Text
 	AbuseHoldAt     pgtype.Timestamptz
 	AbuseHoldReason pgtype.Text
+	OverageCapCents pgtype.Int8
 }
 
 type AccountAbuseStrike struct {
@@ -23,6 +24,14 @@ type AccountAbuseStrike struct {
 	Reason    string
 	AppID     pgtype.UUID
 	StruckAt  pgtype.Timestamptz
+}
+
+type AccountSpendCapHold struct {
+	AccountID     pgtype.UUID
+	Month         pgtype.Date
+	CapCents      int64
+	ObservedCents int64
+	ReachedAt     pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -1259,6 +1268,7 @@ type Org struct {
 	SuspendedReason        pgtype.Text
 	AbuseHoldAt            pgtype.Timestamptz
 	AbuseHoldReason        pgtype.Text
+	OverageCapCents        pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
 }
 
