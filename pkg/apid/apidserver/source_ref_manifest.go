@@ -1294,7 +1294,7 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 			// keeps its own offer.
 			problem := api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
 			if string(quota.Scope) != api.CronQuotaScopeFrequency {
-				problem.WithPlanUpgrade(plan, api.PlanFitsCrons(string(quota.Scope), quota.Observed))
+				problem = problem.WithPlanUpgrade(plan, api.PlanFitsCrons(string(quota.Scope), quota.Observed))
 			}
 			return problem
 		}

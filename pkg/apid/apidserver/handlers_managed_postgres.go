@@ -111,7 +111,7 @@ func managedPostgresNotInPlan(plan api.Plan) bool {
 func managedPostgresPlanDenied(w http.ResponseWriter, plan api.Plan, detail string) {
 	problem := managedPostgresPlanProblem(plan, detail)
 	if managedPostgresNotInPlan(plan) {
-		problem.WithPlanUpgrade(plan, func(next api.Limits) bool { return api.ManagedPostgresIncluded(next.Plan) })
+		problem = problem.WithPlanUpgrade(plan, func(next api.Limits) bool { return api.ManagedPostgresIncluded(next.Plan) })
 	}
 	api.WriteProblem(w, problem)
 }
