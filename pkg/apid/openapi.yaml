@@ -53928,11 +53928,7 @@ paths:
       operationId: getProjectEnvironment
       summary: Inspect one project environment.
       parameters:
-        - name: include
-          in: query
-          required: false
-          description: Set to `deletion` to also list the databases and buckets that deleting the environment removes.
-          schema: { type: string, enum: [deletion] }
+        - $ref: '#/components/parameters/ProjectEnvironmentInclude'
       responses:
         '200':
           description: Project environment.
@@ -88844,11 +88840,7 @@ paths:
       operationId: getOrgProjectEnvironment
       summary: "Inspect a registered company project environment."
       parameters:
-        - name: include
-          in: query
-          required: false
-          description: Set to `deletion` to also list the databases and buckets that deleting the environment removes.
-          schema: { type: string, enum: [deletion] }
+        - $ref: '#/components/parameters/ProjectEnvironmentInclude'
       responses:
         '200':
           description: "Company environment metadata and current release state."
@@ -99656,6 +99648,12 @@ components:
       schema:
         type: string
         pattern: ^[a-z0-9][a-z0-9-]{0,62}$
+    ProjectEnvironmentInclude:
+      name: include
+      in: query
+      required: false
+      description: Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+      schema: { type: string, enum: [deletion] }
     OrgProjectEnvironment:
       name: environment
       in: path
