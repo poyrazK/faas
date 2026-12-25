@@ -354,7 +354,12 @@ func (s *Service) ListBuckets(w http.ResponseWriter, r *http.Request, acct state
 		view.ResumableVerifiedDownloads = backend.ResumableVerifiedDownloads
 		items = append(items, view)
 	}
-	httpkit.WriteJSON(w, 200, s.objectBucketCatalog(items))
+	catalog := s.objectBucketCatalog(items)
+	if catalog.DefaultScope, err = s.ReleasedBucketScope(r.Context(), app, api.DefaultEnvScope); err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	httpkit.WriteJSON(w, 200, catalog)
 }
 
 func (s *Service) objectBucketCatalog(items []BucketView) api.ObjectBucketList {
@@ -417,6 +422,31 @@ func (s *Service) ReleasedBucketScope(ctx context.Context, app state.App, scope 
 		return "production", nil
 	}
 	return scope, nil
+}
+
+// confirmBucketScope returns the bucket reserved for requested in the scope it
+// has now. A first production release that commits before the reservation does
+// not move the new bucket.
+func (s *Service) confirmBucketScope(ctx context.Context, st state.ObjectBucketStore, app state.App, requested string, b state.ObjectBucket) (state.ObjectBucket, *api.Problem) {
+	unconfirmed := func() (state.ObjectBucket, *api.Problem) {
+		return b, api.ErrCapacity("the bucket was reserved, but its environment could not be confirmed; try again")
+	}
+	now, err := s.ReleasedBucketScope(ctx, app, requested)
+	if err != nil {
+		return unconfirmed()
+	}
+	if now == b.Scope {
+		return b, nil
+	}
+	current, err := st.GetObjectBucket(ctx, b.AccountID, b.AppID, b.ID)
+	if err != nil {
+		return unconfirmed()
+	}
+	if current.Scope != now {
+		return b, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
+			fmt.Sprintf("the project's first production release started while bucket %q was created, so production does not have it; delete bucket %s and create it again", b.Name, b.ID))
+	}
+	return current, nil
 }
 
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -489,21 +519,10 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 		BucketProblem(w, err)
 		return
 	}
-	// A first production release that commits before this reservation does not
-	// move the new bucket.
-	if now, err := s.ReleasedBucketScope(r.Context(), app, requested); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("the bucket was reserved, but its environment could not be confirmed; create it again"))
+	var prob *api.Problem
+	if b, prob = s.confirmBucketScope(r.Context(), st, app, requested, b); prob != nil {
+		api.WriteProblem(w, prob)
 		return
-	} else if now != b.Scope && now != req.Scope {
-		if b, err = st.GetObjectBucket(r.Context(), acct.ID, app.ID, b.ID); err != nil {
-			BucketProblem(w, err)
-			return
-		}
-		if b.Scope != now {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
-				fmt.Sprintf("the project's first production release started while bucket %q was created, so production does not have it; delete bucket %s and create it again", b.Name, b.ID)))
-			return
-		}
 	}
 	if b.State == "ready" {
 		httpkit.WriteJSON(w, 200, viewBucket(b))

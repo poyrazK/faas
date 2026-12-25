@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -153,7 +154,17 @@ func (s *Service) EnsureManifestBuckets(ctx context.Context, acct state.Account,
 	if len(buckets) == 0 {
 		return nil, nil
 	}
-	// Repeat the plan's checks: the apply may run long after the plan.
+	// Repeat the plan's scope and checks: the apply may run long after the
+	// plan, and a first production release may have moved the app's buckets.
+	buckets = slices.Clone(buckets)
+	requested := make([]string, len(buckets))
+	for i := range buckets {
+		scope, err := s.ReleasedBucketScope(ctx, app, buckets[i].Scope)
+		if err != nil {
+			return nil, err
+		}
+		requested[i], buckets[i].Scope = buckets[i].Scope, scope
+	}
 	if err := s.CheckManifestBuckets(ctx, acct, &app, buckets); err != nil {
 		return nil, err
 	}
@@ -165,14 +176,17 @@ func (s *Service) EnsureManifestBuckets(ctx context.Context, acct state.Account,
 	// Like the CLI deploy: one derive list per resolved bucket, or the last
 	// entry would silently replace the others' rules.
 	deriveEntries := map[string]string{}
-	for _, want := range buckets {
+	for i, want := range buckets {
 		var bucket state.ObjectBucket
 		if want.Create {
 			reserved, err := s.reserveBucket(ctx, store, acct.ID, app.ID, CreateBucketRequest{Name: want.Name, Scope: want.Scope, Region: want.Region})
 			if err != nil {
 				return nil, fmt.Errorf("bucket %q: %w", want.Name, err)
 			}
-			bucket = reserved
+			var prob *api.Problem
+			if bucket, prob = s.confirmBucketScope(ctx, store, app, requested[i], reserved); prob != nil {
+				return prob, nil
+			}
 			if bucket.State == "provisioning" {
 				if bucket, err = s.ProvisionBucket(ctx, store, bucket); err != nil {
 					return nil, fmt.Errorf("bucket %q: %w", want.Name, err)

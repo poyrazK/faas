@@ -123,6 +123,12 @@ SELECT a.id::text AS app_id, a.slug,
       AND c.rotation_parent_id IS NULL AND c.url_request IS NULL), '[]'::jsonb)::jsonb AS bucket_bindings,
   ARRAY(SELECT d.name FROM object_buckets d JOIN object_buckets p ON p.app_id = d.app_id AND p.name = d.name AND p.scope = 'production' AND p.state <> 'deleted'
     WHERE d.app_id = a.id AND d.scope = 'default' AND d.state NOT IN ('deleting', 'deleted') ORDER BY d.name)::text[] AS bucket_clashes,
+  -- A clone records its source buckets with their scope, and holds a write
+  -- fence on them, until it is ready or cleaned up.
+  EXISTS (SELECT 1 FROM object_buckets d WHERE d.app_id = a.id AND d.scope = 'default' AND d.state NOT IN ('deleting', 'deleted')
+    AND (EXISTS (SELECT 1 FROM object_bucket_write_fences f WHERE f.bucket_id = d.id)
+      OR EXISTS (SELECT 1 FROM project_environment_clone_operations o WHERE o.project_id = a.project_id AND o.source_environment IN ('default', 'production')
+        AND o.status IN ('pending', 'capturing', 'copying', 'publishing', 'compensating')))) AS buckets_cloning,
   array_remove(ARRAY[
     CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
     CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,

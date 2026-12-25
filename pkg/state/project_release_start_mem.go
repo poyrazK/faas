@@ -64,6 +64,7 @@ func (m *MemStore) projectReleaseStartLocked(accountID, projectID string) (Proje
 		}
 		row.connections = m.releaseStartConnectionsLocked(appID)
 		row.buckets, row.bucketClashes = m.releaseStartBucketsLocked(appID)
+		row.bucketsCloning = m.releaseStartBucketsCloningLocked(projectID, appID)
 		rows = append(rows, row)
 	}
 	return buildProjectReleaseStart(m.activeProjectReleaseSets[releaseKey(projectID, "production")], rows)
@@ -110,6 +111,22 @@ func (m *MemStore) releaseStartBucketsLocked(appID string) (bindings []releaseSt
 	}
 	slices.Sort(clashes)
 	return bindings, clashes
+}
+
+// releaseStartBucketsCloningLocked matches the query's buckets_cloning.
+func (m *MemStore) releaseStartBucketsCloningLocked(projectID, appID string) bool {
+	cloning := false
+	for _, op := range m.projectEnvironmentCloneOperations {
+		_, production := releaseStartScope(op.SourceEnvironment)
+		cloning = cloning || op.ProjectID == projectID && production &&
+			!slices.Contains([]string{CloneOperationReady, CloneOperationFailed, CloneOperationCompensated}, op.Status)
+	}
+	for id, b := range m.objectBuckets {
+		if _, fenced := m.objectWriteFences[id]; releaseStartMovesBucket(b, appID) && (cloning || fenced) {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseStartMovesBucket reports whether a start moves b to production.

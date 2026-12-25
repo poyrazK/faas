@@ -197,8 +197,10 @@ func (s *Service) keylessBucketNameProblem(ctx context.Context, acct state.Accou
 }
 
 // preferScope drops a bucket's binding in the other production lane when scope
-// has its own: after a first production release an app holds one in both.
-func preferScope(held []heldKeylessBucket, scope string) []heldKeylessBucket {
+// has its own: while a first production release starts, an app holds one in
+// both. An app in a production release (released) uses only scope's own ones, so
+// revoking its production binding does not fall back to the replaced one.
+func preferScope(held []heldKeylessBucket, scope string, released bool) []heldKeylessBucket {
 	scope = cmp.Or(scope, api.DefaultEnvScope)
 	own := map[string]bool{}
 	for _, h := range held {
@@ -207,7 +209,7 @@ func preferScope(held []heldKeylessBucket, scope string) []heldKeylessBucket {
 		}
 	}
 	return slices.DeleteFunc(held, func(h heldKeylessBucket) bool {
-		return own[h.bucket.ID] && cmp.Or(h.binding.ManagedScope, api.DefaultEnvScope) != scope
+		return (released || own[h.bucket.ID]) && cmp.Or(h.binding.ManagedScope, api.DefaultEnvScope) != scope
 	})
 }
 
@@ -219,7 +221,11 @@ func (s *Service) ResolveKeylessBinding(ctx context.Context, acct state.Account,
 	if err != nil {
 		return state.ObjectS3Credential{}, state.ObjectBucket{}, false, err
 	}
-	held = preferScope(held, scope)
+	released, err := state.AppInProductionRelease(ctx, s.Host.Store(), caller)
+	if err != nil {
+		return state.ObjectS3Credential{}, state.ObjectBucket{}, false, err
+	}
+	held = preferScope(held, scope, released)
 	if bucketName == "" {
 		if !onlyWhenUnnamed || len(held) == 0 {
 			return state.ObjectS3Credential{}, state.ObjectBucket{}, false, nil

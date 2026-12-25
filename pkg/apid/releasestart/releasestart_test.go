@@ -65,6 +65,7 @@ func TestBlockers(t *testing.T) {
 		{name: "no room for two bucket keys", start: buckets(api.MaxObjectS3CredentialsPerBucket-1, state.ProjectReleaseStartBucket{SourceID: "b"}, state.ProjectReleaseStartBucket{SourceID: "c"}), want: []string{"bucket_key_limit"}},
 		{name: "no new bucket key at the limit", start: buckets(api.MaxObjectS3CredentialsPerBucket, state.ProjectReleaseStartBucket{SourceID: "b", ProductionID: "p"})},
 		{name: "production bucket of the same name", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketClashes = []string{"assets"} }), want: []string{"production_bucket_exists"}},
+		{name: "buckets being cloned", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketsCloning = true }), want: []string{"environment_clone_running"}},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
 		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},

@@ -58,6 +58,16 @@ func TestProjectReleaseStartMovesBuckets(t *testing.T) {
 	bind(assets.ID, api.CreateObjectStorageComputeBindingRequest{Permission: api.ObjectBucketPermissionReadWrite, Prefix: "ASSETS"})
 	bind(logs.ID, api.CreateObjectStorageComputeBindingRequest{Permission: api.ObjectBucketPermissionRead, Prefix: "LOGS", Keyless: true})
 
+	// newBuckets is where the bucket list says a bucket without a scope belongs.
+	newBuckets := func() string {
+		t.Helper()
+		var list api.ObjectBucketList
+		must(json.Unmarshal(e.Do(t, http.MethodGet, buckets, nil, nil).Body.Bytes(), &list))
+		return list.DefaultScope
+	}
+	if got := newBuckets(); got != api.DefaultEnvScope {
+		t.Fatalf("default scope before the start = %q", got)
+	}
 	// keys returns prefix/scope/permission of the app's active bindings.
 	keys := func() (out []string) {
 		t.Helper()
@@ -137,14 +147,20 @@ func TestProjectReleaseStartMovesBuckets(t *testing.T) {
 	if again.ID != assets.ID || again.Scope != "production" {
 		t.Fatalf("create the bucket again = %+v, want the moved %s", again, assets.ID)
 	}
+	if got := newBuckets(); got != "production" {
+		t.Fatalf("default scope after the start = %q", got)
+	}
 	// A deploy without an environment means production now.
 	declared := object.ManifestBucket{Name: "assets", Scope: api.DefaultEnvScope}
 	if got, err := srv.ReleasedManifestBucketsForTest(ctx, app, declared); err != nil || len(got) != 1 || got[0].Scope != "production" {
 		t.Fatalf("declared bucket after the start = %+v %v", got, err)
 	}
-	if problem := srv.ApplyProjectManifestBucketsForTest(ctx, acct, app, []object.ManifestBucket{{Name: "assets", Scope: "production", Prefix: "ASSETS",
-		Permission: api.ObjectBucketPermissionReadWrite, Label: "compute", Create: true}}); problem != nil {
-		t.Fatalf("manifest deploy after the start: %+v", problem)
+	// So does one planned before the start and applied after it.
+	for _, scope := range []string{"production", api.DefaultEnvScope} {
+		if problem := srv.ApplyProjectManifestBucketsForTest(ctx, acct, app, []object.ManifestBucket{{Name: "assets", Scope: scope, Prefix: "ASSETS",
+			Permission: api.ObjectBucketPermissionReadWrite, Label: "compute", Create: true}}); problem != nil {
+			t.Fatalf("manifest deploy in %s after the start: %+v", scope, problem)
+		}
 	}
 	if got := keys(); !slices.Equal(got, want) {
 		t.Fatalf("bindings after a manifest deploy = %v, want %v", got, want)

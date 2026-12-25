@@ -152,6 +152,24 @@ func projectReleaseStartBuckets(t *testing.T, store state.Store) {
 	refused("a production bucket of the same name")
 	f.finishBucket(t, clash.ID, "deleting", "deleted")
 
+	// A running clone of production recorded the buckets with their scope.
+	clones := store.(state.ProjectEnvironmentCloneOperationStore)
+	clone, err := clones.CreateProjectEnvironmentCloneOperation(ctx, state.ProjectEnvironmentCloneOperation{AccountID: f.acct.ID, ProjectID: f.project.ID,
+		SourceEnvironment: "production", TargetEnvironment: "copy", IdempotencyKey: "clone-buckets", SourceRevisionHash: strings.Repeat("a", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.plan(t); !got.Apps[0].BucketsCloning || got.Hash != plan.Hash {
+		t.Fatalf("plan during a clone = %+v", got.Apps[0])
+	}
+	refused("a running clone")
+	if _, err := clones.AdvanceProjectEnvironmentCloneOperation(ctx, f.acct.ID, f.project.ID, clone.ID, clone.Status, state.CloneOperationFailed, clone.Revision, nil, "copy_failed"); err != nil {
+		t.Fatal(err)
+	}
+	if f.plan(t).Apps[0].BucketsCloning {
+		t.Fatal("a failed clone without a write fence still stops the start")
+	}
+
 	if err := publish(); err != nil {
 		t.Fatalf("publish: %v", err)
 	}

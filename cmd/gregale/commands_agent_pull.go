@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -171,7 +172,7 @@ func readAgentNames(ctx context.Context, client *Client, agents []api.Agent, app
 			return names, fmt.Errorf("read buckets: %w", err)
 		}
 		for _, b := range list.Items {
-			if b.Scope == "" || b.Scope == api.DefaultEnvScope {
+			if b.Scope == "" || b.Scope == cmp.Or(list.DefaultScope, api.DefaultEnvScope) {
 				names.buckets[b.ID] = b.Name
 			}
 		}

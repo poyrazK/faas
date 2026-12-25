@@ -244,6 +244,9 @@ func bucketBlockers(app state.ProjectReleaseStartApp, add func(code, app, format
 			add("production_binding_differs", app.Slug, "production has another bucket binding for the %s_* variables, which no deployment uses today; delete binding %s on bucket %s first", b.Prefix, b.ProductionID, b.BucketName)
 		}
 	}
+	if app.BucketsCloning {
+		add("environment_clone_running", app.Slug, "an environment is being cloned from production with this app's buckets; try again when the clone is ready or cleaned up")
+	}
 	for _, name := range app.BucketClashes {
 		add("production_bucket_exists", app.Slug, "production has another bucket named %s, so the one in use cannot move there; delete the production bucket no deployment uses first", name)
 	}

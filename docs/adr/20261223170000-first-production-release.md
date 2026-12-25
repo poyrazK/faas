@@ -105,9 +105,14 @@ Option 3, as `gregale environment release-sets start <project>`:
   look for a bucket in the scope they work in; left in `default`, the next
   atomic deploy would create an empty bucket of the same name. Only the scope
   column changes: the objects, the provider's bucket and every key stay. A
-  `production` bucket of the same name stops the plan. After the switch, a
+  `production` bucket of the same name stops the plan, and so does a clone of
+  production that has not finished: it recorded the buckets with their scope,
+  and would keep its write fence on one that moved. After the switch, a
   bucket created or declared without an environment belongs to `production`,
   and a binding request that read the bucket before the switch answers 409.
+  The bucket list names that environment in `default_scope`, for clients that
+  look a bucket up by name. A keyless binding then answers only deployments of
+  its own scope, so revoking the production one ends production's access.
 - It cannot be undone. Deactivating a release set needs an older weighted
   `production` deployment, which the first release does not have. The command
   says so before it starts.

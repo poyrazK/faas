@@ -61,6 +61,9 @@ type ProjectReleaseStartApp struct {
 	// BucketClashes names the app's default buckets that cannot move to
 	// production, because production has another bucket of that name.
 	BucketClashes []string
+	// BucketsCloning: an environment clone still reads the app's default
+	// buckets, so they cannot move to production.
+	BucketsCloning bool
 	// Connections are other resources bound to the default lane that cannot
 	// be moved yet (secret_group, secret_sync, ...).
 	Connections []string
@@ -192,6 +195,7 @@ type releaseStartRow struct {
 	postgresCount              int
 	buckets                    []releaseStartBucket
 	bucketClashes              []string
+	bucketsCloning             bool
 	connections                []string
 }
 
@@ -329,7 +333,7 @@ func buildProjectReleaseStart(activeID string, rows []releaseStartRow) (ProjectR
 	slices.SortFunc(rows, func(a, b releaseStartRow) int { return strings.Compare(a.slug, b.slug) })
 	for _, row := range rows {
 		app := ProjectReleaseStartApp{AppID: row.appID, Slug: row.slug, RetentionSeconds: row.retention, Connections: row.connections,
-			Buckets: compareReleaseStartBuckets(row.buckets), BucketClashes: row.bucketClashes}
+			Buckets: compareReleaseStartBuckets(row.buckets), BucketClashes: row.bucketClashes, BucketsCloning: row.bucketsCloning}
 		for _, d := range row.deployments {
 			if d.Scope == "production" {
 				app.ProductionServing = true
@@ -401,7 +405,7 @@ func (p ProjectReleaseStart) copyable(planned ProjectReleaseStart, replace bool)
 // is the one the caller planned, and production has exactly its values.
 func (p ProjectReleaseStart) publishable(hash string) bool {
 	return p.Hash == hash && p.ActiveReleaseID == "" && !p.valuesChanged() && !slices.ContainsFunc(p.Apps, func(a ProjectReleaseStartApp) bool {
-		return a.SourceDeploymentID == "" || a.ProductionServing || a.MissingValues > 0 || len(a.Connections)+len(a.BucketClashes) > 0 ||
+		return a.SourceDeploymentID == "" || a.ProductionServing || a.MissingValues > 0 || a.BucketsCloning || len(a.Connections)+len(a.BucketClashes) > 0 ||
 			slices.ContainsFunc(a.Buckets, func(b ProjectReleaseStartBucket) bool { return b.ProductionID == "" || b.Blocked != "" }) ||
 			slices.ContainsFunc(a.Postgres, func(b ProjectReleaseStartPostgres) bool { return b.ProductionID == "" || b.Blocked != "" })
 	})
@@ -430,7 +434,7 @@ func projectReleaseStartTx(ctx context.Context, tx pgx.Tx, accountID, projectID 
 	rows := make([]releaseStartRow, 0, len(read))
 	for _, r := range read {
 		row := releaseStartRow{appID: r.AppID, slug: r.Slug, retention: int(r.RetentionSeconds), connections: r.Connections,
-			variableCount: int(r.VariableCount), secretCount: int(r.SecretCount), postgresCount: int(r.PostgresBindingCount), bucketClashes: r.BucketClashes}
+			variableCount: int(r.VariableCount), secretCount: int(r.SecretCount), postgresCount: int(r.PostgresBindingCount), bucketClashes: r.BucketClashes, bucketsCloning: r.BucketsCloning}
 		for raw, into := range map[*[]byte]any{&r.Deployments: &row.deployments, &r.Variables: &row.variables, &r.Secrets: &row.secrets,
 			&r.PostgresBindings: &row.postgres, &r.BucketBindings: &row.buckets} {
 			if err := json.Unmarshal(*raw, into); err != nil {

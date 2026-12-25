@@ -6,8 +6,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// adr: 20261223170000 — after a first production release an app holds a
-// keyless binding on one bucket in both production scopes.
+// adr: 20261223170000 — a first production release gives an app a second
+// keyless binding on the bucket. Once it serves, only the caller's scope counts.
 func TestPreferScope(t *testing.T) {
 	held := func(id, scope, bucket string) heldKeylessBucket {
 		return heldKeylessBucket{binding: state.ObjectS3Credential{ID: id, ManagedScope: scope}, bucket: state.ObjectBucket{ID: bucket}}
@@ -15,17 +15,20 @@ func TestPreferScope(t *testing.T) {
 	old, current, other := held("old", "default", "assets"), held("current", "production", "assets"), held("other", "default", "logs")
 	for _, tc := range []struct {
 		name, scope string
+		released    bool
 		in          []heldKeylessBucket
 		want        string
 	}{
-		{"release", "production", []heldKeylessBucket{old, current}, "current"},
-		{"replaced deployment", "default", []heldKeylessBucket{old, current}, "old"},
-		{"empty scope is default", "", []heldKeylessBucket{old, current}, "old"},
-		{"only the other lane", "production", []heldKeylessBucket{old}, "old"},
-		{"other buckets stay", "production", []heldKeylessBucket{old, current, other}, "current,other"},
+		{"release", "production", true, []heldKeylessBucket{old, current}, "current"},
+		{"replaced deployment", "default", true, []heldKeylessBucket{old, current}, "old"},
+		{"empty scope is default", "", true, []heldKeylessBucket{old, current}, "old"},
+		{"revoked production binding", "production", true, []heldKeylessBucket{old, other}, ""},
+		{"while starting", "production", false, []heldKeylessBucket{old, current}, "current"},
+		{"only the other lane", "production", false, []heldKeylessBucket{old}, "old"},
+		{"other buckets stay", "production", false, []heldKeylessBucket{old, current, other}, "current,other"},
 	} {
 		got := ""
-		for i, h := range preferScope(tc.in, tc.scope) {
+		for i, h := range preferScope(tc.in, tc.scope, tc.released) {
 			if i > 0 {
 				got += ","
 			}
