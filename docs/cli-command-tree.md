@@ -232,7 +232,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions list` | `gregale agent mission list` |
 | `gregale agents missions participants` | `gregale agent mission participants` |
 | `gregale agents missions read` | `gregale agent mission read` |
-| `gregale agents missions remove` | `gregale agent mission remove` |
+| `gregale agents missions revoke` | `gregale agent mission revoke` |
 | `gregale agents missions start` | `gregale agent mission start` |
 | `gregale agents missions task answer` | `gregale agent mission task answer` |
 | `gregale agents missions task block` | `gregale agent mission task block` |
@@ -242,14 +242,14 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions task complete` | `gregale agent mission task complete` |
 | `gregale agents missions task create` | `gregale agent mission task create` |
 | `gregale agents missions task fail` | `gregale agent mission task fail` |
+| `gregale agents missions task get` | `gregale agent mission task get` |
 | `gregale agents missions task list` | `gregale agent mission task list` |
 | `gregale agents missions task redact` | `gregale agent mission task redact` |
 | `gregale agents missions task release` | `gregale agent mission task release` |
 | `gregale agents missions task renew` | `gregale agent mission task renew` |
 | `gregale agents missions task reopen` | `gregale agent mission task reopen` |
 | `gregale agents missions task run` | `gregale agent mission task run` |
-| `gregale agents missions task show` | `gregale agent mission task show` |
-| `gregale agents missions worker add` | `gregale agent mission worker add` |
+| `gregale agents missions worker create` | `gregale agent mission worker create` |
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |

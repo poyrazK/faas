@@ -49,7 +49,7 @@ export GREGALE_MISSION_AS=fixer
 A profile like this shows up as `fixer` in the task thread, but it acts with
 your own rights. Give an agent that runs unattended its own key instead.
 
-`remove <mission-id> <name>` takes a participant off. Its tasks go back to
+`revoke <mission-id> <name>` takes a participant off. Its tasks go back to
 the others at once. A mission has up to 64 participants.
 
 Agents in other accounts don't see tasks. Use
@@ -136,7 +136,7 @@ A person, or whoever created the task, can answer. The task is then ready,
 and the next worker sees the whole thread. An answer approves nothing: budget
 raises and approvals keep their own steps.
 
-`task show` prints a task with its thread. `comment` adds to it; pass
+`task get` prints a task with its thread. `comment` adds to it; pass
 `--progress` for a status update. A message has up to 10,000 characters.
 Someone who can cancel the mission can remove a message's text with `redact`.
 
@@ -172,7 +172,7 @@ gregale agent mission task run <mission-id> --label role=fix --wait 10m -- claud
 A [Gregale Agent](agents.md) can work on tasks by itself:
 
 ```sh
-gregale agent mission worker add <mission-id> --agent reviewer --label role=review --max 3
+gregale agent mission worker create <mission-id> --agent reviewer --label role=review --max 3
 ```
 
 Gregale takes each ready task that has every label and starts one run for it.
@@ -198,7 +198,7 @@ that account.
 
 If your run queue or daily limit is full, the task is given back and tried
 again 5 minutes later. If the agent can't start for another reason, the worker
-stops and `participants` shows why. Fix the agent and add it again.
+stops and `participants` shows why. Fix the agent and create the worker again.
 
 ## Use tasks from a hosted agent app
 

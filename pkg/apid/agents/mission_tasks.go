@@ -455,7 +455,7 @@ func costMillicents(usd *float64) (*int64, error) {
 		return nil, missionInput("cost_usd must be between 0 and %d", api.AgentMissionReportedMaxCents/100)
 	}
 	// Round first: 0.07*100000 is a hair over 7000.
-	n := int64(math.Ceil(math.Round(*usd*100*api.MillicentsPerCent*1000) / 1000))
+	n := int64(math.Ceil(math.Round(*usd*100*float64(api.MillicentsPerCent)*1000) / 1000))
 	return &n, nil
 }
 

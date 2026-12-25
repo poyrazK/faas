@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker add <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | remove <mission-id> <name> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
-	missionTaskUsage  = "usage: gregale agent mission task create|list|show|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run <mission-id> [<number>] [flags]"
+	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker create <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | revoke <mission-id> <name> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
+	missionTaskUsage  = "usage: gregale agent mission task create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run <mission-id> [<number>] [flags]"
 	// `task run` gives these to its command, so the command's own `task`
 	// calls need no arguments.
 	envMissionID   = "GREGALE_MISSION_ID"
@@ -38,7 +38,7 @@ const (
 )
 
 // missionVerbs are the `agent mission` verbs of mission tasks.
-var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "worker", "remove", "feed", "task"}
+var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "worker", "revoke", "feed", "task"}
 
 func cmdAgentMissionTasks(args []string) int {
 	if args[0] == "task" {
@@ -72,7 +72,7 @@ func cmdAgentMissionTasks(args []string) int {
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
-	want := map[string]int{"start": 0, "remove": 2}
+	want := map[string]int{"start": 0, "revoke": 2}
 	n, ok := want[verb]
 	if !ok {
 		n = 1
@@ -105,7 +105,7 @@ func cmdAgentMissionTasks(args []string) int {
 			return printErr("Could not list the mission's participants", err)
 		}
 		return printMissionParticipants(out)
-	case "remove":
+	case "revoke":
 		if err := client.RemoveAgentMissionParticipant(ctx, id, fs.Arg(1)); err != nil {
 			return printErr("Could not remove the participant", err)
 		}
@@ -132,17 +132,17 @@ func cmdAgentMissionTasks(args []string) int {
 	return 0
 }
 
-// cmdMissionWorker is `gregale agent mission worker add`: a hosted agent
+// cmdMissionWorker is `gregale agent mission worker create`: a hosted agent
 // whose runs take the mission's tasks.
 func cmdMissionWorker(args []string) int {
-	fs := newFlagSet("agent mission worker add", flag.ContinueOnError)
+	fs := newFlagSet("agent mission worker create", flag.ContinueOnError)
 	var in api.AddAgentMissionParticipantRequest
 	var labels stringList
 	fs.StringVar(&in.Agent, "agent", "", "hosted agent whose runs take tasks")
 	fs.StringVar(&in.Name, "name", "", "its name in the mission")
 	fs.Var(&labels, "label", "take only tasks with this key=value label (repeatable)")
 	fs.IntVar(&in.MaxRuns, "max", 1, "most tasks it works on at once")
-	if len(args) == 0 || args[0] != "add" {
+	if len(args) == 0 || args[0] != "create" {
 		PrintUsage(os.Stderr, missionTasksUsage, "agents")
 		return 1
 	}
@@ -192,7 +192,7 @@ func printMissionParticipants(out api.AgentMissionParticipantList) int {
 	_ = tw.Flush()
 	for _, p := range out.Items {
 		if p.Stopped != "" {
-			_, _ = fmt.Fprintf(osStdout, "%s stopped taking tasks: %s\nFix the agent, then add it again.\n", terminalSafe(p.Name), terminalSafe(p.Stopped))
+			_, _ = fmt.Fprintf(osStdout, "%s stopped taking tasks: %s\nFix the agent, then create it again.\n", terminalSafe(p.Name), terminalSafe(p.Stopped))
 		}
 	}
 	return 0
@@ -240,7 +240,7 @@ type missionTaskFlags struct {
 var missionTaskVerbs = map[string]string{ // verb → flags it takes
 	"create":   "as title brief brief-file label need assignee schema file",
 	"list":     "state label after",
-	"show":     "after",
+	"get":      "after",
 	"claim":    "as label lease",
 	"renew":    "as token lease message cost-usd",
 	"comment":  "as message progress",
@@ -336,7 +336,7 @@ func cmdMissionTask(args []string) int {
 			return printErr("Could not list the mission's tasks", err)
 		}
 		return printMissionTasks(out)
-	case "show":
+	case "get":
 		return missionTaskShow(ctx, client, mission, number, f.after)
 	case "claim":
 		hold, err := claimMissionTask(ctx, client, mission, number, f)

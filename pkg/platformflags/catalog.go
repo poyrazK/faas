@@ -680,7 +680,7 @@ var catalog = []Spec{
 	{
 		Key:         AgentMissionWorkers,
 		Label:       "Hosted agents as mission workers",
-		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker add). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
+		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan},

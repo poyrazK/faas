@@ -49,7 +49,7 @@ func init() {
 		toolsetOf[name] = ToolsetMissions
 		toolCapability[name] = missionsCapability
 	}
-	// The wait holds the API request for up to AgentMissionFeedMaxWait.
+	// The wait holds the API request for up to AgentMissionFeedMaxWaitSeconds.
 	sandboxForegroundTools[waitMissionTool] = true
 }
 
@@ -158,8 +158,8 @@ func registerMissions(s *mcp.Server, m *management) {
 // missionCallError explains a not-found answer, which covers a mission that
 // does not exist, one the caller is not in, and the feature being off.
 func missionCallError(err error) error {
-	var p *api.Problem
-	if errors.As(err, &p) && p.Status == http.StatusNotFound {
+	var p *api.APIError
+	if errors.As(err, &p) && p.Problem.Status == http.StatusNotFound {
 		return invalid("mission_not_found", "no such mission or task for this connection. An agent key must be invited by a person: gregale agent mission invite <mission-id> --key <key-id>. Mission tasks also have to be released for the account")
 	}
 	return err
@@ -297,7 +297,7 @@ func (m *management) waitMission(ctx context.Context, a waitMissionArgs) (any, e
 	if err := validateSegment(a.MissionID, "mission_id"); err != nil {
 		return nil, err
 	}
-	if a.WaitSeconds < 0 || a.WaitSeconds > api.AgentMissionFeedMaxWait {
+	if a.WaitSeconds < 0 || a.WaitSeconds > api.AgentMissionFeedMaxWaitSeconds {
 		return nil, invalid("invalid_argument", "wait_seconds must be from 0 to 25")
 	}
 	out, err := m.client.GetAgentMissionFeed(ctx, a.MissionID, a.After, a.WaitSeconds)

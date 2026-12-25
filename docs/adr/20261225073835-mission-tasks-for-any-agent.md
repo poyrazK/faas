@@ -66,7 +66,7 @@ has a name, unique in the mission, and one identity:
 | `profile` | A named agent using a person's own login, shown as `fixer via ada` | `mission join <id> --as fixer`, run by that person |
 | `key` | An agent key or connected agent. It follows key rotation. | `mission invite <id> --key <key>` |
 | `app` | A hosted agent app | `mission invite <id> --app <slug>`, or joining as a member thread |
-| `agent` | A hosted run agent (§5) | `mission worker add` |
+| `agent` | A hosted run agent (§5) | `mission worker create` |
 
 - **Reading (D3).** People in the mission's organization read it. A key
   reads and writes only where it was added, whatever its scopes. A key that
@@ -153,7 +153,7 @@ author.
 
 ### 5. Hosted agent runs as workers
 
-`gregale agent mission worker add <mission> --agent pr-fixer --label
+`gregale agent mission worker create <mission> --agent pr-fixer --label
 role=fix --max 3` lets a hosted agent take matching tasks. A worker loop in
 the control plane, not the agent, claims a task and starts the run:
 
@@ -356,5 +356,8 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   can pass its budget by what its open runs may still spend.
 - **Refusals.** A full queue or daily limit gives the task back and retries in
   5 minutes. Any other refusal stops the worker until a person adds it again.
+- **Retries.** A retried in-app call is answered from its reservation. If
+  apid stops after the change is stored and before it answers, a retried
+  `create` makes the tasks again, and a claim made then runs out with its lease.
 - **Flag.** `agent_mission_workers`. Off, no new run starts; started runs still
   settle their tasks.

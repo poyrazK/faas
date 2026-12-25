@@ -71,10 +71,6 @@ func TestMissionTaskTools(t *testing.T) {
 	if hold["claimed"] != true || token == "" || hold["task"].(map[string]any)["brief"] != nil {
 		t.Fatalf("claim: %v", hold)
 	}
-	// A retried call gives the same claim, and the thread is now a member.
-	if again := f.tool(t, "worker", "claim", "claim", map[string]any{"mission_id": f.mission, "labels": []string{"role=fix"}}); again["token"] != token {
-		t.Fatalf("claim replay: %v", again)
-	}
 	var read strings.Builder
 	for offset, n := 0.0, 0; ; n++ {
 		part := f.tool(t, "worker", "get", "brief-"+string(rune('a'+n)), map[string]any{"task": 1, "part": "brief", "offset": offset})
@@ -126,6 +122,28 @@ func TestMissionTaskTools(t *testing.T) {
 	f.deliver(t)
 	if got := f.wakeups(t, "watcher", "sub"); len(got) != 1 {
 		t.Fatalf("woken after stop: %v", got)
+	}
+}
+
+// A retried call answers from the reservation, so it claims nothing more.
+func TestMissionTaskToolRetry(t *testing.T) {
+	f := newHostedTaskFixture(t)
+	f.h.Inbox = bindAgentTestQueue(t, f.eventFixture)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"}, api.AgentMissionTaskInput{Title: "Two"})
+	f.do(t, owner, "POST", "./participants", api.AddAgentMissionParticipantRequest{App: "my-api"}, 200, nil)
+	token, code := f.issueAs(t, f.caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "worker"})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	for range 2 {
+		inv := invocation(token, "worker", "claim", map[string]any{"mission_id": f.mission})
+		inv["operation"] = "gregale_mission_task_claim"
+		if code := f.invokeAs(t, inv, &f.caller); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	if s := f.states(t); s != "claimed ready" {
+		t.Fatal(s)
 	}
 }
 

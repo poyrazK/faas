@@ -57,7 +57,7 @@ func connectMissions(t *testing.T, opts Options) (*missionsAPI, func(string, map
 	backend := httptest.NewServer(f)
 	t.Cleanup(backend.Close)
 	opts.APIBase, opts.Token = backend.URL, testToken
-	s, err := New(opts)
+	s, err := NewServer(api.NewClient(backend.URL, testToken), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

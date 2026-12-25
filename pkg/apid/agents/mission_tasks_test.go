@@ -228,10 +228,10 @@ func TestMissionTaskAccess(t *testing.T) {
 	hold := f.mustClaim(t, fixer, 1)
 
 	// A profile acts under its own name on the person's login.
-	f.do(t, dev, "POST", "./claims", api.ClaimAgentMissionTaskRequest{As: "helper"}, 422, nil)
+	f.do(t, dev, "POST", "./claims", api.ClaimAgentMissionTaskRequest{As: "helper"}, 400, nil)
 	f.do(t, dev, "POST", "./participants", api.AddAgentMissionParticipantRequest{As: "helper"}, 200, nil)
 	f.do(t, dev, "POST", "./participants", api.AddAgentMissionParticipantRequest{As: "helper"}, 200, nil) // again
-	f.do(t, owner, "POST", "./claims", api.ClaimAgentMissionTaskRequest{As: "helper"}, 422, nil)
+	f.do(t, owner, "POST", "./claims", api.ClaimAgentMissionTaskRequest{As: "helper"}, 400, nil)
 	f.create(t, owner, api.AgentMissionTaskInput{Title: "Two", Assignee: "helper"})
 	if h := f.claim(t, owner, api.ClaimAgentMissionTaskRequest{}); h != nil {
 		t.Fatalf("claimed a task assigned to someone else: %+v", h)
@@ -245,7 +245,8 @@ func TestMissionTaskAccess(t *testing.T) {
 	for _, p := range people.Items {
 		names = append(names, p.Kind+":"+p.Name+":"+p.Via)
 	}
-	if want := []string{"person:platform-test:", "person:dana.dev:", "key:fix-bot:", "profile:helper:dana.dev"}; !slices.Equal(names, want) {
+	slices.Sort(names) // the fixture's clock stands still
+	if want := []string{"key:fix-bot:", "person:dana.dev:", "person:platform-test:", "profile:helper:dana.dev"}; !slices.Equal(names, want) {
 		t.Fatalf("participants %v", names)
 	}
 
@@ -336,7 +337,7 @@ func TestMissionTaskPlanAndContract(t *testing.T) {
 	type in = api.AgentMissionTaskInput
 	bad := func(tasks ...in) {
 		t.Helper()
-		f.do(t, owner, "POST", "./tasks", api.CreateAgentMissionTasksRequest{Tasks: tasks}, 422, nil)
+		f.do(t, owner, "POST", "./tasks", api.CreateAgentMissionTasksRequest{Tasks: tasks}, 400, nil)
 	}
 	bad(in{Title: ""})
 	bad(in{Title: "a", Needs: []string{"99"}})
@@ -394,7 +395,7 @@ func TestMissionTaskQuestionThreadAndFeed(t *testing.T) {
 	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
 	hold := f.mustClaim(t, fixer, 1)
 	f.change(t, fixer, 1, "progress", api.ChangeAgentMissionTaskRequest{Text: "looking"}, 200)
-	f.change(t, fixer, 1, "block", api.ChangeAgentMissionTaskRequest{Token: hold.Token}, 422)
+	f.change(t, fixer, 1, "block", api.ChangeAgentMissionTaskRequest{Token: hold.Token}, 400)
 	f.change(t, fixer, 1, "block", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "Which branch?"}, 200)
 	if c := f.change(t, fixer, 1, "renew", api.ChangeAgentMissionTaskRequest{Token: hold.Token}, 409); c != api.CodeAgentMissionTaskClaimLost {
 		t.Fatal(c)
@@ -446,8 +447,8 @@ func TestMissionTaskQuestionThreadAndFeed(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].Message == nil || page.Items[0].Message.Task != 2 {
 		t.Fatalf("feed continued: %+v", page)
 	}
-	f.do(t, viewer, "GET", "./feed?after=x", nil, 422, nil)
-	f.do(t, viewer, "GET", "./feed?wait=26", nil, 422, nil)
+	f.do(t, viewer, "GET", "./feed?after=x", nil, 400, nil)
+	f.do(t, viewer, "GET", "./feed?wait=26", nil, 400, nil)
 	f.do(t, dev, "POST", "./finish", nil, 403, nil)
 	f.do(t, owner, "POST", "./finish", nil, 200, nil)
 	f.now = f.now.Add(5 * time.Second)
@@ -472,8 +473,8 @@ func TestMissionTaskBudgetAndLimits(t *testing.T) {
 	}
 	f.change(t, dev, 1, "renew", cost(1.25), 200)
 	f.change(t, dev, 1, "renew", cost(0.5), 200) // a total never shrinks
-	f.change(t, dev, 1, "renew", cost(-1), 422)
-	f.change(t, dev, 1, "comment", api.ChangeAgentMissionTaskRequest{Text: "x", CostUSD: ptr(1.0)}, 422)
+	f.change(t, dev, 1, "renew", cost(-1), 400)
+	f.change(t, dev, 1, "comment", api.ChangeAgentMissionTaskRequest{Text: "x", CostUSD: ptr(1.0)}, 400)
 	var m api.AgentMission
 	read := func() {
 		t.Helper()
@@ -513,8 +514,8 @@ func TestMissionTaskBudgetAndLimits(t *testing.T) {
 	f.do(t, owner, "POST", "/m/"+small.ID+"/tasks", api.CreateAgentMissionTasksRequest{Tasks: []api.AgentMissionTaskInput{{Title: "a"}, {Title: "b"}}}, 409, nil)
 	// Without an organization only the starter sees it.
 	f.do(t, viewer, "GET", "/m/"+small.ID+"/tasks", nil, 404, nil)
-	f.do(t, owner, "POST", "/m", api.StartAgentMissionRequest{Title: "No budget"}, 422, nil)
-	f.do(t, viewer, "POST", "/m", api.StartAgentMissionRequest{Title: "x", BudgetCents: 1, Org: "acme-missions"}, 422, nil)
+	f.do(t, owner, "POST", "/m", api.StartAgentMissionRequest{Title: "No budget"}, 400, nil)
+	f.do(t, viewer, "POST", "/m", api.StartAgentMissionRequest{Title: "x", BudgetCents: 1, Org: "acme-missions"}, 400, nil)
 }
 
 // Concurrent claimers never share a task, and each task is claimed once.
