@@ -14144,7 +14144,7 @@ var (
 	// compressed (ADR-20261224190000); past it the run takes no more. They
 	// must fit one input drive. An account keeps those of its newest
 	// AgentRunWorkspacesKept runs.
-	AgentRunCheckpointsMaxBytes = [4]int64{0, 128 << 20, 256 << 20, 256 << 20}
+	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}

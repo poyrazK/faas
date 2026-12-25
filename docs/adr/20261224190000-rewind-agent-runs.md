@@ -49,7 +49,8 @@ has exited.
    header that outboundd removes, and records as `step` in the `model_call`
    event. The run lists the steps that can be rewound to. The number comes from the guest, so
    it only labels: `from_step` is looked up among the run's own checkpoints.
-7. **Every step is kept, up to a size cap** (proposed; the owner has not confirmed it). At the cap a run
+7. **Every step is kept, up to a size cap** (owner, 2026-12-25: 64 MiB on Hobby,
+   128 MiB on Pro and Scale). At the cap a run
    goes on without further checkpoints, and says so. The workspace saved at the
    end is separate, so continuing from the end still works. A run's checkpoints
    expire together, 7 days after its first, and an account keeps those of its
@@ -64,7 +65,7 @@ has exited.
 
 | Limit (proposed, `pkg/api/limits.go`) | Free / Hobby / Pro / Scale |
 |---|---|
-| `AgentRunCheckpointsMaxBytes`, compressed, per run | 0 / 128 / 256 / 256 MiB |
+| `AgentRunCheckpointsMaxBytes`, compressed, per run | 0 / 64 / 128 / 128 MiB |
 | `AgentRunCheckpointsMax`, per run | 500 |
 | `AgentRunCheckpointFreezeMaxMillis` | 2,000; past it the run takes no more checkpoints |
 
@@ -90,8 +91,8 @@ has exited.
   the new prompt.
 - **Switch.** `FAAS_AGENTD_RUN_CHECKPOINTS=1`, with `FAAS_AGENTD_RUN_WORKSPACES=1`,
   after every node's schedd, vmmd and guest-init know the request field.
-- **Worst case per account**, if every run fills its cap: 1.3 GB on Hobby, 13 GB on
-  Pro, 51 GB on Scale, for at most 7 days, plus an image for each step gone back to.
+- **Worst case per account**, if every run fills its cap: 0.7 GB on Hobby, 6.7 GB
+  on Pro, 27 GB on Scale, for at most 7 days, plus an image for each step gone back to.
 
 ## Checked on metal
 
