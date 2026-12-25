@@ -176,6 +176,10 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	if spec.RequireDailyLimit && spec.DailyRequestLimit == nil {
 		return Decision{Reason: ReasonMissingDailyLimit}, nil
 	}
+	if spec.SupplierID != "" {
+		// Credit lives in Postgres; without it the call cannot be paid for.
+		return Decision{Reason: ReasonSuppliedCredit}, nil
+	}
 	if spec.DailyRequestLimit != nil && (*spec.DailyRequestLimit < 1 || *spec.DailyRequestLimit > api.MaxOutboundRequestsPerDay) {
 		return Decision{}, fmt.Errorf("%w: daily request limit is outside the supported range", ErrInvalidIntegration)
 	}

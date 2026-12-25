@@ -39,9 +39,11 @@ func isCustomerKeyCall(ctx context.Context) bool {
 }
 
 // guardCustomerKeyOrigin refuses a run on a customer's key when the
-// integration could send that key anywhere but the provider's own API.
+// integration could send that key anywhere but the provider's own API. Models
+// Gregale supplies run on Gregale's key and the account's credit, whatever
+// host serves them.
 func (h *Handler) guardCustomerKeyOrigin(w http.ResponseWriter, integration Integration, metricIntegrationID string) bool {
-	if integration.Origin != nil && api.AgentModelOfficialOrigin(integration.AIProvider, integration.Origin.String()) {
+	if integration.CredentialSource != CredentialSourceGregale && integration.Origin != nil && api.AgentModelOfficialOrigin(integration.AIProvider, integration.Origin.String()) {
 		return true
 	}
 	h.Metrics.ObserveRejection(metricIntegrationID, "outbound_agent_run_customer_key_origin")
