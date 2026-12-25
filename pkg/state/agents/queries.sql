@@ -2994,7 +2994,9 @@ UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid,
 -- An account's profiles of one kind by name, with the live session writing each.
 SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
   coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
-    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
+    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by,
+  p.expiry_notice_at, EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))::boolean AS held,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')::text AS owner_plan
  FROM sandbox_browser_profiles p
  WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.kind=sqlc.arg(kind)::text AND p.delete_requested_at IS NULL
  ORDER BY p.name LIMIT sqlc.arg(max_rows)::integer;
@@ -3059,18 +3061,64 @@ SELECT id::text AS id, storage_key FROM sandbox_browser_profile_saves
  WHERE created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
  ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer;
 
--- name: MarkIdleSandboxBrowserProfiles :execrows
--- Profiles unused past their plan's SandboxBrowserProfileIdleDays are
--- deleted like ones apid was asked to delete.
+-- name: WarnIdleSandboxBrowserProfiles :execrows
+-- Starts the notice period of profiles that reach their plan's
+-- SandboxBrowserProfileIdleDays within notice_days (ADR-20261128180713 §2
+-- amendment 1). A notice from before the profile was last used, or from
+-- before a longer plan's own notice period, no longer counts. A profile
+-- never saved holds nothing to warn about, so it is not emailed.
 -- An organization's profiles take the organization's plan
 -- (ADR-20261203195815 §1).
+UPDATE sandbox_browser_profiles p SET expiry_notice_at=now(), expiry_mail_after=CASE WHEN p.generation > 0 THEN now() END
+ WHERE p.delete_requested_at IS NULL
+ AND p.last_used_at < now() - make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN sqlc.arg(idle_days_hobby)::integer WHEN 'pro' THEN sqlc.arg(idle_days_pro)::integer
+   WHEN 'scale' THEN sqlc.arg(idle_days_scale)::integer ELSE sqlc.arg(idle_days_free)::integer END) - sqlc.arg(notice_days)::integer)
+ AND (p.expiry_notice_at IS NULL OR p.expiry_notice_at < p.last_used_at + make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN sqlc.arg(idle_days_hobby)::integer WHEN 'pro' THEN sqlc.arg(idle_days_pro)::integer
+   WHEN 'scale' THEN sqlc.arg(idle_days_scale)::integer ELSE sqlc.arg(idle_days_free)::integer END) - sqlc.arg(notice_days)::integer))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'));
+
+-- name: MarkIdleSandboxBrowserProfiles :execrows
+-- Profiles unused past their plan's SandboxBrowserProfileIdleDays whose
+-- current notice is at least notice_days old are deleted like ones apid was
+-- asked to delete.
 UPDATE sandbox_browser_profiles p SET delete_requested_at=now(), updated_at=now()
  WHERE p.delete_requested_at IS NULL
  AND p.last_used_at < now() - make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
    (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
    WHEN 'hobby' THEN sqlc.arg(idle_days_hobby)::integer WHEN 'pro' THEN sqlc.arg(idle_days_pro)::integer
    WHEN 'scale' THEN sqlc.arg(idle_days_scale)::integer ELSE sqlc.arg(idle_days_free)::integer END))
+ AND p.expiry_notice_at >= p.last_used_at + make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN sqlc.arg(idle_days_hobby)::integer WHEN 'pro' THEN sqlc.arg(idle_days_pro)::integer
+   WHEN 'scale' THEN sqlc.arg(idle_days_scale)::integer ELSE sqlc.arg(idle_days_free)::integer END) - sqlc.arg(notice_days)::integer)
+ AND p.expiry_notice_at <= now() - make_interval(days=>sqlc.arg(notice_days)::integer)
  AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'));
+
+-- name: ClaimSandboxProfileExpiryNotices :many
+-- Every notice due an email of at most max_owners owners, so each owner gets
+-- one email that lists them all, and no second one within digest_seconds.
+-- A claim that is never finished is due again after lease_seconds.
+-- current is false for a profile used, held or deleted since its notice.
+UPDATE sandbox_browser_profiles p SET expiry_mail_after=now() + make_interval(secs=>sqlc.arg(lease_seconds)::double precision)
+ WHERE p.expiry_mail_after <= now() AND p.account_id IN (
+  SELECT d.account_id FROM sandbox_browser_profiles d WHERE d.expiry_mail_after <= now()
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_profiles m WHERE m.account_id=d.account_id
+    AND m.expiry_mailed_at > now() - make_interval(secs=>sqlc.arg(digest_seconds)::double precision))
+   GROUP BY d.account_id ORDER BY min(d.expiry_mail_after), d.account_id LIMIT sqlc.arg(max_owners)::integer)
+RETURNING p.id::text AS id, p.account_id::text AS owner_id, p.name, p.kind, p.bytes, p.last_used_at, p.expiry_notice_at,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')::text AS owner_plan,
+  (NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id=p.account_id))::boolean AS org_owned,
+  (p.delete_requested_at IS NULL AND p.expiry_notice_at > p.last_used_at AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed')))::boolean AS current;
+
+-- name: FinishSandboxProfileExpiryNotices :exec
+-- Ends the claimed notices; sent also records the email.
+UPDATE sandbox_browser_profiles SET expiry_mail_after=NULL,
+  expiry_mailed_at=CASE WHEN sqlc.arg(sent)::boolean THEN now() ELSE expiry_mailed_at END
+ WHERE id=ANY(sqlc.arg(profile_ids)::text[]::uuid[]);
 
 -- name: ListSweepableSandboxBrowserProfiles :many
 -- Profiles asked to be deleted that no live session holds.

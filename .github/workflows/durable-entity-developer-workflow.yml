@@ -1,6 +1,7 @@
 name: durable-entity-developer-workflow
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     # Only this suite's own code. Shared hot paths (pkg/api, pkg/state,
     # pkg/apid, migrations, go.mod, cmd/gregale) changed on nearly every
     # pull request; ci.yml runs this suite nightly and on dispatch.
@@ -21,6 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   node-starter:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,6 +48,7 @@ jobs:
         working-directory: sdk/node
 
   generated-management-clients:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
