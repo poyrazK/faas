@@ -28,6 +28,14 @@ until that key is restored or the binding expires. See the
 [admission ADR](../adr/20261113010000-atomic-source-run-admission.md) for cutover and
 rollback requirements.
 
+## The Free plan
+
+`faas_code_runs_free` (`FAAS_EXECUTION_FREE_PLAN_ENABLED` on apid) opens plain
+runs to Free accounts: one unfinished run, 10 s, 256 MB (ADR-20261224120000). It
+is off by default. Deploy schedd first, because schedd keeps Free runs behind
+paid ones and to 8 live runs across the fleet. Turning it off refuses Free at
+once; admitted runs finish.
+
 ## Stored files and contracts
 
 Operators apply the additive migrations and upgrade schedd, vmmd, guest images,

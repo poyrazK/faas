@@ -210,6 +210,37 @@ installs Sonra's package (Hunt 13 H13-4). `tests/test_packaging.py` now pins
 that name too, so customer docs install only from the repository
 ([docs/sdks.md](../docs/sdks.md)), never by bare name.
 
+## Sandbox SDKs
+
+The E2B-compatible clients and the framework adapters are ten packages at one
+version, `sdk/SANDBOX_SDK_VERSION`:
+
+- **npm:** `@gregale/sandbox-e2b`, `@gregale/agents-sandbox`,
+  `@gregale/deepagents-sandbox`, `@gregale/mastra-sandbox`,
+  `@gregale/acp-sandbox`.
+- **PyPI:** `gregale-sandbox-e2b`, `openai-agents-gregale`,
+  `langchain-gregale`, `acp-gregale`, `harbor-gregale`.
+
+While the repository variable `PUBLISH_SANDBOX_SDKS` is `true`, each release
+tag packs them, installs the files in a clean project and imports every
+package, then publishes the versions the registries do not have. A version
+already published is left alone, so set a new `sdk/SANDBOX_SDK_VERSION` (and
+the ten packages' versions, which `scripts/sandbox_sdk_pack.py check`
+compares) to ship a change.
+
+First publication, in this order:
+
+1. Owner: on PyPI, add five pending publishers. Each has owner `poyrazK`,
+   repository `faas`, workflow `release.yml`, the project name above, and the
+   environment `pypi-<project>`, for example `pypi-harbor-gregale`.
+2. Owner: confirm `NPM_TOKEN` can publish new packages in the `@gregale` scope.
+3. Run `make sandbox-sdk-pack LIVE=1` with a `GREGALE_API_KEY`: every adapter
+   against real sessions, from the packed files.
+4. Set `PUBLISH_SANDBOX_SDKS` to `true`, then cut the release tag soon after:
+   a pending publisher does not reserve its name.
+5. Check all ten pages. Only then change the install commands in
+   `docs/sandbox-beta.md` from the CLI download to the registry names.
+
 ## First registry publication
 
 The install instructions must change in the same release that first
