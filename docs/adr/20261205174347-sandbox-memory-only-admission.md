@@ -178,7 +178,7 @@ Each check runs on bhs-3, or a sandbox node of the same class, with its results 
 | Page cache returned on freeze | After the squeeze, host anon of a session that built ≤ 200 MB | **Met by hand** (finding 5: 142 MB). Free page reporting failed it (finding 3), so §5.1 uses the balloon. Repeat through vmmd once #8481 is on. |
 | Compression of a frozen session that ran the build workload | Charge after compression ≤ 120 MB; first exec answer after resume ≤ 1 s p95 | **Charge met** (58 MB). Resume ~1 s in two runs; needs a p95 from the soak. |
 | Warm sandbox snapshot sharing: 20 sessions restored from one warm snapshot | Per-session private memory ≤ 60% of a cold boot's, with `Shared_Clean` covering the snapshot pages | **Met** (2026-12-22, `TestMetalSandboxWarmSnapshotSharing`, nested KVM test node, guest 6.18.69, Firecracker 1.17, 1 GB registries sessions): 11 MB private against 88 MB cold when idle (12%), with 72 MB `Shared_Clean`; 78 against 152 MB (51%) after running node and writing 16 MB. |
-| pmem/DAX base for sessions (§8) | An active Chromium + Vite session's anon falls by ≥ 250 MB against virtio-blk | Estimated from finding 8. Owed: `test-metal`, then a sandbox node with `FAAS_PMEM_BASE_DIR` on. |
+| pmem/DAX base for sessions (§8) | An active Chromium + Vite session's anon falls by ≥ 250 MB against virtio-blk | Estimated from finding 8. **Cannot run on bhs-2 and bhs-3** (amendment 7). Owed on a node with at least 40 physical address bits: `test-metal`, then sessions on that node. |
 | Density soak: 500 sessions, 10% active at once, 30 minutes | No eviction; memory PSI some avg10 < 10%; Σ charges below the ceiling minus the headroom | Owed |
 
 ### 7. Warm snapshots on sandbox nodes
@@ -408,3 +408,30 @@ Not measured: bare metal, and host daemons competing with tagged VMs. Turning it
 - Hyper-threading off: it costs every busy workload up to half its CPU, apps included.
 - One cookie per VM: sessions of one account already trust each other, and it would idle half a core for each busy one-vCPU session.
 - Tagging apps too: a node full of one-vCPU apps would lose about half its CPU capacity. A later step, after the canary.
+
+## Amendment 7 (2026-12-24): warm snapshots on, and no pmem base on bhs-2 and bhs-3
+
+**Context.**
+- §7 waited for §6's sharing check, which passed on 2026-12-22. rc.421, on every node since 2026-12-24, has what the warm-snapshot decisions asked for before the switch: recorded slots (ADR-20261128180407 amendment 3), captures that stay on their node (amendment 4), browser shapes on the prewarm list (ADR-20261116182615 amendment 1) and the Docker shape (ADR-20261207161113 §13).
+- §8 cannot be turned on for bhs-2 and bhs-3. Their CPUs (Intel Xeon E-2388G) have 39 physical address bits. Firecracker places a pmem device past 512 GiB, KVM refuses a region above the CPU's address width, and vmmd therefore keeps pmem off on such a host (ADR-908, amended 2026-11-20). §8 and its rollout step 4 did not account for that gate.
+
+**Decision.**
+1. **Warm session snapshots are on in production** from the release after rc.421 (owner, 2026-12-24): `faas_schedd_sandbox_snapshots` in `group_vars/control_plane/agent_runs.yml`. The prewarm list holds the shapes default sessions boot: `agent:1024:1:registries`, `agent:1024:2:registries`, `browser:1024:2:web` and `docker:1024:2:registries`.
+2. **§8 is withdrawn for hosts with fewer than 40 physical address bits.** It stands for a node with at least 40, and its metal check is still owed there. Nothing is to be set on bhs-2 or bhs-3.
+3. **On bhs-2 and bhs-3 the shared base files are the ones a shape's snapshot holds.** The capture reads them into the guest's page cache, and every session restored from it maps those pages from the one snapshot file: what boot touched for a plain session, Chromium for a browser session (236 MB of anonymous memory at a ready browser against 620 MB cold, ADR-20261116182615 amendment 1), the engine for a Docker session. Unlike §8 this needs no CPU feature, and the pages are shared across accounts: the snapshot is the platform's and holds no session data (ADR-20261027090013 §12).
+
+**What this does not give.**
+- **The sharing ends where the guest reuses a page.** A page of the snapshot is shared only until the guest writes to it, and a guest that drops a cached file and reads it again fills pages it owns. A freeze that reclaims drops the guest's page cache (amendment 5), so what a session reads again after its thaw is private. §8 would have kept base files out of guest memory altogether. How much of finding 8's 310 MB the snapshots recover over a session's life is not measured.
+- **No more admitted sessions by itself.** A sampled session is charged at least 72 MB (§4), and an idle restored session held 11 MB of private memory on the test node. The memory under the charges falls; the count a node admits does not until the charge floor does, which needs §6's soak.
+- **Capacity row 5** assumed §8 for its active column. On bhs-2 and bhs-3 the charges for the 500-session mix stay at row 4's 50,300 MB.
+
+**Owed after the switch, on bhs-3**, recorded in §6:
+
+| Check | Compare with |
+|---|---|
+| 20 idle sessions of one shape: private memory and `Shared_Clean` per session | 11 MB and 72 MB on the test node |
+| A browser session's anonymous memory at a ready browser | 236 MB warm, 620 MB cold on the test host |
+| The same browser session after one reclaiming freeze, a thaw and the same page loaded again | its memory before the freeze; this sizes the first limit above |
+| `sandbox_session_start_seconds` for a week before and after | each other |
+
+**Rollback.** Turn the switch off: new sessions cold-boot, running ones are untouched. The recorded snapshots stay on their nodes, because schedd settles and deletes them only while the switch is on.
