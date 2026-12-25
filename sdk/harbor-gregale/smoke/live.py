@@ -53,11 +53,12 @@ async def main() -> None:
             r = await env.exec("echo before; sleep 30", timeout_sec=2)
             check("timeout is 124", r.return_code == 124 and r.stdout == "before\n", r)
             for user in (None, 65534):
-                tick = asyncio.create_task(env.exec("(while :; do date +%s%N > /tmp/tick; sleep 0.2; done) & wait", user=user))
+                tick = asyncio.create_task(env.exec("(while :; do date +%s%N >> /tmp/tick; sleep 0.2; done) & wait", user=user))
                 await asyncio.wait({tick}, timeout=3)
                 tick.cancel()
                 await asyncio.wait({tick})
-                r = await env.exec("a=$(cat /tmp/tick); sleep 1; [ -n \"$a\" ] && [ \"$a\" = \"$(cat /tmp/tick)\" ]; s=$?; rm -f /tmp/tick; exit $s")
+                # Appended to, never truncated: a kill cannot leave it empty.
+                r = await env.exec("a=$(cat /tmp/tick); sleep 1; b=$(cat /tmp/tick); rm -f /tmp/tick; echo \"${#a} ${#b}\"; [ -n \"$a\" ] && [ \"$a\" = \"$b\" ]")
                 check(f"a cancelled command leaves nothing running, user {user or 'root'}", tick.cancelled() and r.return_code == 0, r)
             script = root / "run.sh"
             script.write_text("#!/bin/sh\necho ran\n")
