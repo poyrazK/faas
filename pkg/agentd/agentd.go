@@ -226,6 +226,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
+	queued := a.queuedRuns(ctx)
 	slots := make(chan struct{}, a.cfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -247,7 +248,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 			if err != nil && ctx.Err() == nil {
 				a.log.Warn("agentd: claim failed", "err", err)
 			}
-			if !sleep(ctx, a.cfg.PollInterval) {
+			if !a.waitQueued(ctx, &queued) {
 				return nil
 			}
 			continue
@@ -258,6 +259,47 @@ func (a *Agentd) Run(ctx context.Context) error {
 			defer func() { <-slots }()
 			a.drive(ctx, claim)
 		}()
+	}
+}
+
+// queuedRunSource is the store's notifications of queued runs
+// (ADR-20261224213000 amendment 1); without it claims wait out the poll.
+type queuedRunSource interface {
+	QueuedRunNudges(ctx context.Context, log *slog.Logger) (<-chan struct{}, error)
+}
+
+// queuedRuns receives as runs are queued; nil, which never receives, when
+// the store sends none.
+func (a *Agentd) queuedRuns(ctx context.Context) <-chan struct{} {
+	src, ok := a.store.(queuedRunSource)
+	if !ok {
+		return nil
+	}
+	queued, err := src.QueuedRunNudges(ctx, a.log)
+	if err != nil {
+		a.log.Warn("agentd: queued runs are claimed on the poll only", "err", err)
+		return nil
+	}
+	return queued
+}
+
+// waitQueued waits out the claim poll, or less when a run is queued. It
+// reports false once ctx ends.
+func (a *Agentd) waitQueued(ctx context.Context, queued *<-chan struct{}) bool {
+	t := time.NewTimer(a.cfg.PollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		case _, ok := <-*queued:
+			if ok {
+				return true
+			}
+			*queued = nil // closed: the poll goes on alone
+		}
 	}
 }
 
