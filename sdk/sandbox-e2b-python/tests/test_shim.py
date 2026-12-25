@@ -87,6 +87,7 @@ class FakeGregale:
         self.ports: List[Dict[str, Any]] = []
         self.tcp_answer: Optional[str] = None
         self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
+        self.ignore_allowlist = False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
@@ -203,6 +204,8 @@ class FakeGregale:
                 if tcp:
                     view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
                     view["tcp_address"] = tcp
+                if req.get("allowed_ips") and not self.ignore_allowlist:
+                    view["allowed_ips"] = req["allowed_ips"]
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
                 return js(200, {"items": [
@@ -775,6 +778,22 @@ class ShimTest(unittest.TestCase):
         with Sandbox.create(**self.opts) as sbx:
             sbx.commands.run("true")
         self.assertEqual(self.fake.deleted, 1)
+
+    # adr: 20261224140700 — allowed_ips is sent only when set, and a control
+    # plane that ignores it is an error.
+    def test_ip_allowlists_on_ports(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        sbx.expose_port(3000, allowed_ips=["203.0.113.0/24"])
+        sbx.expose_port(3000)
+        sbx.expose_port(3000, allowed_ips=[])
+        self.assertEqual(self.fake.ports, [
+            {"port": 3000, "visibility": "private", "allowed_ips": ["203.0.113.0/24"]},
+            {"port": 3000, "visibility": "private"},
+            {"port": 3000, "visibility": "private", "allowed_ips": []},
+        ])
+        self.fake.ignore_allowlist = True
+        with self.assertRaisesRegex(SandboxException, "did not restrict"):
+            sbx.expose_port(3000, allowed_ips=["203.0.113.7"])
 
     # adr: 20261027090013 item 17 — tcp on expose_port is sent only when
     # set: left out, the server keeps the port's public TCP port.
