@@ -254,7 +254,9 @@ func newClientTransport() http.RoundTripper {
 		clone.ResponseHeaderTimeout = DefaultClientTimeout
 		recheck := clone.Clone()
 		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
-		return agentReasonTransport{next: clone, cacheRecheck: recheck}
+		releaseStart := clone.Clone()
+		releaseStart.ResponseHeaderTimeout = ProjectReleaseStartTimeout
+		return agentReasonTransport{next: clone, cacheRecheck: recheck, releaseStart: releaseStart}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -6216,9 +6218,12 @@ type AppRequestAnalyticsTimeseriesOptions struct {
 	Method  string
 	GroupBy string
 	Status  string
+	// Bucket is 1h (the default) or 5m; the server answers 5m only for an
+	// ungrouped window of at most six recent hours, else 1h.
+	Bucket string
 }
 
-// GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
+// GetAppRequestAnalyticsTimeseries returns the zero-filled request
 // analytics series for slug. The effective window is bounded by plan
 // retention and echoed in the response.
 func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug string, opts AppRequestAnalyticsTimeseriesOptions) (RequestAnalyticsTimeseriesResponse, error) {
@@ -6242,6 +6247,9 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.Status != "" {
 		q.Set("status", opts.Status)
+	}
+	if opts.Bucket != "" {
+		q.Set("bucket", opts.Bucket)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

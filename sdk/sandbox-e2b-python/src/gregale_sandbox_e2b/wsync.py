@@ -23,8 +23,9 @@ import sys
 import tarfile
 import uuid
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Protocol, Sequence, Set, Tuple, Union
 
 STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
@@ -77,12 +78,27 @@ class Conflict:
         return {"path": self.path, "local": self.local, "remote": self.remote, "base": self.base}
 
 
+@dataclass(frozen=True)
+class ChunkRef:
+    """Names one chunk of a file."""
+
+    hash: str
+    size: int
+
+
 @dataclass
 class Op:
     kind: str  # "put" or "delete"
     path: str
     base: str
     entry: Optional[Entry] = None
+    #: When set, a put file is sent as its chunk list (chunks.py).
+    chunks: Optional[List[ChunkRef]] = None
+
+
+#: A side's directories that hold nothing synced: True for one that holds what
+#: the sync skips.
+Dirs = Dict[str, bool]
 
 
 @dataclass
@@ -478,11 +494,53 @@ def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
     return not matcher.ignored(e.path, False)
 
 
-def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) -> Tuple[List[Entry], int]:
+class HashCache(Protocol):
+    """Hashes of files whose stat has not changed, so a rescan reads only what did."""
+
+    def get(self, rel: str, st: os.stat_result) -> Optional[str]: ...
+
+    def put(self, rel: str, st: os.stat_result, digest: str) -> None: ...
+
+
+#: Files hashed at once.
+_HASH_WORKERS = 8
+
+
+def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optional[HashCache]) -> List[Entry]:
+    """Fills each entry's hash, from the cache when its stat is unchanged; a
+    file removed since the walk is dropped."""
+    read = []
+    for e, full, st in pending:
+        e.hash = (cache.get(e.path, st) if cache else None) or ""
+        if not e.hash:
+            read.append((e, full, st))
+
+    def digest(full: str) -> str:
+        try:
+            return _hash_file(full)
+        except FileNotFoundError:
+            return ""
+
+    if read:
+        with ThreadPoolExecutor(_HASH_WORKERS) as pool:
+            for (e, _, st), h in zip(read, pool.map(digest, [full for _, full, _ in read])):
+                e.hash = h
+                if h and cache:
+                    cache.put(e.path, st, h)
+    return [e for e, _, _ in pending if e.hash]
+
+
+def scan(
+    root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None, dirs: Optional[Dirs] = None
+) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
     followed, sorted by path. Each directory's .gitignore joins the matcher as
-    the walk reaches it (the root's own come from root_ignore)."""
+    the walk reaches it (the root's own come from root_ignore). dirs, when
+    given, is filled with the directories that hold nothing synced; they count
+    toward max_entries."""
+    empty: Dirs = {} if dirs is None else dirs
     entries: List[Entry] = []
+    pending: List[Tuple[Entry, str, os.stat_result]] = []
     total = 0
 
     def walk(rel: str) -> None:
@@ -500,8 +558,15 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
             # A name with a line break could never be fetched, and one that is
             # not UTF-8 names a different path on the other side: both skip them.
             if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name or _not_utf8(it.name):
+                if rel in empty:
+                    empty[rel] = True
                 continue
+            if max_entries and (dirs is not None or not is_dir) and len(entries) + len(pending) + len(empty) >= max_entries:
+                raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
             if is_dir:
+                if dirs is not None:
+                    empty.pop(rel, None)
+                    empty[r] = False
                 try:
                     data = _read_text(os.path.join(it.path, ".gitignore"))
                 except OSError:
@@ -510,21 +575,24 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
                     matcher.add(parse_ignore_file(r, data))
                 walk(r)
                 continue
-            if max_entries and len(entries) >= max_entries:
-                raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
             if it.is_symlink():
+                empty.pop(rel, None)
                 entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
             elif it.is_file(follow_symlinks=False):
                 try:
                     st = os.lstat(it.path)
                 except FileNotFoundError:
                     continue  # removed while walking
+                empty.pop(rel, None)
                 total += st.st_size
                 if max_bytes and total > max_bytes:
                     raise ValueError(f"the tree is over the sync limits: more than {max_bytes} bytes")
-                entries.append(Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=_hash_file(it.path)))
+                pending.append((Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=""), it.path, st))
+            elif rel in empty:
+                empty[rel] = True  # a special file, which is skipped
 
     walk("")
+    entries += _hash_pending(pending, cache)
     entries.sort(key=lambda e: e.path)
     return entries, total
 
@@ -661,12 +729,17 @@ def next_base(plan: SyncPlan, base: Index, local: Index, remote: Index) -> Index
 _PAX_OP = "GREGALE.sync.op"
 _PAX_BASE = "GREGALE.sync.base"
 _PAX_HASH = "GREGALE.sync.hash"
+_PAX_CHUNKED = "GREGALE.sync.chunked"
+_PAX_SIZE = "GREGALE.sync.size"
+#: The largest chunk (chunks.py).
+CHUNK_MAX = 256 << 10
 
 
-def write_stream(root: str, ops: List[Op]) -> bytes:
+def write_stream(root: str, ops: List[Op], dirs: Sequence[Tuple[str, str]] = ()) -> bytes:
     """The push's ops as an apply stream, reading put files and links under
     root. Each op carries its base, so the sandbox refuses a change over a
-    newer one."""
+    newer one. dirs are the empty directories to make and remove, as (op,
+    path), which follow and carry no base."""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT, encoding="utf-8") as tw:
         for op in ops:
@@ -688,6 +761,12 @@ def write_stream(root: str, ops: List[Op]) -> bytes:
                 ti.type, ti.mode, ti.linkname, ti.pax_headers = tarfile.SYMTYPE, 0o777, target, records
                 tw.addfile(ti)
                 continue
+            if op.chunks is not None:
+                listed = "".join(f"{c.hash} {c.size}\n" for c in op.chunks).encode()
+                records.update({_PAX_HASH: e.hash, _PAX_CHUNKED: "1", _PAX_SIZE: str(e.size)})
+                ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, (e.mode or 0o644) & 0o777, len(listed), records
+                tw.addfile(ti, io.BytesIO(listed))
+                continue
             with open(full, "rb") as f:
                 data = f.read()
             if len(data) != e.size or hashlib.sha256(data).hexdigest() != e.hash:
@@ -695,6 +774,10 @@ def write_stream(root: str, ops: List[Op]) -> bytes:
             records[_PAX_HASH] = e.hash
             ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, (e.mode or 0o644) & 0o777, len(data), records
             tw.addfile(ti, io.BytesIO(data))
+        for kind, p in dirs:
+            ti = tarfile.TarInfo(p)
+            ti.type, ti.mode, ti.pax_headers = tarfile.DIRTYPE, 0o755, {_PAX_OP: kind}
+            tw.addfile(ti)
     return gzip.compress(raw.getvalue(), compresslevel=1, mtime=0)
 
 
@@ -712,6 +795,10 @@ class StreamOp:
     base: Optional[str] = None
     force: bool = False
     data: bytes = b""
+    #: A local file holding the contents, in place of data.
+    source: str = ""
+    #: A file sent as its chunk list; data is empty until its chunks are here.
+    chunks: Optional[List[ChunkRef]] = None
 
 
 def stream_op_version(op: StreamOp) -> str:
@@ -721,7 +808,7 @@ def stream_op_version(op: StreamOp) -> str:
     return version(Entry(path=op.path, type=op.type, mode=op.mode, hash=hash_link(op.target) if op.type == "symlink" else op.hash))
 
 
-def _gunzip(data: bytes, max_bytes: int) -> bytes:
+def gunzip(data: bytes, max_bytes: int) -> bytes:
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     limit = max_bytes + (64 << 20)
     try:
@@ -733,14 +820,28 @@ def _gunzip(data: bytes, max_bytes: int) -> bytes:
     return out
 
 
+def _parse_chunk_list(data: bytes) -> Optional[List[ChunkRef]]:
+    """A chunked file's body: "hash size" per line."""
+    out = []
+    for line in data.decode("ascii", "replace").split("\n"):
+        if line == "":
+            continue
+        m = re.fullmatch(r"([0-9a-f]{64}) ([1-9][0-9]{0,6})", line)
+        if m is None or int(m[2]) > CHUNK_MAX:
+            return None
+        out.append(ChunkRef(m[1], int(m[2])))
+    return out
+
+
 def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp]:
     """Reads an apply stream (gzip tar) as pkg/wsync's StreamReader does."""
 
     def bad(msg: str) -> ValueError:
         return ValueError(f"not a valid sync stream: {msg}")
 
-    tar = _gunzip(data, max_bytes)
+    tar = gunzip(data, max_bytes)
     ops: List[StreamOp] = []
+    total = 0
     try:
         tr = tarfile.open(fileobj=io.BytesIO(tar), mode="r:", encoding="utf-8", errors="strict")
     except tarfile.TarError as err:
@@ -770,12 +871,19 @@ def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp
                     op.hash = m.pax_headers.get(_PAX_HASH, "")
                     if not valid_hash(op.hash):
                         raise bad(f"{name}: a file needs its content hash")
-                    if m.pax_headers.get("GREGALE.sync.chunked") == "1":
-                        raise bad(f"{name}: chunked files are not read here")
                     f = tr.extractfile(m)
                     op.data = f.read() if f else b""
                     if len(op.data) != m.size:
                         raise bad("cut short")
+                    if m.pax_headers.get(_PAX_CHUNKED) == "1":
+                        op.chunks, op.data = _parse_chunk_list(op.data), b""
+                        size = m.pax_headers.get(_PAX_SIZE, "")
+                        if op.chunks is None or str(sum(c.size for c in op.chunks)) != size:
+                            raise bad(f"{name}: a bad chunk list")
+                        op.size = int(size)
+                    total += op.size
+                    if total > max_bytes:
+                        raise ValueError(f"the changed files are over {max_bytes} bytes; sync a smaller directory or use the gregale CLI, which streams them")
                 elif m.type == tarfile.SYMTYPE:
                     op.type, op.target = "symlink", m.linkname
                     if op.target == "" or "\0" in op.target or len(op.target.encode()) > 4096:
@@ -791,19 +899,20 @@ def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp
 # ---- The local side of a pull -----------------------------------------------
 
 
-def _current_version(full: str) -> str:
+def _current_entry(full: str, rel: str) -> Union[Entry, str, None]:
+    """What a path holds now: nothing, "dir" (or a special file), or a file or link."""
     try:
         st = os.lstat(full)
     except (FileNotFoundError, NotADirectoryError):
-        return ABSENT
+        return None
     if stat.S_ISLNK(st.st_mode):
-        return version(Entry(path="", type="symlink", hash=hash_link(os.readlink(full))))
+        return Entry(path=rel, type="symlink", hash=hash_link(os.readlink(full)))
     if stat.S_ISREG(st.st_mode):
-        return version(Entry(path="", type="file", mode=st.st_mode & 0o777, hash=_hash_file(full)))
+        return Entry(path=rel, type="file", mode=st.st_mode & 0o777, size=st.st_size, hash=_hash_file(full))
     return "dir"
 
 
-def _refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = None) -> None:
+def refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = None) -> None:
     """Refuses a path whose parent directories include a link: a write must
     not leave root. A link or file the pull deletes ends the check, as a
     missing component does: it is gone before any put commits."""
@@ -883,6 +992,14 @@ def _link_climbs_through_link(root: str, rel: str, target: str, links: Set[str],
 
 
 @dataclass
+class Replaced:
+    """A local file or link a pull replaces or deletes, and the version it leaves there."""
+
+    entry: Entry
+    now: str
+
+
+@dataclass
 class ApplyResult:
     applied: bool = False
     written: int = 0
@@ -909,6 +1026,10 @@ def apply_pull(
     expect: Dict[str, str],
     rename: Dict[str, str],
     deletes: Optional[List[Op]] = None,
+    *,
+    preserve: Optional[Callable[[List[Replaced]], None]] = None,
+    force: bool = False,
+    own_links: bool = False,
 ) -> ApplyResult:
     """Applies a fetched stream and the plan's pulled deletes to root
     together, the way the sandbox applies a push: everything staged first,
@@ -916,7 +1037,10 @@ def apply_pull(
     delete's base), then the deletes, then one rename per file. Doing both at
     once lets a file replace a directory the deletes empty, and a directory
     replace a file they remove. want are the versions the plan expects from
-    the sandbox; anything else means it changed."""
+    the sandbox; anything else means it changed. preserve sees every file
+    about to be replaced or deleted once nothing else can stop the pull. An
+    undo puts back this machine's own files: force skips the destination
+    checks, and own_links allows links that leave the directory."""
     want = dict(want)
     deletes = deletes or []
     deleted = {op.path for op in deletes}
@@ -934,19 +1058,22 @@ def apply_pull(
             dest = rename.get(op.path, op.path)
             tmp = os.path.join(staging, str(i))
             if op.type == "symlink":
-                if not _link_stays_inside(dest, op.target):
+                if not own_links and not _link_stays_inside(dest, op.target):
                     raise ValueError(f"{dest}: the link points outside the synced directory")
                 os.symlink(op.target, tmp)
             else:
-                if hashlib.sha256(op.data).hexdigest() != op.hash:
+                if (_hash_file(op.source) if op.source else hashlib.sha256(op.data).hexdigest()) != op.hash:
                     raise ValueError(f"{op.path} did not arrive as sent; run the sync again")
                 # Only the executable bit is synced; the rest of the sandbox's mode stays there.
                 mode = 0o755 if (op.mode or 0) & 0o111 else 0o644
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(op.data)
+                if op.source:
+                    shutil.copyfile(op.source, tmp)
+                else:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(op.data)
                 os.chmod(tmp, mode)
-                res.bytes += len(op.data)
+                res.bytes += op.size if op.source else len(op.data)
             staged.append((dest, tmp, op))
         if want:
             raise ValueError("the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again")
@@ -972,17 +1099,25 @@ def apply_pull(
                 p = posixpath.dirname(p)
         links = {dest for dest, _, op in staged if op.type == "symlink"}
         for dest, _, op in staged:
-            if op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):
+            if not own_links and op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):
                 raise ValueError(f"{dest}: the link climbs out of another link, which a sync does not take")
+        replaced: List[Replaced] = []
         for d in deletes:
-            _refuse_linked_parents(root, d.path, deleted)
-            cur = _current_version(os.path.join(root, *d.path.split("/")))
+            refuse_linked_parents(root, d.path, deleted)
+            held = _current_entry(os.path.join(root, *d.path.split("/")), d.path)
+            cur = held if isinstance(held, str) else version(held)
+            if isinstance(held, Entry):
+                replaced.append(Replaced(held, ABSENT))
             if cur != d.base:
                 res.conflicts.append(Conflict(d.path, "directory" if cur == "dir" else cur, ABSENT, d.base))
         emptied: List[str] = []
         for dest, _, op in staged:
-            _refuse_linked_parents(root, dest, deleted)
-            cur = _current_version(os.path.join(root, *dest.split("/")))
+            refuse_linked_parents(root, dest, deleted)
+            held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            cur = held if isinstance(held, str) else version(held)
+            now = stream_op_version(op)
+            if isinstance(held, Entry) and cur != now:
+                replaced.append(Replaced(held, now))
             if cur == "dir":
                 # A directory replaced by a file: it counts as absent when the
                 # pull deletes everything in it, which leaves it empty and pruned.
@@ -991,10 +1126,12 @@ def apply_pull(
                 emptied.append(dest)
                 cur = ABSENT
             exp = expect.get(dest, ABSENT)
-            if cur != exp:
-                res.conflicts.append(Conflict(dest, cur, stream_op_version(op), exp))
+            if not force and cur != exp:
+                res.conflicts.append(Conflict(dest, cur, now, exp))
         if res.conflicts:
             return res
+        if preserve:
+            preserve(replaced)
         for d in deletes:
             full = os.path.join(root, *d.path.split("/"))
             try:
@@ -1051,21 +1188,23 @@ def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
     return os.path.join(state_dir, s[:32] + ".json")
 
 
-def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, Optional[str]]:
+def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, List[str], Optional[str]]:
     try:
         with open(file, "rb") as f:
             b = json.loads(f.read())
         if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
-            return {}, None
-        return new_index(Entry.from_json(e) for e in b.get("entries") or []), b.get("git_head") or None
+            return {}, [], None
+        return new_index(Entry.from_json(e) for e in b.get("entries") or []), list(b.get("dirs") or []), b.get("git_head") or None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}, None
+        return {}, [], None
 
 
-def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], git_head: Optional[str]) -> None:
+def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
     d = os.path.dirname(file)
     os.makedirs(d, mode=0o700, exist_ok=True)
     body: Dict[str, object] = {"version": 1, "sandbox_id": sandbox_id, "local": local, "remote": rel, "entries": [e.to_json() for e in entries]}
+    if dirs:
+        body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
     tmp = os.path.join(d, f".sync-{uuid.uuid4()}")

@@ -34,9 +34,13 @@ type toolStore struct {
 	starts      []agentstore.SandboxCheckpointStart
 	published   *agentstore.SandboxToolPublish
 	// guest is the fixture's sandbox data API.
-	guest    *guest
-	seq      int
-	calls    []*agentstore.SandboxToolCall
+	guest *guest
+	seq   int
+	calls []*agentstore.SandboxToolCall
+	// paced makes a call's claim honour the delay its last step was saved
+	// with, as Postgres does; nextAt is when each call is due.
+	paced    bool
+	nextAt   map[string]time.Time
 	grants   []agentstore.SandboxToolGrant
 	deleted  []int
 	fenceErr error
@@ -239,7 +243,14 @@ func (s *toolStore) setSession(id, st string) {
 func (s *toolStore) readyCheckpoint(id string) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
-	s.checkpoints[id].State = agentstore.SandboxCheckpointReady
+	s.checkpoints[id].State, s.checkpoints[id].Startable = agentstore.SandboxCheckpointReady, true
+}
+
+// captureCheckpoint has the node hold the capture, not yet uploaded.
+func (s *toolStore) captureCheckpoint(id string) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.checkpoints[id].Startable = true
 }
 
 func (s *toolStore) current() agentstore.SandboxToolVersion {
@@ -486,6 +497,77 @@ func TestToolPipelinePublishesWhenExamplesPass(t *testing.T) {
 	}
 	if _, ok := ts.checkpoints[v.Progress.ReadyCheckpointID]; !ok || len(ts.checkpoints) != 1 {
 		t.Fatalf("checkpoints kept = %+v, want only the ready one", ts.checkpoints)
+	}
+}
+
+// publishBeforeUploads runs the pipeline to the end of its examples while
+// neither checkpoint's capture is uploaded.
+func publishBeforeUploads(t *testing.T) (*fixture, *toolStore, agentstore.SandboxToolVersion) {
+	t.Helper()
+	f, ts := toolFixture(t, &guest{stdout: `{"score":0.9}` + "\n"})
+	var res api.PublishSandboxToolResponse
+	f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+	ts.captureCheckpoint(ts.current().Progress.SourceCheckpointID)
+	v := step(t, f, ts)
+	if v.Step != api.SandboxToolStepCleanBoot || len(ts.starts) != 1 {
+		t.Fatalf("the clean boot waited for the upload: %+v", v)
+	}
+	ts.setSession(v.Progress.CleanSessionID, agentstore.SandboxReady)
+	v = step(t, f, ts)
+	ts.captureCheckpoint(v.Progress.ReadyCheckpointID)
+	if v = step(t, f, ts); v.Step != api.SandboxToolStepExamples {
+		t.Fatalf("the examples waited for the upload: %+v", v)
+	}
+	v = step(t, f, ts)
+	ts.setSession(v.Progress.Run.SessionID, agentstore.SandboxReady)
+	for range 6 {
+		v = step(t, f, ts)
+	}
+	if v.State != api.SandboxToolPublishing || v.Step != api.SandboxToolStepExamples || len(v.Progress.Results) != 1 || !v.Progress.Results[0].Passed {
+		t.Fatalf("before the ready checkpoint is uploaded, version = %+v", v)
+	}
+	return f, ts, v
+}
+
+func TestToolPipelineRunsWhileCheckpointsUpload(t *testing.T) {
+	f, ts, v := publishBeforeUploads(t)
+	ts.readyCheckpoint(v.Progress.ReadyCheckpointID)
+	step(t, f, ts)
+	if v = step(t, f, ts); v.State != api.SandboxToolReady || len(ts.checkpoints) != 1 {
+		t.Fatalf("version = %+v", v)
+	}
+}
+
+func TestToolPipelineFailsWhenTheReadyCheckpointNeverUploads(t *testing.T) {
+	f, ts, v := publishBeforeUploads(t)
+	ts.tmu.Lock()
+	k := ts.checkpoints[v.Progress.ReadyCheckpointID]
+	k.State, k.Startable, k.OutcomeCode = agentstore.SandboxCheckpointFailed, false, "upload_timeout"
+	ts.tmu.Unlock()
+	step(t, f, ts)
+	if v = step(t, f, ts); v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrReadyCheckpoint || len(ts.checkpoints) != 0 {
+		t.Fatalf("version = %+v checkpoints %d", v, len(ts.checkpoints))
+	}
+}
+
+// A clean session its first node refused stops waiting once the source
+// checkpoint's upload failed.
+func TestToolPipelineFailsWhenTheSourceNeverUploads(t *testing.T) {
+	f, ts := toolFixture(t, &guest{})
+	var res api.PublishSandboxToolResponse
+	f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+	source := ts.current().Progress.SourceCheckpointID
+	ts.captureCheckpoint(source)
+	step(t, f, ts)
+	if v := step(t, f, ts); v.Step != api.SandboxToolStepCleanBoot {
+		t.Fatalf("version = %+v, want it waiting for the clean session", v)
+	}
+	ts.tmu.Lock()
+	ts.checkpoints[source].State = agentstore.SandboxCheckpointFailed
+	ts.tmu.Unlock()
+	step(t, f, ts)
+	if v := step(t, f, ts); v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrSourceCheckpoint || len(liveToolSessions(ts)) != 0 {
+		t.Fatalf("version = %+v", v)
 	}
 }
 

@@ -113,6 +113,9 @@ type Handler struct {
 	// runtimeBaseRetries defers a preparation whose runtime-base staging
 	// lost to another node's base to the recovery loop; nil defers nothing.
 	runtimeBaseRetries *runtimeBaseRetries
+	// startupBaseRetry bounds how long this start stages a base again after
+	// another node changed it; nil retries nothing.
+	startupBaseRetry *startupBaseRetry
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -134,6 +137,7 @@ type Handler struct {
 	continuousProfiling bool
 	// profileCapturesReleased decides the profile-captures capability for a
 	// deployment's account (ADR-20261023115741); nil releases it.
+	issueCaptureReleased    func(platformflags.Subject) bool
 	profileCapturesReleased func(platformflags.Subject) bool
 	// postgresPoolSizingReleased decides the postgres_pool_sizing flag for a
 	// deployment's account (ADR-20261104141122); nil releases it to none.
@@ -413,7 +417,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
-		runtimeBaseRetries: newRuntimeBaseRetries(),
+		runtimeBaseRetries: newRuntimeBaseRetries(), startupBaseRetry: newStartupBaseRetry(),
 	}
 }
 
@@ -700,6 +704,26 @@ func (h *Handler) stampProfiling(manifest api.AppManifest, app state.App, acct s
 		// manifest stays what guests of every release understand.
 		cfg.AutomaticCaptures = nil
 		manifest.Profiling = &cfg
+	}
+	return manifest
+}
+
+// WithIssueCaptureRelease installs the per-account decision of the
+// issue_auto_capture platform flag (ADR-20261223211542). Without it no guest
+// gets the capture hooks.
+func (h *Handler) WithIssueCaptureRelease(released func(platformflags.Subject) bool) *Handler {
+	h.issueCaptureReleased = released
+	return h
+}
+
+// stampIssueCapture leaves issue_capture in the guest manifest only when the
+// account's plan has Issues and the feature is released to it, so no other
+// guest loads a capture hook.
+func (h *Handler) stampIssueCapture(manifest api.AppManifest, app state.App, acct state.Account) api.AppManifest {
+	subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}
+	if manifest.IssueCapture != api.IssueCaptureAuto || !acct.Plan.IssueLimits().Enabled ||
+		h.issueCaptureReleased == nil || !h.issueCaptureReleased(subject) {
+		manifest.IssueCapture = ""
 	}
 	return manifest
 }
@@ -2761,7 +2785,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct)
+	manifest = h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
 		return fmt.Errorf("imaged: scoped runtime: %w", err)
@@ -3551,7 +3575,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app), app), app)
+	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct), app), app), app)
 	manifest = applyFunctionWorkflow(manifest, app, dep)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {

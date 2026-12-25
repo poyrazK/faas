@@ -388,7 +388,7 @@ same for every account:
 | `usage_down` | Requests in the last 7 days against the 7 before: down 25%, down 50%, or stopped | 15, 30, 40 |
 | `errors_worse` | An app where the customer's error rate is at least twice the app's | 20 |
 | `open_issues` | Open issues that reached the customer | 5 each, at most 15 |
-| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) refused the customer's calls in the last 7 days | 10 |
+| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) or the customer's request budget refused its calls in the last 7 days | 10 |
 | `negative_margin` | The customer cost you more than it paid, this month or last | 15 |
 | `invoice_overdue` | An exported statement is unpaid past its due date | 25 |
 | `trial_ending` | A trial ends within 3 days and no plan was assigned since it started | 10 |
@@ -423,6 +423,56 @@ GET /v1/platform-tenant-self/health
 
 That score leaves out `negative_margin`, so the customer never learns your
 costs and its score can be higher than the one you see. It has no trend.
+
+### Find customers who want a bigger plan
+
+When a customer asks for more than it bought, Gregale refuses the request and
+counts it. A customer that keeps being refused is an upgrade signal. The
+signals are internal while they are being built (ADR-20261223121500).
+
+| Kind | What the customer reached |
+|---|---|
+| `feature` | A path that needs a [feature](api-monetization.md#plan-features) its plan does not include |
+| `requests_minute`, `requests_day` | Its request budget |
+| `ai_tokens`, `ai_cost` | A daily [AI limit](ai-gateway-customer-spend.md); counted once per integration and day |
+| `spend_cap` | Its monthly spend cap |
+
+A customer is a signal when it was refused on at least 2 of the last 7 UTC
+days, or at least 20 times in one of them. Refusals from before its current
+plan started do not count, nor do refusals by a limit you have since raised or
+removed, or of a feature the customer now has or no route needs any more. A
+request that lacks several features counts once, and every one of them is
+listed. An overdue invoice is not a signal, and a customer that is suspended
+or has a plan change scheduled never is one.
+
+```sh
+gregale api tenant ranking list --sort upgrade           # who wants more
+gregale api tenant overview --external-ref customer-42   # what, and which plan
+```
+
+The overview's `upgrade_signal` lists what the customer was refused and
+`suggested_plan`: the smallest self-serve plan that would have allowed all of
+it. It is `null` when none would, for example when the customer is on your
+biggest plan. A spend cap is the customer's own limit, so no plan is suggested
+for it, nor for an AI limit you set on the customer itself.
+
+The ranking carries each refused customer's `upgrade_signal` and accepts
+`sort=upgrade`: signals first, most refusals first. It always covers the last
+7 days, whatever month you rank.
+
+The `customer.upgrade_signal` [event](events.md) on source
+`gregale.customers` fires at most once per customer per UTC day, and only when
+the customer was refused again since the last one. The `customer-upgrade-slack`
+workflow starter posts it to Slack:
+
+```sh
+gregale workflow stored init --template customer-upgrade-slack
+```
+
+Counts reach these views within about 15 seconds, and signals are checked
+hourly. They are for finding customers to talk to, not for billing. On a
+customer's own hostname every visitor counts as that customer, crawlers
+included.
 
 ### Link an issue to the customers it hurt
 

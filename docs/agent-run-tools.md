@@ -113,6 +113,12 @@ waiting with `GET /v1/agent-runs/{id}/approvals`. Decide with
 one call with exactly those arguments. A call nobody decides fails after an
 hour (`AgentRunApprovalTimeoutSec`), or sooner at the run's deadline.
 
+`arguments_summary` shows at most the first 2,048 bytes of the arguments.
+`gregale agent run approval list` prints them below its table. When
+`arguments_incomplete` is true, the call sends more than you can see.
+Deny it unless you know what the rest is: content that misled the agent may
+have put its instructions past the cut.
+
 ## Sessions a run opens
 
 A browser, sandbox or desktop session a run opens belongs to that run. Only
@@ -174,6 +180,14 @@ kept, only their type or size. System prompts and tool declarations are left out
 Content is deleted after 7 days, even when the timeline stays longer. Each side
 of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
 events continue without content, and `content_dropped` counts them.
+
+## Results of a run that did not succeed
+
+When partial results are available, a run that failed, timed out or was cancelled
+still returns what it had written to `output/`.
+`GET /v1/agent-runs/{id}/outputs` then has `"partial": true`: the result and files
+may be incomplete. A `result.json` that is not valid JSON and files over the limits
+are left out. Partial results are never delivered or passed to a workflow step.
 
 ## Continue a run
 

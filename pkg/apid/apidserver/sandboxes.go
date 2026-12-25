@@ -67,6 +67,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
 		Docker:     strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER")) == "1",
+		// ADR-20261223130000 §5: private app calls and session groups, on
+		// once every node's vmmd and gatewayd-internal carry them.
+		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
+		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
@@ -117,6 +121,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261202083459 amendment 1: a browser agent's request_help is on
 		// once meterd, agentd and vmmd carry it.
 		BrowserHelp: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_HELP")) == "1",
+		// Amendment 2: its type_secret, once agentd, vmmd and the agent base
+		// image carry it. Typed credentials are brokered credentials.
+		BrowserTypeSecret: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_TYPE_SECRET")) == "1",
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
@@ -247,6 +255,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.OpenCheckout = s.openSandboxCheckout
 	h.CheckJobCheckout = s.resolveSandboxCheckout
 	h.TriggerRepository = s.resolveTriggerRepository
+	h.JobPullRequest = s.sandboxJobPullRequest
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout
@@ -303,6 +312,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261202083459 amendment 1: its request_help, which needs the
 		// live view too.
 		s.agentAPI.BrowserHelp = h.BrowserHelp && h.BrowserLive
+		// Amendment 2: its type_secret, likewise.
+		s.agentAPI.BrowserTypeSecret = h.BrowserTypeSecret
 		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
 		// are on.
 		if h.DesktopBase {

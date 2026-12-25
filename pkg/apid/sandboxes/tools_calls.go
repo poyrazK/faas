@@ -87,6 +87,7 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	if created {
+		h.wakeToolCallWorker()
 		h.auditToolCall(r.Context(), acct, create, name)
 	}
 	h.writeToolCall(w, r, store, c, wait, created)
@@ -377,7 +378,7 @@ func (h *Handler) RunToolCalls(ctx context.Context) {
 func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes bool) {
 	ticker := time.NewTicker(toolPollDelay)
 	defer ticker.Stop()
-	var nextPrune, nextSettle time.Time
+	var nextPrune, nextSettle, due time.Time
 	for ctx.Err() == nil {
 		if prunes && !h.now().Before(nextPrune) {
 			pruneCtx, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -390,7 +391,10 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 			nextSettle = h.now().Add(toolSettleInterval)
 			h.settleToolCalls(ctx, store)
 		}
-		err := h.ProcessToolCall(ctx, store)
+		delay, err := h.processToolCall(ctx, store)
+		if err == nil && delay > 0 {
+			due = time.Now().Add(delay)
+		}
 		if err != nil && !errors.Is(err, agentstore.ErrNotFound) && !errors.Is(err, agentstore.ErrSandboxToolCallLeaseLost) &&
 			ctx.Err() == nil {
 			h.ToolMetrics.workerFailed(toolWorkerCall)
@@ -398,15 +402,51 @@ func (h *Handler) runToolCallWorker(ctx context.Context, store ToolStore, prunes
 				h.Log.WarnContext(ctx, "process sandbox tool call", "err", err)
 			}
 		}
-		// A processed step goes straight on to the next due one; nothing due
-		// or a failure (the database down) waits a tick, so it never spins.
-		if err != nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
+		// A processed step goes straight on to the next due one. Nothing due
+		// waits for a tick, a new call, or the next step of the call this
+		// worker last moved; a failure (the database down) waits a tick, so it
+		// never spins.
+		if err != nil && !waitToolWork(ctx, ticker.C, h.toolCallWakes(), errors.Is(err, agentstore.ErrNotFound), &due) {
+			return
 		}
+	}
+}
+
+// waitToolWork waits until a worker should look for work again, and reports
+// false once ctx ends. Only an idle worker, which found nothing due, may
+// wake before the tick: on wake (nil for none) or once due.
+func waitToolWork(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}, idle bool, due *time.Time) bool {
+	var next <-chan time.Time
+	switch {
+	case !idle:
+		wake = nil
+	case !due.IsZero():
+		timer := time.NewTimer(time.Until(*due))
+		defer timer.Stop()
+		next = timer.C
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-tick:
+	case <-wake:
+	case <-next:
+		*due = time.Time{}
+	}
+	return true
+}
+
+// toolCallWakes carries one wake-up per call this process just queued; a
+// call another process queued is found on the next tick.
+func (h *Handler) toolCallWakes() chan struct{} {
+	h.toolCallWakeOnce.Do(func() { h.toolCallWake = make(chan struct{}, toolCallWorkers) })
+	return h.toolCallWake
+}
+
+func (h *Handler) wakeToolCallWorker() {
+	select {
+	case h.toolCallWakes() <- struct{}{}:
+	default: // every worker already has a wake-up waiting
 	}
 }
 
@@ -432,11 +472,18 @@ func (h *Handler) settleToolCalls(ctx context.Context, store ToolStore) {
 // ProcessToolCall runs one leased step of one call; ErrNotFound when no
 // step is due.
 func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
+	_, err := h.processToolCall(ctx, store)
+	return err
+}
+
+// processToolCall is ProcessToolCall that also returns how long until the
+// call's next step.
+func (h *Handler) processToolCall(ctx context.Context, store ToolStore) (time.Duration, error) {
 	claimCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	c, err := store.ClaimSandboxToolCall(claimCtx)
 	stop()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	before := c.State
 	stepCtx, cancel := context.WithTimeout(ctx, toolStepTimeout)
@@ -455,15 +502,15 @@ func (h *Handler) ProcessToolCall(ctx context.Context, store ToolStore) error {
 		err = errors.Join(err, <-renewed)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	saveCtx, stopSave := context.WithTimeout(ctx, 3*time.Second)
 	defer stopSave()
 	if err := store.SaveSandboxToolCall(saveCtx, c, delay, true); err != nil {
-		return err
+		return 0, err
 	}
 	h.ToolMetrics.called(c, before, h.now())
-	return nil
+	return delay, nil
 }
 
 // keepToolCallLease renews the worker's lease on a call until ctx ends,

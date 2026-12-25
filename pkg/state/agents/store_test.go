@@ -34,23 +34,35 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text);
+		CREATE TABLE account_abuse_strikes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, account_id uuid NOT NULL,
+			reason text NOT NULL, app_id uuid, struck_at timestamptz NOT NULL);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false,
-			status text NOT NULL DEFAULT 'active', suspended_reason text);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
+			updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
-			UNIQUE (account_id, id));
+			UNIQUE (account_id, id), name text NOT NULL DEFAULT 'Acme');
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_plan_assignments (tenant_id uuid NOT NULL, plan_id uuid NOT NULL, effective_from timestamptz NOT NULL,
+			created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_spend_caps (platform_tenant_id uuid PRIMARY KEY, capped boolean NOT NULL DEFAULT false, month_start timestamptz);
+		CREATE TABLE platform_tenant_overdue_holds (platform_tenant_id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text,
-			name text NOT NULL DEFAULT '');
+			name text NOT NULL DEFAULT '', origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
@@ -213,6 +225,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261220145917100_sandbox_static_egress.sql",
 		// ADR-20261223224611: saved jobs on pull requests.
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
+		"20261224132350032_sandbox_job_pull_request_runs.sql",
+		"20261224143726254_sandbox_job_pull_request_checks.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -221,13 +235,19 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221232534100_sandbox_tools.sql",
 		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261222073826100_sandbox_browser_payment_frames.sql",
+		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
-		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261223130000: private app calls and session groups.
+		"20261224200711100_sandbox_private_access.sql",
+		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
+		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261223213000: a session's OIDC identity.
+		"20261225022833100_sandbox_session_identity.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -272,7 +292,9 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-	"20261223191826010_agent_missions.sql"}
+	"20261223191826010_agent_missions.sql",
+	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
+	"20261224201203800_agent_page_sessions.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

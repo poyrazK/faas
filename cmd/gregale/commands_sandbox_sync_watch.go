@@ -48,8 +48,6 @@ var (
 	sandboxSyncPollEvery = 2 * time.Second
 )
 
-const sandboxSyncWatchCacheEntries = 200_000
-
 // sandboxSyncWatchReady, when set, hears each time the remote watch is in
 // place; tests use it to wait.
 var sandboxSyncWatchReady func()
@@ -84,7 +82,7 @@ type sandboxSyncWatch struct {
 	// the fsnotify goroutine reads it while the loop replaces it.
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
-	cache       *wsync.MemoryCache
+	hashes      *wsync.FileCache
 	// seen is the local tree as the last sync left it: what it planned on,
 	// with what it pulled. An edit saved while it ran is not in it.
 	seen wsync.Index
@@ -120,10 +118,11 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		return printErr("Invalid ignore pattern", err)
 	}
 	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
-		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
+		hashes: openSandboxSyncHashes(opts.Local), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
-	w.opts.Resume, w.opts.HoldDeletes, w.opts.Cache = true, true, w.cache
+	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes = true, true, w.hashes
+	defer saveSandboxSyncHashes(opts.Local, w.hashes)
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
 	if code, reached := w.sync(ctx, true); code != 0 && !reached {
@@ -282,6 +281,9 @@ func treeTheSyncLeft(now wsync.Index, report sandboxSyncReport) wsync.Index {
 	for _, op := range report.Planned {
 		if op.Side == wsync.DirectionPull {
 			wrote[op.Path] = true
+			if op.Op == wsync.OpMakeDir || op.Op == wsync.OpRemoveDir {
+				wrote[op.Path+"/"] = true // as ScanResult.Tree names it
+			}
 		}
 	}
 	left := make(wsync.Index, len(now))
@@ -315,13 +317,14 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 }
 
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.cache,
+	w.hashes.Begin()
+	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return nil, err
 	}
 	w.matcher.Store(res.Matcher)
-	return wsync.NewIndex(res.Entries), nil
+	return res.Tree(), nil
 }
 
 // localChanged rescans the local tree (only changed files are hashed) and

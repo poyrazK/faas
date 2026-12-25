@@ -143,6 +143,7 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	ops, removeDirs, makeDirs := splitDirs(ops)
 	// deleted are the targets this stream deletes: a directory they empty
 	// may become a file, and a file they remove may become a directory.
 	deleted := map[string]bool{}
@@ -237,8 +238,26 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 			}
 		}
 	}
+	if err := ApplyDirs(root, dir, removeDirs, makeDirs, mkdirAll); err != nil {
+		return res, err
+	}
 	res.Applied = true
 	return res, nil
+}
+
+// splitDirs takes the directory ops out of a stream's.
+func splitDirs(ops []stagedOp) (files []stagedOp, remove, mk []string) {
+	for _, op := range ops {
+		switch op.Kind {
+		case OpRemoveDir:
+			remove = append(remove, op.Path)
+		case OpMakeDir:
+			mk = append(mk, op.Path)
+		default:
+			files = append(files, op)
+		}
+	}
+	return files, remove, mk
 }
 
 // refusePutsBeneathPuts refuses a stream that writes a path and another
@@ -406,10 +425,14 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		if opts.ConfineLinks && op.Type == TypeSymlink && !linkStaysInside(op.Path, op.Target) {
 			return nil, applyErr(ApplyCodeOutside, "%s links to %q, outside the synced directory", op.Path, op.Target)
 		}
-		if seen[op.Path] {
+		key := op.Path
+		if op.isDir() {
+			key += "/" // a file deleted, then a directory made in its place
+		}
+		if seen[key] {
 			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", op.Path)
 		}
-		seen[op.Path] = true
+		seen[key] = true
 		if opts.Reserved != "" && (op.Path == opts.Reserved || strings.HasPrefix(op.Path, opts.Reserved+"/")) {
 			return nil, applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", op.Path)
 		}

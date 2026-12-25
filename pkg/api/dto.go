@@ -580,6 +580,10 @@ type CreateAppRequest struct {
 	// AllowedServiceCallers restricts internal callers to these logical app
 	// names. Omitted/null preserves same-account access; [] denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Omitted or empty accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes grants named callers a narrower method/path
 	// policy. When present, callers absent from the map are denied.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -617,7 +621,11 @@ type CreateAppRequest struct {
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never. Empty selects the default for
 	// the app's type.
-	Pause            string           `json:"pause,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
+	// for new deployments. Omitted, new apps on a plan with Issues get auto
+	// while the feature is released (ADR-20261223211542).
+	IssueCapture     string           `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS int              `json:"startup_deadline_s,omitempty"`
@@ -1122,6 +1130,10 @@ type UpdateAppRequest struct {
 	// omitted (unchanged), null (same-account access), array (replace, with
 	// [] denying all). The handler validates and normalizes the array.
 	AllowedServiceCallers json.RawMessage `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Nil leaves them unchanged; [] accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is raw JSON so omitted leaves the current policy,
 	// null clears it, and an object (including {}) replaces it.
 	AllowedServiceCallScopes json.RawMessage `json:"allowed_service_call_scopes,omitempty"`
@@ -1155,7 +1167,11 @@ type UpdateAppRequest struct {
 	// readiness path (ADR-20261114153000). An empty path clears it.
 	Warmup *WarmupHook `json:"warmup,omitempty"`
 	// Pause replaces the declared pause value; "" restores the default.
-	Pause            *string          `json:"pause,omitempty"`
+	Pause *string `json:"pause,omitempty"`
+	// IssueCapture replaces the automatic issue capture setting: "auto" or
+	// "off" (ADR-20261223211542). It applies from the next deployment;
+	// "off" also refuses events from running instances at once.
+	IssueCapture     *string          `json:"issue_capture,omitempty"`
 	Profiling        *ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS *int             `json:"startup_deadline_s,omitempty"`
@@ -2169,6 +2185,9 @@ type AppEffectiveLimits struct {
 	// value, or the default for the app's type. Apps attached to a private
 	// network are never paused whatever they declare.
 	Pause string `json:"pause,omitempty"`
+	// IssueCapture is "auto" when unhandled framework errors become Gregale
+	// Issues without code (ADR-20261223211542).
+	IssueCapture string `json:"issue_capture,omitempty"`
 }
 
 // AppConfiguredResources is the resource shape selected for an app. It is
@@ -2314,6 +2333,10 @@ type AppResponse struct {
 	// AllowedServiceCallers is the target-side internal-service policy. Nil
 	// permits same-account callers; an empty non-nil list denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Absent accepts none.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is the optional method/path policy for internal
 	// callers. When present, only callers with a matching scope are permitted.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`

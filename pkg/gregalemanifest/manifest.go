@@ -28,6 +28,7 @@ package gregalemanifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1728,6 +1729,9 @@ type DevConfig struct {
 	// Watch runs a development server instead of the production build
 	// (`gregale dev --watch`, ADR-1170).
 	Watch *DevWatchConfig `yaml:"watch,omitempty"`
+	// Sandbox holds the defaults of `gregale sandbox dev`
+	// (ADR-20261218140941 amendment 7).
+	Sandbox *DevSandboxConfig `yaml:"sandbox,omitempty"`
 }
 
 // ParseDevTTL parses a `gregale dev` lease from `--ttl` or `dev.ttl`. It
@@ -1782,6 +1786,9 @@ func (c *DevConfig) Validate() error {
 			return fmt.Errorf("dev: postgres_seed: %s", problem.Detail)
 		}
 	}
+	if err := c.Sandbox.Validate(); err != nil {
+		return err
+	}
 	return c.Watch.Validate()
 }
 
@@ -1830,7 +1837,10 @@ type LifecycleConfig struct {
 	Warmup *api.WarmupHook `yaml:"warmup,omitempty"`
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never.
-	Pause            *string              `yaml:"pause,omitempty"`
+	Pause *string `yaml:"pause,omitempty"`
+	// IssueCapture reports unhandled framework errors to Gregale Issues
+	// without code: auto or off (ADR-20261223211542).
+	IssueCapture     *string              `yaml:"issue_capture,omitempty"`
 	StartupDeadlineS *int                 `yaml:"startup_deadline_s,omitempty"`
 	MaxRetries       *int                 `yaml:"max_retries,omitempty"`
 	RequestTimeoutS  *int                 `yaml:"request_timeout_s,omitempty"`
@@ -1851,6 +1861,7 @@ func (c *LifecycleConfig) ToAPI() api.UpdateAppRequest {
 		BeforeCheckpoint: c.BeforeCheckpoint,
 		Warmup:           c.Warmup,
 		Pause:            c.Pause,
+		IssueCapture:     c.IssueCapture,
 		Profiling:        c.Profiling,
 		Tracing:          c.Tracing,
 		StartupDeadlineS: c.StartupDeadlineS,
@@ -1890,7 +1901,7 @@ func (m *Manifest) LifecycleRequest() (req api.UpdateAppRequest, ok bool) {
 
 // Empty reports whether the block contains no desired lifecycle changes.
 func (c *LifecycleConfig) Empty() bool {
-	return c == nil || (c.ExecutionMode == nil && c.RestartPolicy == nil && c.AfterRestore == nil && c.BeforeCheckpoint == nil && c.Warmup == nil && c.Pause == nil && c.Profiling == nil && c.Tracing == nil &&
+	return c == nil || (c.ExecutionMode == nil && c.RestartPolicy == nil && c.AfterRestore == nil && c.BeforeCheckpoint == nil && c.Warmup == nil && c.Pause == nil && c.IssueCapture == nil && c.Profiling == nil && c.Tracing == nil &&
 		c.StartupDeadlineS == nil && c.MaxRetries == nil && c.RequestTimeoutS == nil &&
 		c.StopGracePeriodS == nil && c.StopSignal == nil && c.ServiceReplicas == nil)
 }
@@ -1916,6 +1927,9 @@ func (c *LifecycleConfig) Validate() error {
 	}
 	if c.Warmup != nil && c.Warmup.Path != "" {
 		m.Warmup = c.Warmup
+	}
+	if c.IssueCapture != nil {
+		m.IssueCapture = *c.IssueCapture
 	}
 	if c.Pause != nil {
 		m.Pause = *c.Pause
@@ -2600,6 +2614,7 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		}
 	}
 	seen := make(map[triggerKey]struct{}, len(m.Triggers))
+	realtimeApps := map[string]string{}
 	for i, t := range m.Triggers {
 		switch t.Kind {
 		case TriggerKindCron,
@@ -2617,8 +2632,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 			return fmt.Errorf("trigger[%d]: unsupported trigger kind %q (supported kinds: %s)",
 				i, t.Kind, supportedKindsList())
 		}
-		// App is universal — every kind binds to one app.
-		if t.App == "" {
+		// Every kind binds to one app. Like a realtime endpoint, a realtime
+		// trigger may leave it out for the app being deployed.
+		if t.App == "" && (t.Kind != TriggerKindRealtime || len(m.Functions) > 0) {
 			return fmt.Errorf("trigger[%d]: app is required", i)
 		}
 		// Slug is required for non-cron kinds (the cron path derives
@@ -2720,6 +2736,15 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 				i, t.App, t.Kind, t.Slug)
 		}
 		seen[k] = struct{}{}
+		// A realtime trigger without an app belongs to the deployed app, so
+		// it cannot share its slug with one that names an app.
+		if t.Kind == TriggerKindRealtime {
+			if app, dup := realtimeApps[t.Slug]; dup && (app == "" || t.App == "") {
+				return fmt.Errorf("trigger[%d]: duplicate realtime trigger %q: one names app %q and one names none, so both belong to the deployed app",
+					i, t.Slug, cmp.Or(app, t.App))
+			}
+			realtimeApps[t.Slug] = t.App
+		}
 	}
 	if m.EventLossPolicy != nil {
 		if len(m.Functions) != 0 || m.EventTriggers == nil {

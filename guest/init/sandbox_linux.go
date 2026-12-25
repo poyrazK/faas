@@ -113,8 +113,9 @@ func runSandboxGuest(log *slog.Logger) error {
 // startSandboxTemplate runs the manifest's start and ready commands, if any,
 // and reports whether it ran them. A warm-snapshot capture boots without
 // them; the restored session gets them by template_start. A docker
-// session's manifest starts Docker first; if it does not come up the
-// commands do not run, and vmmd's docker_start ends the session.
+// session's manifest starts Docker first; if it or private access does not come
+// up the commands do not run, and vmmd's docker_start or private_start ends
+// the session.
 func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Logger) (bool, error) {
 	//nolint:forbidigo // the platform-staged manifest decideMode already validated
 	data, err := os.ReadFile("/" + sandboxManifestRelativePath)
@@ -140,6 +141,9 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 		if _, err := srv.egressTrust(req); err != nil {
 			return false, err
 		}
+	}
+	if !srv.privateAtBoot("/") {
+		return false, nil
 	}
 	boot, docker, err := readSandboxDockerBoot("/")
 	if err != nil {

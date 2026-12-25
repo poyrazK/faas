@@ -17,14 +17,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gregale-dev/gregale-go/internal/wsync"
 )
@@ -238,9 +242,18 @@ func TestPushStreamFixture(t *testing.T) {
 	if got := readOps(t, buf.Bytes()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("push stream reads as\n%+v\nwant\n%+v", got, want)
 	}
+	var dirBuf bytes.Buffer
+	if err := wsync.WriteStream(&dirBuf, root, []wsync.Op{{Kind: wsync.OpRemoveDir, Path: "old"}, {Kind: wsync.OpMakeDir, Path: path.Dir(long)}}, false); err != nil {
+		t.Fatal(err)
+	}
+	wantDirs := []vectorStreamOp{{Kind: "rmdir", Path: "old"}, {Kind: "mkdir", Path: path.Dir(long)}}
+	if got := readOps(t, dirBuf.Bytes()); !reflect.DeepEqual(got, wantDirs) {
+		t.Fatalf("directory stream reads as %+v, want %+v", got, wantDirs)
+	}
 	fixture := filepath.Join("testdata", "push_stream.json")
 	if os.Getenv("UPDATE_WSYNC_FIXTURES") == "1" {
-		data, _ := json.Marshal(map[string]any{"stream": base64.StdEncoding.EncodeToString(buf.Bytes()), "ops": want})
+		data, _ := json.Marshal(map[string]any{"stream": base64.StdEncoding.EncodeToString(buf.Bytes()), "ops": want,
+			"dirs": map[string]any{"stream": base64.StdEncoding.EncodeToString(dirBuf.Bytes()), "ops": wantDirs}})
 		if err := os.WriteFile(fixture, append(data, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -250,12 +263,15 @@ func TestPushStreamFixture(t *testing.T) {
 		t.Fatalf("%v (run with UPDATE_WSYNC_FIXTURES=1)", err)
 	}
 	var saved struct {
-		Ops []vectorStreamOp `json:"ops"`
+		Ops  []vectorStreamOp `json:"ops"`
+		Dirs struct {
+			Ops []vectorStreamOp `json:"ops"`
+		} `json:"dirs"`
 	}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(saved.Ops, want) {
+	if !reflect.DeepEqual(saved.Ops, want) || !reflect.DeepEqual(saved.Dirs.Ops, wantDirs) {
 		t.Error("push_stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1")
 	}
 }
@@ -272,6 +288,69 @@ type fakeSandbox struct {
 	mu         sync.Mutex
 	calls      []string
 	beforeSync func()
+	// store is the guest's chunk store; stored counts the bytes sent to it.
+	store  map[string][]byte
+	stored int
+	// fail holds calls to refuse with a 503, one entry per call.
+	fail []string
+	// noChunks is a sandbox from before chunks.
+	noChunks bool
+	// noDirs is a gateway from before directory lists.
+	noDirs bool
+	// ended is a session that was closed; watching holds each open
+	// files:watch stream's events.
+	ended    bool
+	watching map[chan string]bool
+}
+
+// emit sends a change to every open files:watch.
+func (f *fakeSandbox) emit(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ch := range f.watching {
+		ch <- fmt.Sprintf("event: change\ndata: {\"name\":%q,\"type\":\"write\"}\n\n", name)
+	}
+}
+
+// watch serves a files:watch until its caller leaves.
+func (f *fakeSandbox) watch(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.RawQuery; q != "passive=true&path=.&recursive=true&timeout_ms=0" {
+		f.t.Errorf("files:watch?%s", q)
+	}
+	ch := make(chan string, 16)
+	ch <- "event: ready\ndata: {}\n\n"
+	f.mu.Lock()
+	f.watching[ch] = true
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.watching, ch)
+		f.mu.Unlock()
+	}()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-ch:
+			_, _ = io.WriteString(w, ev)
+			w.(http.Flusher).Flush()
+		}
+	}
+}
+
+// index stores the chunks of a workspace file, as the guest finds them there.
+func (f *fakeSandbox) index(root *os.Root, name string) {
+	file, err := root.Open(name)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	if err := wsync.Chunks(file, func(ref wsync.ChunkRef, data []byte) error {
+		f.store[ref.Hash] = bytes.Clone(data)
+		return nil
+	}); err != nil {
+		f.t.Errorf("chunk %s: %v", name, err)
+	}
 }
 
 func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +365,10 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(401, map[string]string{"code": "unauthorized"})
 			return
 		}
-		writeJSON(200, map[string]string{"id": sandboxID, "state": "ready", "token": "tok"})
+		f.mu.Lock()
+		state := map[bool]string{false: "ready", true: "closed"}[f.ended]
+		f.mu.Unlock()
+		writeJSON(200, map[string]string{"id": sandboxID, "state": state, "token": "tok"})
 		return
 	}
 	if r.Header.Get("Authorization") != "Bearer tok" {
@@ -296,7 +378,23 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sub := strings.TrimPrefix(r.URL.Path, prefix)
 	f.mu.Lock()
 	f.calls = append(f.calls, r.Method+" "+sub)
+	failed := slices.Index(f.fail, sub)
+	if failed >= 0 {
+		f.fail = slices.Delete(f.fail, failed, failed+1)
+	}
 	f.mu.Unlock()
+	if f.noChunks && strings.HasPrefix(sub, "/files:chunks-") {
+		writeJSON(501, map[string]string{"code": "sandbox_unsupported"})
+		return
+	}
+	if failed >= 0 {
+		writeJSON(503, map[string]string{})
+		return
+	}
+	if sub == "/files:watch" {
+		f.watch(w, r)
+		return
+	}
 	root, err := os.OpenRoot(f.workspace)
 	if err != nil {
 		writeJSON(500, map[string]string{"detail": err.Error()})
@@ -308,8 +406,13 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Path   string   `json:"path"`
 			Ignore []string `json:"ignore"`
+			Dirs   bool     `json:"dirs"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if f.noDirs && req.Dirs {
+			writeJSON(400, map[string]string{"code": "validation_failed", "detail": "unknown field"})
+			return
+		}
 		m, err := wsync.NewMatcher(req.Ignore)
 		if err != nil {
 			writeJSON(400, map[string]string{"detail": err.Error()})
@@ -319,7 +422,7 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(404, map[string]string{"code": "sandbox_entry_not_found", "detail": "no such directory"})
 			return
 		}
-		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m})
+		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs})
 		if err != nil {
 			writeJSON(500, map[string]string{"detail": err.Error()})
 			return
@@ -328,7 +431,10 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, e := range res.Entries {
 			_ = enc.Encode(e)
 		}
-		_ = enc.Encode(map[string]any{"end": map[string]any{"entries": len(res.Entries), "bytes": res.Bytes}})
+		for _, d := range res.Dirs.List() {
+			_ = enc.Encode(wsync.Entry{Path: d, Type: wsync.TypeDir})
+		}
+		_ = enc.Encode(map[string]any{"end": map[string]any{"entries": len(res.Entries), "bytes": res.Bytes, "dirs": req.Dirs}})
 	case "/files:fetch":
 		body, _ := io.ReadAll(r.Body)
 		var paths []string
@@ -337,8 +443,49 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, p)
 			}
 		}
-		if err := wsync.WriteFetchStream(w, root, r.URL.Query().Get("path"), paths, wsync.FetchOptions{MaxBytes: 1 << 30}); err != nil {
+		fetchOpts := wsync.FetchOptions{MaxBytes: 1 << 30}
+		if r.URL.Query().Get("chunked") == "true" {
+			fetchOpts.Index = wsync.NewChunkIndex(chunkIndexEntries)
+		}
+		if err := wsync.WriteFetchStream(w, root, r.URL.Query().Get("path"), paths, fetchOpts); err != nil {
 			f.t.Errorf("fetch: %v", err)
+		}
+	case "/files:chunks-missing":
+		var req struct {
+			Hashes  []string `json:"hashes"`
+			Sources []string `json:"sources"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		for _, p := range req.Sources {
+			f.index(root, path.Join(r.URL.Query().Get("path"), p))
+		}
+		missing := []string{}
+		for _, h := range req.Hashes {
+			if _, ok := f.store[h]; !ok {
+				missing = append(missing, h)
+			}
+		}
+		writeJSON(200, map[string]any{"missing": missing})
+	case "/files:chunks-put":
+		if _, err := wsync.ReadChunks(r.Body, maxChunksPerCall, func(h string, data []byte) error {
+			f.store[h] = data
+			f.stored += len(data)
+			return nil
+		}); err != nil {
+			writeJSON(400, map[string]string{"detail": err.Error()})
+			return
+		}
+		writeJSON(200, map[string]any{})
+	case "/files:chunks-get":
+		body, _ := io.ReadAll(r.Body)
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				f.index(root, p)
+			}
+			return nil
+		})
+		if err := wsync.WriteChunks(w, strings.Fields(string(body)), f.chunk); err != nil {
+			f.t.Errorf("chunks-get: %v", err)
 		}
 	case "/files:sync":
 		if f.beforeSync != nil {
@@ -355,7 +502,12 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() { _ = sub.Close() }()
-		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true})
+		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + wsync.NewID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true, Chunks: f.chunk})
+		var applyErr *wsync.ApplyError
+		if errors.As(err, &applyErr) && applyErr.Code == wsync.ApplyCodeMissingChunk {
+			writeJSON(409, map[string]string{"code": "sandbox_sync_missing_chunks", "detail": err.Error()})
+			return
+		}
 		if err != nil {
 			writeJSON(400, map[string]string{"detail": err.Error()})
 			return
@@ -370,8 +522,13 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (f *fakeSandbox) chunk(h string) ([]byte, bool) {
+	data, ok := f.store[h]
+	return data, ok
+}
+
 func newFake(t *testing.T) (*fakeSandbox, *Client) {
-	f := &fakeSandbox{t: t, workspace: t.TempDir()}
+	f := &fakeSandbox{t: t, workspace: t.TempDir(), store: map[string][]byte{}, watching: map[chan string]bool{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, New(srv.URL, "key-1")
@@ -528,4 +685,283 @@ func TestSyncSubdirectoryAndBadOptions(t *testing.T) {
 	if _, err := New(c.BaseURL, "wrong").Sync(context.Background(), sandboxID, local, Options{StateDir: state}); err == nil {
 		t.Error("a refused API key must fail the sync")
 	}
+}
+
+func TestSyncSendsOnlyChangedChunks(t *testing.T) {
+	delay := retryDelay
+	retryDelay = func(int) time.Duration { return 0 }
+	defer func() { retryDelay = delay }()
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	opts := Options{StateDir: state}
+	var b strings.Builder
+	for i := range 65536 {
+		b.WriteString(sha(fmt.Sprint(i))[:32])
+	}
+	data := b.String()
+	edited := data[:1<<20] + "an edit" + data[1<<20:]
+
+	writeTree(t, local, map[string]string{"big.bin": data, "small.txt": "s"})
+	res, err := c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pushed.Chunks == nil || res.Pushed.Chunks.Total < 10 || res.Pushed.Chunks.Reused != 0 {
+		t.Fatalf("first sync: %+v %+v %v", res, res.Pushed.Chunks, err)
+	}
+	if readFile(t, f.workspace, "big.bin") != data {
+		t.Fatal("the file did not arrive as sent")
+	}
+
+	// An edit goes up as the chunks around it, over a failed call and chunks
+	// the sandbox dropped before the apply.
+	f.store, f.stored = map[string][]byte{}, 0
+	f.fail = []string{"/files:chunks-put"}
+	f.beforeSync = func() { f.store, f.beforeSync = map[string][]byte{}, nil }
+	writeTree(t, local, map[string]string{"big.bin": edited})
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pushed.Chunks == nil || res.Pushed.Chunks.Transferred > 3 || res.Pushed.Chunks.Reused < 5 {
+		t.Fatalf("edit: %+v %+v %v", res, res.Pushed.Chunks, err)
+	}
+	if readFile(t, f.workspace, "big.bin") != edited || f.stored > 6*wsync.ChunkMax {
+		t.Fatalf("the edit did not arrive as sent, or %d bytes went up", f.stored)
+	}
+
+	// And down the same way; the chunk store is empty once they are used.
+	writeTree(t, f.workspace, map[string]string{"big.bin": data})
+	f.fail = []string{"/files:chunks-get"}
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied || res.Pulled.Chunks == nil || res.Pulled.Chunks.Transferred > 3 || res.Pulled.Chunks.Reused < 5 {
+		t.Fatalf("pull: %+v %+v %v", res, res.Pulled.Chunks, err)
+	}
+	if readFile(t, local, "big.bin") != data || exists(state, "chunks") {
+		t.Fatal("the pulled file is not the sandbox's, or its chunks were left behind")
+	}
+}
+
+func TestSyncSendsWholeFilesToASandboxFromBeforeChunks(t *testing.T) {
+	f, c := newFake(t)
+	f.noChunks = true
+	local := t.TempDir()
+	data := strings.Repeat("0123456789abcdef", 32<<10)
+	writeTree(t, local, map[string]string{"big.txt": data})
+	res, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: t.TempDir()})
+	if err != nil || !res.Applied || res.Pushed.Chunks != nil || readFile(t, f.workspace, "big.txt") != data {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if n := len(slices.DeleteFunc(f.calls, func(s string) bool { return s != "POST /files:chunks-missing" })); n != 1 {
+		t.Errorf("asked %d times, want once: a refusal is not retried", n)
+	}
+}
+
+// TestSyncMergesAndUndo: edits on different lines of one file are joined on
+// both sides, and an undo, itself undoable, brings the local version back.
+func TestSyncMergesAndUndo(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	opts := Options{StateDir: state}
+	sync := func(o Options) Result {
+		t.Helper()
+		res, err := c.Sync(ctx, sandboxID, local, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	writeTree(t, local, map[string]string{"dir/a.txt": "a\nb\nc\nd\n", "b.txt": "b"})
+	sync(opts)
+	const mine, both = "LOCAL\nb\nc\nd\n", "LOCAL\nb\nc\nREMOTE\n"
+	writeTree(t, local, map[string]string{"dir/a.txt": mine})
+	writeTree(t, f.workspace, map[string]string{"dir/a.txt": "a\nb\nc\nREMOTE\n", "b.txt": "there"})
+	if res := sync(Options{StateDir: state, NoMerge: true}); res.Applied || len(res.Conflicts) != 1 {
+		t.Fatalf("NoMerge: %+v", res)
+	}
+	if res := sync(Options{StateDir: state, DryRun: true}); !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != mine {
+		t.Fatalf("dry run: %+v", res)
+	}
+	res := sync(opts)
+	if !res.Applied || !reflect.DeepEqual(res.Merged, []string{"dir/a.txt"}) || readFile(t, local, "dir/a.txt") != both || readFile(t, f.workspace, "dir/a.txt") != both {
+		t.Fatalf("merge: %+v", res)
+	}
+	if again := sync(opts); len(again.Planned) != 0 {
+		t.Fatalf("after the merge: %+v", again.Planned)
+	}
+
+	// One run holds what the pull and the merge replaced.
+	kept, err := Kept(local, state)
+	if err != nil || len(kept) != 1 || kept[0].ID != res.KeptAs || kept[0].Replaced != 2 || kept[0].SandboxID != sandboxID {
+		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	u, err := Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state})
+	if err != nil || !u.Applied || u.Restored != 2 || readFile(t, local, "dir/a.txt") != mine || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("undo %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: u.KeptAs, StateDir: state}); err != nil || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo the undo %+v, %v", u, err)
+	}
+	writeTree(t, local, map[string]string{"b.txt": "since"})
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, StateDir: state}); err != nil || u.Applied || len(u.Conflicts) != 1 || readFile(t, local, "dir/a.txt") != both {
+		t.Fatalf("undo over a newer edit %+v, %v", u, err)
+	}
+	if u, err = Undo(ctx, local, UndoOptions{From: res.KeptAs, Path: "b.txt", Force: true, StateDir: state}); err != nil || u.Restored != 1 || readFile(t, local, "b.txt") != "b" {
+		t.Fatalf("forced undo %+v, %v", u, err)
+	}
+	if _, err = Undo(ctx, local, UndoOptions{From: "nope", StateDir: state}); err == nil {
+		t.Fatal("undid a sync that is not kept")
+	}
+}
+
+// TestSyncLeavesOneLineEditsAConflict: what a merge would guess at changes
+// nothing, beside a file that would merge.
+func TestSyncLeavesOneLineEditsAConflict(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "a\nb\n", "good.txt": "1\n2\n3\n"})
+	if res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state}); err != nil || !res.Applied {
+		t.Fatalf("%+v %v", res, err)
+	}
+	writeTree(t, local, map[string]string{"a.txt": "L\nb\n", "good.txt": "L\n2\n3\n"})
+	writeTree(t, f.workspace, map[string]string{"a.txt": "R\nb\n", "good.txt": "1\n2\nR\n"})
+	res, err := c.Sync(ctx, sandboxID, local, Options{StateDir: state})
+	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "a.txt" || res.KeptAs != "" || readFile(t, local, "good.txt") != "L\n2\n3\n" {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// TestWatchFollowsBothSides: a watch carries changes each way, starts no sync
+// for its own writes or ignored paths, reports a conflict and goes on, and
+// ends with its context or the session.
+func TestWatchFollowsBothSides(t *testing.T) {
+	f, c := newFake(t)
+	local := t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "a", ".gitignore": "out/\n"})
+	var mu sync.Mutex
+	var seen []string
+	planned := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(seen, "; ")
+	}
+	o := WatchOptions{Options: Options{StateDir: t.TempDir(), NoMerge: true}, Poll: 20 * time.Millisecond, OnSync: func(r Result) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, op := range r.Planned {
+			seen = append(seen, op.Side+" "+op.Op+" "+op.Path)
+		}
+		for _, cf := range r.Conflicts {
+			seen = append(seen, "conflict "+cf.Path)
+		}
+	}}
+	until := func(what string, cond func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("timed out waiting for %s; saw %s", what, planned())
+			}
+		}
+	}
+	holds := func(root, rel, want string) func() bool {
+		return func() bool {
+			data, err := os.ReadFile(filepath.Join(root, rel))
+			return err == nil && string(data) == want
+		}
+	}
+	watching := func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.watching) == 1
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Watch(ctx, sandboxID, local, o) }()
+	until("the sandbox watch", watching)
+	writeTree(t, local, map[string]string{"src/b.txt": "b"})
+	until("a local file there", holds(f.workspace, "src/b.txt", "b"))
+	writeTree(t, f.workspace, map[string]string{"c.txt": "c"})
+	f.emit("c.txt")
+	until("the sandbox's file here", holds(local, "c.txt", "c"))
+	if err := os.Remove(filepath.Join(local, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	const want = "push put .gitignore; push put a.txt; push put src/b.txt; pull put c.txt; push delete a.txt"
+	until("a delete there", func() bool { return planned() == want })
+	f.mu.Lock()
+	calls := len(f.calls)
+	f.mu.Unlock()
+	f.emit("out/x")
+	time.Sleep(500 * time.Millisecond)
+	f.mu.Lock()
+	if got := f.calls[calls:]; len(got) != 0 {
+		t.Errorf("an ignored change and the watch's own writes made it call %v", got)
+	}
+	f.mu.Unlock()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("a watch whose context ended: %v", err)
+	}
+
+	errs := make(chan error, 4)
+	o.OnError = func(err error) { errs <- err }
+	go func() { done <- c.Watch(context.Background(), sandboxID, local, o) }()
+	until("the second sandbox watch", watching)
+	writeTree(t, f.workspace, map[string]string{"c.txt": "theirs"})
+	writeTree(t, local, map[string]string{"c.txt": "ours"})
+	until("the conflict", func() bool { return strings.Contains(planned(), "conflict c.txt") })
+	writeTree(t, local, map[string]string{"c.txt": "theirs", "d.txt": "d"})
+	until("the next change", holds(f.workspace, "d.txt", "d"))
+	f.mu.Lock()
+	f.ended = true
+	f.mu.Unlock()
+	if err := os.RemoveAll(f.workspace); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, local, map[string]string{"e.txt": "e"})
+	if err := <-done; !errors.Is(err, ErrSessionEnded) || len(errs) != 1 {
+		t.Fatalf("a watch whose session ended: %v, %d errors", err, len(errs))
+	}
+}
+
+// TestSyncEmptyDirectories: an empty directory made or removed on one side
+// is on the other; a session that cannot list them syncs its files.
+func TestSyncEmptyDirectories(t *testing.T) {
+	f, c := newFake(t)
+	local := t.TempDir()
+	o := Options{To: "app", StateDir: t.TempDir()}
+	run := func(want ...string) {
+		t.Helper()
+		res, err := c.Sync(context.Background(), sandboxID, local, o)
+		var got []string
+		for _, op := range res.Planned {
+			got = append(got, op.Side+" "+op.Op+" "+op.Path)
+		}
+		if err != nil || !res.Applied || !slices.Equal(got, want) {
+			t.Fatalf("planned %q, want %q (%v)", got, want, err)
+		}
+	}
+	for _, d := range []string{filepath.Join(local, "mine/deep"), filepath.Join(f.workspace, "app2")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("push mkdir mine/deep") // into a directory the sandbox does not have yet
+	run()
+	if err := os.MkdirAll(filepath.Join(f.workspace, "app/theirs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(local, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	run("pull mkdir theirs", "push rmdir mine/deep")
+	if exists(f.workspace, "app/mine") || !exists(local, "theirs") {
+		t.Fatal("the directories did not follow")
+	}
+	run()
+	f.noDirs = true
+	writeTree(t, local, map[string]string{"a.txt": "a", "b/c.txt": "c"})
+	if err := os.MkdirAll(filepath.Join(local, "later"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("push put a.txt", "push put b/c.txt")
+	f.noDirs = false
+	run("push mkdir later")
 }

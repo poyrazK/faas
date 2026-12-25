@@ -24,6 +24,10 @@ from ..models.create_app_request_execution_mode import (
     CreateAppRequestExecutionMode,
     check_create_app_request_execution_mode,
 )
+from ..models.create_app_request_issue_capture import (
+    CreateAppRequestIssueCapture,
+    check_create_app_request_issue_capture,
+)
 from ..models.create_app_request_managed_kind import CreateAppRequestManagedKind, check_create_app_request_managed_kind
 from ..models.create_app_request_pause import CreateAppRequestPause, check_create_app_request_pause
 from ..models.create_app_request_release_policy import (
@@ -91,6 +95,9 @@ class CreateAppRequest:
     allowed_service_callers: list[str] | Unset = UNSET
     """Standalone target-side service allowlist. Omit for same-account access; [] denies all. Names are normalized
     to lowercase, sorted, and deduplicated."""
+    sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from sandbox sessions that name this app, such as
+    production or staging. Omit or [] to accept none."""
     allowed_service_call_scopes: ServiceCallerScopes | Unset = UNSET
     """Target-owned service authorization map from logical caller app name to allowed HTTP methods and path
     prefixes. When present, callers missing from the map are denied."""
@@ -144,6 +151,11 @@ class CreateAppRequest:
     idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default:
     between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept
     only never."""
+    issue_capture: CreateAppRequestIssueCapture | Unset = UNSET
+    """Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework
+    errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the
+    route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or
+    user data. Needs a plan with Issues. Omitted, the platform decides; an app that never chose reports off."""
     startup_deadline_s: int | Unset = UNSET
     """Upper bound on time-to-ready in seconds. 0 uses the plan default."""
     stop_grace_period_s: int | Unset = UNSET
@@ -276,6 +288,10 @@ class CreateAppRequest:
         if not isinstance(self.allowed_service_callers, Unset):
             allowed_service_callers = self.allowed_service_callers
 
+        sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_caller_environments, Unset):
+            sandbox_caller_environments = self.sandbox_caller_environments
+
         allowed_service_call_scopes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.allowed_service_call_scopes, Unset):
             allowed_service_call_scopes = self.allowed_service_call_scopes.to_dict()
@@ -343,6 +359,10 @@ class CreateAppRequest:
         pause: str | Unset = UNSET
         if not isinstance(self.pause, Unset):
             pause = self.pause
+
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
 
         startup_deadline_s = self.startup_deadline_s
 
@@ -464,6 +484,8 @@ class CreateAppRequest:
             field_dict["visibility"] = visibility
         if allowed_service_callers is not UNSET:
             field_dict["allowed_service_callers"] = allowed_service_callers
+        if sandbox_caller_environments is not UNSET:
+            field_dict["sandbox_caller_environments"] = sandbox_caller_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if service_binding_targets is not UNSET:
@@ -504,6 +526,8 @@ class CreateAppRequest:
             field_dict["warmup"] = warmup
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
         if startup_deadline_s is not UNSET:
             field_dict["startup_deadline_s"] = startup_deadline_s
         if stop_grace_period_s is not UNSET:
@@ -637,6 +661,8 @@ class CreateAppRequest:
 
         allowed_service_callers = cast(list[str], d.pop("allowed_service_callers", UNSET))
 
+        sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
+
         _allowed_service_call_scopes = d.pop("allowed_service_call_scopes", UNSET)
         allowed_service_call_scopes: ServiceCallerScopes | Unset
         if isinstance(_allowed_service_call_scopes, Unset):
@@ -741,6 +767,13 @@ class CreateAppRequest:
             pause = UNSET
         else:
             pause = check_create_app_request_pause(_pause)
+
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: CreateAppRequestIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_create_app_request_issue_capture(_issue_capture)
 
         startup_deadline_s = d.pop("startup_deadline_s", UNSET)
 
@@ -880,6 +913,7 @@ class CreateAppRequest:
             managed_kind=managed_kind,
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
+            sandbox_caller_environments=sandbox_caller_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             service_binding_targets=service_binding_targets,
             service_reliability=service_reliability,
@@ -900,6 +934,7 @@ class CreateAppRequest:
             before_checkpoint=before_checkpoint,
             warmup=warmup,
             pause=pause,
+            issue_capture=issue_capture,
             startup_deadline_s=startup_deadline_s,
             stop_grace_period_s=stop_grace_period_s,
             stop_signal=stop_signal,
