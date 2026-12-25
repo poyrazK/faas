@@ -209,6 +209,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session stack start", "sandbox-sessions stack up"},
 	{"sandbox session stack stop", "sandbox-sessions stack down"},
 	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
+	// ADR-20261223210000: the old spelling keeps working.
+	{"sandbox session preview-token create", "sandbox-sessions preview-token"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},

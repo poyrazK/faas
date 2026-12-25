@@ -83,6 +83,9 @@ func executionResponse(row state.Execution) api.ExecutionResponse {
 		OutputTruncated:    row.OutputTruncated,
 		CreatedAt:          row.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
+	if row.NetworkMode == api.ExecutionNetworkAllowlist {
+		resp.Network = &api.ExecutionNetworkPolicy{Mode: row.NetworkMode, Allow: row.NetworkAllow}
+	}
 	resp.Artifacts = api.CloneExecutionArtifacts(row.Artifacts)
 	if len(row.Result) > 0 {
 		resp.Result = append(json.RawMessage(nil), row.Result...)

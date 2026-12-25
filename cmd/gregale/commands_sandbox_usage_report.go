@@ -2,7 +2,7 @@ package main
 
 // ADR-20261223210000: `gregale sandbox session usage --by <label>` reports the
 // account's billed sandbox running time by label value (§3), and `gregale
-// sandbox session preview-token` mints a private port's preview token
+// sandbox session preview-token create` mints a private port's preview token
 // carrying the caller's own data about a user (§1).
 
 import (
@@ -97,7 +97,7 @@ func printSandboxUsageReport(r api.SandboxUsageReport) {
 }
 
 func cmdSandboxSessionPreviewToken(args []string) int {
-	fs := newFlagSet("sandbox session preview-token", flag.ContinueOnError, os.Stderr)
+	fs := newFlagSet("sandbox session preview-token create", flag.ContinueOnError, os.Stderr)
 	userData := fs.String("user-data", "", "JSON object the port's app reads from the Gregale-Preview-User-Data header")
 	ttl := fs.Duration("ttl", 0, "how long the token lasts, at most 1h (default 1h)")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -105,7 +105,7 @@ func cmdSandboxSessionPreviewToken(args []string) int {
 	}
 	positional := fs.Args()
 	if len(positional) != 2 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox session preview-token <id> <port> [--user-data JSON] [--ttl DURATION]", "sandbox-sessions")
+		PrintUsage(os.Stderr, "usage: gregale sandbox session preview-token create <id> <port> [--user-data JSON] [--ttl DURATION]", "sandbox-sessions")
 		return 1
 	}
 	port, req, err := sandboxPreviewTokenRequest(positional[1], *userData, *ttl)

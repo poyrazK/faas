@@ -6107,6 +6107,7 @@ var cliCommands = []cliCommand{
 			{Name: "input-file", Short: "data file below context.input_dir (repeatable)", Value: "PATH=LOCAL_FILE"},
 			{Name: "artifact-storage", Short: "inline or stored output files", Value: "MODE"},
 			{Name: "max-artifact-bytes", Short: "stored output byte budget", Value: "BYTES"},
+			{Name: "allow-host", Short: "public domain the code may reach on ports 80 and 443 (repeatable)", Value: "DOMAIN"},
 			{Name: "input-schema", Short: "input JSON Schema file", Value: "PATH"},
 			{Name: "result-schema", Short: "result JSON Schema file", Value: "PATH"},
 			{Name: "output-file", Short: "output file below context.output_dir to export (repeatable)", Value: "PATH"},
@@ -6486,7 +6487,7 @@ var cliCommands = []cliCommand{
 					{Name: "user-data", Short: "JSON object the port's app reads from the Gregale-Preview-User-Data header", Value: "JSON"},
 					{Name: "ttl", Short: "how long the token lasts, at most 1h (default 1h)", Value: "DURATION"},
 				},
-				Examples: []string{`gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
+				Examples: []string{`gregale sandbox session preview-token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
 			{Name: "usage", Short: "Show a session's measured use and cost, or the account's sandbox use by label", Positionals: []string{"[id]"},
 				Flags: []cliFlag{
 					{Name: "by", Short: "group the account's use by this label's values", Value: "LABEL"},

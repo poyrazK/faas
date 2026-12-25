@@ -1,4 +1,4 @@
--- filename: 20261225071056100_service_marketplace.sql
+-- filename: 20261225101435100_service_marketplace.sql
 -- migration-compat: expand
 -- ADR-20261224104108 slice 1: the service marketplace. Listings and their
 -- immutable revisions, subscriptions with a monthly limit, calls that reserve

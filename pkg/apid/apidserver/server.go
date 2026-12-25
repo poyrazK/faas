@@ -899,10 +899,12 @@ type server struct {
 	executionPythonDataEnabled   bool
 	executionFreePlanEnabled     bool
 	executionEnvironmentsEnabled bool
-	executionEnvironmentBases    map[api.ExecutionRuntime]string
-	executionFileStorage         artifactstorage.StorageBackend
-	runArtifactDeliveryOnce      sync.Once
-	runArtifactDeliverySlots     chan struct{}
+	// executionNetworkAllowlistEnabled admits Runs that name hosts to reach.
+	executionNetworkAllowlistEnabled bool
+	executionEnvironmentBases        map[api.ExecutionRuntime]string
+	executionFileStorage             artifactstorage.StorageBackend
+	runArtifactDeliveryOnce          sync.Once
+	runArtifactDeliverySlots         chan struct{}
 	// appTaskAPIEnabled is the fail-closed public admission gate for commands
 	// attached to an app deployment (ADR-230). It remains separate from
 	// schedd's dispatch gate so apid cannot enqueue work into a disabled fleet.
@@ -8580,6 +8582,14 @@ func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
 // Runs already admitted finish.
 func (s *server) WithFreePlanExecutionsEnabled(enabled bool) *server {
 	s.executionFreePlanEnabled = enabled
+	return s
+}
+
+// WithExecutionNetworkAllowlistEnabled admits Runs that name hosts to reach
+// (ADR-20261224160000). Every node's vmmd, schedd and gatewayd-internal must
+// have the allowlist release first.
+func (s *server) WithExecutionNetworkAllowlistEnabled(enabled bool) *server {
+	s.executionNetworkAllowlistEnabled = enabled
 	return s
 }
 

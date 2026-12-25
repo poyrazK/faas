@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,11 +48,82 @@ type ExecutionNetworkMode string
 
 const ExecutionNetworkNone ExecutionNetworkMode = "none"
 
-// ExecutionNetworkPolicy is separate from the resource limits so a later ADR
-// can add a constrained allowlist without silently changing v1's deny-all
-// default.
+// ExecutionNetworkAllowlist lets a Run reach the domain names it lists on TCP
+// 80 and 443, and nothing else (ADR-20261224160000).
+const ExecutionNetworkAllowlist ExecutionNetworkMode = "allowlist"
+
+// NormalizeExecutionNetworkAllow checks an allowlist Run's domain names and
+// returns them sorted without repeats. A name matches itself and every name
+// below it. No names is not an allowlist.
+func NormalizeExecutionNetworkAllow(allow []string) ([]string, error) {
+	if len(allow) == 0 {
+		return nil, errors.New("network.allow must name at least one domain")
+	}
+	if len(allow) > ExecutionNetworkAllowMax {
+		return nil, fmt.Errorf("network.allow holds %d domains; at most %d are allowed", len(allow), ExecutionNetworkAllowMax)
+	}
+	out := slices.Clone(allow)
+	for _, name := range out {
+		if !ValidSandboxEgressRule(name) {
+			return nil, fmt.Errorf("network.allow entry %q must be a lowercase public domain name such as api.example.com", name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// ExecutionNetworkPolicy is separate from the resource limits. The zero value
+// is not a policy; a request without one gets ExecutionNetworkNone.
 type ExecutionNetworkPolicy struct {
 	Mode ExecutionNetworkMode `json:"mode"`
+	// Allow holds the domain names an allowlist Run may reach; it is empty in
+	// every other mode (ADR-20261224160000).
+	Allow []string `json:"allow,omitempty"`
+}
+
+// Validate checks a resolved policy: a known mode, with names in canonical
+// form exactly when the mode is allowlist.
+func (p ExecutionNetworkPolicy) Validate() error {
+	switch p.Mode {
+	case ExecutionNetworkNone:
+		if len(p.Allow) != 0 {
+			return errors.New("network.allow requires network.mode allowlist")
+		}
+		return nil
+	case ExecutionNetworkAllowlist:
+		allow, err := NormalizeExecutionNetworkAllow(p.Allow)
+		if err == nil && !slices.Equal(allow, p.Allow) {
+			err = errors.New("network.allow is not in canonical form")
+		}
+		return err
+	}
+	return fmt.Errorf("network.mode %q is not supported; use none or allowlist", p.Mode)
+}
+
+// resolveExecutionNetwork is the policy a request admits: none without one,
+// and an allowlist in canonical form.
+func resolveExecutionNetwork(requested *ExecutionNetworkPolicy, plan Plan) (ExecutionNetworkPolicy, *Problem) {
+	network := ExecutionNetworkPolicy{Mode: ExecutionNetworkNone}
+	if requested != nil {
+		network = *requested
+		if network.Mode == "" {
+			network.Mode = ExecutionNetworkNone
+		}
+	}
+	if network.Mode == ExecutionNetworkAllowlist {
+		if !plan.ExecutionExtensionsAllowed() {
+			return ExecutionNetworkPolicy{}, ErrExecutionExtensionsNotAllowed(plan)
+		}
+		allow, err := NormalizeExecutionNetworkAllow(network.Allow)
+		if err != nil {
+			return ExecutionNetworkPolicy{}, executionInvalid(CodeExecutionNetworkInvalid, err.Error())
+		}
+		network.Allow = allow
+	}
+	if err := network.Validate(); err != nil {
+		return ExecutionNetworkPolicy{}, executionInvalid(CodeExecutionNetworkInvalid, err.Error())
+	}
+	return network, nil
 }
 
 // ExecutionLimitRequest contains caller-selectable limits. Zero means use the
@@ -323,18 +395,9 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 		)
 	}
 
-	network := ExecutionNetworkPolicy{Mode: ExecutionNetworkNone}
-	if r.Network != nil {
-		network = *r.Network
-		if network.Mode == "" {
-			network.Mode = ExecutionNetworkNone
-		}
-	}
-	if network.Mode != ExecutionNetworkNone {
-		return ResolvedExecutionRequest{}, executionInvalid(
-			CodeExecutionNetworkInvalid,
-			fmt.Sprintf("network mode %q is not supported; v1 requires none", network.Mode),
-		)
+	network, networkProblem := resolveExecutionNetwork(r.Network, plan)
+	if networkProblem != nil {
+		return ResolvedExecutionRequest{}, networkProblem
 	}
 
 	if err := ValidateExecutionOutputFiles(r.OutputFiles); err != nil {
@@ -700,6 +763,7 @@ type ExecutionResponse struct {
 	ID                 string                     `json:"id"`
 	Status             ExecutionStatus            `json:"status"`
 	Runtime            ExecutionRuntime           `json:"runtime"`
+	Network            *ExecutionNetworkPolicy    `json:"network,omitempty"`
 	Limits             ResolvedExecutionLimits    `json:"limits"`
 	Artifacts          []ExecutionArtifact        `json:"artifacts,omitempty"`
 	Result             json.RawMessage            `json:"result,omitempty"`
