@@ -1090,7 +1090,7 @@ List rollbacks that restored or are restoring the database
 
 Run code, or one command from an image, in a disposable sandbox
 
-`gregale run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
+`gregale run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--allow-host <DOMAIN>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1128,6 +1128,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--input-file <PATH=LOCAL_FILE>` | data file below context.input_dir (repeatable) |  |
 | `--artifact-storage <MODE>` | inline or stored output files |  |
 | `--max-artifact-bytes <BYTES>` | stored output byte budget |  |
+| `--allow-host <DOMAIN>` | public domain the code may reach on ports 80 and 443 (repeatable) |  |
 | `--input-schema <PATH>` | input JSON Schema file |  |
 | `--result-schema <PATH>` | result JSON Schema file |  |
 | `--output-file <PATH>` | output file below context.output_dir to export (repeatable) |  |
@@ -5357,7 +5358,7 @@ gregale sandbox workflow run --manifest incident.json --json
 
 Run code, or one command from an image, in a disposable sandbox
 
-`gregale sandbox run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
+`gregale sandbox run [--customer-ref <REF>] [--image <REF>] [--interactive] [--tty] [--entrypoint <CMD|FILE>] [--env <KEY[=VALUE]>] [--env-file <FILE>] [--user <USER>] [--workdir <DIR>] [--registry-username <USER>] [--registry-password-stdin] [--docker-config <PATH>] [--ram <MB>] [--timeout <D>] [--pull <P>] [--detach] [--workflow-id <ID>] [--step-label <LABEL>] [--idempotency-key <KEY>] [--execution-class <CLASS>] [--environment <UUID>] [--profile <P>] [--runtime <R>] [--source <CODE>] [--file <PATH>] [--input <J|@file|->] [--timeout-ms <N>] [--memory-mb <N>] [--cpu-millicores <N>] [--ephemeral-disk-mb <N>] [--max-output-bytes <N>] [--input-file <PATH=LOCAL_FILE>] [--artifact-storage <MODE>] [--max-artifact-bytes <BYTES>] [--allow-host <DOMAIN>] [--input-schema <PATH>] [--result-schema <PATH>] [--output-file <PATH>] [--output-dir <DIR>] [--wait] [--follow] [--poll-interval <D>] [--wait-timeout <D>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5395,6 +5396,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--input-file <PATH=LOCAL_FILE>` | data file below context.input_dir (repeatable) |  |
 | `--artifact-storage <MODE>` | inline or stored output files |  |
 | `--max-artifact-bytes <BYTES>` | stored output byte budget |  |
+| `--allow-host <DOMAIN>` | public domain the code may reach on ports 80 and 443 (repeatable) |  |
 | `--input-schema <PATH>` | input JSON Schema file |  |
 | `--result-schema <PATH>` | result JSON Schema file |  |
 | `--output-file <PATH>` | output file below context.output_dir to export (repeatable) |  |
@@ -5697,6 +5699,29 @@ gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idem
 ```
 
 A changed file blocks the batch. Check per-file results if rollback is partial.
+
+#### sandbox session token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token <create>`
+
+##### sandbox session token create
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token create [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
 
 #### sandbox session create
 
@@ -6027,23 +6052,6 @@ gregale sandbox session list --paused
 Show one session
 
 `gregale sandbox session get <id>`
-
-#### sandbox session preview-token
-
-Mint a private port&#39;s preview token carrying your data about a user
-
-`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
-| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
-
-Examples:
-
-```sh
-gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
-```
 
 #### sandbox session usage
 

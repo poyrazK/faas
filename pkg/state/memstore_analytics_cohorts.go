@@ -290,7 +290,7 @@ func (m *MemStore) AnalyticsCustomerTotals(_ context.Context, match AnalyticsMat
 	}
 	out := map[string]AnalyticsTotal{}
 	for _, e := range m.flagEventsLocked().analytics {
-		if want[e.customerID] && e.matches(match, false) {
+		if want[e.customerID] && e.source != AnalyticsSourceBrowser && e.matches(match, false) {
 			t := out[e.customerID]
 			t.Events++
 			t.Value += float64(e.value)
