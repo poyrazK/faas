@@ -307,13 +307,14 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted,source_sha256,source_bytes)
+  workflow_run_id,workflow_step,workflow_event,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
   sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
-  sqlc.arg(input_untrusted)::boolean,sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint)
+  sqlc.arg(input_untrusted)::boolean,sqlc.narg(offer_revision)::integer,sqlc.arg(customer_started)::boolean,
+  sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -391,10 +392,58 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 
 -- agentd (ADR-20261027090014 §1) owns every transition after queued.
 
--- name: ListClaimableAgentRuns :many
--- Oldest first. Rows another replica holds are skipped, not waited on.
-SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
+-- name: ListClaimableAgentRunAccounts :many
+-- The accounts with a run to start: the fewest started runs first, then the
+-- longest wait. One row per account, so one account's backlog neither fills
+-- the claim window nor takes a slot before an account with fewer runs.
+-- An account's runs keep their order. When its oldest run went back to the
+-- queue (which moves updated_at), the account waits retry_delay_seconds, so
+-- a run no node can place does not take every turn. A queued run asked to
+-- cancel, as when its issue is erased, does not wait: claiming it ends it.
+-- No other run of an account that is suspended, held for abuse or waiting
+-- for deletion is claimed (ADR-20261224160500, as SandboxAccountBlocked).
+-- Two kinds of run are left out before the oldest is picked, so they never
+-- hold back the runs behind them (ADR-20261222164500): a suspended tenant's
+-- (§2), and those customers started past their share of the account's
+-- concurrency (§7).
+-- The list locks nothing: ClaimRun takes the account's lock and reads its
+-- oldest run again with ReadClaimableAgentRunHead.
+WITH heads AS (
+ SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+    WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
+   AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
+          WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','delivering'))
+        < coalesce((SELECT (sqlc.arg(customer_max)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)] FROM accounts a WHERE a.id=r.account_id), 0))
+  ORDER BY r.account_id, r.queued_at, r.id
+)
+SELECT h.account_id::text AS account_id FROM heads h
+ CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))))
+ ORDER BY live.started, h.queued_at, h.id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ReadClaimableAgentRunHead :one
+-- The account's oldest queued run ListClaimableAgentRunAccounts would pick,
+-- unless it waits for its next try or the account is blocked. customer_room
+-- says whether a run a customer started may still start. Read under the
+-- account's lock, so it sees every claim committed before it.
+SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+  WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued'
+   AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
+   AND (sqlc.arg(customer_room)::boolean OR NOT r.customer_started)
+  ORDER BY r.queued_at, r.id LIMIT 1) h
+ WHERE h.cancel_requested_at IS NOT NULL OR (
+  (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>sqlc.arg(retry_delay_seconds)::double precision))
+  AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=h.account_id AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL))));
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
@@ -410,11 +459,14 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(acco
 
 -- name: AccountAgentLoad :one
 -- Live sandbox sessions share the account's concurrency with live runs
--- (ADR-20261027090013 §7).
-SELECT a.plan,
-  ((SELECT count(*) FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering'))
-   + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
- FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::uuid;
+-- (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
+-- those customers started.
+SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+ FROM accounts a CROSS JOIN LATERAL
+  (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
+    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+ WHERE a.id=sqlc.arg(account_id)::text::uuid;
 
 -- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
@@ -532,6 +584,15 @@ UPDATE agent_runs SET state='failed', outcome_code='lease_lost',
   finished_at=now(), lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state IN ('running','delivering') AND lease_expires_at < now()
  RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: CancelSuspendedTenantAgentRuns :many
+-- A suspended tenant's queued runs end here; a running one is refused at its
+-- next model call (ADR-20261222164500 §2).
+UPDATE agent_runs r SET state='cancelled', cancel_requested_at=now(), finished_at=now(), outcome_code='tenant_suspended',
+  outcome_message='the customer this run was queued for is suspended', updated_at=now()
+ FROM platform_tenants t
+ WHERE r.state='queued' AND t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active'
+ RETURNING r.id::text AS id, r.account_id::text AS account_id;
 
 -- name: GetAgentRunOutputs :one
 SELECT result, files, log_tail, log_truncated FROM agent_run_outputs
@@ -821,7 +882,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -841,7 +902,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
   sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
   sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb,
-  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer)
+  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(identity_name)::text)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -866,7 +927,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -892,7 +953,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
-  record, coalesce(max_actions, 0)::integer AS max_actions,
+  record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -971,6 +1032,83 @@ SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
  AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sb.account_id AND a.status='suspended' AND a.suspended_reason='free_quota')
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
  LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListBlockedAccountsWithRunningSandboxSessions :many
+-- ADR-20261224160500: accounts (or organizations) under an abuse hold,
+-- waiting for deletion or suspended for another reason than a used-up Free
+-- allowance, that still have a session StopAccountSandboxes would act on.
+-- The reason is the outcome_code of the sessions it closes.
+SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
+ FROM sandbox_sessions sb JOIN (
+  SELECT a.id, CASE WHEN a.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN a.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END AS reason
+   FROM accounts a WHERE a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending'
+    OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')
+  UNION ALL
+  SELECT o.id, CASE WHEN o.abuse_hold_at IS NOT NULL THEN 'account_abuse_hold'
+    WHEN o.deleted_pending OR o.status='deleted_pending' THEN 'account_deleted' ELSE 'account_suspended' END
+   FROM orgs o WHERE NOT o.personal_org AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+    OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota'))
+ ) b ON b.id=sb.account_id
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: SandboxAccountBlocked :one
+-- ADR-20261224160500: whether the account (or organization) is suspended,
+-- held for abuse or waiting for deletion. agentd starts none of its sessions.
+SELECT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sqlc.arg(account_id)::text::uuid
+    AND (a.status IN ('suspended','deleted_pending') OR a.abuse_hold_at IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org
+    AND (o.status IN ('suspended','deleted_pending') OR o.deleted_pending OR o.abuse_hold_at IS NOT NULL)))::boolean AS blocked;
+
+-- name: StopSandboxSessionForAbuse :one
+-- ADR-20261112121456 amendment 2: schedd stops the one session whose VM
+-- reached an egress abuse ceiling. A session that keeps nothing is asked to
+-- close with the reason; a persistent one is asked to pause. No row means
+-- the session is not running or was asked within repeat_seconds, so two
+-- schedds that see one signal count it once.
+UPDATE sandbox_sessions SET
+  close_requested_at=CASE WHEN kind='persistent' THEN close_requested_at ELSE now() END,
+  close_reason_code=CASE WHEN kind='persistent' THEN close_reason_code ELSE sqlc.arg(outcome_code)::text END,
+  close_reason_message=CASE WHEN kind='persistent' THEN close_reason_message ELSE sqlc.arg(outcome_message)::text END,
+  pause_requested_at=CASE WHEN kind='persistent' THEN now() ELSE pause_requested_at END,
+  resume_requested_at=CASE WHEN kind='persistent' THEN NULL ELSE resume_requested_at END,
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND close_requested_at IS NULL
+ AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','resuming'))
+   OR (kind='persistent' AND state IN ('ready','frozen')
+     AND (pause_requested_at IS NULL OR pause_requested_at <= now()-make_interval(secs=>sqlc.arg(repeat_seconds)::double precision))))
+RETURNING account_id::text AS account_id;
+
+-- name: RecordSandboxAbuseStrike :exec
+-- The stop's strike (ADR-20261113133500), in the stop's transaction.
+INSERT INTO account_abuse_strikes (account_id, reason, struck_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(reason)::text, now());
+
+-- name: HoldStruckAccount :one
+-- Places the ADR-361 account abuse hold on an account (or organization) with
+-- hold_strikes strikes within the window, unless it is held. It runs in the
+-- stop's transaction and once more after it, so of two strikes committed at
+-- once the later call sees both.
+WITH struck AS (
+  SELECT count(*) AS strikes FROM account_abuse_strikes s
+   WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.struck_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+), held_account AS (
+  UPDATE accounts a SET abuse_hold_at=now(), abuse_hold_reason=sqlc.arg(reason)::text FROM struck
+   WHERE a.id=sqlc.arg(account_id)::text::uuid AND a.abuse_hold_at IS NULL AND struck.strikes >= sqlc.arg(hold_strikes)::integer RETURNING a.id
+), held_org AS (
+  UPDATE orgs o SET abuse_hold_at=now(), abuse_hold_reason=sqlc.arg(reason)::text, updated_at=now() FROM struck
+   WHERE o.id=sqlc.arg(account_id)::text::uuid AND NOT o.personal_org AND o.abuse_hold_at IS NULL
+   AND struck.strikes >= sqlc.arg(hold_strikes)::integer RETURNING o.id
+)
+SELECT (EXISTS (SELECT 1 FROM held_account) OR EXISTS (SELECT 1 FROM held_org))::boolean AS held;
+
+-- name: PruneAbuseStrikes :exec
+-- As abusestrikes' PruneStrikes: strikes past the window never count again.
+DELETE FROM account_abuse_strikes WHERE struck_at <= now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision);
 
 -- name: RequestRunningSandboxSessionsCloseByAccount :many
 -- The account's running sessions that keep nothing (not persistent) are
@@ -1258,13 +1396,21 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
 
 -- name: RenewSandboxSessionLease :one
 -- Renewing also records the last call agentd has seen, so last_activity_at
--- costs no write per call. It returns what apid may have changed.
+-- costs no write per call. It returns what apid may have changed, and
+-- whether a requested pause ends the calls in flight: it does for an account
+-- ListBlockedAccountsWithRunningSandboxSessions names (ADR-20261224160500).
 UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision),
   last_activity_at=greatest(last_activity_at, sqlc.arg(last_activity_at)::timestamptz), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
+    AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
+   OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
+    AND (o.abuse_hold_at IS NOT NULL OR o.deleted_pending OR o.status='deleted_pending'
+     OR (o.status='suspended' AND o.suspended_reason IS DISTINCT FROM 'free_quota')))))::boolean AS pause_cuts_calls,
+  (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
   (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
@@ -2743,7 +2889,9 @@ SELECT d.domain, d.refused, d.first_seen
 -- ADR-20261027090016 amendment 2: a run's approvals with their decisions, oldest first.
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
-  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
+  coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
+    WHERE v.agent_id=r.agent_id AND v.version=r.agent_version AND t.value->>'name'=a.tool LIMIT 1), 'seller')::text AS approver
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
  LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.run_id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid
@@ -2752,7 +2900,9 @@ SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a
 -- name: GetAgentRunApproval :one
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.reason, a.created_at, a.expires_at,
   coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
-  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed,
+  coalesce((SELECT t.value->>'approver' FROM agent_versions v, jsonb_array_elements(v.capability_policy->'tools') t
+    WHERE v.agent_id=r.agent_id AND v.version=r.agent_version AND t.value->>'name'=a.tool LIMIT 1), 'seller')::text AS approver
  FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
  LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid;
@@ -4347,6 +4497,114 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
    AND sb.close_requested_at IS NULL
    -- For persistent sessions expires_at schedules a pause attempt. A VM
    -- that remains ready after a refused pause is still serving the session.
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: ResolveSandboxIdentity :one
+-- ADR-20261223213000: the identity a live session may mint tokens for, while
+-- the platform allows it and the owner is in good standing. The placement
+-- predicate is ResolveSandboxCLI's; only ephemeral sessions have an identity.
+SELECT sb.identity_name::text AS identity_name
+  FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND sb.identity_name IS NOT NULL
+   AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text AND sb.instance_id=sqlc.arg(instance_id)::text)
+     OR (sb.state='starting' AND sb.placed_node_id=sqlc.arg(node_id)::text AND sb.placed_instance_id=sqlc.arg(instance_id)::text))
+   AND sb.close_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now()
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND EXISTS (
+       SELECT 1 FROM runtime_config_entries
+       WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+   );
+
+-- name: SandboxIdentityEnabled :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_config_entries
+    WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+) AS enabled;
+
+-- name: InsertSandboxPrivateApp :execrows
+-- ADR-20261223130000 §1: an internal app the session may call, in one
+-- environment. The app must be one cli_app could link.
+INSERT INTO sandbox_private_apps (sandbox_id, app_id, environment, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(session_id)::text::uuid, a.id, sqlc.arg(environment)::text, nullif(sqlc.arg(issuer_key_id)::text, '')::uuid,
+       sqlc.arg(issued_by_account_session)::boolean
+  FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+ WHERE a.slug=sqlc.arg(slug)::text AND a.account_id=sqlc.arg(account_id)::text::uuid
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending));
+
+-- name: SandboxPrivateGroupUse :one
+-- The group's sessions that have not ended, and whether one holds the name.
+-- The account's lock is held, so the answer stands until the insert. A
+-- platform tenant's groups are its own.
+SELECT count(*)::integer AS members, coalesce(bool_or(m.name=sqlc.arg(name)::text), false)::boolean AS name_taken
+  FROM sandbox_private_members m JOIN sandbox_sessions sb ON sb.id=m.sandbox_id
+ WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.group_name=sqlc.arg(group_name)::text
+   AND sb.tenant_id IS NOT DISTINCT FROM nullif(sqlc.arg(tenant_id)::text, '')::uuid
+   AND sb.state NOT IN ('closed', 'expired', 'failed');
+
+-- name: InsertSandboxPrivateMember :exec
+INSERT INTO sandbox_private_members (sandbox_id, account_id, group_name, name)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(group_name)::text, sqlc.arg(name)::text);
+
+-- name: SandboxPrivateApps :many
+SELECT a.slug, p.environment
+  FROM sandbox_private_apps p JOIN apps a ON a.id=p.app_id
+ WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid AND a.status <> 'deleted'
+ ORDER BY a.slug, p.environment;
+
+-- name: SandboxPrivateMember :one
+SELECT group_name, name FROM sandbox_private_members WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: ResolveSandboxPrivate :one
+-- ADR-20261223130000 §3: what a live session's private dial may reach. No
+-- row means the instance on the node is not the session's. An empty app_id
+-- or peer_id means it was not given that app or has no such peer. Keep the
+-- placement, owner and issuer predicates in sync with ResolveSandboxCLI.
+SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::text AS peer_id,
+       coalesce(peer.state, '')::text AS peer_state, coalesce(peer.node_id, '')::text AS peer_node_id,
+       coalesce(peer.instance_id, '')::text AS peer_instance_id
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  LEFT JOIN apps a ON a.slug=sqlc.arg(app_slug)::text AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND NOT a.sandbox_template
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND EXISTS (
+       SELECT 1 FROM sandbox_private_apps g
+        WHERE g.sandbox_id=sb.id AND g.app_id=a.id AND g.environment=sqlc.arg(environment)::text
+          AND (g.issued_by_account_session OR EXISTS (
+              SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+               WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+                 AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+                 AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+                 AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+          ))
+   )
+   AND (a.org_id IS NULL OR EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
+         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+   ))
+  LEFT JOIN sandbox_private_members me ON me.sandbox_id=sb.id
+  LEFT JOIN LATERAL (
+      SELECT t.id, t.state, t.node_id, t.instance_id
+        FROM sandbox_private_members m JOIN sandbox_sessions t ON t.id=m.sandbox_id
+       WHERE m.account_id=sb.account_id AND m.group_name=me.group_name AND m.name=sqlc.arg(peer_name)::text
+         AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
+         -- A session holding app data opens itself only to its like.
+         AND (sb.requires_app_read OR NOT t.requires_app_read)
+         AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
+         AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+       LIMIT 1
+  ) peer ON true
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text
+          AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text
+          AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
 
 -- name: SandboxCLIAppGrantsEnabled :one
@@ -6036,6 +6294,30 @@ SELECT
               WHERE su.account_id = sqlc.arg(account_id)::uuid
                 AND su.month = (sqlc.arg(month_start)::timestamptz AT TIME ZONE 'UTC')::date), 0)::bigint AS shadow_mb_seconds;
 
+-- name: SandboxRunningUseByLabel :many
+-- adr: 20261223210000 §3 — an account's billed sandbox running time in a
+-- window, grouped by one label's value, most use first. Every row repeats
+-- the window's totals and the number of groups, so a cut list still adds up.
+WITH used AS (
+  SELECT um.sandbox_id, sum(um.mb_seconds)::bigint AS mb_seconds FROM usage_minutes um
+   WHERE um.account_id = sqlc.arg(account_id)::uuid AND um.meter_kind = 'sandbox'
+     AND um.minute >= sqlc.arg(from_time)::timestamptz AND um.minute < sqlc.arg(to_time)::timestamptz
+   GROUP BY um.sandbox_id
+), grouped AS (
+  SELECT coalesce(sb.labels ->> sqlc.arg(label_key)::text, '')::text AS label_value,
+         (sb.labels ->> sqlc.arg(label_key)::text IS NOT NULL)::boolean AS labelled,
+         sum(used.mb_seconds)::bigint AS mb_seconds, count(*)::bigint AS sessions
+    FROM used LEFT JOIN sandbox_sessions sb ON sb.id = used.sandbox_id
+   GROUP BY 1, 2
+)
+SELECT g.label_value, g.labelled, g.mb_seconds, g.sessions,
+       (sum(g.mb_seconds) OVER ())::bigint AS total_mb_seconds,
+       (sum(g.sessions) OVER ())::bigint AS total_sessions,
+       (count(*) OVER ())::bigint AS group_count
+  FROM grouped g
+ ORDER BY g.mb_seconds DESC, g.labelled DESC, g.label_value
+ LIMIT sqlc.arg(max_groups)::int;
+
 -- name: SandboxSessionsAmong :many
 -- The ids among sqlc.arg(ids) that are the account's sandbox sessions, so
 -- usage rows can name them (ADR-20261214155209 amendment 1).
@@ -7546,6 +7828,96 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
    AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);
 
+-- name: GetAgentOffer :one
+-- The agent's offer, withdrawn or not, at its latest revision (ADR-20261222164500 §1).
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.agent_id=sqlc.arg(agent_id)::text::uuid AND o.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListAgentOffers :many
+SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,o.created_at,r.created_at AS revised_at
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active'
+ ORDER BY a.name;
+
+-- name: CountOtherAgentOffers :one
+SELECT count(*)::integer FROM agent_offers o JOIN agents a ON a.id=o.agent_id
+ WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active' AND o.agent_id<>sqlc.arg(agent_id)::text::uuid;
+
+-- name: UpsertAgentOffer :one
+INSERT INTO agent_offers (agent_id,account_id) VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(account_id)::text::uuid)
+ ON CONFLICT (agent_id) DO UPDATE SET latest_revision=agent_offers.latest_revision+1, state='active', updated_at=now()
+ RETURNING latest_revision;
+
+-- name: InsertAgentOfferRevision :exec
+INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,model_key,input_schema,customer_start)
+ VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(revision)::integer,sqlc.arg(title)::text,sqlc.arg(description)::text,
+  sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint,
+  sqlc.arg(ai_markup_basis_points)::integer,sqlc.arg(compute_millicents_per_gb_hour)::bigint,sqlc.arg(charge_failed_runs)::boolean,sqlc.arg(model_key)::text,
+  sqlc.narg(input_schema)::json,sqlc.arg(customer_start)::boolean);
+
+-- name: WithdrawAgentOffer :execrows
+UPDATE agent_offers SET state='withdrawn', updated_at=now()
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='active';
+
+-- name: TenantBillsOutsideUSD :one
+-- Whether a tenant rate card in effect is in another currency than offers.
+SELECT EXISTS (SELECT 1 FROM (
+  SELECT DISTINCT ON (unit) currency FROM platform_tenant_rate_cards
+   WHERE platform_tenant_id=sqlc.arg(tenant_id)::text::uuid AND effective_from<=now()
+   ORDER BY unit, effective_from DESC) card WHERE card.currency<>'USD')::boolean;
+
+-- name: VersionModelOrigins :many
+-- Where each provider a version names is called, and whether the tenant
+-- stored its own key for it (ADR-20261222164500 slice 3).
+SELECT named.key::text AS provider, coalesce(i.origin, '')::text AS origin,
+  EXISTS (SELECT 1 FROM platform_tenant_model_keys k WHERE k.account_id=v.account_id AND k.tenant_id=sqlc.narg(tenant_id)::text::uuid AND k.provider=named.key)::boolean AS has_key
+ FROM agent_versions v CROSS JOIN LATERAL jsonb_each_text(v.model_integrations) named
+ LEFT JOIN outbound_integrations i ON i.id=named.value::uuid AND i.account_id=v.account_id
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.version=sqlc.arg(version)::integer
+ ORDER BY 1;
+
+-- name: PutTenantModelKey :one
+INSERT INTO platform_tenant_model_keys (account_id,tenant_id,provider,authorization_sealed)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(provider)::text,sqlc.arg(authorization_sealed)::bytea)
+ ON CONFLICT (tenant_id,provider) DO UPDATE SET authorization_sealed=EXCLUDED.authorization_sealed, updated_at=now()
+ RETURNING provider,created_at,updated_at;
+
+-- name: ListTenantModelKeys :many
+-- Never the sealed value: only outboundd reads it.
+SELECT provider,created_at,updated_at FROM platform_tenant_model_keys
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid ORDER BY provider;
+
+-- name: DeleteTenantModelKey :execrows
+DELETE FROM platform_tenant_model_keys
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid AND provider=sqlc.arg(provider)::text;
+
+-- name: QueueAgentRunCharge :exec
+INSERT INTO agent_run_charge_queue (run_id,max_millicents) VALUES (sqlc.arg(run_id)::text::uuid,sqlc.arg(max_millicents)::bigint);
+
+-- name: GetTenantPlanCurrency :one
+SELECT currency FROM platform_tenant_plans WHERE id=sqlc.arg(plan_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutTenantPlanAgent :exec
+INSERT INTO platform_tenant_plan_agents (plan_id,agent_id,account_id,included_runs_per_month,max_runs_per_day,max_concurrent)
+ VALUES (sqlc.arg(plan_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.arg(included_runs_per_month)::bigint,
+  sqlc.narg(max_runs_per_day)::integer,sqlc.narg(max_concurrent)::integer)
+ ON CONFLICT (plan_id,agent_id) DO UPDATE SET included_runs_per_month=EXCLUDED.included_runs_per_month,
+  max_runs_per_day=EXCLUDED.max_runs_per_day, max_concurrent=EXCLUDED.max_concurrent, updated_at=now();
+
+-- name: DeleteTenantPlanAgent :execrows
+DELETE FROM platform_tenant_plan_agents
+ WHERE plan_id=sqlc.arg(plan_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListTenantPlanAgents :many
+SELECT a.name AS agent_name,p.included_runs_per_month,p.max_runs_per_day,p.max_concurrent,p.updated_at
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id
+ WHERE p.plan_id=sqlc.arg(plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid AND a.state='active'
+ ORDER BY a.name;
+
 -- name: SetSandboxToolSpendCap :execrows
 -- spend_cap_millicents 0 removes the cap.
 UPDATE sandbox_tools SET spend_cap_millicents=NULLIF(sqlc.arg(spend_cap_millicents)::bigint, 0), updated_at=now()
@@ -7755,6 +8127,100 @@ SELECT coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(s.c
   LEFT JOIN agent_run_usage u ON u.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
+-- name: GetCustomerPlanAgent :one
+-- What the plan a tenant has now says of an agent (ADR-20261222164500 §6).
+SELECT p.max_runs_per_day, p.max_concurrent FROM platform_tenant_plan_agents p
+ WHERE p.agent_id=sqlc.arg(agent_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
+  AND p.plan_id=(SELECT s.plan_id FROM platform_tenant_plan_assignments s
+    WHERE s.tenant_id=sqlc.arg(tenant_id)::text::uuid AND s.effective_from<=now() ORDER BY s.effective_from DESC, s.created_at DESC LIMIT 1);
+
+-- name: CustomerStartLoad :one
+-- What a customer's next start is checked against (ADR-20261222164500 §7).
+-- The caller holds the account's admission lock.
+SELECT
+  (SELECT count(*) FROM agent_runs r WHERE r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.offer_revision IS NOT NULL AND r.customer_started
+    AND r.queued_at>=date_trunc('day', now(), 'UTC'))::integer AS tenant_today,
+  (SELECT count(*) FROM agent_runs r WHERE r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.offer_revision IS NOT NULL AND r.customer_started
+    AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.queued_at>=date_trunc('day', now(), 'UTC'))::integer AS agent_today,
+  (SELECT count(*) FROM agent_runs r WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.customer_started
+    AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.state IN ('queued','starting','running','delivering'))::integer AS agent_unfinished,
+  (SELECT count(*) FROM agent_runs r WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.customer_started AND r.state='queued')::integer AS account_queued,
+  (SELECT count(*) FROM agent_runs r WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.customer_started
+    AND r.queued_at>=date_trunc('day', now(), 'UTC'))::integer AS account_today,
+  (EXISTS (SELECT 1 FROM platform_tenant_overdue_holds h WHERE h.platform_tenant_id=sqlc.arg(tenant_id)::text::uuid)
+   OR EXISTS (SELECT 1 FROM platform_tenant_spend_caps c WHERE c.platform_tenant_id=sqlc.arg(tenant_id)::text::uuid
+     AND c.capped AND c.month_start=date_trunc('month', now(), 'UTC')))::boolean AS spend_held;
+
+-- name: CustomerStartSpend :one
+-- What the runs a tenant started itself cost it this UTC month, and the most
+-- the ones not charged yet can still cost. One statement: meterd moves a run
+-- from the queue to its charge in one transaction, so none is missed.
+SELECT
+  coalesce((SELECT sum(c.amount_millicents) FROM agent_run_charges c JOIN agent_runs r ON r.id=c.run_id
+    WHERE c.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.customer_started AND c.finished_at>=date_trunc('month', now(), 'UTC')
+      AND NOT EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=c.run_id)), 0)::bigint AS charged_millicents,
+  coalesce((SELECT sum(q.max_millicents) FROM agent_run_charge_queue q JOIN agent_runs r ON r.id=q.run_id
+    WHERE r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.customer_started), 0)::bigint AS reserved_millicents;
+
+-- name: CustomerMonthCharges :one
+-- Every charge of the tenant this UTC month, whoever started the run.
+SELECT count(*)::bigint AS runs, coalesce(sum(c.amount_millicents) FILTER (
+    WHERE NOT EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=c.run_id)), 0)::bigint AS charged_millicents
+ FROM agent_run_charges c WHERE c.tenant_id=sqlc.arg(tenant_id)::text::uuid AND c.finished_at>=date_trunc('month', now(), 'UTC');
+
+-- name: GetAgentCustomerSettings :one
+-- The account's own row when tenant_id is null.
+SELECT starts_paused, monthly_spend_millicents, updated_at FROM agent_customer_settings
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid;
+
+-- name: PutAgentCustomerSettings :one
+INSERT INTO agent_customer_settings (account_id,tenant_id,starts_paused,monthly_spend_millicents)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(starts_paused)::boolean,sqlc.narg(monthly_spend_millicents)::bigint)
+ ON CONFLICT ON CONSTRAINT agent_customer_settings_key DO UPDATE SET starts_paused=EXCLUDED.starts_paused,
+  monthly_spend_millicents=EXCLUDED.monthly_spend_millicents, updated_at=now()
+ RETURNING starts_paused, monthly_spend_millicents, updated_at;
+
+-- name: ListCustomerAgents :many
+-- The offered agents the tenant's plan lists, and how many of this UTC
+-- month's included runs it used.
+SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.model_key, r.input_schema, r.customer_start,
+  p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
+  (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=sqlc.arg(tenant_id)::text::uuid AND c.agent_id=a.id AND c.reason='included'
+    AND c.finished_at>=date_trunc('month', now(), 'UTC'))::bigint AS included_used
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND a.state='active' AND o.state='active'
+  AND p.plan_id=(SELECT s.plan_id FROM platform_tenant_plan_assignments s
+    WHERE s.tenant_id=sqlc.arg(tenant_id)::text::uuid AND s.effective_from<=now() ORDER BY s.effective_from DESC, s.created_at DESC LIMIT 1)
+ ORDER BY a.name;
+
+-- name: GetCustomerAgentRun :one
+-- A run of a sold agent, as its tenant may see it. Runs of agents that were
+-- not offered are the seller's own business and do not exist here.
+SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
+  r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
+  EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived
+ FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
+  LEFT JOIN agent_run_charges c ON c.run_id=r.id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListCustomerAgentRuns :many
+-- Newest first, keyset-paged on (queued_at, id).
+SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
+  r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
+  EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived
+ FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
+  LEFT JOIN agent_run_charges c ON c.run_id=r.id
+ WHERE r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid AND r.offer_revision IS NOT NULL
+  AND (sqlc.narg(agent)::text IS NULL OR a.name=sqlc.narg(agent)::text)
+  AND (sqlc.narg(before)::text IS NULL OR (r.queued_at, r.id)<(SELECT b.queued_at, b.id FROM agent_runs b
+    WHERE b.id=sqlc.narg(before)::text::uuid AND b.tenant_id=sqlc.arg(tenant_id)::text::uuid))
+ ORDER BY r.queued_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
 -- name: GetContinuableAgentRun :one
 -- What a follow-up run takes from the run it continues (ADR-20261223080000):
 -- its version, tenant, inputs, checkout and delivery target, and whether it
@@ -7835,3 +8301,33 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
+
+-- name: InsertPageLink :one
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
+  sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
+ RETURNING expires_at;
+
+-- name: OpenPageLink :one
+-- The link becomes the session in one statement, so it works once.
+UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=sqlc.arg(session_sha256)::text,
+  expires_at=now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer)
+ FROM platform_tenants t
+ WHERE p.link_sha256=sqlc.arg(link_sha256)::text AND p.expires_at>now()
+ AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
+ RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at;
+
+-- name: GetPageSession :one
+SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+ FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
+ WHERE p.session_sha256=sqlc.arg(session_sha256)::text AND p.expires_at>now() AND t.status='active';
+
+-- name: DeletePageSession :exec
+DELETE FROM agent_page_sessions WHERE session_sha256=sqlc.arg(session_sha256)::text;
+
+-- name: DeleteTenantPageSessions :execrows
+DELETE FROM agent_page_sessions WHERE account_id=sqlc.arg(account_id)::text::uuid AND tenant_id=sqlc.arg(tenant_id)::text::uuid;
+
+-- name: DeleteExpiredPageSessions :exec
+DELETE FROM agent_page_sessions WHERE id IN (
+ SELECT e.id FROM agent_page_sessions e WHERE e.expires_at<=now() ORDER BY e.expires_at LIMIT 100 FOR UPDATE SKIP LOCKED);

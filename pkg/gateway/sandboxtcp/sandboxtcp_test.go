@@ -257,9 +257,17 @@ func TestTargetsRefuse(t *testing.T) {
 }
 
 func TestForwarderSessionCap(t *testing.T) {
+	t.Run("public", func(t *testing.T) { testForwarderSessionCap(t, 0, api.SandboxTCPConnsPerSession) })
+	t.Run("private", func(t *testing.T) {
+		testForwarderSessionCap(t, api.SandboxPrivateConnsPerPeer, api.SandboxPrivateConnsPerPeer)
+	})
+}
+
+func testForwarderSessionCap(t *testing.T, set, want int) {
+	t.Helper()
 	var mu sync.Mutex
 	var guests []net.Conn
-	fwd := &sandboxtcp.Forwarder{Nodes: nodes{}, Dial: func(context.Context, vmmdpb.VmmdClient, string, string, int, func()) (net.Conn, error) {
+	fwd := &sandboxtcp.Forwarder{Nodes: nodes{}, MaxConns: set, Dial: func(context.Context, vmmdpb.VmmdClient, string, string, int, func()) (net.Conn, error) {
 		a, b := net.Pipe()
 		mu.Lock()
 		guests = append(guests, b)
@@ -268,8 +276,8 @@ func TestForwarderSessionCap(t *testing.T) {
 	}}
 	target := gateway.Target{AppID: sandboxID, NodeID: "n", InstanceID: "i", Port: 5432}
 	var wg sync.WaitGroup
-	clients := make([]net.Conn, 0, api.SandboxTCPConnsPerSession)
-	for range api.SandboxTCPConnsPerSession {
+	clients := make([]net.Conn, 0, want)
+	for range want {
 		a, b := net.Pipe()
 		clients = append(clients, b)
 		wg.Add(1)
@@ -280,11 +288,11 @@ func TestForwarderSessionCap(t *testing.T) {
 		mu.Lock()
 		n := len(guests)
 		mu.Unlock()
-		if n == api.SandboxTCPConnsPerSession {
+		if n == want {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d connections dialed", n, api.SandboxTCPConnsPerSession)
+			t.Fatalf("%d of %d connections dialed", n, want)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
