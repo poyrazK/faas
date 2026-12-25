@@ -164,7 +164,9 @@ func agentTriggerOutcome(err error) (status, code, message string) {
 	case errors.Is(err, agentstore.ErrNotReleased):
 		return "dead_letter", triggerCodeAgentRefused, "the trigger's agent is not in its app's live release"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
-		return "dead_letter", triggerCodeAgentRefused, "the agent declares a GitHub comment, which a trigger's run has no target for"
+		return "dead_letter", triggerCodeAgentRefused, "the agent declares a GitHub delivery, which a trigger's run has no target for"
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return "dead_letter", triggerCodeAgentRefused, "the agent opens a pull request with its changes, and a trigger's run has no checkout to change"
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive),
 		errors.Is(err, agentstore.ErrGitHubUnavailable), errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return "dead_letter", triggerCodeAgentRefused, "the agent run cannot be admitted for this account"

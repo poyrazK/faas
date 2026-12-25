@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -83,7 +84,8 @@ func (s *Store) RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, 
 // captcha.
 func (s *Store) RecordSandboxBrowserHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error) {
 	n, err := s.q.RecordSandboxBrowserHelp(ctx, s.pool, sqlc.RecordSandboxBrowserHelpParams{PageOrigin: pageOrigin, Reason: reason,
-		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
+		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second),
+		RunAlertSec: int32(api.SandboxBrowserRunCaptchaAlertSec)})
 	if err != nil {
 		return false, fmt.Errorf("record sandbox browser help: %w", err)
 	}

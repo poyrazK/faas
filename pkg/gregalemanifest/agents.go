@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionworkflow"
 )
 
 // AgentConfig is one hosted agent of the `agents` section
@@ -50,6 +51,9 @@ type AgentConfig struct {
 	// KeepWorkspace their files, so a new run can continue one.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// ResultSchema is a JSON Schema, written as YAML, that a run's
+	// result.json must match (ADR-20261224190100).
+	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
@@ -200,6 +204,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateDeliver(); err != nil {
 		return err
 	}
+	if _, err := a.ResultSchemaJSON(); err != nil {
+		return err
+	}
 	if _, err = a.AgentTriggers(); err != nil {
 		return err
 	}
@@ -316,19 +323,38 @@ func (a *AgentConfig) validateModels() error {
 	return nil
 }
 
+// ResultSchemaJSON is the result schema as JSON, checked; nil when the agent
+// has none.
+func (a *AgentConfig) ResultSchemaJSON() (json.RawMessage, error) {
+	if a.ResultSchema == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(a.ResultSchema)
+	if err != nil {
+		return nil, fmt.Errorf("result_schema: %w", err)
+	}
+	if len(raw) > api.AgentResultSchemaMaxBytes {
+		return nil, fmt.Errorf("result_schema has %d bytes; at most %d are allowed", len(raw), api.AgentResultSchemaMaxBytes)
+	}
+	if _, err := executionworkflow.CompileResultSchema(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func (a *AgentConfig) validateDeliver() error {
 	seen := map[string]bool{}
 	for i, d := range a.Deliver {
 		bucket := d.Type == api.AgentDeliveryBucket
 		switch {
-		case !bucket && d.Type != api.AgentDeliveryGitHubComment && d.Type != api.AgentDeliveryEmail:
-			return fmt.Errorf("deliver[%d].type must be %s, %s or %s", i, api.AgentDeliveryGitHubComment, api.AgentDeliveryBucket, api.AgentDeliveryEmail)
+		case !api.ValidAgentDeliveryType(d.Type):
+			return fmt.Errorf("deliver[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", "))
 		case seen[d.Type]:
 			return fmt.Errorf("deliver[%d]: an agent declares each delivery type once", i)
 		case bucket && d.Bucket == "":
 			return fmt.Errorf("deliver[%d].bucket must name one of the app's buckets", i)
 		case bucket && d.Field != "" || !bucket && (d.Bucket != "" || d.Prefix != ""):
-			return fmt.Errorf("deliver[%d]: field is for a comment or an email, bucket and prefix for a bucket", i)
+			return fmt.Errorf("deliver[%d]: a bucket takes bucket and prefix, and every other type field", i)
 		}
 		seen[d.Type] = true
 	}

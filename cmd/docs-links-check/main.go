@@ -61,6 +61,8 @@ type route struct {
 	External bool   `json:"external,omitempty"`
 	// Unpublished is why the docs site does not serve this page.
 	Unpublished string `json:"unpublished,omitempty"`
+	// Capabilities is what unlocks an unpublished page (pkg/docsindex).
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type link struct {

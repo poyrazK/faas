@@ -107,6 +107,23 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 		t.Fatalf("released agents as code = %d %s", res.Code, res.Body.String())
 	}
 
+	// adr: 20261224213000 — so are conversations.
+	conversations := func() []*httptest.ResponseRecorder {
+		return []*httptest.ResponseRecorder{
+			e.do(t, http.MethodPost, "/v1/agents/triage/conversations", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-conversations", nil, nil),
+		}
+	}
+	for _, res := range conversations() {
+		assertUnregisteredRoute(t, res)
+	}
+	e.s.SeedPlatformFlag(capabilityFlag(t, "agent-conversations"), platformflags.Definition{Enabled: true, Default: true})
+	for _, res := range conversations() {
+		if res.Code == http.StatusNotFound {
+			t.Fatalf("released conversations = %d %s", res.Code, res.Body.String())
+		}
+	}
+
 	// The kill switch hides the routes before authentication, from
 	// everyone, released accounts included.
 	e.s.SeedPlatformFlag(capabilityFlag(t, "agents"), platformflags.Definition{Enabled: false})

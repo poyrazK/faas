@@ -1,4 +1,4 @@
--- filename: 20261225131303200_agent_runs_version_idx.sql
+-- filename: 20261225172704200_agent_runs_version_idx.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §11: the latest finished runs of an agent version, which
 -- a rollout compares.

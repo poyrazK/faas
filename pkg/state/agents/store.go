@@ -61,6 +61,9 @@ var (
 	// ErrDeliveryTargetMissing means the version declares a delivery the run
 	// gives no destination for.
 	ErrDeliveryTargetMissing = errors.New("agents: the run has no destination for a declared delivery")
+	// ErrDeliveryCheckoutMissing means the version opens a pull request with
+	// the run's changes, and the run has no checkout to change.
+	ErrDeliveryCheckoutMissing = errors.New("agents: the run has no checkout for a declared pull request")
 	// ErrBucketNotFound means a version declares a bucket delivery to a
 	// bucket the account does not have.
 	ErrBucketNotFound = errors.New("agents: no such bucket for the delivery")
@@ -183,6 +186,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// ResultSchema is the JSON Schema a run's result must match
+	// (ADR-20261224190100); nil: any object, or none.
+	ResultSchema json.RawMessage `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -287,6 +293,9 @@ type Admission struct {
 	ContinueFrom string
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
+	// AIBudgetMillicents caps the run's model spend in place of its
+	// version's cap; 0 keeps that.
+	AIBudgetMillicents int64
 	// Workflow links a run an automation's agent step admitted to its step.
 	Workflow *WorkflowLink
 	// Callback links a run gregale_run admitted to the thread and tool call
@@ -493,7 +502,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, Rollout: rollout,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -811,8 +820,11 @@ func (s *Store) resolveCheckout(ctx context.Context, tx pgx.Tx, accountID string
 // comments at admission, as for checkouts.
 func (s *Store) resolveDeliveryTargets(ctx context.Context, tx pgx.Tx, a *Admission, v Version) error {
 	for _, d := range v.Deliveries {
-		if d.Type == api.AgentDeliveryGitHubComment && a.GitHub == nil {
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) && a.GitHub == nil {
 			return ErrDeliveryTargetMissing
+		}
+		if d.Type == api.AgentDeliveryGitHubPullRequest && a.Checkout == nil {
+			return ErrDeliveryCheckoutMissing
 		}
 	}
 	if a.GitHub == nil {
@@ -855,7 +867,8 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
-		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
+		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -980,24 +993,7 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 	if !isUUID(id) {
 		return Run{}, ErrNotFound
 	}
-	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("cancel queued run: %w", err)
-		}
-		if n > 0 {
-			// A queued run that is cancelled ends here, not in agentd.
-			return s.notifyFinished(ctx, tx, accountID, id)
-		}
-		n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("request run cancel: %w", err)
-		}
-		if n > 0 {
-			return nil
-		}
-		return errNoTransition
-	})
+	err := s.locked(ctx, accountID, func(tx pgx.Tx) error { return s.cancelRun(ctx, tx, accountID, id) })
 	if err != nil && !errors.Is(err, errNoTransition) {
 		return Run{}, err
 	}
@@ -1009,6 +1005,27 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 		return run, ErrFinished
 	}
 	return run, nil
+}
+
+// cancelRun is CancelRun under the account's lock; errNoTransition means the
+// run had ended.
+func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) error {
+	n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("cancel queued run: %w", err)
+	}
+	if n > 0 {
+		// A queued run that is cancelled ends here, not in agentd.
+		return s.notifyFinished(ctx, tx, accountID, id)
+	}
+	n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("request run cancel: %w", err)
+	}
+	if n == 0 {
+		return errNoTransition
+	}
+	return nil
 }
 
 // errNoTransition ends a cancel transaction that changed nothing.
@@ -1084,7 +1101,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ResultSchema: row.ResultSchema,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

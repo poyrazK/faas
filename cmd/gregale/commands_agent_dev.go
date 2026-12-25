@@ -81,7 +81,7 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.app, "app", "", "app whose buckets the agent names")
 	fs.StringVar(&o.input, "input", "", "JSON inputs, or @FILE")
 	fs.StringVar(&o.checkout, "checkout", "", "start from a GitHub commit instead of local files, as OWNER/REPO@COMMIT")
-	fs.StringVar(&o.github, "github", "", "issue or pull request for github_comment deliveries, as OWNER/REPO#NUMBER")
+	fs.StringVar(&o.github, "github", "", "issue or pull request for GitHub deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
 	fs.BoolVar(&o.local, "local", false, "run in a container on this machine, with your own model key")

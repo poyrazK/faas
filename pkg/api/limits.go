@@ -2218,6 +2218,14 @@ const (
 	StatementInvoiceSyncTickInterval = time.Minute
 	StatementInvoiceSyncLease        = 5 * time.Minute
 	StatementInvoiceSyncBatchSize    = 50
+	// Refunds of a paid Stripe invoice are read every
+	// StatementInvoiceRefundCheckInterval for StatementInvoiceRefundDailyFor
+	// after payment, then every StatementInvoiceRefundLateInterval until
+	// StatementInvoiceRefundWindow ends (ADR-20261224090000).
+	StatementInvoiceRefundCheckInterval = 24 * time.Hour
+	StatementInvoiceRefundDailyFor      = 30 * 24 * time.Hour
+	StatementInvoiceRefundLateInterval  = 7 * 24 * time.Hour
+	StatementInvoiceRefundWindow        = 180 * 24 * time.Hour
 	// The daily overdue email lists at most this many invoices.
 	StatementInvoiceOverdueDigestMax = 20
 	// One export attempt holds its statement this long, so a concurrent
@@ -13734,6 +13742,10 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// ADR-20261223230500 §7: a run on a browser session starts while the
+	// account's active runs, on browsers and desktops together, are fewer
+	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
+	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13760,6 +13772,10 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxBrowserRunCaptchaAlertSec: a hosted run's request for a person
+	// about a CAPTCHA sends nothing when the CAPTCHA's own alert went out
+	// this recently (ADR-20261223230500 §3).
+	SandboxBrowserRunCaptchaAlertSec = 120
 	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
 	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
 	// person is in the interactive view, until they leave or the request is
@@ -14280,7 +14296,7 @@ var (
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
 	// SandboxJobTriggersMax caps the saved job definitions an account runs
-	// on pull requests and pushes (ADR-20261223224611). Free runs no jobs.
+	// on pull requests, pushes and schedules (ADR-20261223224611). Free runs no jobs.
 	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
@@ -14302,6 +14318,16 @@ var (
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
+
+	// AgentConversationsPerAccount is how many conversations with hosted
+	// agents an account may have open (ADR-20261224213000), and
+	// AgentConversationWorkspacesKept how many of them keep their files: past
+	// it the longest idle one goes on from its transcript.
+	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
+	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationStreamsPerAccount is how many conversations an account
+	// and its users may follow at once on one apid.
+	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
 
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
@@ -14437,6 +14463,17 @@ const (
 	SandboxJobDefinitionRevisionsMax   = 256
 	SandboxJobTriggerBranchesMax       = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
+	// Scheduled jobs: the most runs in an hour, how late a due one may still
+	// start, and the wait before it is tried again.
+	SandboxJobScheduleRunsPerHourMax = 1
+	SandboxJobScheduleLateSeconds    = 3600
+	SandboxJobScheduleRetrySeconds   = 60
+	SandboxJobScheduleCronMaxBytes   = 128
+	// Matrix runs: the variables, the combinations that each start a job, and
+	// the length of one combination, which is part of its Check's name.
+	SandboxJobMatrixVariablesMax  = 3
+	SandboxJobMatrixRunsMax       = 16
+	SandboxJobMatrixLabelMaxBytes = 100
 	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
@@ -14567,6 +14604,45 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
+	// after its last message and holds AgentConversationMessagesMax messages,
+	// replies included; AgentConversationQueuedMax may wait behind a running
+	// turn. AgentConversationHistoryMaxBytes bounds the earlier messages put
+	// in front of a new one when the harness does not hold them; with
+	// AgentConversationMessageMaxBytes it stays under AgentRunPromptMaxBytes.
+	// AgentConversationBatch is how many conversations one sweep handles.
+	AgentConversationRetentionDays   = 30
+	AgentConversationMessagesMax     = 2000
+	AgentConversationQueuedMax       = 10
+	AgentConversationMessageMaxBytes = 32 << 10
+	AgentConversationHistoryMaxBytes = 24 << 10
+	AgentConversationReplyMaxBytes   = 64 << 10
+	AgentConversationBatch           = 100
+	// AgentConversationDraftMaxBytes bounds the live text of a running turn,
+	// AgentConversationStreamPollMillis is how often a stream looks for more
+	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
+	// does. A stream lasts AgentRunEventStreamMaxSec.
+	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationStreamPollMillis     = 400
+	AgentConversationStreamIdlePollMillis = 2000
+	// A browser token (ADR-20261224213000 §10) lasts AgentConversationTokenTTLSec
+	// unless asked otherwise and at most AgentConversationTokenMaxTTLSec, and
+	// sends AgentConversationTokenMessages messages, at most
+	// AgentConversationTokenMaxMessages: with the run's spend cap that bounds
+	// what a stranger can spend. AgentConversationBrowserPerMinute is how many
+	// messages browsers may send in one conversation, AgentConversationTokensMax
+	// how many live tokens one has, and AgentConversationTokenStreams how many
+	// streams a token holds open on one host.
+	AgentConversationTokenTTLSec            = 3600
+	AgentConversationTokenMaxTTLSec         = 24 * 3600
+	AgentConversationTokenMessages          = 50
+	AgentConversationTokenMaxMessages       = 500
+	AgentConversationTokenOriginsMax        = 10
+	AgentConversationTokensMax              = 20
+	AgentConversationTokenStreams           = 3
+	AgentConversationBrowserPerMinute       = 10
+	AgentConversationTokenRequestsPerSecond = 5
+	AgentConversationTokenRequestBurst      = 20
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10
@@ -15264,6 +15340,28 @@ const (
 	// GitHub's 65,536-character limit with room for the hidden marker. A
 	// longer body is cut at a character boundary and marked truncated.
 	AgentGitHubCommentMaxBytes = 60_000
+	// AgentResultSchemaMaxBytes bounds a version's result_schema
+	// (ADR-20261224190100).
+	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentResultRepairMinSec is the time a run must have left for the turn
+	// that fixes a result its schema refuses.
+	AgentResultRepairMinSec = 20
+	// AgentGitHubReviewCommentsMax bounds one review's inline comments, and
+	// AgentGitHubReviewCommentMaxBytes one comment.
+	AgentGitHubReviewCommentsMax     = 50
+	AgentGitHubReviewCommentMaxBytes = 8 << 10
+	// AgentGitHubTitleMaxBytes bounds the title of a check or pull request.
+	AgentGitHubTitleMaxBytes = 250
+	// AgentRepositoryChangesMaxFiles and AgentRepositoryChangesMaxBytes bound
+	// the checkout changes one pull request carries; larger changes fail the
+	// delivery. The bytes fit one gRPC message to githubd.
+	AgentRepositoryChangesMaxFiles = 300
+	AgentRepositoryChangesMaxBytes = 2 << 20
+	// AgentGitHubBinaryFilesMax bounds the changed files of one pull request
+	// that are not text. Each is a write of its own, and GitHub allows about
+	// 80 of those a minute. AgentGitHubBlobUploads of them run at a time.
+	AgentGitHubBinaryFilesMax = 60
+	AgentGitHubBlobUploads    = 8
 	// AgentDeliveryWindowSec is how long a succeeded run's deliveries may
 	// take, retries included, before an unfinished delivery ends.
 	AgentDeliveryWindowSec = 900
@@ -24838,6 +24936,13 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
+	// relays files between two sessions, on the MCP server for a remote
+	// connection: it compares at most SandboxTransferEntriesMax files a side
+	// and sends at most SandboxTransferBytesMax. A fork point records as
+	// many files. The CLI's own transfers have the archive's limits.
+	SandboxTransferEntriesMax = 50_000
+	SandboxTransferBytesMax   = 256 << 20
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

@@ -12,28 +12,39 @@ import (
 const CodeSandboxJobTriggerNotFound = "sandbox_job_trigger_not_found"
 
 // SandboxJobTrigger runs a saved definition's active revision on the head
-// commit of a repository's pull requests and of the branches it names
+// commit of a repository's pull requests, of the branches it names on each push,
+// and of one branch on a schedule
 // (ADR-20261223224611).
 type SandboxJobTrigger struct {
 	Repository     string   `json:"repository" jsonschema:"Connected GitHub repository as owner/name"`
 	InstallationID int64    `json:"installation_id,omitempty" jsonschema:"GitHub App installation ID when more than one installation can read the repository"`
 	BaseBranches   []string `json:"base_branches,omitempty" jsonschema:"Exact names of the branches a pull request may target, at most 16. Omit to match every base branch."`
 	PushBranches   []string `json:"push_branches,omitempty" jsonschema:"Exact names of the branches whose pushes run the definition, at most 16. Omit to run on no pushes."`
-	// SkipPullRequests leaves only the push branches.
-	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches."`
+	// Schedule also runs the definition at set times.
+	Schedule *SandboxJobSchedule `json:"schedule,omitempty" jsonschema:"Also run the definition on a branch at set times"`
+	// Matrix starts one job per combination of its values for every run above.
+	Matrix SandboxJobMatrix `json:"matrix,omitempty" jsonschema:"Environment variables with the values each one takes, such as {\"NODE\": [\"20\", \"22\"]}. Runs one job per combination, at most 16, each with its own GitHub Check. Values are public in the Check names."`
+	// SkipPullRequests leaves only the push branches and the schedule.
+	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
 
 func (t SandboxJobTrigger) Validate() *Problem {
 	if prob := (SandboxCheckoutRequest{Repository: t.Repository, InstallationID: t.InstallationID}).Validate(); prob != nil {
 		return prob
 	}
-	if t.SkipPullRequests && (len(t.PushBranches) == 0 || len(t.BaseBranches) > 0) {
-		return ErrValidation("skip_pull_requests needs push_branches and no base_branches")
+	if t.SkipPullRequests && (len(t.PushBranches) == 0 && t.Schedule == nil || len(t.BaseBranches) > 0) {
+		return ErrValidation("skip_pull_requests needs push_branches or a schedule, and no base_branches")
+	}
+	if prob := t.Matrix.Validate(); prob != nil {
+		return prob
 	}
 	if prob := validateTriggerBranches("base_branches", t.BaseBranches); prob != nil {
 		return prob
 	}
-	return validateTriggerBranches("push_branches", t.PushBranches)
+	if prob := validateTriggerBranches("push_branches", t.PushBranches); prob != nil || t.Schedule == nil {
+		return prob
+	}
+	return t.Schedule.Validate()
 }
 
 func validateTriggerBranches(field string, branches []string) *Problem {
@@ -64,7 +75,8 @@ func validTriggerBranch(name string) bool {
 		!strings.ContainsFunc(name, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
 }
 
-// ValidateTrigger checks a definition may run on pull requests and pushes.
+// ValidateTrigger checks a definition may run on GitHub events and
+// schedules.
 // Whoever can push a branch can change the scripts a job runs, so nothing
 // secret may reach one.
 func (r CreateSandboxJobRequest) ValidateTrigger() *Problem {
