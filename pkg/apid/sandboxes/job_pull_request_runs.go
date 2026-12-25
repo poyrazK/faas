@@ -19,6 +19,7 @@ type pullRequestRunStore interface {
 	SandboxJobPullRequestSource(context.Context, string, string) (api.SandboxJobPullRequestTrigger, int64, error)
 	SandboxJobDefinition(context.Context, string, string, int) (api.SandboxJobDefinition, error)
 	RecordSandboxJobPullRequest(context.Context, string, agentstore.SandboxJobPullRequestEvent) error
+	RerunSandboxJobPullRequest(context.Context, string, agentstore.SandboxJobPullRequestRerun) (int, error)
 	ClaimSandboxJobPullRequestRun(context.Context) (agentstore.SandboxJobPullRequestRun, error)
 	DelaySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration, string) error
 	StartSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, agentstore.SandboxJob) error
@@ -52,6 +53,24 @@ func (h *Handler) RecordPullRequest(ctx context.Context, acct state.Account, eve
 		Number: int64(pr.Number), HeadSHA: pr.Head.SHA, BaseBranch: pr.Base.Ref, Fork: pr.Fork,
 		Start: event.Action != "closed" && pr.State == "open" && !pr.Draft,
 	})
+}
+
+// RerunPullRequest starts a commit's ended runs over for GitHub's Re-run
+// button. The worker still reads the pull request first, so an old commit, a
+// closed pull request or a fork gets a new Check that says why it did not run.
+func (h *Handler) RerunPullRequest(ctx context.Context, acct state.Account, event api.GitHubCheckRerunEvent) error {
+	store, ok := h.Jobs.(pullRequestRunStore)
+	if !ok || !h.JobPullRequests {
+		return nil
+	}
+	runs, err := store.RerunSandboxJobPullRequest(ctx, acct.ID, agentstore.SandboxJobPullRequestRerun{
+		Repository: event.Repository.FullName, RepositoryID: event.Repository.ID, InstallationID: event.InstallationID,
+		HeadSHA: event.HeadSHA, RunID: event.RunID, CheckNumber: event.CheckNumber,
+	})
+	if err == nil && h.Log != nil {
+		h.Log.InfoContext(ctx, "sandbox job pull request re-run", "account_id", acct.ID, "run_id", event.RunID, "runs", runs)
+	}
+	return err
 }
 
 func (h *Handler) runPullRequestJobs(ctx context.Context) {
@@ -199,6 +218,7 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	if live > 0 {
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
 	}
+	run.BaseBranch = pr.BaseBranch
 	return h.startPullRequestJob(ctx, store, run)
 }
 

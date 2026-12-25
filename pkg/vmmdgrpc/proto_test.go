@@ -127,6 +127,19 @@ func TestExecutionWakeRequestFromProto(t *testing.T) {
 		got.OutboundIntegrationIDs[1] != "22222222-2222-4222-8222-222222222222" {
 		t.Fatalf("outbound metadata = lease %q, integrations %v", got.LeaseToken, got.OutboundIntegrationIDs)
 	}
+	allowlist := proto.Clone(req).(*vmmdpb.RestoreExecutionRequest)
+	allowlist.EgressAllow = []string{"api.example.com"}
+	if _, err := executionWakeRequestFromProto(allowlist); err == nil {
+		t.Fatal("an allowlist execution was given a networkless snapshot")
+	}
+	allowlist.Snapshot = nil
+	if got, err := executionWakeRequestFromProto(allowlist); err != nil || len(got.EgressAllow) != 1 || got.EgressAllow[0] != "api.example.com" {
+		t.Fatalf("allowlist = %v, %v", got.EgressAllow, err)
+	}
+	allowlist.EgressAllow = []string{"10.0.0.1"}
+	if _, err := executionWakeRequestFromProto(allowlist); err == nil {
+		t.Fatal("an address was accepted as an allowlist name")
+	}
 	ordinary := proto.Clone(req).(*vmmdpb.RestoreExecutionRequest)
 	ordinary.Snapshot.Networkless = false
 	if _, err := executionWakeRequestFromProto(ordinary); err == nil {
