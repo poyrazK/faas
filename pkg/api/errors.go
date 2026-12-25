@@ -1205,6 +1205,13 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
+	// with no earlier release, or whose commits could not be read.
+	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
+	// CodeReleaseNotesModel means no usable AI model was named for a summary.
+	CodeReleaseNotesModel = "release_notes_model_required"
+	// CodeReleaseNotesSummaryLimit means the account's daily summaries are used.
+	CodeReleaseNotesSummaryLimit = "release_notes_summary_limit"
 	// CodeReleaseApprovalSelf means the deployer tried to approve their own
 	// release while the policy does not allow self-approval.
 	CodeReleaseApprovalSelf = "release_approval_self"

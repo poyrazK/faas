@@ -362,6 +362,7 @@ type MemStore struct {
 	discoveredAPIRoutes                        map[string]DiscoveredAPIRoute
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
+	releaseNoteSummaries                       []ReleaseNoteSummary
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
 	deploymentActivationLocks                  map[string]*deploymentActivationLock
