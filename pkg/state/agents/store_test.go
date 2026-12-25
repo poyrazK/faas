@@ -34,7 +34,10 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
+			overage_cap_cents bigint);
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE account_abuse_strikes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, account_id uuid NOT NULL,
 			reason text NOT NULL, app_id uuid, struck_at timestamptz NOT NULL);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
@@ -43,7 +46,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
-			updated_at timestamptz NOT NULL DEFAULT now());
+			overage_cap_cents bigint, updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
@@ -227,6 +230,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
 		"20261224143726254_sandbox_job_pull_request_checks.sql",
+		"20261225103616366_sandbox_job_push_triggers.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -246,6 +250,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
+		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql"} {
 

@@ -15,6 +15,7 @@ type Account struct {
 	SuspendedReason pgtype.Text
 	AbuseHoldAt     pgtype.Timestamptz
 	AbuseHoldReason pgtype.Text
+	OverageCapCents pgtype.Int8
 }
 
 type AccountAbuseStrike struct {
@@ -23,6 +24,14 @@ type AccountAbuseStrike struct {
 	Reason    string
 	AppID     pgtype.UUID
 	StruckAt  pgtype.Timestamptz
+}
+
+type AccountSpendCapHold struct {
+	AccountID     pgtype.UUID
+	Month         pgtype.Date
+	CapCents      int64
+	ObservedCents int64
+	ReachedAt     pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -1259,6 +1268,7 @@ type Org struct {
 	SuspendedReason        pgtype.Text
 	AbuseHoldAt            pgtype.Timestamptz
 	AbuseHoldReason        pgtype.Text
+	OverageCapCents        pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
 }
 
@@ -1440,6 +1450,9 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	ExpiryNoticeAt    pgtype.Timestamptz
+	ExpiryMailAfter   pgtype.Timestamptz
+	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
 }
 
@@ -1710,6 +1723,8 @@ type SandboxJobPullRequestRun struct {
 	RepositoryID        int64
 	InstallationID      int64
 	PullNumber          int64
+	Event               string
+	Branch              string
 	HeadSha             string
 	State               string
 	Result              pgtype.Text
@@ -1728,14 +1743,16 @@ type SandboxJobPullRequestRun struct {
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	PushBranches     []string
+	SkipPullRequests bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type SandboxJobSecret struct {
