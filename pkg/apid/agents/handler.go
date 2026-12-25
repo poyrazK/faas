@@ -219,6 +219,9 @@ type Handler struct {
 	// amendment 1), FAAS_SANDBOX_BROWSER_HELP with the live view on. Unset,
 	// the action is refused.
 	BrowserHelp bool
+	// BrowserTypeSecret offers its type_secret and open's credentials
+	// (amendment 2).
+	BrowserTypeSecret bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
