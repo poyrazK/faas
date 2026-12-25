@@ -1289,9 +1289,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 	default:
 		return fcvm.SandboxWakeRequest{}, invalid("network_mode must be none, registries or web")
 	}
-	// Only a materialized job image or a sandbox template build boots as a
-	// session's drive1, never another app's layer, a base or a snapshot.
-	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
+	// Only a materialized job image, its own or shared, or a sandbox template
+	// build boots as a session's drive1, never another app's layer, a base or
+	// a snapshot.
+	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSharedImageLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
