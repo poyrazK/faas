@@ -456,7 +456,7 @@ func TestOfferChecksBothVersions(t *testing.T) {
 }
 
 // A replay starts tainted when the past run did, also by its pull request.
-func TestRunInputUntrusted(t *testing.T) {
+func TestPullRequestRunInputUntrusted(t *testing.T) {
 	r := newRollout(t)
 	ctx := context.Background()
 	id := admit(t, r.s, agents.Admission{}).ID
