@@ -63,6 +63,7 @@ func TestSandboxSessionSyncReview(t *testing.T) {
 	if review.Total != 3 || review.Outgoing != 1 || version == "" {
 		t.Fatalf("review %+v", review)
 	}
+	*main.JsonOutput = false
 	writeFiles(t, remote, map[string]string{"app/b.txt": "B2\n"})
 	if code := sync("--only", version+"=b.txt"); code != 1 || !strings.Contains(stderr.String(), "changed b.txt since") || textOf(t, local, "b.txt") != "b\n" {
 		t.Fatalf("a file changed since the review: exit %d, %s", code, stderr)
