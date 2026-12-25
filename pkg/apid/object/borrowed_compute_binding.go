@@ -47,7 +47,7 @@ func (s *Service) BorrowComputeBinding(ctx context.Context, acct state.Account, 
 	}
 	credential, prob, err := s.newObjectStorageComputeBinding(ctx, acct, holder, bucket, api.CreateObjectStorageComputeBindingRequest{
 		Label: source.Label, Permission: source.Permission, Prefix: source.ManagedPrefix, KeyPrefix: source.KeyPrefix,
-	}, "")
+	}, computeBindingOptions{})
 	if prob != nil {
 		return state.ObjectS3Credential{}, prob
 	}
