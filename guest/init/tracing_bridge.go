@@ -212,7 +212,8 @@ func writeTraceExportResponse(w http.ResponseWriter, mediaType string) {
 // bridge is on with tracing (ADR-213 runtime adapter) unless the app sets its
 // own OTel logs exporter or endpoint, which is left untouched.
 func stampTracingEnv(env []string, cfg *api.TracingConfig) []string {
-	return tracingEnvAtPaths(env, cfg, api.TraceNodeBootstrapPath, api.TracePythonBootstrapDir, pathExists)
+	nodePath := tracingNodeBootstrap(pathExists, api.TraceNodeBootstrapPath, tracingNodeBundlePath)
+	return tracingEnvAtPaths(env, cfg, nodePath, api.TracePythonBootstrapDir, pathExists)
 }
 
 // tracingEnvAtPaths leaves an app that already configures its own trace

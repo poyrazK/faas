@@ -1,4 +1,4 @@
--- filename: 20261225201742311_funnel_deployment_comparison_reviews.sql
+-- filename: 20261225224600100_funnel_deployment_comparison_reviews.sql
 -- migration-compat: expand
 -- A saved funnel comparison names a release set activation's release or, from
 -- ADR-20261225220000 on, the full-traffic interval of an ordinary deploy.

@@ -15742,7 +15742,11 @@ type RunSandboxPause struct {
 	// is refused while a call runs: agentd sets it for an account that is held
 	// for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
 	// that predates it refuses as before.
-	CutCalls      bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	CutCalls bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	// disk_only: sync the guest and capture its private drive alone
+	// (filesystem pause, ADR-20261224185300). A guest that cannot sync is
+	// captured with its memory, which holds the unwritten files.
+	DiskOnly      bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15794,6 +15798,13 @@ func (x *RunSandboxPause) GetDeltaBaseKey() string {
 func (x *RunSandboxPause) GetCutCalls() bool {
 	if x != nil {
 		return x.CutCalls
+	}
+	return false
+}
+
+func (x *RunSandboxPause) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
 	}
 	return false
 }
@@ -16125,7 +16136,7 @@ type RunSandboxStart struct {
 	// dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
 	// the runtime release).
 	DedicatedEgressIp string `protobuf:"bytes,48,opt,name=dedicated_egress_ip,json=dedicatedEgressIp,proto3" json:"dedicated_egress_ip,omitempty"`
-	// disk_only: with session_capture and forked_from, boot the capture's
+	// disk_only: with session_capture, boot the capture's
 	// drive1 cold without restoring its memory (ADR-20261218142233 §5). A
 	// vmmd from before it restores the memory; the booted method tells.
 	DiskOnly bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
@@ -18813,7 +18824,11 @@ type RunSandboxPaused struct {
 	VolumeBackupId string `protobuf:"bytes,5,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
 	// delta_base_key is the base the capture's memory upload was handed, or
 	// empty when it uploads whole (memory delta amendment).
-	DeltaBaseKey  string `protobuf:"bytes,6,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,6,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// disk_only: the capture holds the private drive alone
+	// (ADR-20261224185300); the snapshot's keys name its place, not a memory
+	// image, and its sizes are zero.
+	DiskOnly      bool `protobuf:"varint,7,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18888,6 +18903,13 @@ func (x *RunSandboxPaused) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *RunSandboxPaused) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 type RunSandboxPauseRefused struct {
@@ -29846,12 +29868,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0eRunSandboxFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"s\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\x90\x01\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
 	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
-	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\"\xb8\x01\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\x12\x1b\n" +
+	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\"\xb8\x01\n" +
 	"\x10RunSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +
@@ -30130,7 +30153,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\x86\x02\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xa3\x02\n" +
 	"\x10RunSandboxPaused\x12A\n" +
 	"\bsnapshot\x18\x01 \x01(\v2%.onebox.faas.vmmd.v1.AgentRunSnapshotR\bsnapshot\x12#\n" +
 	"\rvmstate_bytes\x18\x02 \x01(\x03R\fvmstateBytes\x12\x19\n" +
@@ -30138,7 +30161,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\vhas_backing\x18\x04 \x01(\bR\n" +
 	"hasBacking\x12(\n" +
 	"\x10volume_backup_id\x18\x05 \x01(\tR\x0evolumeBackupId\x12$\n" +
-	"\x0edelta_base_key\x18\x06 \x01(\tR\fdeltaBaseKey\"0\n" +
+	"\x0edelta_base_key\x18\x06 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tdisk_only\x18\a \x01(\bR\bdiskOnly\"0\n" +
 	"\x16RunSandboxPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"Z\n" +
 	"\x14RunSandboxWebDomains\x12B\n" +

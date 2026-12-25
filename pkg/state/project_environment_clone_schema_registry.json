@@ -21300,6 +21300,7 @@
     "table": "sandbox_ports",
     "columns": [
       "account_id",
+      "allowed_ips",
       "created_at",
       "port",
       "sandbox_id",
@@ -21792,6 +21793,7 @@
       "node_id",
       "outcome_code",
       "outcome_message",
+      "pause_disk_only",
       "pause_requested_at",
       "paused_at",
       "pinned_registry_rootfs_key",
@@ -21843,6 +21845,7 @@
       "created_at",
       "delta_base",
       "delta_depth",
+      "disk_only",
       "fc_version",
       "has_backing",
       "id",
@@ -22209,6 +22212,15 @@
       "provider",
       "updated_at",
       "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_policies",
+    "columns": [
+      "account_id",
+      "allowed_ips",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -26251,7 +26263,8 @@
       "updated_at",
       "workflow_event",
       "workflow_run_id",
-      "workflow_step"
+      "workflow_step",
+      "workflow_wait_until"
     ],
     "kind": "operational"
   },
@@ -27206,10 +27219,12 @@
     "table": "agent_run_capability_summaries",
     "columns": [
       "account_id",
+      "acted_at",
       "first_call_at",
       "last_call_at",
       "refused_calls",
       "run_id",
+      "safe_tool_calls",
       "taint_source",
       "tainted_at",
       "tool_calls"

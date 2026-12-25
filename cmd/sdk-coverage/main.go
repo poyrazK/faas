@@ -470,6 +470,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/egress":                                       true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-preview-policy":                                      true,
+	"PUT /v1/sandbox-preview-policy":                                      true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,

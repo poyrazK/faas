@@ -493,7 +493,7 @@
     {"path": "debug-regressions", "source": "docs/debug-regressions.md"},
     {"path": "route-regression-webhooks", "source": "docs/route-regression-webhooks.md"},
     {"path": "troubleshoot-deploys", "source": "docs/troubleshooting.md"},
-    {"path": "workers", "source": "docs/workers.md", "unpublished": "preview capability; published when it reaches beta"},
+    {"path": "workers", "source": "docs/workers.md"},
     {"path": ".well-known/security.txt", "external": true},
     {"path": "security/pgp.asc", "external": true},
     {"path": "security/pgp.txt", "external": true},

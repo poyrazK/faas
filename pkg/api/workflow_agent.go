@@ -41,6 +41,10 @@ type WorkflowAgentRunInput struct {
 	// InputUntrusted marks the prompt and inputs as text an outsider may
 	// have written, as on the agent API: the run starts tainted.
 	InputUntrusted bool `json:"input_untrusted,omitempty"`
+	// FollowUp continues the agent's last run about the same issue or pull
+	// request and commit when its workspace is kept, and starts afresh
+	// otherwise (ADR-20261225190000).
+	FollowUp bool `json:"follow_up,omitempty"`
 }
 
 // WorkflowAgentStepOutput is an agent step's output once its run ended.
@@ -121,6 +125,9 @@ func (in *WorkflowAgentRunInput) Validate() error {
 	}
 	if g := in.GitHub; g != nil && (!validAgentRepository(g.Repository) || g.Number <= 0 || g.InstallationID < 0) {
 		return invalid("github needs a repository as owner/name and an issue or pull request number")
+	}
+	if in.FollowUp && (in.GitHub == nil || in.Prompt == nil || *in.Prompt == "") {
+		return invalid("follow_up needs github and a prompt: what the agent should do next")
 	}
 	return nil
 }
