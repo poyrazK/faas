@@ -1428,6 +1428,11 @@ message SandboxRunPause {
   // base its memory may upload as a delta against (ADR-20261122132055
   // memory delta amendment). Empty uploads the whole image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
 }
 
 // SandboxRunResume restores a paused session from its capture
@@ -1593,6 +1598,10 @@ message SandboxRunStart {
   // a static egress address; schedd places it only on the nodes holding that
   // address. Empty (and an older agentd) places it anywhere.
   string static_egress = 48;
+  // ADR-20261223130000 §2: the private names the session's guest resolves
+  // (its apps' and its group's wildcard); empty for no private access. They
+  // grant nothing: gatewayd-internal checks each connection.
+  repeated string private_domains = 50;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -2108,6 +2117,10 @@ message AgentRunStart {
   // (ADR-20261218233807 §2), attached read-only after the others and
   // mounted at /context. Empty (or an older agentd): none. It needs src.
   string context_pkg_key = 15;
+  // image_key is the storage key of the agent's own image, built from its
+  // repository (ADR-20261223120000 §6): the run boots it in place of the
+  // preset layer, and never from a snapshot. Empty: the preset.
+  string image_key = 16;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010

@@ -80,6 +80,7 @@
       "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
       "parent": "agents",
       "routes": [
+        "/v1/agent-context-agent-bindings",
         "/v1/agent-context-bindings",
         "/v1/agent-context-needs",
         "/v1/agent-context-packages",
@@ -92,6 +93,33 @@
       ],
       "consumers": [
         "outboundd"
+      ]
+    },
+    {
+      "id": "agent-offers",
+      "name": "Agent offers",
+      "category": "runtime",
+      "description": "Offer a hosted agent to your own customers at a price per successful run, include runs in their plans, and bill them on their statements.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261222164500-agents-sold-to-customers",
+      "acceptance_test": "pkg/state/agent_charges_test.go::TestPgAgentRunCharges",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-offers",
+        "/v1/account/platform-tenant-plans/{}/agents",
+        "/v1/account/platform-tenants/{}/agent-charges",
+        "/v1/account/platform-tenants/{}/agent-model-keys",
+        "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-customer-settings",
+        "/v1/account/platform-tenants/{}/agent-settings",
+        "/v1/platform-tenant-self/agents",
+        "/v1/platform-tenant-self/agent-usage",
+        "/v1/platform-tenant-self/agent-runs",
+        "/v1/account/platform-tenants/{}/agents-link",
+        "/v1/customer-agents",
+        "=/v1/customer-agents.js",
+        "=/v1/customer-agents.css"
       ]
     },
     {
@@ -138,6 +166,8 @@
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-dev",
+        "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
         "sandbox-sdk",
@@ -146,6 +176,34 @@
       ],
       "consumers": [
         "schedd"
+      ]
+    },
+    {
+      "id": "agents-as-code",
+      "name": "Agents as code",
+      "category": "runtime",
+      "description": "Declare hosted agents in gregale.yaml, release them with the app, and try and test them from the repository.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223120000-agents-as-code",
+      "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
+      "parent": "agents",
+      "settings": [
+        "manifest.agents"
+      ],
+      "routes": [
+        "/v1/agent-tests",
+        "/v1/agents/{}/adoption",
+        "/v1/agents/{}/dev-runs",
+        "/v1/agents/{}/dev-sources"
+      ],
+      "cli": [
+        "agents adopt",
+        "agents dev",
+        "agents pull",
+        "agents test",
+        "agents tests",
+        "agents validate"
       ]
     },
     {
@@ -1739,14 +1797,14 @@
       "name": "Deploy freezes",
       "category": "delivery",
       "description": "Block deploys during freezes and outside release windows.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#deploy-freezes",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseFreezeRefusesProductionReleasesUntilOverriddenOrLifted",
       "routes": [
         "/dashboard/apps/{}/freeze-status",
@@ -3090,6 +3148,24 @@
       ],
       "cli": [
         "commit"
+      ]
+    },
+    {
+      "id": "gregale-models",
+      "name": "Gregale-supplied AI models",
+      "category": "data",
+      "description": "Call AI models without a provider account, paid from the plan's monthly allowance and prepaid credit.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223123851-gregale-supplied-models",
+      "acceptance_test": "pkg/outbound/supplied_models_test.go::TestSuppliedModelSpendsAllowanceThenCredit",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/gregale-models"
+      ],
+      "cli": [
+        "ai credit",
+        "ai models"
       ]
     },
     {
@@ -5700,14 +5776,13 @@
       "name": "Release approvals",
       "category": "delivery",
       "description": "Require named approvers before a release proceeds.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#release-approvals",
       "acceptance_test": "pkg/alerts/release_approvals_test.go::TestEvaluator_DeliversReleaseApprovalEvents",
       "routes": [
         "/dashboard/apps/{}/release-approval-policy",
@@ -5746,14 +5821,13 @@
       "name": "Release gates",
       "category": "delivery",
       "description": "Hold a rollout until SLO, error and metric gates pass.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/releases#release-gates",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseGatesRoundTripAndValidate",
       "routes": [
         "/dashboard/apps/{}/release-gates",
@@ -6375,14 +6449,14 @@
       "name": "Scheduled releases",
       "category": "delivery",
       "description": "Schedule a release to start at a chosen time.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#scheduled-releases",
       "acceptance_test": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines",
       "routes": [
         "/v1/deployments/{}/schedule",
@@ -7028,6 +7102,17 @@
       "cli": [
         "app udp"
       ]
+    },
+    {
+      "id": "upgrade-signals",
+      "name": "Upgrade signals",
+      "category": "account",
+      "description": "Show which customers keep reaching what their plan includes, with the plan that would help, rank customers by it, and publish an event.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/upgrade_test.go::TestUpgradeSignal",
+      "parent": "customer-360"
     },
     {
       "id": "verification-contracts",

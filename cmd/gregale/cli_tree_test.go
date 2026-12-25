@@ -41,6 +41,8 @@ var cliTreeVerbs = []string{
 	// `org convert` turns an organization into its owner's personal account
 	// (ADR-20261204061753).
 	"convert",
+	// `ai credit buy` starts a checkout for prepaid AI credit (ADR-20261223123851).
+	"buy",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
@@ -80,6 +82,9 @@ var cliTreeReadNouns = []string{
 	// `ai studies` and `ai task-canaries` take their verb as an argument, as
 	// `ai routes` and `ai tokens` do (ADR-20261217222500, ADR-20261217234800).
 	"studies", "task-canaries",
+	// `agent tests` shows a deployment's agent test cases; `agent test` runs
+	// them (ADR-20261223120000).
+	"tests",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -231,6 +236,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job artifact get job --list", "sandbox-jobs artifact job --list"},
 		{"sandbox job debug open job --detach", "sandbox-jobs debug job --detach"},
 		{"sandbox job patch export job --out fix.patch", "sandbox-jobs patch job --out fix.patch"},
+		{"sandbox job definition set ci --file job.json", "sandbox-jobs definition set ci --file job.json"},
+		{"sandbox job trigger set ci --repo acme/api", "sandbox-jobs trigger set ci --repo acme/api"},
 		{"sandbox job retry job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session repo import session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"sandbox job artifact job --list", "sandbox-jobs artifact job --list"},

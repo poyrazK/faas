@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -158,7 +159,7 @@ func (s *server) readSlowRoutes(ctx context.Context, apps []state.App, window re
 	if len(apps) == 0 {
 		return out, nil
 	}
-	reader, ok := s.store.(slowRoutesReader)
+	reader, ok := optional.As[slowRoutesReader](s.store)
 	if !ok {
 		return out, errors.New("retained request telemetry is unavailable")
 	}
@@ -230,7 +231,7 @@ func (s *server) getSlowRoutesRegressionImpact(w http.ResponseWriter, r *http.Re
 }
 
 func (s *server) readSlowRoutesRegressionImpact(ctx context.Context, apps []state.App, budget int, out *api.RegressionImpactResponse) error {
-	reader, ok := s.store.(regressionImpactReader)
+	reader, ok := optional.As[regressionImpactReader](s.store)
 	if !ok {
 		return errors.New("workspace rollups are unavailable")
 	}

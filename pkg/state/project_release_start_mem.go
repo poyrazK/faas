@@ -1,0 +1,203 @@
+package state
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func releaseStartScope(scope string) (string, bool) {
+	scope = normalizedDeploymentScope(scope)
+	return scope, scope == DefaultEnvScope || scope == "production"
+}
+
+func (m *MemStore) projectReleaseStartLocked(accountID, projectID string) (ProjectReleaseStart, error) {
+	project, ok := m.projects[projectID]
+	if !ok || project.AccountID != accountID {
+		return ProjectReleaseStart{}, ErrNotFound
+	}
+	var rows []releaseStartRow
+	for _, appID := range m.projectEnvironmentAppIDsLocked(accountID, projectID, "production") {
+		app := m.apps[appID]
+		row := releaseStartRow{appID: appID, slug: app.Slug, retention: app.Manifest.RevisionPinTTLSeconds}
+		for _, d := range m.deployments {
+			scope, production := releaseStartScope(d.Scope)
+			if d.AppID == appID && production && d.Status == DeployLive && d.DeletedAt == nil && d.TrafficPercent > 0 {
+				row.deployments = append(row.deployments, releaseStartDeployment{ID: d.ID, Scope: scope, Percent: d.TrafficPercent})
+			}
+		}
+		for _, v := range m.envs {
+			if v.AppID != appID {
+				continue
+			}
+			row.variableCount++
+			if scope, production := releaseStartScope(v.Scope); production {
+				row.variables = append(row.variables, releaseStartValue{Scope: scope, Key: v.Key, Digest: releaseStartDigest([]byte(v.Value))})
+			}
+		}
+		for _, v := range m.secrets {
+			if v.AppID != appID {
+				continue
+			}
+			managed := ""
+			switch {
+			case v.ManagedPostgresBindingID != "":
+				managed = "postgres"
+				row.postgresCount++
+			case v.ManagedObjectStorageCredentialID != "":
+				managed = "object_storage"
+			default:
+				row.secretCount++
+			}
+			if scope, production := releaseStartScope(v.Scope); production {
+				row.secrets = append(row.secrets, releaseStartValue{Scope: scope, Key: v.Key,
+					Digest: cmp.Or(v.ValueHash, releaseStartDigest(v.Ciphertext)), Managed: managed})
+				if managed == "postgres" {
+					row.postgres = append(row.postgres, memReleaseStartBinding(scope, v))
+				}
+			}
+		}
+		row.connections = m.releaseStartConnectionsLocked(appID)
+		rows = append(rows, row)
+	}
+	return buildProjectReleaseStart(m.activeProjectReleaseSets[releaseKey(projectID, "production")], rows)
+}
+
+// memReleaseStartBinding reads a binding from the secret it delivers:
+// MemStore holds no bindings, so its database is not known here.
+func memReleaseStartBinding(scope string, v AppSecret) releaseStartBinding {
+	b := releaseStartBinding{ID: v.ManagedPostgresBindingID, Scope: scope, Key: v.Key, Database: v.ManagedPostgresDatabaseID, Access: v.ManagedPostgresAccess}
+	if b.Access == "data_api" || b.Access == "auth" {
+		b.Blocked = ReleaseStartBindingAccess
+	}
+	return b
+}
+
+func (m *MemStore) releaseStartConnectionsLocked(appID string) []string {
+	found := map[string]bool{}
+	for _, c := range m.objectS3Credentials {
+		if _, production := releaseStartScope(c.ManagedScope); c.ManagedAppID == appID && production && c.Status == "active" {
+			found["object_storage"] = true
+		}
+	}
+	for _, l := range m.secretGroupLinks {
+		if _, production := releaseStartScope(l.Target.Scope); l.Target.AppID == appID && production {
+			found["secret_group"] = true
+		}
+	}
+	for _, y := range m.secretSyncs {
+		if _, production := releaseStartScope(y.Scope); y.AppID == appID && production {
+			found["secret_sync"] = true
+		}
+	}
+	for key, p := range m.bindingReleasePolicies {
+		if _, production := releaseStartScope(key.scope); key.appID == appID && production && p.Mode == "enforce" {
+			found["binding_policy"] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+func (m *MemStore) ProjectReleaseStart(_ context.Context, accountID, projectID string) (ProjectReleaseStart, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.projectReleaseStartLocked(accountID, projectID)
+}
+
+func (m *MemStore) CopyProjectReleaseStartValues(_ context.Context, accountID, projectID string, planned ProjectReleaseStart, replace bool) (ProjectReleaseStartCopy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	plan, err := m.projectReleaseStartLocked(accountID, projectID)
+	if err != nil {
+		return ProjectReleaseStartCopy{}, err
+	}
+	if !plan.copyable(planned, replace) {
+		return ProjectReleaseStartCopy{}, ErrConflict
+	}
+	var copied ProjectReleaseStartCopy
+	now := time.Now().UTC()
+	for _, app := range plan.Apps {
+		for _, key := range app.ChangedVariables {
+			delete(m.envs, envKey{app.AppID, "production", key})
+		}
+		for _, key := range app.ChangedSecrets {
+			delete(m.secrets, secretKey{app.AppID, "production", key})
+		}
+		for _, key := range app.Variables {
+			target := envKey{app.AppID, "production", key}
+			if _, exists := m.envs[target]; exists {
+				continue
+			}
+			v := m.envs[envKey{app.AppID, DefaultEnvScope, key}]
+			v.Scope, v.CreatedAt, v.UpdatedAt = "production", now, now
+			m.envs[target] = v
+			copied.Variables = append(copied.Variables, ProjectReleaseStartKey{app.AppID, key})
+		}
+		for _, key := range app.Secrets {
+			target := secretKey{app.AppID, "production", key}
+			if _, exists := m.secrets[target]; exists {
+				continue
+			}
+			v := m.secrets[secretKey{app.AppID, DefaultEnvScope, key}]
+			m.secrets[target] = AppSecret{AccountID: v.AccountID, AppID: v.AppID, Scope: "production", Key: key, SecretClass: v.SecretClass,
+				Ciphertext: slices.Clone(v.Ciphertext), Kid: v.Kid, ValueHash: v.ValueHash, SecretVersion: v.SecretVersion,
+				DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending, UpdatedAt: now}
+			copied.Secrets = append(copied.Secrets, ProjectReleaseStartKey{app.AppID, key})
+		}
+	}
+	return copied, nil
+}
+
+func (m *MemStore) PublishFirstProjectRelease(ctx context.Context, accountID, projectID, hash string, ttlSeconds int, members []ProjectReleaseMember) (ProjectReleaseSet, error) {
+	if !validReleaseTTL(ttlSeconds) || len(members) == 0 || len(members) > api.ProjectReleaseSetMaxMembers {
+		return ProjectReleaseSet{}, ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return ProjectReleaseSet{}, err
+	}
+	plan, err := m.projectReleaseStartLocked(accountID, projectID)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
+	if !plan.publishable(hash) {
+		return ProjectReleaseSet{}, ErrConflict
+	}
+	expectedActive := ""
+	release, err := m.publishGuardedProjectReleaseSetLocked(ctx, accountID, projectID, "production", &expectedActive, nil, ttlSeconds, members)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
+	for _, member := range release.Members {
+		for id, d := range m.deployments {
+			if d.AppID == member.AppID && normalizedDeploymentScope(d.Scope) == DefaultEnvScope && d.Status == DeployLive {
+				m.retireServingSiblingLocked(id, d, member.DeploymentID)
+			}
+		}
+	}
+	return release, nil
+}
+
+func (m *MemStore) DiscardProjectReleaseStartValues(_ context.Context, accountID, projectID string, copied ProjectReleaseStartCopy) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	plan, err := m.projectReleaseStartLocked(accountID, projectID)
+	if err != nil {
+		return err
+	}
+	if plan.ActiveReleaseID != "" {
+		return ErrConflict
+	}
+	for _, c := range copied.Variables {
+		delete(m.envs, envKey{c.AppID, "production", c.Key})
+	}
+	for _, c := range copied.Secrets {
+		delete(m.secrets, secretKey{c.AppID, "production", c.Key})
+	}
+	return nil
+}

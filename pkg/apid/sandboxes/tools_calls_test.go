@@ -70,6 +70,9 @@ func (s *toolStore) ClaimSandboxToolCall(context.Context) (agentstore.SandboxToo
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	for _, c := range s.calls {
+		if s.paced && time.Now().Before(s.nextAt[c.ID]) {
+			continue
+		}
 		if c.State == api.SandboxToolCallQueued || c.State == api.SandboxToolCallRunning {
 			out := *c
 			out.Command, out.TimeoutSec, out.OutputSchema = s.version.Command, s.version.TimeoutSec, s.version.OutputSchema
@@ -80,7 +83,7 @@ func (s *toolStore) ClaimSandboxToolCall(context.Context) (agentstore.SandboxToo
 	return agentstore.SandboxToolCall{}, agentstore.ErrNotFound
 }
 
-func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxToolCall, _ time.Duration, release bool) error {
+func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxToolCall, delay time.Duration, release bool) error {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	if !release && s.fenceErr != nil {
@@ -96,6 +99,10 @@ func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxT
 		if old.ID == c.ID {
 			c.Command, c.OutputSchema, c.ReadyCheckpointID, c.Lease = nil, nil, "", ""
 			s.calls[i] = &c
+			if s.nextAt == nil {
+				s.nextAt = map[string]time.Time{}
+			}
+			s.nextAt[c.ID] = time.Now().Add(delay)
 			return nil
 		}
 	}
@@ -147,6 +154,106 @@ func runToolCall(t *testing.T, f *fixture, ts *toolStore, id string) agentstore.
 	c, _ := ts.SandboxToolCall(t.Context(), account, id)
 	t.Fatalf("the call did not finish: %+v", c)
 	return c
+}
+
+// The running workers take a short call from queued to done in well under the
+// seconds their idle tick and slow pace would add: a new call wakes one, and
+// a new run is looked at often.
+func TestToolCallWorkersFinishAShortCallQuickly(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	ts.tmu.Lock()
+	ts.paced = true
+	ts.tmu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); f.h.RunToolCalls(ctx) }()
+	defer func() { cancel(); <-stopped }()
+	time.Sleep(100 * time.Millisecond) // the workers found nothing and wait for a tick
+
+	start := time.Now()
+	var c api.SandboxToolCall
+	if code := callTool(t, f, `{"input":{"ticker":"ACME"}}`, "k-fast", &c); code != http.StatusAccepted {
+		t.Fatalf("call = %d", code)
+	}
+	for time.Since(start) < 10*time.Second {
+		got, err := ts.SandboxToolCall(ctx, account, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State == api.SandboxToolCallSucceeded {
+			// The start, dispatch and read paces are 0.2 s each; the old ones
+			// were 2 s, 1 s and up to a second's tick after each.
+			if took := time.Since(start); took > 2*time.Second {
+				t.Fatalf("the call took %s", took)
+			}
+			return
+		}
+		if got.Run.SessionID != "" {
+			ts.setSession(got.Run.SessionID, agentstore.SandboxReady)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the call did not finish")
+}
+
+// An old run is looked at no more often than before.
+func TestToolRunDelaySlowsDown(t *testing.T) {
+	now := time.Now()
+	h := &sandboxes.Handler{Now: func() time.Time { return now }}
+	for _, tc := range []struct{ age, want time.Duration }{
+		{0, 200 * time.Millisecond}, {3 * time.Second, 500 * time.Millisecond}, {10 * time.Second, 2 * time.Second}, {time.Minute, 2 * time.Second},
+	} {
+		started := now.Add(-tc.age)
+		if got := h.ToolRunDelay(&agentstore.SandboxToolRun{StartedAt: &started}, 2*time.Second); got != tc.want {
+			t.Errorf("a run started %s ago waits %s, want %s", tc.age, got, tc.want)
+		}
+	}
+	if got := h.ToolRunDelay(&agentstore.SandboxToolRun{}, 2*time.Second); got != 2*time.Second {
+		t.Errorf("a run with no start waits %s, want 2s", got)
+	}
+}
+
+// A wait longer than the request has left answers with the unfinished call,
+// not with nothing (which the request budget turns into an error).
+func TestToolCallWaitAnswersWithinTheRequestBudget(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	var first api.SandboxToolCall
+	if code := callTool(t, f, `{"input":{"ticker":"ACME"}}`, "k-wait", &first); code != http.StatusAccepted {
+		t.Fatalf("call = %d", code)
+	}
+	for _, tc := range []struct {
+		name, method, path, body string
+		serve                    func(http.ResponseWriter, *http.Request)
+		want                     int
+	}{
+		{"get", http.MethodGet, "/v1/sandbox-tools/analyze-report/calls/" + first.ID, "",
+			func(w http.ResponseWriter, r *http.Request) { f.h.GetToolCall(w, r, pro()) }, http.StatusOK},
+		{"post", http.MethodPost, "/v1/sandbox-tools/analyze-report/calls", `{"input":{"ticker":"BETA"}}`,
+			func(w http.ResponseWriter, r *http.Request) { f.h.CallTool(w, r, pro()) }, http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			r := httptest.NewRequest(tc.method, tc.path+"?wait=20", strings.NewReader(tc.body)).WithContext(ctx)
+			r.SetPathValue("name", "analyze-report")
+			r.SetPathValue("id", first.ID)
+			w := httptest.NewRecorder()
+			tc.serve(w, r)
+			var got api.SandboxToolCall
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != tc.want || got.State != api.SandboxToolCallQueued {
+				t.Fatalf("answer = %d %q, want %d with the queued call", w.Code, w.Body, tc.want)
+			}
+			if ctx.Err() != nil {
+				t.Fatal("the answer came after the request's budget ended")
+			}
+		})
+	}
+	if len(ts.calls) != 2 {
+		t.Fatalf("%d calls, want 2", len(ts.calls))
+	}
+	if time.Duration(api.SandboxToolCallWaitMaxSec)*time.Second+time.Second > api.RequestBudgetMax {
+		t.Fatalf("SandboxToolCallWaitMaxSec (%d) does not fit in RequestBudgetMax (%s)", api.SandboxToolCallWaitMaxSec, api.RequestBudgetMax)
+	}
 }
 
 func TestToolCallRunsOnceFromTheReadyCheckpoint(t *testing.T) {

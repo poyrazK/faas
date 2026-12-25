@@ -12,6 +12,10 @@ runs commands, reads and writes files, serves ports and drives a browser in
 it. A session freezes when it goes quiet and thaws on the next call, and
 frozen time is free.
 
+If your agent only needs to run one piece of code and read the answer, a
+[code run](executions.md#run-or-sandbox) is simpler: there is no session to
+create or close. Code runs need the Hobby, Pro or Scale plan.
+
 ## Get access
 
 1. Every account has sandboxes: `gregale feature list` shows the `agents`
@@ -48,6 +52,9 @@ frozen time is free.
 | LangChain Deep Agents (Python) | `langchain-gregale` | A `GregaleSandbox` as the agent's backend |
 | LangChain Deep Agents (TypeScript) | `@gregale/deepagents-sandbox` | A `GregaleSandbox` as the agent's backend |
 | Mastra | `@gregale/mastra-sandbox` | A `GregaleSandbox` as the workspace sandbox |
+| An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
+| An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
+| Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
 Each package's README has a full example. Every client reads
@@ -208,6 +215,9 @@ apply to it.
 | Saved browser profiles | — | 5 | 50 | 200 |
 | Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
 
+A session's lifetime counts from when it starts. One that waits to start is
+given up after waiting that long, and ends with the outcome `lifetime`.
+
 A Free session is a plain one: an ephemeral session from a Gregale preset,
 with the package registries as its network. The browser, the desktop, `web`
 network mode, Docker, brokered credentials, templates, your own images,
@@ -219,6 +229,13 @@ A Free session's running time counts against the plan's included
 GB-hours, together with your apps. When the month's included GB-hours are
 used up, the account is suspended until the next month or an upgrade: its
 apps are parked and its sessions close with `allowance_exhausted`.
+
+On any plan, a suspended account, an account on hold for review and an
+account being deleted run no sandboxes. Ephemeral sessions close with
+`account_suspended`, `account_abuse_hold` or `account_deleted`. Persistent
+ones pause, which ends any call still running in them, and keep their disk,
+so you can resume them once the account is
+active again.
 
 A request past a limit fails with an error that names the limit, the value
 it saw and a docs link.
@@ -251,7 +268,12 @@ These are built but switched off. Write to us if you need one.
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
-  `registries` and does not combine with an egress proxy.
+  `registries` and does not combine with an egress proxy. In the CLI:
+  `gregale sandbox egress address list` and
+  `gregale sandbox session create --static-egress shared`. Allow the
+  `shared` (IPv4) and `shared6` (IPv6) addresses.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

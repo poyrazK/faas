@@ -34,9 +34,10 @@ faas_sandbox_checkpoints: true
 faas_sandbox_named_volumes: true
 # ADR-20261218142233: sessions published as versioned tools other agents
 # call. apid renders the switch only with checkpoints on, which tools are
-# made of. Off until the switch-on runbook
-# (docs/runbooks/SandboxToolsSwitchOn.md).
-faas_sandbox_tools: false
+# made of. Owner OK 2026-12-23 (docs/runbooks/SandboxToolsSwitchOn.md); on by
+# hand on bhs-1 since then (zzz-sandbox-tools.conf, which the converge
+# retires). Each account still needs its sandbox_tools flag.
+faas_sandbox_tools: true
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
@@ -66,6 +67,11 @@ faas_sandbox_browser_request_rules: true
 # vmmd, agentd and meterd run a release that carries it (an older meterd
 # would send the request as a CAPTCHA), and the live view is on.
 faas_sandbox_browser_help: false
+# Amendment 2: type_secret, a browser agent typing a session credential it
+# knows only by name. Off until agentd, vmmd and the agent-base image on every
+# node run a release that carries it; renders on only with
+# faas_sandbox_credentials.
+faas_sandbox_browser_type_secret: false
 # ADR-20261208174206: brokered credentials (inline values) on sessions. The
 # guest holds placeholders; agentproxyd on the node swaps in the value only on
 # TLS requests to the credential's hosts. apid seals to the fleet recipient
@@ -141,3 +147,11 @@ faas_sandbox_browser_live: true
 # this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
 # the URLs, every compute node's gatewayd-internal serves them.
 faas_sandbox_previews: true
+
+# ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
+# the environment in sandbox_caller_environments) and private.group (sandboxes
+# of a group reach each other at <name>.sandbox.internal). Turn on only after
+# every node's vmmd, schedd, agentd and gatewayd-internal run the release that
+# carries them: an older vmmd drops the field and the names do not resolve.
+faas_sandbox_private_apps: false
+faas_sandbox_private_groups: false

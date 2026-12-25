@@ -65,7 +65,7 @@ const (
 	triagePrompt = "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". " +
 		"Do not run commands or read files. Write a JSON object with the keys \"summary\" (one sentence), \"risk\" " +
 		"(\"low\", \"medium\" or \"high\") and \"labels\" (an array of at most three short strings) to the file " +
-		"output/result.json in the current directory, and nothing else."
+		"/work/output/result.json, and nothing else."
 )
 
 // agentLayer builds the platform agent layer: drive1 holding only the agent
@@ -90,6 +90,27 @@ func agentLayer(t *testing.T, dir string) string {
 	return layer
 }
 
+// moveStorage gives the test's daemons their own artifact store, so what they
+// keep never lands in the host's shared /srv/fc. vmmd boots runs from the
+// kernel at its storage key there, so the moved root needs its own copy.
+func moveStorage(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "storage")
+	kernel, err := os.ReadFile(os.Getenv("FAAS_TEST_KERNEL"))
+	if err != nil {
+		t.Fatalf("read kernel: %v", err)
+	}
+	kernelPath := filepath.Join(root, sched.KernelKey(os.Getenv("FAAS_TEST_FC_VERSION")))
+	if err := os.MkdirAll(filepath.Dir(kernelPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kernelPath, kernel, 0o644); err != nil {
+		t.Fatalf("stage kernel: %v", err)
+	}
+	t.Setenv("FAAS_STORAGE_ROOT", root)
+	return root
+}
+
 // serveAgentBaseToImaged serves the agent-base layer from a local registry
 // and returns the environment that has the harness's imaged stage it. Storage
 // moves to the test's scratch directory: the staged base is about 1 GB, and
@@ -100,25 +121,8 @@ func serveAgentBaseToImaged(t *testing.T, layerPath string) []string {
 	if err != nil {
 		t.Fatalf("read agent base layer: %v", err)
 	}
-	storageRoot := filepath.Join(t.TempDir(), "storage")
-	if err := os.MkdirAll(storageRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAAS_STORAGE_ROOT", storageRoot)
+	storageRoot := moveStorage(t)
 	t.Setenv("FAAS_E2E_IMAGED_READY_TIMEOUT", "40m")
-	// vmmd boots runs from the kernel at its storage key, which on this host
-	// lives under /srv/fc; the moved root needs its own copy.
-	kernel, err := os.ReadFile(os.Getenv("FAAS_TEST_KERNEL"))
-	if err != nil {
-		t.Fatalf("read kernel: %v", err)
-	}
-	kernelPath := filepath.Join(storageRoot, sched.KernelKey(os.Getenv("FAAS_TEST_FC_VERSION")))
-	if err := os.MkdirAll(filepath.Dir(kernelPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(kernelPath, kernel, 0o644); err != nil {
-		t.Fatalf("stage kernel: %v", err)
-	}
 	registry := e2etest.NewFakeRegistry()
 	t.Cleanup(registry.Close)
 	builder, _ := e2etest.RootfsLayerImage(registry.Host()+"/builder-base", inertBuilderBaseLayer(t))

@@ -1289,6 +1289,13 @@ const (
 	ScanCriticalTitleGenerationMismatch    = "scan sidecar generation mismatch"
 	ScanCriticalTitleSidecarMissing        = "scan sidecar missing"
 
+	// ScanCriticalTitleScanUnavailable is the boot gate's scan_critical title
+	// for a base whose scan record is imaged's fail-closed placeholder: the
+	// scan failed, or it is still running over a base imaged just replaced.
+	// It refuses on every node, so schedd does not re-place such a wake;
+	// builderd keeps a build in the queue while its own base is scanned.
+	ScanCriticalTitleScanUnavailable = "Base image scan unavailable"
+
 	// CodeBuildSBOMUnavailable is returned by the SBOM GET handler
 	// when no SBOM populator has run for this build (pre-PR build, or
 	// the imaged syft populator in pkg/imaged/loop.go has not yet
@@ -2680,6 +2687,9 @@ func StatusForCode(code string) int {
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
+		CodeAgentImageFailed,
+		CodeAgentTestsFailed,
+		CodeAgentTestsUnavailable,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,
@@ -7574,6 +7584,12 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 			fmt.Sprintf("the %s plan doesn't include the AI gateway; upgrade to Hobby or higher to call AI providers through managed integrations.", p)).
 			WithDocs(docsBase + "/plans")
 	}
+	if feature == "ai_agent_allowance" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan includes the AI gateway for one agent only",
+			fmt.Sprintf("the %s plan's agent allowance covers one Anthropic integration at https://api.anthropic.com, without message capture, moderation, online evaluation or log export; upgrade to Hobby or higher for the whole AI gateway.", p)).
+			WithDocs(docsBase + "/plans")
+	}
 	if feature == "ai_semantic_cache" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan doesn't include the AI semantic cache",
@@ -7870,12 +7886,13 @@ func ErrEmailNotVerified(provider string) *Problem {
 		WithDocs(docsBase + "/auth#email-verification")
 }
 
-// ErrEmailVerificationRequired is the authenticated 403 gate for deploy and
-// payment actions. The account remains usable for sign-in and read-only work.
+// ErrEmailVerificationRequired is the authenticated 403 gate for deploys,
+// sandbox sessions, payment actions and the other changes that need a verified
+// address. The account remains usable for sign-in and read-only work.
 func ErrEmailVerificationRequired() *Problem {
 	return NewProblem(http.StatusForbidden, CodeEmailVerificationRequired,
 		"Email verification required",
-		"verify your email address before deploying apps or changing billing settings.").
+		"verify your email address first: deploys, sandbox sessions, billing changes and other account changes need a verified address.").
 		WithDocs(docsBase + "/auth#email-verification")
 }
 

@@ -41,7 +41,7 @@ func (h *Handler) EnsureAssignedBases(ctx context.Context, arch string, envLooku
 		return AssignedBasesResult{}, err
 	}
 	if minimal {
-		if _, err := h.EnsureMinimalBase(ctx, arch, envLookup); err != nil {
+		if err := h.stageBaseAtStartup(ctx, "", arch, envLookup); err != nil {
 			return AssignedBasesResult{}, fmt.Errorf("imaged: reconcile assigned minimal base: %w", err)
 		}
 	}
@@ -55,13 +55,26 @@ func (h *Handler) EnsureAssignedBases(ctx context.Context, arch string, envLooku
 			}
 			return nil
 		}
-		_, err := h.EnsureRuntimeBase(ctx, runtime, arch, envLookup)
-		return err
+		return h.stageBaseAtStartup(ctx, runtime, arch, envLookup)
 	})
 	if err != nil {
 		return AssignedBasesResult{}, err
 	}
 	return AssignedBasesResult{Runtimes: runtimes, Minimal: minimal, Deferred: deferred}, nil
+}
+
+// stageBaseAtStartup stages one runtime's base ("" is the minimal base) during
+// imaged's start, again when another node's release changed it meanwhile.
+func (h *Handler) stageBaseAtStartup(ctx context.Context, runtime, arch string, envLookup func(string) string) error {
+	return h.RetryStaleBase(ctx, releaseBaseName(runtime), func() error {
+		var err error
+		if runtime == "" {
+			_, err = h.EnsureMinimalBase(ctx, arch, envLookup)
+		} else {
+			_, err = h.EnsureRuntimeBase(ctx, runtime, arch, envLookup)
+		}
+		return err
+	})
 }
 
 // reconcileAssignedRuntimes stages each runtime in order. Only a pre-stage

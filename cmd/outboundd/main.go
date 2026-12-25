@@ -232,7 +232,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.IdentityVerifier = identityVerifier
 	handler.ExecutionIdentityVerifier = executionIdentityVerifier
 	handler.ExecutionAuthorizer = executionAuthorizer
-	if cfg.AgentRunsEnabled {
+	agentRunsOn := cfg.AgentRuns(os.Getenv)
+	log.Info("outbound agent runs", "enabled", agentRunsOn)
+	if agentRunsOn {
 		agentRuns, err := outbound.NewPostgresAgentRuns(pool)
 		if err != nil {
 			return err
@@ -274,6 +276,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			log.Info("capability gateway: connections are on")
 		}
 		handler.Capabilities = capabilities
+	}
+	if !cfg.AgentRunsEnabled || !agentConnectionsEnabled() {
+		startTenantEndings(ctx, pool, domainPath, fleetPath, log)
 	}
 	if cfg.WorkflowOutboundEnabled || os.Getenv("FAAS_WORKFLOW_OUTBOUND_ENABLED") == "1" {
 		authorizer, err := outbound.NewPostgresWorkflowAuthorizer(pool)
@@ -366,7 +371,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	batchWorker := &outbound.AIBatchWorker{Backend: backend, Usage: backend, Handler: handler, Log: log}
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
-	go evaluationWorker.Run(ctx)
+	for range api.OutboundAIEvaluationWorkers {
+		go evaluationWorker.Run(ctx)
+	}
+	evaluationScheduler := &outbound.AIEvaluationScheduler{Store: backend, Log: log}
+	go evaluationScheduler.Run(ctx)
 	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
 	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
 	go draftWorker.Run(ctx)

@@ -7961,6 +7961,85 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/gregale-models:
+    get:
+      tags: [outbound]
+      operationId: listGregaleAIModels
+      summary: List the AI models Gregale supplies.
+      description: Requires MFA and read scope. These models need no provider key; calls are paid from the plan allowance and prepaid credit.
+      x-internal: true
+      responses:
+        '200':
+          description: Models and prices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAIModelList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/connection:
+    post:
+      tags: [outbound]
+      operationId: connectGregaleAIModels
+      summary: Get the integration for Gregale-supplied models, creating it on first use.
+      description: Requires MFA and deploy-write scope. Bind the returned integration to an app to let it call the models.
+      x-internal: true
+      responses:
+        '200':
+          description: The account integration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAIConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/credit:
+    get:
+      tags: [outbound]
+      operationId: getGregaleAICredit
+      summary: Read the AI allowance and credit.
+      description: Requires MFA and read scope. Lists the credit packs on sale and the newest credit changes.
+      x-internal: true
+      responses:
+        '200':
+          description: Allowance, credit, packs and changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAICredit' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/gregale-models/credit/checkouts:
+    post:
+      tags: [outbound]
+      operationId: buyGregaleAICredit
+      summary: Start a checkout for one AI credit pack.
+      description: Requires MFA with a recent step-up, admin scope and a verified email. Credit is added when the payment completes.
+      x-internal: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BuyGregaleAICreditRequest' }
+      responses:
+        '201':
+          description: Where to pay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GregaleAICreditCheckout' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/outbound/ai-price-catalog:
     get:
       tags: [outbound]
@@ -17410,6 +17489,34 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503':
           description: Capability registry unavailable; retry with backoff.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/docs/feedback:
+    post:
+      tags: [account]
+      operationId: submitDocsFeedback
+      summary: Report a problem with a docs page.
+      description: |
+        Tells Gregale that a page of the customer docs is wrong, unclear or
+        incomplete. Do not send secrets, personal data or private code. An
+        account can send 20 reports in 24 hours; reports are kept 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocsFeedbackRequest' }
+      responses:
+        '201':
+          description: The report was stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocsFeedbackReceipt' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429':
+          description: 'code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -32925,13 +33032,13 @@ paths:
         - name: group_by
           in: query
           required: false
-          schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id], default: route }
-          description: "Bounded top-N grouping dimension. Defaults to route."
+          schema: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id], default: route }
+          description: "Bounded top-N grouping dimension. Defaults to route. `status_class` groups by the class of the HTTP status (`2xx`, `4xx`, `5xx`)."
         - name: status
           in: query
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
-          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default), status or status_class. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
         - name: compare
           in: query
           required: false
@@ -33454,8 +33561,8 @@ paths:
         timestamp. `until` is an optional RFC3339 exclusive upper bound and
         defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
         by `DebugTelemetryEnabled`.
-        Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-        receive zero-filled series for the top 50 groups plus `__other__`.
+        Set `group_by` to country, referrer_host, ua_family, status, status_class
+        (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
       parameters:
         - name: bucket
           in: query
@@ -33484,13 +33591,13 @@ paths:
         - name: group_by
           in: query
           required: false
-          schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+          schema: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
           description: "Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission."
         - name: status
           in: query
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
-          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -45178,6 +45285,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45201,6 +45309,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseFreeze' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45392,6 +45501,7 @@ paths:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -45416,6 +45526,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseGate' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -45523,7 +45634,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SetReleaseApprovalPolicyRequest' }
-            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin"}
+            example: {"required_approvals": 2, "after_stage": 1, "timeout_minutes": 1440, "approvers": "admin", "notify_channels": ["releases"]}
       responses:
         '200':
           description: "The saved production approval requirements for this app."
@@ -47711,6 +47822,7 @@ paths:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -47726,6 +47838,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ScheduledRelease' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -56237,6 +56350,62 @@ paths:
               schema: { $ref: '#/components/schemas/ProjectEnvironmentQualificationResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/release-sets/start:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project that starts using production releases.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Always production; other environments are refused.
+        schema: { type: string, enum: [production] }
+    get:
+      tags: [projects]
+      operationId: planProjectReleaseStart
+      summary: Plan a project's first production release set (preview).
+      description: Lists the running deployment each app keeps, the names of the variables and secrets copied with it, and everything that blocks the start. It changes nothing and returns no value.
+      parameters:
+        - name: replace_production_values
+          in: query
+          description: Plan to replace production values that no deployment reads today and that differ from the served ones.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The plan, with the plan_hash that confirms it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectReleaseStartPlan' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [projects]
+      operationId: startProjectRelease
+      summary: Publish a project's first production release set (preview).
+      description: Copies each app's running deployment, variables and secrets to a production release without a build, waits until every public web app's copy answers, then moves production to all copies in one step. A failure before that step leaves production as it was. The request waits for the copies, up to two minutes. Replacing production values also needs the secrets:write and env:write scopes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartProjectReleaseRequest' }
+      responses:
+        '201':
+          description: The project's first production release set, now serving.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartProjectReleaseResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -77046,6 +77215,118 @@ paths:
   # schedd places egress_fanout holds itself on repeated egress fan-out;
   # an operator places or releases a hold after review. While held, the
   # account runs and deploys nothing. Same operator gate as refunds.
+  /v1/admin/ai-models:
+    get:
+      tags: [admin]
+      operationId: getAIModelCatalog
+      summary: Read the AI model suppliers, models and allowances (operator-only).
+      description: Requires an operator. Supplier keys are never returned.
+      responses:
+        '200':
+          description: Suppliers with the current UTC day cost, models and plan allowances.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIModelCatalog' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/suppliers/{supplier}:
+    parameters:
+      - name: supplier
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+        description: Supplier name.
+    put:
+      tags: [admin]
+      operationId: putAIModelSupplier
+      summary: Add or replace an AI model supplier (operator-only).
+      description: Requires an operator session with MFA and recent step-up. Omitting api_key keeps the stored key; a new origin needs a new key. Enabling needs a key and a resale approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutAIModelSupplierRequest' }
+      responses:
+        '204':
+          description: The supplier is stored.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/models:
+    put:
+      tags: [admin]
+      operationId: putAISuppliedModel
+      summary: Add or replace a supplied AI model (operator-only).
+      description: Requires an operator session with MFA and recent step-up, and an Idempotency-Key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AISuppliedModel' }
+      responses:
+        '204':
+          description: The model is stored.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/ai-models/allowances:
+    put:
+      tags: [admin]
+      operationId: putAIModelAllowances
+      summary: Set the monthly AI allowance of each paid plan (operator-only).
+      description: Requires an operator session with MFA and recent step-up, and an Idempotency-Key. The next call uses the new amounts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIModelAllowances' }
+      responses:
+        '204':
+          description: The allowances are stored.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/admin/accounts/{id}/ai-model-credit:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Account UUID that receives the credit.
+    post:
+      tags: [admin]
+      operationId: grantAIModelCredit
+      summary: Add AI model credit to an account (operator-only).
+      description: Requires an operator session with MFA and recent step-up. The Idempotency-Key makes a retry count once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GrantAIModelCreditRequest' }
+      responses:
+        '200':
+          description: The balance after the grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIModelCreditGrant' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/admin/accounts/{id}/abuse-hold:
     parameters:
       - name: id
@@ -77206,6 +77487,33 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '404':
           description: 'code: not_found — no account with that id.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  # ADR-20261223190000: customer text, so an operator session with MFA.
+  /v1/admin/docs-feedback:
+    get:
+      tags: [admin]
+      operationId: listDocsFeedback
+      summary: Reports about docs pages (operator-only).
+      description: |
+        Reports sent with `POST /v1/docs/feedback`, newest first. The text is
+        untrusted. Defaults to the last 30 days and 100 rows.
+      parameters:
+        - { name: since, in: query, required: false, schema: { type: string }, description: "Window as a duration, e.g. 24h; at most 4320h." }
+        - { name: page, in: query, required: false, schema: { type: string }, description: "Only reports about this docs page slug." }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 }, description: "Maximum reports returned; defaults to 100." }
+      responses:
+        '200':
+          description: Recent docs reports.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocsFeedbackList' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'code: admin_required — reading docs reports needs an operator session with MFA.'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -118341,8 +118649,8 @@ components:
         runs_enabled: { type: boolean, description: Whether account policy grants use by stateless Runs. }
         credential_source:
           type: string
-          enum: [operator_env, customer_sealed]
-          description: Who supplies the provider Authorization value.
+          enum: [operator_env, customer_sealed, gregale]
+          description: Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies.
         credential_configured:
           type: boolean
           description: Whether the selected source currently has a credential; never reveals its value.
@@ -118920,6 +119228,146 @@ components:
         entries:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIPriceEntry' }
+    GregaleAIModel:
+      type: object
+      description: An AI model Gregale supplies.
+      required: [name, kind, input_millicents_per_mtok, cached_input_millicents_per_mtok, output_millicents_per_mtok, context_tokens, max_output_tokens]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [chat, embeddings] }
+        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million input tokens in millicents (USD 0.00001).' }
+        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million cached input tokens.' }
+        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Price per million output tokens.' }
+        context_tokens: { type: integer, format: int64, minimum: 0 }
+        max_output_tokens: { type: integer, format: int64, minimum: 0 }
+    GregaleAIModelList:
+      type: object
+      description: The AI models Gregale supplies.
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/GregaleAIModel' } }
+    GregaleAIConnection:
+      type: object
+      description: The account integration for Gregale-supplied models.
+      required: [integration_id]
+      properties:
+        integration_id: { type: string, format: uuid }
+    AIModelBalance:
+      type: object
+      description: What an account can spend on Gregale-supplied models.
+      required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at]
+      properties:
+        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit; negative after a refund of spent credit.' }
+        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'What the plan includes this UTC month.' }
+        allowance_used_millicents: { type: integer, format: int64, minimum: 0 }
+        available_millicents: { type: integer, format: int64, minimum: 0, description: 'What the next calls can spend.' }
+        allowance_resets_at: { type: string, format: date-time }
+    AIModelCreditGrant:
+      description: The balance after a credit grant.
+      allOf:
+        - $ref: '#/components/schemas/AIModelBalance'
+        - type: object
+          required: [already_granted]
+          properties:
+            already_granted: { type: boolean, description: 'This Idempotency-Key granted the credit before; nothing was added.' }
+    AIModelCreditEntry:
+      type: object
+      description: One change of AI model credit.
+      required: [id, kind, amount_millicents, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [purchase, refund, grant] }
+        amount_millicents: { type: integer, format: int64 }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+    GregaleAICredit:
+      type: object
+      description: AI allowance, credit, packs on sale and the newest credit changes.
+      required: [credit_millicents, allowance_millicents, allowance_used_millicents, available_millicents, allowance_resets_at, pack_cents, entries]
+      properties:
+        credit_millicents: { type: integer, format: int64, description: 'Prepaid credit left on the account; a refund of spent credit makes it negative.' }
+        allowance_millicents: { type: integer, format: int64, minimum: 0, description: 'The allowance of the current UTC month under the account plan.' }
+        allowance_used_millicents: { type: integer, format: int64, minimum: 0 }
+        available_millicents: { type: integer, format: int64, minimum: 0, description: 'Allowance and credit left together.' }
+        allowance_resets_at: { type: string, format: date-time }
+        pack_cents: { type: array, items: { type: integer, format: int64 }, description: 'Credit packs on sale, in US cents.' }
+        entries: { type: array, items: { $ref: '#/components/schemas/AIModelCreditEntry' } }
+    BuyGregaleAICreditRequest:
+      type: object
+      description: The credit pack to buy.
+      required: [pack_cents]
+      properties:
+        pack_cents: { type: integer, format: int64, minimum: 1, description: 'One of pack_cents of the credit response.' }
+    GregaleAICreditCheckout:
+      type: object
+      description: A hosted checkout.
+      required: [checkout_url]
+      properties:
+        checkout_url: { type: string, format: uri }
+    AIModelSupplier:
+      type: object
+      description: A host whose models Gregale resells.
+      required: [id, name, origin, key_configured, resale_approval, daily_cost_limit_millicents, spent_today_millicents, enabled, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        origin: { type: string, format: uri }
+        key_configured: { type: boolean }
+        resale_approval: { type: string, description: 'Reference to the written resale approval.' }
+        daily_cost_limit_millicents: { type: integer, format: int64, minimum: 0 }
+        spent_today_millicents: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    AISuppliedModel:
+      type: object
+      description: A supplied model as operators configure it.
+      required: [name, supplier, supplier_model, kind, output_limit_field, input_millicents_per_mtok, cached_input_millicents_per_mtok, output_millicents_per_mtok, context_tokens, max_output_tokens, enabled]
+      properties:
+        name: { type: string }
+        supplier: { type: string }
+        supplier_model: { type: string, description: 'The name the supplier uses.' }
+        kind: { type: string, enum: [chat, embeddings] }
+        output_limit_field: { type: string, enum: [max_tokens, max_completion_tokens] }
+        input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million input tokens in millicents (USD 0.00001).' }
+        cached_input_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million cached input tokens in millicents.' }
+        output_millicents_per_mtok: { type: integer, format: int64, minimum: 0, description: 'Customer price of a million output tokens in millicents.' }
+        context_tokens: { type: integer, format: int64, minimum: 0 }
+        max_output_tokens: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time, description: 'Set by the server.' }
+    AIModelAllowances:
+      type: object
+      description: The monthly allowance each paid plan includes, in millicents.
+      required: [hobby_millicents, pro_millicents, scale_millicents]
+      properties:
+        hobby_millicents: { type: integer, format: int64, minimum: 0 }
+        pro_millicents: { type: integer, format: int64, minimum: 0 }
+        scale_millicents: { type: integer, format: int64, minimum: 0 }
+    AIModelCatalog:
+      type: object
+      description: Suppliers, models and allowances.
+      required: [suppliers, models, allowances]
+      properties:
+        suppliers: { type: array, items: { $ref: '#/components/schemas/AIModelSupplier' } }
+        models: { type: array, items: { $ref: '#/components/schemas/AISuppliedModel' } }
+        allowances: { $ref: '#/components/schemas/AIModelAllowances' }
+    PutAIModelSupplierRequest:
+      type: object
+      description: A supplier to store.
+      required: [origin, resale_approval, daily_cost_limit_millicents, enabled]
+      properties:
+        origin: { type: string, format: uri, description: 'HTTPS origin of the OpenAI-compatible API, without /v1.' }
+        api_key: { type: string, writeOnly: true, description: 'New key; omit to keep the stored one.' }
+        resale_approval: { type: string }
+        daily_cost_limit_millicents: { type: integer, format: int64, minimum: 0 }
+        enabled: { type: boolean }
+    GrantAIModelCreditRequest:
+      type: object
+      description: Credit to add.
+      required: [amount_millicents, note]
+      properties:
+        amount_millicents: { type: integer, format: int64, minimum: 1 }
+        note: { type: string, minLength: 3, maxLength: 500, description: 'Shown to the customer.' }
     OutboundAIPriceCatalogResponse:
       type: object
       description: >-
@@ -119452,7 +119900,7 @@ components:
         target: { type: integer, minimum: 2, maximum: 5, description: The 1-based route position evaluated. }
         judge_integration_id: { type: string, format: uuid, description: One of the account's enabled AI integrations. }
         judge_model: { type: string, minLength: 1, maxLength: 128 }
-        sample_size: { type: integer, minimum: 1, maximum: 50 }
+        sample_size: { type: integer, minimum: 1, maximum: 200 }
         max_loss_rate: { type: integer, minimum: 0, maximum: 100 }
         canary: { $ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest' }
     OutboundAIEvaluationTargetStats:
@@ -119493,7 +119941,7 @@ components:
         target: { type: integer, minimum: 2, maximum: 5 }
         judge_integration_id: { type: string, format: uuid }
         judge_model: { type: string }
-        sample_size: { type: integer, minimum: 1, maximum: 50 }
+        sample_size: { type: integer, minimum: 1, maximum: 200 }
         max_loss_rate: { type: integer, minimum: 0, maximum: 100 }
         canary:
           oneOf:
@@ -126103,6 +126551,48 @@ components:
             email_domain: { type: string }
             disposable_email: { type: boolean }
 
+    DocsFeedbackRequest:
+      description: "One report about a customer docs page."
+      type: object
+      additionalProperties: false
+      required: [page, feedback]
+      properties:
+        page: { type: string, minLength: 1, maxLength: 200, description: "Docs page slug, such as rollouts." }
+        section: { type: string, maxLength: 200, description: "The heading or its anchor, when one section is wrong." }
+        feedback: { type: string, minLength: 1, maxLength: 2000, description: "What is wrong and what the page should say." }
+
+    DocsFeedbackReceipt:
+      description: "Confirms a stored docs report."
+      type: object
+      required: [id, page, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        page: { type: string }
+        section: { type: string }
+        received_at: { type: string, format: date-time }
+
+    DocsFeedbackItem:
+      description: "One stored docs report. feedback is untrusted text."
+      type: object
+      required: [id, account_id, page, feedback, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        page: { type: string }
+        section: { type: string }
+        feedback: { type: string }
+        received_at: { type: string, format: date-time }
+
+    DocsFeedbackList:
+      description: "Docs reports, newest first. truncated means the limit was reached."
+      type: object
+      required: [items, truncated]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DocsFeedbackItem' }
+        truncated: { type: boolean }
+
     HeldLinksResponse:
       description: "Recent held-account links, newest first. truncated means the page limit was reached."
       type: object
@@ -129941,7 +130431,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: { type: string, format: date-time }
@@ -130008,6 +130498,7 @@ components:
         request_body_max_bytes: { type: integer, format: int64, description: "Maximum inbound request body accepted for this app's plan, in bytes." }
         idle_timeout_s: { type: integer, description: "Idle timeout the platform applies: the app's own setting or its type's default, within the plan bounds (seconds)." }
         pause: { type: string, enum: [between_requests, when_idle, never], description: "When the platform may pause the VM: the declared value or the default for the app's type. Apps on a private network are never paused." }
+        issue_capture: { type: string, enum: [auto, "off"], description: "Whether unhandled framework errors become Gregale Issues without code. Absent means the setting was never chosen, which is off." }
 
     AppConfiguredResources:
       description: "The memory and sustained CPU shape selected for each instance of this app."
@@ -130518,6 +131009,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Target-side service allowlist of logical app slugs. Omitted means any same-account caller; an explicit empty array denies all. Compose owns project policies; the app API owns standalone policies."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -132104,15 +132600,17 @@ components:
           items: { $ref: '#/components/schemas/PlatformTenantActivityItem' }
 
     PlatformTenantStatementLineResponse:
-      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0.
+      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0. A line of hosted agent runs carries agent_id and agent_offer_revision instead; its billable_units are runs at the offer's price, or usage-priced runs at price 0 whose amount is their total.
       type: object
       required: [window_start, window_end, billable_units, amount_millicents]
       properties:
-        app_id: { type: string, format: uuid, description: "Absent only on an AI line for a caller outside Gregale." }
+        app_id: { type: string, format: uuid, description: "Absent on an agent run line, and on an AI line for a caller outside Gregale." }
         consumer_id: { type: string, format: uuid }
         surface_id: { type: string, format: uuid }
         jwt_authorization_rule_id: { type: string, format: uuid }
         ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id." }
+        agent_id: { type: string, format: uuid, description: "The hosted agent of an agent run line, which has no app, consumer, surface or rate card." }
+        agent_offer_revision: { type: integer, minimum: 1, description: "The revision of the agent's offer that priced the runs; present with agent_id." }
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time, description: Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage. }
         billable_units: { type: integer, format: int64, description: "Units on this line; negative only in a re-priced month adjustment." }
@@ -133444,6 +133942,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Standalone target-side service allowlist. Omit for same-account access; [] denies all. Names are normalized to lowercase, sorted, and deduplicated."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -133508,6 +134011,11 @@ components:
           enum: [between_requests, when_idle, never]
           description: "When the platform may pause the app's VM: between_requests pauses it between requests and freezes it at the idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default: between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept only never."
           example: when_idle
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Needs a plan with Issues. Omitted, the platform decides; an app that never chose reports off."
+          example: auto
         startup_deadline_s:
           type: integer
           minimum: 0
@@ -135824,6 +136332,11 @@ components:
           maxItems: 100
           items: { type: string }
           description: "Standalone target policy. Omit to keep unchanged, [] to deny all, an array to replace, or null to restore same-account access. Project-managed and preview apps reject this PATCH."
+        sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: { type: string }
+          description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
@@ -135885,6 +136398,11 @@ components:
           enum: [between_requests, when_idle, never, ""]
           description: "When the platform may pause the app's VM: between_requests pauses it between requests and freezes it at the idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default: between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept only never. Omit to preserve; an empty string restores the default."
           example: never
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Omit to preserve. auto applies from the next deployment; off also refuses events from running instances at once."
+          example: "off"
         startup_deadline_s:
           type: [integer, "null"]
           minimum: 0
@@ -137071,6 +137589,11 @@ components:
           enum: [between_requests, when_idle, never]
           description: "The app's declared pause tier. Absent means the default for its type: between_requests for a function, when_idle for a request-mode app."
           example: when_idle
+        issue_capture:
+          type: string
+          enum: [auto, "off"]
+          description: "The app's automatic issue capture setting. Absent means it was never chosen, which is off."
+          example: auto
         # M-2 (ADR-138 §Decision 3): upper bound on time-to-ready.
         # After this elapses, the instance transitions to FAILED
         # with lifecycle_failure_reason='startup_fail'. Per-plan
@@ -151940,6 +152463,77 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectReleaseSetMemberResponse' }
 
+    ProjectReleaseStartPlan:
+      type: object
+      description: Preview of a project's first production release set. It names variables and secrets, never their values.
+      required: [project_slug, environment, ready, plan_hash, ttl_seconds, apps, blockers]
+      properties:
+        project_slug: { type: string }
+        environment: { type: string }
+        ready: { type: boolean, description: True when nothing blocks the start. }
+        plan_hash: { type: string, description: Send it back to start exactly this plan. }
+        ttl_seconds: { type: integer, description: How long a replaced release stays available. }
+        apps:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectReleaseStartApp' }
+        blockers:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectReleaseStartBlocker' }
+
+    ProjectReleaseStartApp:
+      type: object
+      description: One app of a planned first release.
+      required: [app, variables, secrets, checked]
+      properties:
+        app: { type: string }
+        deployment_id: { type: string, format: uuid, description: Deployment that serves production now. }
+        variables:
+          type: array
+          description: Names of the variables copied to production.
+          items: { type: string }
+        secrets:
+          type: array
+          description: Names of the secrets copied to production.
+          items: { type: string }
+        postgres_bindings:
+          type: array
+          description: Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+          items: { type: string }
+        replaced_variables:
+          type: array
+          description: Names of the unused production variables the start replaces or removes.
+          items: { type: string }
+        replaced_secrets:
+          type: array
+          description: Names of the unused production secrets the start replaces or removes.
+          items: { type: string }
+        checked: { type: boolean, description: True when the copy must answer a request before traffic moves. Workers and internal services are not checked. }
+
+    ProjectReleaseStartBlocker:
+      type: object
+      description: A reason the release cannot start.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        app: { type: string }
+        message: { type: string }
+
+    StartProjectReleaseRequest:
+      type: object
+      description: Confirms a release start plan.
+      required: [plan_hash]
+      properties:
+        plan_hash: { type: string }
+        replace_production_values: { type: boolean, default: false, description: Replace the production values the plan lists as replaced. }
+
+    StartProjectReleaseResponse:
+      type: object
+      description: The started release and the plan it ran.
+      required: [release, plan]
+      properties:
+        release: { $ref: '#/components/schemas/ProjectReleaseSetResponse' }
+        plan: { $ref: '#/components/schemas/ProjectReleaseStartPlan' }
+
     ProjectReleaseActivation:
       type: object
       description: A committed switch of the project release graph.
@@ -162549,6 +163143,7 @@ components:
         tool: { type: string }
         arguments_sha256: { type: string }
         arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
+        arguments_incomplete: { type: boolean, description: True when the call sends more than arguments_summary shows. Absent otherwise. }
         reason: { type: string, enum: [policy, taint], description: "Why the request waits: the agent version asks for approval (policy), or the run has read outside content (taint)." }
         state: { type: string, enum: [pending, approved, denied, expired, closed] }
         note: { type: string }
@@ -162569,6 +163164,7 @@ components:
       type: object
       required: [files, log_tail, log_truncated]
       properties:
+        partial: { type: boolean, description: "True when the run did not succeed: the result and files are what it left behind and may be incomplete. They are never delivered." }
         result: {}
         log_tail: { type: string }
         log_truncated: { type: boolean }
@@ -163033,7 +163629,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: { type: [string, "null"], format: date-time }
@@ -163122,7 +163718,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
@@ -163158,7 +163754,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
@@ -164031,7 +164627,7 @@ components:
     SetReleaseApprovalPolicyRequest:
       description: "Sets an app's approval policy. Omitted fields take the defaults: stage 1, a 24-hour timeout, owner or admin approvers, no self-approval."
       type: object
-      required: [required_approvals]
+      required: [required_approvals, notify_channels]
       properties:
         required_approvals: { type: integer, minimum: 1, maximum: 5 }
         after_stage: { type: integer, minimum: 1, maximum: 10, description: "Default 1." }
@@ -164039,7 +164635,7 @@ components:
         approvers: { type: string, enum: [admin, developer], description: "Default admin." }
         allow_self_approval: { type: boolean, description: "Default false; always true for an app outside an organization." }
         require_passing_sandbox_suite: { type: boolean, description: Opt in to the sandbox suite requirement. Omit to keep the current setting. }
-        notify_channels: { type: array, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
+        notify_channels: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: { type: string }, description: "Names of Slack or email notification channels; at least one is needed, so the approvers learn a release waits, and PagerDuty channels are refused. Slack messages link to the approval page." }
     DecideReleaseApprovalRequest:
       description: "One person's decision on a release. A rejection needs a comment."
       type: object
@@ -169002,7 +169598,7 @@ components:
         p50_ms: { type: integer, minimum: 0 }
         p95_ms: { type: integer, minimum: 0 }
         p99_ms: { type: integer, minimum: 0 }
-        group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
         previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
@@ -169406,7 +170002,7 @@ components:
         window_totals:
           description: Included for an ungrouped series filtered to an exact route and method.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
-        group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
         series:
           type: array

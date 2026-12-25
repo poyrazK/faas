@@ -6,6 +6,7 @@
 // package writes, checks it.
 
 import { createHash, randomUUID } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -30,7 +31,12 @@ export type Direction = 'both' | 'push' | 'pull';
 export type ConflictPolicy = 'fail' | 'local' | 'remote' | 'keep-both';
 export type Index = Map<string, Entry>;
 export type Conflict = { path: string; local: string; remote: string; base: string };
-export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string };
+/** chunks, when set, sends a put file as its chunk list (chunks.ts). */
+export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string; chunks?: { hash: string; size: number }[] };
+/** An empty directory to make or remove (syncdirs.ts); it follows a stream's other ops. */
+export type DirOp = { kind: 'mkdir' | 'rmdir'; path: string };
+/** A side's directories that hold nothing synced: true for one that holds what the sync skips. */
+export type Dirs = Map<string, boolean>;
 export type SyncPlan = {
   push: Op[];
   pull: Op[];
@@ -398,7 +404,16 @@ export async function rootIgnore(root: string): Promise<string[]> {
 
 // ---- Manifests -----------------------------------------------------------
 
-export type ScanLimits = { maxEntries?: number; maxBytes?: number };
+/** Hashes of files whose stat has not changed, so a rescan reads only what did. */
+export interface HashCache {
+  get(rel: string, st: BigIntStats): string | undefined;
+  put(rel: string, st: BigIntStats, hash: string): void;
+}
+
+export type ScanLimits = { maxEntries?: number; maxBytes?: number; cache?: HashCache };
+
+/** Files hashed at once. */
+const HASH_WORKERS = 8;
 
 async function hashFile(file: string): Promise<string> {
   const h = createHash('sha256');
@@ -414,11 +429,14 @@ async function hashFile(file: string): Promise<string> {
 /**
  * The manifest of root: every file and link the matcher keeps, links not
  * followed, sorted by path. Each directory's .gitignore joins the matcher
- * as the walk reaches it (the root's own come from rootIgnore).
+ * as the walk reaches it (the root's own come from rootIgnore). dirs are the
+ * directories that hold nothing synced; they count toward maxEntries.
  */
-export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number }> {
+export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
   const entries: Entry[] = [];
+  const dirs: Dirs = new Map();
   let bytes = 0;
+  const pending: { e: Entry; full: string; st: BigIntStats }[] = [];
   const walk = async (rel: string): Promise<void> => {
     const dir = rel === '' ? root : path.join(root, ...rel.split('/'));
     let names: import('node:fs').Dirent[];
@@ -434,9 +452,15 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       const isDir = d.isDirectory();
       // A name with a line break could never be fetched, and one that is not UTF-8 (read here as
       // U+FFFD) names a different path on the other side: both sides skip them.
-      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) continue;
+      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) {
+        if (dirs.has(rel)) dirs.set(rel, true);
+        continue;
+      }
+      if (limits.maxEntries && entries.length + pending.length + dirs.size >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
       const full = path.join(dir, d.name);
       if (isDir) {
+        dirs.delete(rel);
+        dirs.set(r, false);
         let data: string | undefined;
         try {
           data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
@@ -447,28 +471,51 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
         await walk(r);
         continue;
       }
-      if (limits.maxEntries && entries.length >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
       if (d.isSymbolicLink()) {
+        dirs.delete(rel);
         entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
       } else if (d.isFile()) {
         let st;
         try {
-          st = await fsp.lstat(full);
+          st = await fsp.lstat(full, { bigint: true });
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
           throw err;
         }
-        bytes += st.size;
+        dirs.delete(rel);
+        const size = Number(st.size);
+        bytes += size;
         if (limits.maxBytes && bytes > limits.maxBytes) throw new Error(`the tree is over the sync limits: more than ${limits.maxBytes} bytes`);
-        const e: Entry = { path: r, type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) };
-        if (st.size > 0) e.size = st.size;
-        entries.push(e);
+        const e: Entry = { path: r, type: 'file', mode: Number(st.mode) & 0o777, hash: '' };
+        if (size > 0) e.size = size;
+        pending.push({ e, full, st });
+      } else if (dirs.has(rel)) {
+        dirs.set(rel, true); // a special file, which is skipped
       }
     }
   };
   await walk('');
+  let next = 0;
+  const worker = async () => {
+    for (let f = pending[next++]; f; f = pending[next++]) {
+      const known = limits.cache?.get(f.e.path, f.st);
+      if (known) {
+        f.e.hash = known;
+        continue;
+      }
+      try {
+        f.e.hash = await hashFile(f.full);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the walk
+        throw err;
+      }
+      limits.cache?.put(f.e.path, f.st, f.e.hash);
+    }
+  };
+  await Promise.all(Array.from({ length: HASH_WORKERS }, worker));
+  for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
-  return { entries, bytes };
+  return { entries, bytes, dirs };
 }
 
 /**
@@ -545,6 +592,38 @@ export function planSync(base: Index, local: Index, remote: Index, direction: Di
   return plan;
 }
 
+/** The most files a sync loses on one side unasked (pkg/wsync's BulkDeleteMax). */
+export const BULK_DELETE_MAX = 50;
+/** The most of the agreed tree it loses unasked, once it loses BULK_DELETE_MIN files. */
+export const BULK_DELETE_PERCENT = 25;
+export const BULK_DELETE_MIN = 10;
+
+/** One side's deletes, over the limit. */
+export type BulkDelete = {
+  /** push: files in the sandbox; pull: local ones. */
+  side: 'push' | 'pull';
+  /** Deletes whose contents the sync writes nowhere else on that side. */
+  lost: number;
+  /** Files both sides last agreed on. */
+  of: number;
+  /** Every delete planned on that side, moved files included. */
+  paths: string[];
+};
+
+/** pkg/wsync's BulkDeletes: the sides whose deletes are over the limit. */
+export function bulkDeletes(plan: SyncPlan, base: Index): BulkDelete[] {
+  const out: BulkDelete[] = [];
+  for (const side of ['pull', 'push'] as const) {
+    const written = new Set(plan[side].filter((op) => op.kind === 'put').map((op) => version(op.entry)));
+    const deletes = plan[side].filter((op) => op.kind === 'delete');
+    const lost = deletes.filter((op) => !written.has(op.base)).length;
+    if (lost > BULK_DELETE_MAX || (lost >= BULK_DELETE_MIN && lost * 100 > base.size * BULK_DELETE_PERCENT)) {
+      out.push({ side, lost, of: base.size, paths: deletes.map((op) => op.path) });
+    }
+  }
+  return out;
+}
+
 /** pkg/wsync's NextBase: what both sides agree on once the plan applied. */
 export function nextBase(plan: SyncPlan, base: Index, local: Index, remote: Index): Index {
   const pushed = new Set(plan.push.map((op) => op.path));
@@ -568,6 +647,8 @@ export function nextBase(plan: SyncPlan, base: Index, local: Index, remote: Inde
 const PAX_OP = 'GREGALE.sync.op';
 const PAX_BASE = 'GREGALE.sync.base';
 const PAX_HASH = 'GREGALE.sync.hash';
+const PAX_CHUNKED = 'GREGALE.sync.chunked';
+const PAX_SIZE = 'GREGALE.sync.size';
 const BLOCK = 512;
 
 function octal(buf: Buffer, off: number, len: number, value: number): void {
@@ -616,7 +697,7 @@ function fit(s: string, max: number): string {
 }
 
 /** One tar entry with its PAX records. */
-function tarEntry(name: string, type: '0' | '2', mode: number, data: Buffer, records: [string, string][], linkname = ''): Buffer[] {
+function tarEntry(name: string, type: '0' | '2' | '5', mode: number, data: Buffer, records: [string, string][], linkname = ''): Buffer[] {
   const recs: [string, string][] = [...records];
   if (Buffer.byteLength(name) > 100) recs.push(['path', name]);
   if (Buffer.byteLength(linkname) > 100) recs.push(['linkpath', linkname]);
@@ -636,9 +717,13 @@ function tarEntry(name: string, type: '0' | '2', mode: number, data: Buffer, rec
  * The push's ops as an apply stream, reading put files and links under root.
  * Each op carries its base, so the sandbox refuses a change over a newer one.
  */
-export async function writeStream(root: string, ops: Op[]): Promise<Buffer> {
+export async function writeStream(root: string, ops: (Op | DirOp)[]): Promise<Buffer> {
   const parts: Buffer[] = [];
   for (const op of ops) {
+    if (!('base' in op)) {
+      parts.push(...tarEntry(op.path, '5', 0o755, Buffer.alloc(0), [[PAX_OP, op.kind]]));
+      continue;
+    }
     const records: [string, string][] = [
       [PAX_OP, op.kind],
       [PAX_BASE, op.base],
@@ -653,6 +738,12 @@ export async function writeStream(root: string, ops: Op[]): Promise<Buffer> {
       const target = await fsp.readlink(full);
       if (hashLink(target) !== e.hash) throw new Error(`${op.path} changed while syncing; run the sync again`);
       parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
+      continue;
+    }
+    if (op.chunks) {
+      const list = Buffer.from(op.chunks.map((c) => `${c.hash} ${c.size}\n`).join(''));
+      records.push([PAX_HASH, e.hash], [PAX_CHUNKED, '1'], [PAX_SIZE, String(e.size ?? 0)]);
+      parts.push(...tarEntry(op.path, '0', (e.mode ?? 0o644) & 0o777, list, records));
       continue;
     }
     const data = await fsp.readFile(full);
@@ -678,6 +769,10 @@ export type StreamOp = {
   base?: string;
   force: boolean;
   data?: Buffer;
+  /** A local file holding the contents, in place of data. */
+  source?: string;
+  /** A file sent as its chunk list; data is empty until its chunks are here. */
+  chunks?: { hash: string; size: number }[];
 };
 
 /** The version an op leaves at its path. */
@@ -724,6 +819,7 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
   const ops: StreamOp[] = [];
   let pax = new Map<string, string>();
   let off = 0;
+  let total = 0;
   const bad = (msg: string) => new Error(`not a valid sync stream: ${msg}`);
   while (off + BLOCK <= tar.length) {
     const h = tar.subarray(off, off + BLOCK);
@@ -757,8 +853,15 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
         op.mode = parseOctal(h.subarray(100, 108)) & 0o777;
         op.hash = records.get(PAX_HASH) ?? '';
         if (!validHash(op.hash)) throw bad(`${name}: a file needs its content hash`);
-        if (records.get('GREGALE.sync.chunked') === '1') throw bad(`${name}: chunked files are not read here`);
-        op.data = Buffer.from(data);
+        if (records.get(PAX_CHUNKED) === '1') {
+          op.size = Number(records.get(PAX_SIZE));
+          op.chunks = parseChunkList(data);
+          if (!op.chunks || op.chunks.reduce((n, c) => n + c.size, 0) !== op.size) throw bad(`${name}: a bad chunk list`);
+        } else {
+          op.data = Buffer.from(data);
+        }
+        total += op.size;
+        if (total > maxBytes) throw new Error(`the changed files are over ${maxBytes} bytes; sync a smaller directory or use the gregale CLI, which streams them`);
       } else if (type === '2') {
         op.type = 'symlink';
         op.target = records.get('linkpath') ?? cstr(h.subarray(157, 257));
@@ -774,18 +877,62 @@ export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): 
   return ops;
 }
 
+/** A chunked file's body: "hash size" per line. */
+function parseChunkList(data: Buffer): { hash: string; size: number }[] | undefined {
+  const out: { hash: string; size: number }[] = [];
+  for (const line of data.toString('ascii').split('\n')) {
+    if (line === '') continue;
+    const m = /^([0-9a-f]{64}) ([1-9][0-9]{0,6})$/.exec(line);
+    if (!m || Number(m[2]) > 256 << 10) return undefined;
+    out.push({ hash: m[1]!, size: Number(m[2]) });
+  }
+  return out;
+}
+
+/** Chunks as a gzip tar, each entry named by its hash (pkg/wsync WriteChunks). */
+export function writeChunkTar(chunks: [string, Buffer][]): Buffer {
+  const parts: Buffer[] = [];
+  for (const [hash, data] of chunks) parts.push(header(hash, '0', 0o600, data.length), data, pad(data.length));
+  parts.push(Buffer.alloc(BLOCK * 2));
+  return gzipSync(Buffer.concat(parts), { level: zlibConstants.Z_BEST_SPEED });
+}
+
+/** Reads a chunk tar; the caller checks each chunk against its hash. */
+export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer][] {
+  const bad = () => new Error('the sandbox sent chunks that cannot be read');
+  let tar: Buffer;
+  try {
+    tar = gunzipSync(gz, { maxOutputLength: Math.min(maxChunks * ((256 << 10) + 4 * BLOCK) + 2 * BLOCK + (1 << 20), 0x7fffffff) });
+  } catch {
+    throw bad();
+  }
+  const out: [string, Buffer][] = [];
+  for (let off = 0; off + BLOCK <= tar.length; ) {
+    const h = tar.subarray(off, off + BLOCK);
+    if (h.every((b) => b === 0)) break;
+    const name = cstr(h.subarray(0, 100));
+    const size = parseOctal(h.subarray(124, 136));
+    const data = tar.subarray(off + BLOCK, off + BLOCK + size);
+    if (String.fromCharCode(h[156] || 0x30) !== '0' || !validHash(name) || size > 256 << 10 || data.length !== size || out.length >= maxChunks) throw bad();
+    out.push([name, data]);
+    off += BLOCK + size + ((BLOCK - (size % BLOCK)) % BLOCK);
+  }
+  return out;
+}
+
 // ---- The local side of a pull --------------------------------------------
 
-async function currentVersion(full: string): Promise<string | 'dir'> {
+/** What a path holds now: nothing, a directory (or special file), or a file or link. */
+async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | undefined> {
   let st;
   try {
     st = await fsp.lstat(full);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return ABSENT;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw err;
   }
-  if (st.isSymbolicLink()) return version({ path: '', type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
-  if (st.isFile()) return version({ path: '', type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) });
+  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await fsp.readlink(full)) };
+  if (st.isFile()) return { path: rel, type: 'file', mode: st.mode & 0o777, ...(st.size > 0 ? { size: st.size } : {}), hash: await hashFile(full) };
   return 'dir';
 }
 
@@ -794,7 +941,7 @@ async function currentVersion(full: string): Promise<string | 'dir'> {
  * leave root. A link or file the pull deletes ends the check, as a missing
  * component does: it is gone before any put commits.
  */
-async function refuseLinkedParents(root: string, rel: string, deleted: Set<string> = new Set()): Promise<void> {
+export async function refuseLinkedParents(root: string, rel: string, deleted: Set<string> = new Set()): Promise<void> {
   const parts = rel.split('/').slice(0, -1);
   let at = root;
   for (const [i, part] of parts.entries()) {
@@ -889,6 +1036,9 @@ async function caseInsensitive(dir: string): Promise<boolean> {
   }
 }
 
+/** A local file or link a pull replaces or deletes, and the version it leaves there. */
+export type Replaced = Entry & { now: string };
+
 export type ApplyResult = { applied: boolean; written: number; deleted: number; bytes: number; conflicts: Conflict[] };
 
 /**
@@ -898,12 +1048,23 @@ export type ApplyResult = { applied: boolean; written: number; deleted: number; 
  * delete's base), then the deletes, then one rename per file. Doing both at
  * once lets a file replace a directory the deletes empty, and a directory
  * replace a file they remove. want are the versions the plan expects from
- * the sandbox; anything else means it changed.
+ * the sandbox; anything else means it changed. preserve sees every file about
+ * to be replaced or deleted once nothing else can stop the pull. An undo puts
+ * back this machine's own files: force skips the destination checks, and
+ * ownLinks allows links that leave the directory.
  */
 export async function applyPull(
   root: string,
   ops: StreamOp[],
-  args: { want: Map<string, string>; expect: Map<string, string>; rename: Map<string, string>; deletes?: Op[] },
+  args: {
+    want: Map<string, string>;
+    expect: Map<string, string>;
+    rename: Map<string, string>;
+    deletes?: Op[];
+    preserve?: (files: Replaced[]) => Promise<void>;
+    force?: boolean;
+    ownLinks?: boolean;
+  },
 ): Promise<ApplyResult> {
   const want = new Map(args.want);
   const deletes = args.deletes ?? [];
@@ -921,15 +1082,17 @@ export async function applyPull(
       const dest = args.rename.get(op.path) ?? op.path;
       const tmp = path.join(staging, String(i));
       if (op.type === 'symlink') {
-        if (!linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
+        if (!args.ownLinks && !linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
         await fsp.symlink(op.target!, tmp);
       } else {
-        if (createHash('sha256').update(op.data!).digest('hex') !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
+        if (!op.data && !op.source) throw new Error(`${op.path}: its chunks did not arrive`);
+        if ((op.source ? await hashFile(op.source) : createHash('sha256').update(op.data!).digest('hex')) !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
         // Only the executable bit is synced; the rest of the sandbox's mode stays there.
         const mode = ((op.mode ?? 0) & 0o111) !== 0 ? 0o755 : 0o644;
-        await fsp.writeFile(tmp, op.data!, { mode });
+        if (op.source) await fsp.copyFile(op.source, tmp);
+        else await fsp.writeFile(tmp, op.data!, { mode });
         await fsp.chmod(tmp, mode);
-        res.bytes += op.data!.length;
+        res.bytes += op.data?.length ?? op.size;
       }
       staged.push({ dest, tmp, op });
     }
@@ -956,19 +1119,25 @@ export async function applyPull(
     }
     const links = new Set(staged.filter((s) => s.op.type === 'symlink').map((s) => s.dest));
     for (const s of staged) {
-      if (s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {
+      if (!args.ownLinks && s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {
         throw new Error(`${s.dest}: the link climbs out of another link, which a sync does not take`);
       }
     }
+    const replaced: Replaced[] = [];
     for (const op of deletes) {
       await refuseLinkedParents(root, op.path, deleted);
-      const cur = await currentVersion(path.join(root, ...op.path.split('/')));
+      const held = await currentEntry(path.join(root, ...op.path.split('/')), op.path);
+      const cur = held === 'dir' ? held : version(held);
+      if (held && held !== 'dir') replaced.push({ ...held, now: ABSENT });
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
     }
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      let cur = await currentVersion(path.join(root, ...s.dest.split('/')));
+      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let cur = held === 'dir' ? held : version(held);
+      const now = streamOpVersion(s.op);
+      if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
       if (cur === 'dir') {
         // A directory replaced by a file: it counts as absent when the pull
         // deletes everything in it, which leaves it empty and pruned.
@@ -979,9 +1148,10 @@ export async function applyPull(
         cur = ABSENT;
       }
       const exp = args.expect.get(s.dest) ?? ABSENT;
-      if (cur !== exp) res.conflicts.push({ path: s.dest, local: cur, remote: streamOpVersion(s.op), base: exp });
+      if (!args.force && cur !== exp) res.conflicts.push({ path: s.dest, local: cur, remote: now, base: exp });
     }
     if (res.conflicts.length > 0) return res;
+    await args.preserve?.(replaced);
     for (const op of deletes) {
       const full = path.join(root, ...op.path.split('/'));
       await fsp.rm(full, { force: true });
@@ -1032,7 +1202,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; git_head?: string };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1040,13 +1210,13 @@ export function basePath(stateDir: string, sandboxId: string, local: string, rel
   return path.join(stateDir, sum.slice(0, 32) + '.json');
 }
 
-export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; gitHead?: string }> {
+export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; dirs: string[]; gitHead?: string }> {
   try {
     const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
-    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map() };
-    return { base: newIndex(b.entries ?? []), gitHead: b.git_head };
+    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map(), dirs: [] };
+    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head };
   } catch {
-    return { base: new Map() };
+    return { base: new Map(), dirs: [] };
   }
 }
 
@@ -1055,6 +1225,7 @@ export async function saveBase(file: string, b: Omit<BaseFile, 'version'>): Prom
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
   const body: BaseFile = { version: 1, ...b };
   if (!body.git_head) delete body.git_head;
+  if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });
   await fsp.rename(tmp, file);
 }

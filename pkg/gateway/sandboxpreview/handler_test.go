@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -301,6 +302,38 @@ func TestPreviewModeComesFromTheToken(t *testing.T) {
 	f.do(t, host(8080, sandboxID), "/", sandboxtoken.PreviewModeHeader, "control")
 	if got := (<-f.seen).Header.Values(sandboxtoken.PreviewModeHeader); len(got) != 1 || got[0] != "view" {
 		t.Fatalf("a public port's request was mode %q", got)
+	}
+}
+
+// adr: 20261223210000 §1 — the guest reads the user data the token carries,
+// and nothing a caller sends under that name.
+func TestPreviewUserDataComesFromTheToken(t *testing.T) {
+	f := newFixture(t)
+	const data = `{"user_id":"u_1"}`
+	sign := func(userData string) string {
+		tok, err := f.signer.SignPreview(sandboxtoken.PreviewClaims{SandboxID: sandboxID, AccountID: account, Port: 3000,
+			IssuedAt: testNow, ExpiresAt: testNow.Add(time.Hour), UserData: userData})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	forged := `{"user_id":"someone else"}`
+	for _, tc := range []struct {
+		name, host, tok string
+		want            []string
+	}{
+		{"a token with user data", host(3000, sandboxID), sign(data), []string{data}},
+		{"a token without", host(3000, sandboxID), sign(""), nil},
+		{"a public port", host(8080, sandboxID), "", nil},
+	} {
+		rec := f.do(t, tc.host, "/", "Authorization", "Bearer "+tc.tok, sandboxtoken.PreviewUserDataHeader, forged)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", tc.name, rec.Code)
+		}
+		if got := (<-f.seen).Header.Values(sandboxtoken.PreviewUserDataHeader); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: the guest saw user data %q", tc.name, got)
+		}
 	}
 }
 

@@ -7774,6 +7774,9 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, nil); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `delete from github_webhook_secrets where installation_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: delete GitHub webhook secret: %w", err)
 	}
@@ -7823,6 +7826,9 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
 		return fmt.Errorf("state: clear removed GitHub repositories: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, repoFullNames); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("state: commit remove GitHub repositories: %w", err)
 	}
@@ -7855,6 +7861,15 @@ func (s *PgStore) RenameGitHubRepository(ctx context.Context, installationID int
 		 where install_id = $1
 		   and repo_full_name = $2`, installationID, oldRepoFullName, newRepoFullName); err != nil {
 		return fmt.Errorf("state: rename GitHub repository project: %w", err)
+	}
+	// A context package that follows a branch is found by the name in the
+	// push too (ADR-20261218233807 amendment 10).
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3, updated_at = now()
+		 where installation_id = $1
+		   and lower(repository) = lower($2)`, installationID, oldRepoFullName, newRepoFullName); err != nil {
+		return fmt.Errorf("state: rename GitHub repository context sources: %w", err)
 	}
 	// PR preview environments are keyed by repository name. Left on the old
 	// name they never close, and they keep their members from being retired
@@ -7908,6 +7923,13 @@ func (s *PgStore) RenameGitHubAccount(ctx context.Context, installationID int64,
 		 where install_id = $1
 		   and lower(split_part(repo_full_name, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
 		return fmt.Errorf("state: rename GitHub account projects: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3 || '/' || split_part(repository, '/', 2), updated_at = now()
+		 where installation_id = $1
+		   and lower(split_part(repository, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
+		return fmt.Errorf("state: rename GitHub account context sources: %w", err)
 	}
 	// As for a repository rename: a PR already recorded under the new name
 	// keeps that row and its old-name row is dropped.
@@ -8727,7 +8749,7 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		                          canary_preset, canary_step, canary_total_steps, canary_step_started_at, canary_stages,
 		                          stage_state, rollback_on_5xx, release_command, release_command_shell, disable_startup_cpu_boost,
 		                          override_readiness_probe, override_main_depends_on, github_source_ref, github_installation_id,
-		                          build_registry_scope)
+		                          build_registry_scope, agents)
 		 values (coalesce(nullif($36, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'pending', $20, $21, $22, $23, coalesce(nullif($24, ''), 'default'),
 		         -- ADR-198: next per-app revision. Safe without extra
 		         -- locking because step 1 above already holds FOR UPDATE
@@ -8742,7 +8764,7 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		         nullif($25, '')::uuid, coalesce(nullif($26, ''), 'api'), nullif($27, '')::inet, nullif($28, ''),
 		         $29, $30, $31, nullif($32, 0), $33, $34, $35, $37, $38, coalesce($39, now()),
 		         coalesce(nullif($40, ''), 'none'), $41, $42, coalesce($43, now()), $44, $45, $46, $47, $48, $49, $50, $51, nullif($52, ''), nullif($53, 0),
-		         $54::text[])
+		         $54::text[], $55::jsonb)
 		 returning `+deploymentSelectColumnsWithRootfs,
 		d.AppID, d.ImageDigest, string(d.Kind), nullString(d.SourcePath), nullString(d.SourceRoot), d.SourceBytes,
 		nullString(d.SourceSHA256), nullString(d.Handler), nullString(d.LogPath),
@@ -8788,7 +8810,7 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		nullJSONRaw(d.OverrideReadinessProbe), notNullEmptyJSONRaw(d.OverrideMainDependsOn),
 		d.GitHubSourceRef, d.GitHubInstallationID,
 		// Slice 3j-4: nil stays NULL (not recorded).
-		d.BuildRegistryScope)
+		d.BuildRegistryScope, nullJSONRaw(d.AgentVersions))
 	created, err := scanDeployment(row)
 	if err != nil {
 		return Deployment{}, 0, err
@@ -13133,7 +13155,7 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 		                          release_command, release_command_shell,
 		                          override_readiness_probe, override_main_depends_on,
 		                          github_source_ref, github_installation_id, disable_startup_cpu_boost,
-		                          build_registry_scope)
+		                          build_registry_scope, agents)
 		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'pending', $20, $21,
 		         $22,
 		         coalesce(nullif($23, ''), 'none'), $24, $25, $26, $27,
@@ -13150,7 +13172,8 @@ func (s *PgStore) retryDeploymentFromStageOnce(ctx context.Context, failedID str
 		         $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, nullif($50, ''), nullif($51, 0), $52,
 		         -- Slice 3j-4: the retry builds the same source, so it keeps
 		         -- the failed row's build registry scope.
-		         (select build_registry_scope from deployments where id = $53::uuid))
+		         (select build_registry_scope from deployments where id = $53::uuid),
+		         (select agents from deployments where id = $53::uuid))
 		 returning `+deploymentSelectColumnsWithRootfs,
 		newDep.AppID, newDep.ImageDigest, string(newDep.Kind),
 		nullString(newDep.SourcePath), nullString(newDep.SourceRoot), newDep.SourceBytes,
@@ -26397,7 +26420,7 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 		return ErrConflict
 	}
 	if configChanged {
-		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID); err != nil {
+		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID, secret.Scope); err != nil {
 			return err
 		}
 	}
@@ -26439,7 +26462,7 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if tag.RowsAffected() == 0 {
 		return mapErr(tx.Commit(ctx))
 	}
-	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID); err != nil {
+	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID, scope); err != nil {
 		return err
 	}
 	return mapErr(tx.Commit(ctx))
@@ -26449,7 +26472,24 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 // invalidates every existing app snapshot inside the same transaction as a
 // managed PostgreSQL secret change. A later wake cannot restore credentials
 // from a snapshot captured before the binding mutation.
-func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID string) error {
+//
+// While nothing is live in a scope of its own, only that scope is touched: a
+// first production release (ADR-20261223170000) makes and removes production
+// credentials that the serving default deployments never read.
+func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
+	if scope != "" && scope != DefaultEnvScope {
+		q, app := sqlc.New(), mustPgUUID(appID)
+		live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
+		if err != nil {
+			return mapErr(err)
+		}
+		if !live {
+			if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
+				return mapErr(err)
+			}
+			return mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
+		}
+	}
 	if _, err := tx.Exec(ctx,
 		`insert into app_runtime_config_changes (app_id, changed_at) values ($1, now())
 		 on conflict (app_id) do update set changed_at = excluded.changed_at`,

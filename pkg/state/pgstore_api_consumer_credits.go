@@ -127,7 +127,13 @@ func (s *PgStore) PlatformTenantUsageChangedSince(ctx context.Context, accountID
 	var changed bool
 	err := s.pool.QueryRow(ctx, `select exists (select 1 from platform_tenant_usage_minutes
 		 where account_id = $1::uuid and platform_tenant_id = $2::uuid
-		   and window_start >= $3 and updated_at > $4)`, accountID, tenantID, windowFrom.UTC(), since.UTC()).Scan(&changed)
+		   and window_start >= $3 and updated_at > $4)
+		or exists (select 1 from agent_run_charges
+		 where account_id = $1::uuid and tenant_id = $2::uuid
+		   and finished_at >= $3 and created_at > $4)
+		or exists (select 1 from agent_run_charge_waivers w join agent_run_charges c on c.run_id = w.run_id
+		 where c.account_id = $1::uuid and c.tenant_id = $2::uuid
+		   and c.finished_at >= $3 and w.created_at > $4)`, accountID, tenantID, windowFrom.UTC(), since.UTC()).Scan(&changed)
 	if err != nil {
 		return false, fmt.Errorf("tenant usage changes: %w", err)
 	}

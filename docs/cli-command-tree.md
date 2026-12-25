@@ -143,6 +143,8 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-dev` | `gregale sandbox dev` |
+| `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
@@ -170,6 +172,7 @@ touch them. The tables below map each earlier name.
 | `gregale wake` | `gregale app wake` |
 | `gregale wake-ahead` | `gregale app wake-ahead` |
 | `gregale wake-timeline` | `gregale app wake-timeline` |
+| `gregale web-agents` | `gregale agent` |
 | `gregale webhooks` | `gregale webhook` |
 | `gregale workers` | `gregale worker` |
 | `gregale workflows` | `gregale workflow` |
@@ -194,6 +197,7 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
 | `gregale agent-contexts versions` | `gregale agent context version list` |
+| `gregale agents adopt` | `gregale agent adopt` |
 | `gregale agents allowances create` | `gregale agent allowance create` |
 | `gregale agents allowances list` | `gregale agent allowance list` |
 | `gregale agents allowances revoke` | `gregale agent allowance revoke` |
@@ -205,6 +209,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
 | `gregale agents inputs list` | `gregale agent input list` |
@@ -225,6 +230,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |
+| `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
@@ -232,14 +238,20 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents test` | `gregale agent test` |
+| `gregale agents tests` | `gregale agent tests` |
+| `gregale agents validate` | `gregale agent validate` |
 | `gregale ai app-limit` | `gregale ai app-limit get` |
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |
 | `gregale ai content-policy` | `gregale ai content-policy set` |
+| `gregale ai credit` | `gregale ai credit buy` |
+| `gregale ai credit` | `gregale ai credit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
 | `gregale ai integrations` | `gregale ai integration delete` |
 | `gregale ai integrations` | `gregale ai integration list` |
+| `gregale ai models` | `gregale ai model list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |
 | `gregale ai request-policy` | `gregale ai request-policy set` |
@@ -876,6 +888,7 @@ touch them. The tables below map each earlier name.
 | `gregale triggers dlq` | `gregale trigger dlq list` |
 | `gregale upload-cache cleanup` | `gregale config upload-cache prune` |
 | `gregale usage object-storage` | `gregale bucket usage` |
+| `gregale web-agents create` | `gregale agent create` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |
 | `gregale workflows cancel-queued-preview` | `gregale workflow cancel --queued <QUEUED> --dry-run` |

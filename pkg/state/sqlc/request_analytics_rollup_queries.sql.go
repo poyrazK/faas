@@ -297,8 +297,9 @@ WITH audit AS (
  VALUES($2::uuid,clock_timestamp()) ON CONFLICT(app_id) DO NOTHING
  RETURNING app_id
 )
-INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state)
-VALUES($1::uuid,$2::uuid,$3::timestamptz,$4::text)
+INSERT INTO request_analytics_rollup_windows(id,app_id,bucket_start,state,late)
+VALUES($1::uuid,$2::uuid,$3::timestamptz,$4::text,
+ $5::boolean OR EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=$2::uuid AND m.bucket_start=$3::timestamptz))
 ON CONFLICT(id) DO NOTHING
 `
 
@@ -307,6 +308,7 @@ type RecordRequestAnalyticsWindowParams struct {
 	AppID       pgtype.UUID
 	BucketStart pgtype.Timestamptz
 	State       string
+	Late        bool
 }
 
 func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg RecordRequestAnalyticsWindowParams) error {
@@ -315,6 +317,7 @@ func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg
 		arg.AppID,
 		arg.BucketStart,
 		arg.State,
+		arg.Late,
 	)
 	return err
 }
@@ -824,7 +827,7 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_minutes AS rm
     WHERE rm.app_id = $1
       AND rm.account_id = $2
-      AND rm.dimension_kind = CASE WHEN $3::text = 'status' THEN 'route' ELSE $3::text END
+      AND rm.dimension_kind = CASE WHEN $3::text IN ('status', 'status_class') THEN 'route' ELSE $3::text END
       AND ($4::int = 0 OR rm.status BETWEEN $5::int AND $4::int)
       AND ((rm.bucket_start >= $6::timestamptz AND rm.bucket_start < $7::timestamptz)
         OR (rm.bucket_start >= $8::timestamptz AND rm.bucket_start < $9::timestamptz))
@@ -834,14 +837,15 @@ WITH filtered AS NOT MATERIALIZED (
     FROM request_analytics_hours AS rh
     WHERE rh.app_id = $1
       AND rh.account_id = $2
-      AND rh.dimension_kind = CASE WHEN $3::text = 'status' THEN 'route' ELSE $3::text END
+      AND rh.dimension_kind = CASE WHEN $3::text IN ('status', 'status_class') THEN 'route' ELSE $3::text END
       AND ($4::int = 0 OR rh.status BETWEEN $5::int AND $4::int)
       AND rh.bucket_start >= $7::timestamptz
       AND rh.bucket_start <  $8::timestamptz
 ), grouped AS NOT MATERIALIZED (
     SELECT CASE WHEN $10::bool THEN date_bin(make_interval(mins => COALESCE(NULLIF($11::int, 0), 60)), bucket_start, 'epoch'::timestamptz)
                 ELSE 'epoch'::timestamptz END AS bucket,
-           CASE WHEN $3::text = 'status' THEN status::text ELSE dimension END AS dimension,
+           CASE $3::text WHEN 'status' THEN status::text
+                WHEN 'status_class' THEN (status / 100)::text || 'xx' ELSE dimension END AS dimension,
            CASE WHEN $3::text = 'route' THEN request_analytics_method(method) ELSE '' END AS method,
            requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist, latency_hist_int4
     FROM filtered
@@ -920,9 +924,10 @@ type RequestAnalyticsRollupGroupsRow struct {
 // hour range to read minutes only. Groups are (dimension, method) over the
 // window, top sqlc.arg(group_limit) by requests, the rest folded into one
 // __other__ group; with hourly they are also split by UTC bucket (callers
-// zero-fill). group_by 'status' groups the route rows by HTTP status. The
-// route/method filter applies to route rows only, so callers pass group_by
-// 'route' or 'status' with it. So does the status filter (status_min to
+// zero-fill). group_by 'status' groups the route rows by HTTP status and
+// 'status_class' by its class (2xx, 5xx). The route/method filter applies to
+// route rows only, so callers pass group_by 'route', 'status' or
+// 'status_class' with it. So does the status filter (status_min to
 // status_max, both 0 for none): only route rows carry a status, the other
 // kinds are written with status 0. A bucket counts when it starts inside the
 // window. latency_hist is the groups' merged histogram, summed bucket by
@@ -1194,7 +1199,7 @@ WITH scope AS (
  -- minute was never counted. An hour row proves nothing about one minute.
  SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ WHEN w.late IS NOT TRUE AND EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
  FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE $4::boolean
  AND w.bucket_start<$2::timestamptz AND w.bucket_start+interval '1 minute'>$3::timestamptz

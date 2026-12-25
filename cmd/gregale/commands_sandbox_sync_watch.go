@@ -48,8 +48,6 @@ var (
 	sandboxSyncPollEvery = 2 * time.Second
 )
 
-const sandboxSyncWatchCacheEntries = 200_000
-
 // sandboxSyncWatchReady, when set, hears each time the remote watch is in
 // place; tests use it to wait.
 var sandboxSyncWatchReady func()
@@ -84,7 +82,7 @@ type sandboxSyncWatch struct {
 	// the fsnotify goroutine reads it while the loop replaces it.
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
-	cache       *wsync.MemoryCache
+	hashes      *wsync.FileCache
 	// seen is the local tree as the last sync left it: what it planned on,
 	// with what it pulled. An edit saved while it ran is not in it.
 	seen wsync.Index
@@ -97,6 +95,8 @@ type sandboxSyncWatch struct {
 	// failed is set by a sync that stopped for a reason other than
 	// conflicts (a dropped connection, a 5xx): it is tried again.
 	failed bool
+	// held names the deletes the last sync held, so they are told once.
+	held string
 	// kick reopens the remote watch after a sync.
 	kick   chan struct{}
 	remote chan api.SandboxWatchEvent
@@ -118,18 +118,21 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		return printErr("Invalid ignore pattern", err)
 	}
 	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
-		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
+		hashes: openSandboxSyncHashes(opts.Local), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
-	w.opts.Resume, w.opts.Cache = true, w.cache
+	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes = true, true, w.hashes
+	defer saveSandboxSyncHashes(opts.Local, w.hashes)
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
 	if code, reached := w.sync(ctx, true); code != 0 && !reached {
 		return code
 	}
-	if jsonOutput {
+	switch {
+	case opts.Brief:
+	case jsonOutput:
 		_, _ = fmt.Fprintln(osStderr, "Watching for changes; press Ctrl-C to stop.")
-	} else {
+	default:
 		_, _ = fmt.Fprintln(osStdout, "Watching for changes; press Ctrl-C to stop.")
 	}
 	poll := w.watchLocal(ctx)
@@ -209,6 +212,7 @@ func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reach
 	o := w.opts
 	o.Report = &report
 	code = runSandboxSync(ctx, w.client, o)
+	w.tellHeld(report)
 	until := time.Now().Add(sandboxSyncEchoWindow)
 	for _, op := range report.Planned {
 		if op.Side == wsync.DirectionPush && report.Applied {
@@ -234,6 +238,37 @@ func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reach
 	return code, report.SandboxID != ""
 }
 
+// tellHeld says which deletes the watch holds, once for each set: the rest
+// keeps syncing, and the files stay on the side that still has them.
+func (w *sandboxSyncWatch) tellHeld(report sandboxSyncReport) {
+	if !report.Applied {
+		return
+	}
+	var key strings.Builder
+	for _, b := range report.HeldDeletes {
+		_, _ = fmt.Fprintf(&key, "%s\x00%s\x00", b.Side, strings.Join(b.Paths, "\x00"))
+	}
+	if key.String() == w.held {
+		return
+	}
+	w.held = key.String()
+	for _, b := range report.HeldDeletes {
+		_, _ = fmt.Fprintf(osStderr, "Holding deletes; everything else keeps syncing. %s.\n", sandboxSyncHeldText(b))
+	}
+	if len(report.HeldDeletes) > 0 {
+		_, _ = fmt.Fprintf(osStderr, "To make them, run this once in another terminal: %s\n", w.allowCommand())
+	}
+}
+
+// allowCommand is the one-time sync that makes the held deletes.
+func (w *sandboxSyncWatch) allowCommand() string {
+	to := "/workspace"
+	if w.opts.Rel != "." {
+		to += "/" + w.opts.Rel
+	}
+	return fmt.Sprintf("gregale sandbox session sync %s %q --to %q --direction %s --allow-deletes", w.opts.ID, w.opts.Local, to, w.opts.Direction)
+}
+
 // treeTheSyncLeft is the local tree as a sync left it: now, a scan taken
 // after it, except where a path the sync did not write differs from the
 // tree it planned on. That difference is an edit saved while the sync ran,
@@ -246,6 +281,9 @@ func treeTheSyncLeft(now wsync.Index, report sandboxSyncReport) wsync.Index {
 	for _, op := range report.Planned {
 		if op.Side == wsync.DirectionPull {
 			wrote[op.Path] = true
+			if op.Op == wsync.OpMakeDir || op.Op == wsync.OpRemoveDir {
+				wrote[op.Path+"/"] = true // as ScanResult.Tree names it
+			}
 		}
 	}
 	left := make(wsync.Index, len(now))
@@ -279,13 +317,14 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 }
 
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.cache,
+	w.hashes.Begin()
+	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return nil, err
 	}
 	w.matcher.Store(res.Matcher)
-	return wsync.NewIndex(res.Entries), nil
+	return res.Tree(), nil
 }
 
 // localChanged rescans the local tree (only changed files are hashed) and

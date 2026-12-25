@@ -564,10 +564,35 @@ It is two-way by default (`Direction`: both, push or pull), three-way
 against the base the last sync agreed on, kept in the same file the
 `gregale sandbox session sync` CLI keeps, so the two can take turns.
 `OnConflict` is fail (default), local, remote or keep-both; `DryRun`
-plans only. It skips `node_modules/` and the like, `.gitignore` /
-`.gregaleignore` patterns and `.git`, and sends whole files: the CLI adds
-chunked, resumable transfers, the git fast path and `--watch`.
-`internal/wsync` is a copy of the platform's `pkg/wsync`; rewrite it with
+plans only. A sync that would lose more than 50 files on one side, or over a
+quarter of the synced files, changes nothing and reports them in
+`HeldDeletes`; `AllowDeletes` makes the deletes. A text file under 256 KiB
+edited on both sides is merged when the edits are on different lines
+(`Merged`; `NoMerge` makes it a conflict). The local files a sync replaces or
+deletes are kept for 7 days:
+
+```go
+u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.KeptAs})
+```
+
+`Kept` lists those syncs. It skips `node_modules/` and the like, `.gitignore` /
+`.gregaleignore` patterns and `.git`. Empty directories are made and removed
+too, with a session started since the sandbox image learned of them. A file of 256 KiB or more travels as
+chunks, so an edit sends only what is around it and a sync cut short resumes
+(`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
+
+`Watch` syncs again whenever either side changes, until its context or the
+session ends (`ErrSessionEnded`). It does not keep the session awake; a local
+change resumes a paused one:
+
+```go
+err := c.Watch(ctx, sandboxID, "./repo", sandboxsync.WatchOptions{
+	OnSync:  func(r sandboxsync.Result) { log.Println(r.Planned, r.Conflicts) },
+	OnError: func(err error) { log.Println(err) }, // tried again after 15 s
+})
+```
+
+`internal/wsync` and `internal/textmerge` are copies of the platform's packages; rewrite them with
 `python3 scripts/sync_wsync_sdk.py`, never by hand.
 
 ## Local development

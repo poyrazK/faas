@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sched"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -134,6 +135,12 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 		}
 		admission.ContextSrcKey, admission.ContextDepsKey, admission.ContextPkgKey = src, deps, pkg
 	}
+	if key := start.GetImageKey(); key != "" {
+		if !storagekey.IsSandboxTemplateLayer(key) {
+			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "image_key is not a built image")
+		}
+		admission.ImageKey = key
+	}
 	if relay := start.GetRelay(); relay != nil {
 		admission.Relay = &sched.AgentRunRelay{RunID: start.GetRunId(), LeaseToken: relay.GetLeaseToken(), TenantID: relay.GetTenantId(),
 			AgentID: relay.GetAgentId(), AgentVersion: int(relay.GetAgentVersion())}
@@ -156,7 +163,7 @@ func agentRunStatus(err error) error {
 		// A sandbox session whose persisted workspace could not be unpacked
 		// (ADR-20261027090013 step 7): retrying cannot help it.
 		return status.Error(codes.DataLoss, problem.Detail)
-	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxDockerUnavailable):
+	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxDockerUnavailable || problem.Code == api.CodeSandboxPrivateUnavailable):
 		// The node cannot use the session's customer egress proxy
 		// (ADR-20261202083459 §3). The Problem travels so agentd ends the
 		// session with that outcome; an older agentd reads

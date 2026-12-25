@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/eventfilter"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -117,7 +118,7 @@ func sourceRefManifestNeedsRollback(staged sourceRefManifestStaged) bool {
 // loadSourceRefManifest reads the root manifest from the already validated
 // source archive. A workload-local manifest is preferred for monorepos, with
 // the repository root as a fallback for the common single-manifest layout.
-func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agentSteps bool) (*gregalemanifest.Manifest, *api.Problem) {
+func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
 	b, name, found, err := readSourceRefManifestBytes(sourcePath, app.RootDir)
 	if err != nil {
 		return nil, api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad source", err.Error())
@@ -137,7 +138,7 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	if m == nil {
 		return nil, nil
 	}
-	if prob := validateManifestAgainstPlan(m, plan, agentSteps); prob != nil {
+	if prob := validateManifestAgainstPlan(m, plan, allowed); prob != nil {
 		return nil, prob
 	}
 	if err := m.ValidateForPlan(plan); err != nil {
@@ -150,6 +151,24 @@ func loadSourceRefManifest(sourcePath string, app state.App, plan api.Plan, agen
 	}
 	if err := resolveSourceOperations(sourcePath, name, app.Slug, plan, m); err != nil {
 		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid operation schema", err.Error())
+	}
+	if err := resolveSourceAgents(sourcePath, name, m); err != nil {
+		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid agent", err.Error())
+	}
+	return m, nil
+}
+
+// loadProjectSourceManifest is loadSourceRefManifest for one workload of a
+// project apply, which applies a manifest's app settings but none of its
+// triggers. A realtime trigger without an app is refused there instead of
+// being dropped.
+func loadProjectSourceManifest(sourcePath string, app state.App, plan api.Plan, allowed manifestAgents) (*gregalemanifest.Manifest, *api.Problem) {
+	m, problem := loadSourceRefManifest(sourcePath, app, plan, allowed)
+	if problem != nil {
+		return nil, problem
+	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
+		return nil, manifestValidationProblem(err)
 	}
 	return m, nil
 }
@@ -565,7 +584,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		}
 	}
 	for _, declaration := range m.Triggers {
-		if declaration.App != app.Slug {
+		if !declaration.Targets(app.Slug) {
 			continue
 		}
 		if declaration.Kind == gregalemanifest.TriggerKindCron {
@@ -634,23 +653,31 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			MaxAttempts:          positiveIntPointer(declaration.MaxAttempts),
 			PayloadMaxBytes:      positiveIntPointer(declaration.PayloadMaxBytes),
 			BrokerPoisonStrategy: nonEmptyStringPointer(declaration.BrokerPoisonStrategy),
+			Delivery:             nonEmptyStringPointer(declaration.Delivery),
 		}
 		if problem := applyTriggerRetryPolicy(&createReq); problem != nil {
 			return staged, problem
 		}
-		delivery, deliveryProblem := s.requestedTriggerDelivery(appFlagSubject(acct, app), kind, nonEmptyStringPointer(declaration.Delivery))
+		delivery, deliveryProblem := s.requestedTriggerDelivery(appFlagSubject(acct, app), kind, createReq.Delivery)
 		if deliveryProblem != nil {
 			return staged, deliveryProblem
+		}
+		realtimeCfg, problem := s.prepareSourceRefRealtimeTrigger(ctx, acct, app, &createReq)
+		if problem != nil {
+			return staged, problem
 		}
 		bsm, bwm, attempts, payload, poison, capProblem := enforceCreateTriggerCaps(&createReq, acct.Plan, limits)
 		if capProblem != nil {
 			return staged, capProblem
 		}
+		if realtimeCfg != nil { // the bound group owns attempts (ADR-1322)
+			bsm, attempts = managedrealtime.RealtimeTriggerBatchSize(delivery, createReq.BatchSizeMax), 1
+		}
 		sealed, sealProblem := sealTriggerConfig(kind, createReq.Config)
 		if sealProblem != nil {
 			return staged, sealProblem
 		}
-		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == ""
+		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == "" && realtimeCfg == nil
 		created, createErr := s.store.CreateTriggerIfUnderQuota(ctx, app.ID, string(kind), declaration.Slug, enableAtCreate && delivery == api.TriggerDeliveryRecord, sealed, triggerSourceForConfig(kind, sealed), bsm, bwm, attempts, payload, poison, limits)
 		if createErr != nil {
 			return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, false)
@@ -659,6 +686,13 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			// A failed switch deletes the trigger, so it is not staged.
 			var problem *api.Problem
 			if created, problem = s.applyTriggerDelivery(ctx, created, delivery, enableAtCreate); problem != nil {
+				return staged, problem
+			}
+		}
+		if realtimeCfg != nil {
+			// A failed bind deletes the trigger, so it is not staged.
+			var problem *api.Problem
+			if created, problem = s.bindRealtimeTrigger(ctx, acct, created, *realtimeCfg, declaration.IsEnabled() && declaration.WorkPolicy == ""); problem != nil {
 				return staged, problem
 			}
 		}
@@ -1173,6 +1207,7 @@ func copySourceLifecycleFields(dst *state.AppManifest, src state.AppManifest) {
 	dst.BeforeCheckpoint = src.BeforeCheckpoint
 	dst.Warmup = src.Warmup
 	dst.Pause = src.Pause
+	dst.IssueCapture = src.IssueCapture
 	dst.Profiling = src.Profiling
 	dst.Tracing = src.Tracing
 	dst.StartupDeadlineS = src.StartupDeadlineS

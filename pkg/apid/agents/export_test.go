@@ -31,7 +31,7 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 // BrowserToolProperties is gregale_browser's input schema properties with
 // the form actions on or off, for its test.
 func BrowserToolProperties(form bool) map[string]any {
-	return agenttools.Browser(false, form, false).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
+	return agenttools.Browser(agenttools.BrowserOptions{Form: form}).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
 }
 
 // DesktopToolSchemaHelp is gregale_desktop's description and input schema
@@ -41,6 +41,9 @@ func DesktopToolSchemaHelp(on bool) string {
 	t := agenttools.Desktop(agenttools.DesktopOptions{Steps: true, Help: on, TypeSecret: on})
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
+
+// CheckContext is checkContext for tests.
+var CheckContext = checkContext
 
 // SignA2AChainForTest signs a mission chain extension for app, as an
 // outbound send does (slice 5d), for its test.

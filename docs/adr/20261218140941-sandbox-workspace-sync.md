@@ -146,6 +146,22 @@ attempt asking again what is missing, and a later sync resumes the same way.
 A node from before slice 3 answers `sandbox_unsupported` to `chunks_missing`,
 and the CLI then sends whole files; an old guest ignores `chunked` on fetch.
 
+#### Chunks in the SDKs (amendment 8, owner 2026-12-24)
+
+The three SDKs' syncs use the same routes, limits, retries and whole-file
+fallback as the CLI. `TestVectors` records how `pkg/wsync` cuts a fixed 1.7 MB
+input, and each port must cut it the same: a port that cut differently would
+still sync, but would reuse nothing.
+
+- Go keeps fetched chunks in the CLI's store, so a pull resumes too.
+- TypeScript and Python keep no local store: they take chunks from the local
+  file being replaced and hold the rest in memory. A stopped push still resumes,
+  from the sandbox's store; a stopped pull fetches its chunks again.
+- Python cuts about 12 MB/s (TypeScript about 116 MB/s; M3 Pro), so its push
+  cuts only files the sandbox has an older version of, where most chunks are
+  already there. New files go whole, unless together they are over the memory
+  limit.
+
 ### Watch (slice 4)
 
 `--watch` syncs once, then again whenever either side changes, until
@@ -203,6 +219,207 @@ and `git log` in the sandbox match the local ones. When the sandbox's HEAD
 is no longer the one the last sync left, the sandbox has commits of its own:
 its history is kept, the files still sync, and the report says so. The base
 file records that HEAD (`git_head`). `.git` itself is never synced.
+
+### Bulk deletes (amendment 1, owner 2026-12-23)
+
+An emptied, unmounted or `rm -rf`ed directory looks like a request to delete
+the other side's files. A sync therefore stops before changing anything when
+one side would lose more than 50 files, or at least 10 that are over 25% of
+the files both sides last agreed on (`wsync.BulkDeletes`). A delete whose
+contents the same sync writes elsewhere on that side is a move and does not
+count. `--allow-deletes` (MCP `allow_deletes`, SDK `allowDeletes` /
+`allow_deletes` / `AllowDeletes`) makes the deletes. The CLI's JSON error is
+`sandbox_sync_bulk_delete`; a dry run and the SDKs report `held_deletes`.
+
+`--watch` does not stop: it holds that side's deletes, with any put that
+needs one of them gone first, and syncs the rest. The base keeps the held
+paths, so every later sync plans them again, and a one-time sync with
+`--allow-deletes` makes them. What local commits delete from a sandbox that
+fetched origin in the same sync is not held: it lost nothing of its own.
+
+### Local trash (amendment 3, owner 2026-12-23)
+
+Before a pull replaces or deletes local files, the CLI keeps them under
+`<user cache>/gregale/sync/trash/<id>` (hard links, copies where the
+filesystem refuses them) with a manifest of what each was and the version
+the sync left. `wsync.Apply` calls `Preserve` after every check and before
+the first change, so a sync that cannot keep them stops with nothing
+changed. Runs are kept 7 days, up to 2 GiB in all, oldest first out.
+
+`gregale sandbox session undo [local-directory]` lists them;
+`--from ID|latest [--path PATH]` restores them through the same apply engine:
+all or nothing, a file edited since is a conflict unless `--force`, and what
+a restore replaces is kept as a run of its own. A restored file differs from
+the base, so the next sync sends it to the sandbox. The sandbox side has no
+trash, and the SDKs keep none.
+
+### `sandbox dev` (amendment 4, owner 2026-12-23)
+
+`gregale sandbox dev [directory] [-- program]` is the sync in one command:
+it creates a session (or takes `--session`), syncs, watches, forwards
+`--port`s and runs one program as a background command whose output it
+follows. It adds no API: every call is one the CLI already makes.
+
+- The program starts after the first sync, and stops (TERM, then KILL after
+  5 s) before the last one, so files it writes while stopping come down.
+- A session `dev` created is closed at the end, unless `--keep`. A last sync
+  that fails or conflicts leaves it running, with the commands to go on.
+  Held deletes do not: whatever they hold is on this computer or was deleted
+  here.
+- The exit code is the program's; Ctrl-C answers 0, or 1 when the last sync
+  did not finish.
+- stdout carries only the program's output. Syncs report one line on stderr.
+- It does not restart the program on a change: development servers watch
+  their own files, which the sync writes.
+
+### `dev.sandbox` in gregale.yaml (amendment 7, owner 2026-12-24)
+
+The `dev.sandbox` block of the synced directory's `gregale.yaml` holds
+`sandbox dev`'s defaults for a team: `command` (run with `sh -c`), `ports`,
+`to`, `preset`, `template`, `ram_mb`, `network` and `docker`. A flag, or a
+program after `--`, wins over its key, and `--sync-only` runs no program. The
+keys that shape a session do not apply to one named with `--session`. A file
+that does not parse stops the command, rather than starting a session without
+the settings it names. Only the CLI reads the block; deploys validate and
+ignore it.
+
+### Merging edits (amendment 5, owner 2026-12-23)
+
+A two-way CLI sync merges a file both sides edited, by lines against the
+version both agreed on (`pkg/textmerge`, a Myers diff and a three-way walk),
+when all three versions are UTF-8 text under `ChunkThreshold` and the edits
+neither overlap nor touch. A `.json` file that was valid in every version and
+is not after the merge stays a conflict. `--merge=false` turns it off, and
+`--on-conflict local|remote` names a winner, so nothing is merged then.
+
+- **Contents of the base.** After each sync the CLI keeps the base's text
+  files under `<user cache>/gregale/sync/<pair>.bases/<sha256>`, up to
+  256 MiB for a pair, removed 14 days after its last sync. Without the
+  contents (a base an SDK saved, a file past the limit) a file edited on both
+  sides is a conflict, as before.
+- **Order.** The merge is computed before anything changes; if other
+  conflicts remain, nothing is written. Then pulls, the merged files (written
+  here through the apply engine, the local version going to the trash), and
+  the push, which sends them in place of the sandbox's version. The plan
+  after a merge is an ordinary one: the base moves to the sandbox's version
+  and the merged file is a local edit of it. A failed push leaves the merged
+  file here, and the next sync merges it again to the same text.
+- The MCP tool runs the CLI, so it merges too. The SDKs do not.
+
+### Resolving conflicts (amendment 9, owner 2026-12-24)
+
+A stopped sync named the paths but not what disagreed, so an agent had to read
+both versions itself, or pick a side and lose the other's edit.
+
+- `sync --show-conflicts` answers, for each path both sides changed, the places
+  where the versions disagree: the lines here, in the sandbox and, when the
+  agreed version is kept, there too (diff3). It changes nothing. Text is at
+  most 64 KiB in all; deleted, linked, binary and large files are listed
+  without.
+- `sync --resolved VERSION=PATH` says the local file takes that sandbox version
+  into account. The sync treats the version as the agreed one, so the local
+  file is an edit of it and is pushed. If the sandbox holds a newer version the
+  path is a conflict again: a resolution never overwrites what its author did
+  not see.
+- The MCP sync tool answers conflicts with that text and takes `resolved`.
+  `gregale_undo_sandbox_sync` runs `sandbox session undo` (amendment 3).
+- No API change: the text goes between the sandbox and the caller's CLI, and
+  does not enter the conflict problem.
+
+### Local hash cache (amendment 6, owner 2026-12-24)
+
+The CLI keeps the hashes of a local directory's files under
+`<user cache>/gregale/sync/<directory>.hashes` (`wsync.FileCache`), so a sync
+reads only the files whose inode, size, modification time or change time
+moved since the last one. `--watch` starts from it and saves it when it ends.
+
+- A file changed less than 2 s before the scan is not saved: a second write
+  in the same clock tick would leave the same times. Nor is anything on a
+  system without change times (Windows), where a write can keep the
+  modification time.
+- The hashes only decide what a sync plans. A pull still reads and hashes
+  each local file it replaces or deletes, so a wrong hash cannot cost an edit
+  that the pull would overwrite.
+- A missing or damaged file is an empty cache. It is removed 14 days after
+  the directory's last sync.
+- Measured on this repository (80,211 files, 550 MB, M3 Pro): a scan takes
+  1.0–1.5 s instead of 9 s, with an 11 MB file.
+
+### Merging and undo in the SDKs (amendment 10, owner 2026-12-24)
+
+All three SDKs now merge as the CLI does (amendment 5; `merge: false`,
+`merge=False` or `NoMerge` turns it off), keep the local files a sync
+replaces (amendment 3), report them as `keptAs` / `kept_as` / `KeptAs`, and
+bring them back with `undoSync`, `undo_sync` or `sandboxsync.Undo`, which need
+no sandbox. They use the CLI's trash and merge copies, so an undo works
+whichever client synced. `pkg/textmerge` is ported to TypeScript and Python,
+its answers over fixed and random texts are in the shared vectors, and Go uses
+a byte copy of it. The trash and the merge copies moved from the CLI to
+`pkg/wsync`, which the Go SDK copies.
+
+The SDKs also keep local hashes between syncs (amendment 6). Go shares the
+CLI's file. TypeScript and Python share one of their own
+(`<directory>.sdk-hashes`, JSON), since the CLI's is a Go encoding.
+
+**Merge copies in a pack.** A first sync of 20,000 files against production
+took 24 s when both sides already held the same files; 13 s of it was creating
+a merge copy per file. 64 or more new copies now go into one `<id>.pack`, with
+an `<id>.index` naming each one's place written after it; 10,000 took 0.1 s
+rather than 6.4 s. A few still go into a file each, a pack less than half in
+use is replaced, and a damaged one is as good as missing. An older CLI
+ignores packs and makes its own copies again.
+
+With the pack that first sync took 8.6 s (one run each). The CLI also reads the
+session while it reads the local tree, which is not in that number.
+
+### Watch in the SDKs (amendment 11, owner 2026-12-24)
+
+`sandbox.syncWatch` (TypeScript), `sandbox.sync_watch` (Python) and
+`Client.Watch` (Go) sync once, then again whenever either side changes, as
+`--watch` does (slice 4), with these differences:
+
+- Local changes are found by rescanning every 2 s (or five times as long as
+  the last scan took), so the SDKs gain no dependency; the hash cache makes
+  a scan read only what changed.
+- A sync over the bulk-delete limit stops and is reported, like a conflict,
+  rather than holding only the deletes. Either is tried again at the next
+  change.
+- The program hears of each sync that did something, of each failure (tried
+  again after 15 s), and of the session's end, which ends the watch.
+
+The remote side is the same passive `files:watch`: it does not keep the
+session awake, a local change resumes a paused one, and each time it opens
+the directory is synced once.
+
+The guest needs no hash cache of its own on disk: a pause keeps the
+session's memory, and the cache with it.
+
+### Empty directories (amendment 12, owner 2026-12-24)
+
+A sync now carries empty directories, in the CLI and the three SDKs. Before,
+a program that expects its `tmp/` or `logs/` to exist failed after a sync.
+
+- **Not entries.** A directory has no version, so it never conflicts and is
+  never a held delete. Each side lists the directories that hold no synced
+  file and no synced directory. `PlanDirs` compares them, after the files are
+  planned, with the empty directories both sides last had (`dirs` in the base
+  file). One made on one side is made on the other; one gone from one side is
+  removed from the other; one emptied by a delete stays where a side kept it.
+- **A directory that holds only ignored files** is known to exist and is never
+  made on the other side, nor removed.
+- **Applying.** Directories follow the files: removes, deepest first, then
+  makes. One that is not empty stays, no link is followed, and one whose place
+  a file has taken is skipped. A remove also takes the parents it leaves empty.
+- **Wire.** `files:manifest` takes `dirs: true` and answers lines
+  `{"path","type":"dir"}` (`size: 1` when it holds skipped files) and
+  `dirs: true` in its end line. A push then may carry `mkdir` and `rmdir` ops,
+  tar directory entries without a base. Directories count toward the manifest's
+  entry limit.
+- **Older sides.** The end line is the acknowledgment: without it a client
+  sends no directory op and keeps its base's `dirs`. A node that refuses the
+  field is asked again without it by the gateway, and a gateway that refuses it
+  by the client. For a sandbox directory that does not exist yet, a client with
+  empty directories to send asks `/workspace` whether the session takes them.
 
 ### Tool surfaces (slice 5b)
 
@@ -279,9 +496,10 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    (ci-light), behind a `go1.25` build constraint because `os.Root`'s
    methods need it while the module still says Go 1.23. All three keep the
    CLI's base file (same name and shape), so the CLI and an SDK can take
-   turns on one directory pair. They send whole files only, held in memory
-   up to 1 GiB each way in TypeScript and Python (`SYNC_MAX_TRANSFER_BYTES`);
-   no chunks, git fast path or watch: those stay in the CLI. Parity is
+   turns on one directory pair. They send large files as chunks (amendment
+   8) and hold up to 1 GiB of changed files in memory in TypeScript and Python
+   (`SYNC_MAX_TRANSFER_BYTES`), and merge and undo (amendment 10); no git fast
+   path or watch: those stay in the CLI. Parity is
    tested, not assumed: `pkg/wsync`'s `TestVectors` writes
    `testdata/vectors.json` (ignore grammar, nested ignore files, versions,
    every plan over four states, a scanned tree, a Go fetch stream) and
@@ -291,6 +509,4 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 ## Not yet
 
-A persistent local hash cache (the CLI hashes the local tree on every run;
-the guest's cache lives in session memory), syncing paths outside
-`/workspace`, and empty directories.
+Syncing paths outside `/workspace`.

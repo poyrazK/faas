@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Configure hosted MCP, answer agent questions and manage missions", "Agents"},
+	{"agent", "Put an agent on your site, configure hosted MCP and manage missions", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -246,8 +246,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261220090000 §2: the addresses static egress sessions leave from.
+	{"sandbox egress address", "sandbox-egress-addresses"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	{"sandbox sdk", "sandbox-sdk"},
+	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
+	{"sandbox dev", "sandbox-dev"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -520,6 +524,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client wait", "mcp task-wait"},
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
+	{"agent create", "web-agents create"}, // ADR-20261223163000
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -565,6 +570,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent approval approve", "agents approvals approve"},
 	{"agent approval deny", "agents approvals deny"},
 	{"agent mcp generate", "agents mcp-generate"},
+	{"agent validate", "agents validate"},
+	{"agent dev", "agents dev"},
+	{"agent test", "agents test"},
+	{"agent tests", "agents tests"},
+	{"agent pull", "agents pull"},
+	{"agent adopt", "agents adopt"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},
@@ -861,6 +872,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai app-limit get", "ai app-limit"},
 	{"ai app-limit set", "ai app-limit"},
 	{"redis exec", "redis cli"},
+	{"ai model list", "ai models"},
+	{"ai credit get", "ai credit"},
+	{"ai credit buy", "ai credit"},
 	{"ai integration list", "ai integrations"},
 	{"ai integration delete", "ai integrations"},
 	{"ai request-policy get", "ai request-policy"},

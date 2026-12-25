@@ -597,6 +597,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_context` | Selected profile, endpoint, account, plan, grants and capabilities. Pass `compact: true` for a summary, visible entry points and discovery guidance. |
 | `gregale_search_docs` | An exact listed tool name returns its current reference without fetching the website. Other queries search published docs, up to 10 ranked sections (`limit`, default 5) and at most two per page. |
 | `gregale_get_docs_page` | Read the returned `page` as Markdown. A tool reference includes its input schema and result fields. It has no public URL and requires the tool to remain listed. Published pages also accept a `section` or gregale.dev/docs URL. Output is limited to 48 KiB. |
+| `gregale_report_docs_problem` | Tell Gregale that a docs page is wrong, unclear or missing something. Listed only on connections that may make changes. See [Report a problem with the docs](#report-a-problem-with-the-docs). |
 | `gregale_list_actions` | Bounded connection-local deploy, rollback, service/worker rollout, service abort, configuration, scaling, cron, route-budget and regression-triage history for one exact app/environment, with keyset continuation. |
 | `gregale_get_action` | One recorded plan's attempts, redacted native receipts and recovery guidance; historical acceptance does not prove deployment completion. |
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
@@ -680,6 +681,24 @@ For a preview that selects `preview_response_check` in its committed
 verification contract, `gregale_get_preview` reports the automatic result in
 `diagnosis.verification`, including the exact deployment ID and HTTP status.
 A passing result includes the signed-in review URL.
+
+### Report a problem with the docs
+
+An agent that finds a docs page wrong, unclear or incomplete can say so with
+`gregale_report_docs_problem`. The report goes to the people who maintain the
+docs; nothing in your account changes.
+
+| Argument | |
+|---|---|
+| `page` | The page's name, such as `rollouts`, or its gregale.dev/docs URL. Add `#section` when one section is wrong |
+| `feedback` | What is wrong, and what is true instead. At most 2,000 characters |
+
+The tool is in the default `core` toolset, and only on connections that may
+make changes. Gregale stores the text with your account ID for 180 days.
+Credentials it recognizes are removed first, but don't include secrets,
+personal data or private code. An account can send 20 reports in 24 hours;
+after that the answer is `docs_feedback_limit`. For help with your own app,
+contact support instead: nobody replies to a docs report.
 
 ### Review a PR preview in chat
 
@@ -1143,9 +1162,14 @@ A typical loop:
    On a local connection with writes, `gregale_sync_sandbox_workspace` keeps a
    local directory (an absolute `path`) and a workspace directory (`to`) in
    step instead, sending only what changed each way since the last sync, as
-   `gregale sandbox session sync` does (ADR-20261218140941). A path changed
-   on both sides answers `applied: false` with the `conflicts`; call again
-   with `on_conflict` `local`, `remote` or `keep-both`. A first sync of a Git
+   `gregale sandbox session sync` does (ADR-20261218140941). A text
+   file edited on both sides is merged when the edits are on different lines
+   (`merged` lists such files). Any other path changed on both sides answers
+   `applied: false` with the `conflicts`; call again
+   with `on_conflict` `local`, `remote` or `keep-both`. A sync
+   that would delete more than 50 files on one side, or over a quarter of the
+   synced files, changes nothing and answers `sandbox_sync_bulk_delete`; check
+   with the user, then call again with `allow_deletes`. A first sync of a Git
    repository lets the sandbox fetch its commit from origin.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
@@ -1745,6 +1769,7 @@ higher) with the same tools. Create one with `gregale_create_sandbox`,
 | `gregale_sandbox_browser_tabs` | `browser_tabs` |
 | `gregale_sandbox_browser_file_upload` | `browser_file_upload` (files under `/workspace`) |
 | `gregale_sandbox_browser_request_help` | none: asks a person to help in the live view |
+| `gregale_sandbox_browser_type_secret` | none: types a credential by name (`use: "type"`, as for a desktop above) into the field a CSS selector names; no one sees the value |
 
 Snapshot refs such as `e12` stay valid from one call to the next. Each call
 is a browser action: it counts against the session's actions, is recorded on
@@ -4718,8 +4743,20 @@ uses the native 24-hour default. Optional `until` is an exclusive RFC3339 end at
 or before now. Time inputs are bounded to 64 bytes. Timestamp offsets are
 normalized to UTC; duration-only performance tools still require lookbacks.
 
+`status` counts only requests answered with one HTTP status code (`404`) or class
+(`5xx`); `status_filter` echoes it. `compare_previous: true` adds the window of the
+same length just before this one: its totals in `previous`, and each route's
+counts in `routes[].previous`. `previous_status: unavailable` means the plan's
+retention or the stored counts do not reach that window. A route without
+`previous` is unknown there, not new.
+
+```json
+{"app":"alpha","since":"24h","status":"5xx","compare_previous":true}
+```
+
 Report native effective `from`, `until`, `since`, query-time `as_of` and
-`window_clamped`. The native retention cap limits the duration ending at the
+`window_clamped`. An end more than about two days old is widened to its whole UTC
+hour, so `from` can be up to an hour earlier than requested. The native retention cap limits the duration ending at the
 selected `until`; a historical selection does not guarantee retained data.
 `source_completeness` and `freshness` remain `unknown`. Retained requests can be
 collapsed: counts and latency percentiles use represented request weights,
@@ -4784,6 +4821,9 @@ app-wide series, or supply an exact pair from an unchanged
 ```json
 {"app":"alpha","since":"24h","until":"2026-10-16T13:15:03Z","route":"GET /orders","method":"GET","limit":48}
 ```
+
+Add `status` (`404`, `5xx`) to count only matching requests, for example to see
+when server errors started.
 
 Route labels are exact native data. Preserve a native method prefix such as
 `GET /orders` and supply the separate method; do not strip or reconstruct it.

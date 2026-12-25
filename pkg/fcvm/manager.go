@@ -1034,6 +1034,9 @@ type Manager struct {
 	paths              Paths
 	fcVersion          string // the running Firecracker version; snapshots load only on a match
 	log                *slog.Logger
+	// sandboxIdentitySigner is set once at startup, after the vsock
+	// receivers are registered.
+	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance
@@ -4308,11 +4311,16 @@ type WakeRequest struct {
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
+	// agentRunManifest likewise marks an agent run that boots an image of its
+	// own (Lease.AgentRunManifest).
+	agentRunManifest string
 	// sandboxDockerBoot is Lease.SandboxDockerBoot.
 	sandboxDockerBoot string
 	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
 	sandboxEgressTrustBoot string
-	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxPrivateBoot is Lease.SandboxPrivateBoot.
+	sandboxPrivateBoot string
+	RehearsalRunID     string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
@@ -5453,8 +5461,10 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.AgentRunManifest = req.agentRunManifest
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
+	lease.SandboxPrivateBoot = req.sandboxPrivateBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()
@@ -6902,7 +6912,7 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		// imaged's placeholder for a scan that failed, not findings (#5709:
 		// customers read "9999 fix-available CRITICAL vulnerabilities").
 		return "scan_failed", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
-			"Base image scan unavailable",
+			api.ScanCriticalTitleScanUnavailable,
 			fmt.Sprintf("Gregale could not finish the vulnerability scan of its base image %q, so Gregale will not start instances on it until the scan completes; this is a platform problem, not your code", baseKey))
 	}
 	if now := time.Now(); n > 0 && scan.FixableCriticalSince != nil && !scan.FixableCriticalSince.After(now) && now.Before(scan.FixableCriticalSince.Add(api.BaseScanCriticalBootGrace)) {

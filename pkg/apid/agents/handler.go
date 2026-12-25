@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ const defaultPageSize = 50
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateAgent(ctx context.Context, accountID, name, description string, spec agentstore.VersionSpec, maxAgents int) (agentstore.Agent, agentstore.Version, error)
+	ResolveDeployment(ctx context.Context, target agentstore.DeployTarget, declared []agentstore.DeployedAgent, maxAgents int) (map[string]int, error)
 	AddVersion(ctx context.Context, accountID, name string, spec agentstore.VersionSpec, maxVersions int) (agentstore.Agent, agentstore.Version, error)
 	Agent(ctx context.Context, accountID, name string) (agentstore.Agent, agentstore.Version, error)
 	Version(ctx context.Context, accountID, name string, version int) (agentstore.Version, error)
@@ -59,7 +61,14 @@ type Handler struct {
 	PresetDefaultTools []string
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files       storage.StorageBackend
+	Files storage.StorageBackend
+	// AppBySlug reads the app a dev run names (dev_runs.go).
+	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// Account reads the account whose plan bounds a release's test runs
+	// (release_tests.go).
+	Account func(ctx context.Context, id string) (state.Account, error)
+	// ImageBuilds builds the images of agents (images.go).
+	ImageBuilds ImageBuilds
 	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
 	Log         *slog.Logger
 	ToolMetrics *ToolMetrics
@@ -210,6 +219,9 @@ type Handler struct {
 	// amendment 1), FAAS_SANDBOX_BROWSER_HELP with the live view on. Unset,
 	// the action is refused.
 	BrowserHelp bool
+	// BrowserTypeSecret offers its type_secret and open's credentials
+	// (amendment 2).
+	BrowserTypeSecret bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -259,7 +271,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan, true)
+	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
 		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
 	}
@@ -334,7 +346,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 		}
 		body.CapabilityPolicy = policy
 	}
-	spec, prob := h.versionSpec(body, acct.Plan, false)
+	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
 		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
 	}
@@ -479,7 +491,9 @@ func (h *Handler) GetRunOutputs(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, outputsJSON(out))
+	body := outputsJSON(out)
+	body.Partial = run.State != agentstore.StateSucceeded && (len(body.Result) > 0 || len(body.Files) > 0)
+	httpkit.WriteJSON(w, http.StatusOK, body)
 }
 
 // GetRunOutputFile handles GET /v1/agent-runs/{id}/outputs/files/{name...}:
@@ -490,8 +504,13 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	name := r.PathValue("name")
-	for _, f := range out.Files {
+	h.ServeRunFile(w, r, r.PathValue("id"), r.PathValue("name"), out.Files)
+}
+
+// ServeRunFile writes the contents of the run's output file of that name, or
+// the problem.
+func (h *Handler) ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile) {
+	for _, f := range files {
 		if f.Name != name || f.Key == "" {
 			continue
 		}
@@ -501,7 +520,7 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		}
 		body, err := h.Files.Get(r.Context(), f.Key)
 		if err != nil {
-			h.Log.Warn("agents: read output file", "run_id", r.PathValue("id"), "err", err)
+			h.Log.Warn("agents: read output file", "run_id", runID, "err", err)
 			api.WriteProblem(w, api.ErrCapacity("the output file could not be read"))
 			return
 		}
@@ -597,7 +616,11 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Probl
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
+	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
+	if p := deployProblem(err); p != nil {
+		return p
+	}
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
@@ -629,6 +652,18 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
+			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")
+	case errors.As(err, &customerKey):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
+			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
+			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Tenant not billed in USD",
+			"the agent's offer is priced in USD, but the tenant's rate card is in another currency, so the run could not be billed")
 	case errors.Is(err, agentstore.ErrTenantInactive):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Tenant not active", "the tenant is suspended")
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):

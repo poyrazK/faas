@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Agent run guests (ADR-20261027090010 §3, §6) boot from the shared agent-base drive0
@@ -58,6 +61,24 @@ func validateAgentManifest(data []byte) error {
 	return nil
 }
 
+// agentImageEnv is the ENV an agent's own image declares, which imaged
+// recorded in its app manifest (ADR-20261223120000 §6). The preset base has
+// no such manifest.
+func agentImageEnv(fsys fs.FS) (map[string]string, error) {
+	data, err := fs.ReadFile(fsys, strings.TrimPrefix(api.AppManifestPath, "/"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read image manifest: %w", err)
+	}
+	var m api.AppManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("decode image manifest: %w", err)
+	}
+	return m.Env, nil
+}
+
 // stageAgentInputs writes the request's files under dir, read-only for the
 // harness: owned by guest-init's user, directories 0755 and files 0644. The
 // paths were validated by agentrunproto; os.Root keeps them inside dir anyway.
@@ -96,8 +117,9 @@ type agentOutputs struct {
 // collectAgentOutputs reads dir after the harness has exited: result.json
 // becomes the inline result and every other regular file a bounded output
 // file. Symlinks and special files are skipped, never followed; os.Root keeps
-// every read inside dir.
-func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, error) {
+// every read inside dir. partial is for a run that did not succeed: it takes
+// what is valid and fits and leaves the rest, so it never has a failure code.
+func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (agentOutputs, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return agentOutputs{}, nil
@@ -110,6 +132,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 	total := 0
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if partial {
+				return nil // removed by a process still exiting, or unreadable
+			}
 			return walkErr
 		}
 		if name == "." || entry.IsDir() || !entry.Type().IsRegular() {
@@ -118,9 +143,15 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 		if name == agentResultName {
 			data, tooBig, err := readBounded(root, name, req.MaxResultBytes)
 			if err != nil {
+				if partial {
+					return nil
+				}
 				return err
 			}
 			if tooBig || !agentrunproto.IsJSONObject(data) {
+				if partial {
+					return nil
+				}
 				out.failureCode = agentrunproto.FailureInvalidResult
 				return fs.SkipAll
 			}
@@ -128,14 +159,23 @@ func collectAgentOutputs(dir string, req agentrunproto.Request) (agentOutputs, e
 			return nil
 		}
 		if agentrunproto.ValidRelativePath(name) != nil || len(out.files) == req.MaxOutputFiles {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
 		data, tooBig, err := readBounded(root, name, req.MaxOutputBytes-total)
 		if err != nil {
+			if partial {
+				return nil
+			}
 			return err
 		}
 		if tooBig {
+			if partial {
+				return nil
+			}
 			out.failureCode = agentrunproto.FailureOutputLimit
 			return fs.SkipAll
 		}
@@ -207,14 +247,16 @@ func oomKillCount(vmstat io.Reader) int64 {
 
 // agentRunEnv is the harness environment: a fixed base, then the request's
 // variables (the preset's env and the relay URLs the host sets).
-func agentRunEnv(home string, requested map[string]string) []string {
+// image is the ENV of the agent's own image, nil on the preset base; it wins
+// over the defaults, except for the identity the harness runs as.
+func agentRunEnv(home string, image, requested map[string]string) []string {
 	env := map[string]string{
 		"PATH":   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME":   home,
-		"USER":   "app",
 		"LANG":   "C.UTF-8",
 		"TMPDIR": "/tmp",
 	}
+	maps.Copy(env, image)
+	env["HOME"], env["USER"] = home, "app"
 	for k, v := range requested {
 		env[k] = v
 	}
@@ -226,6 +268,18 @@ func agentRunEnv(home string, requested map[string]string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// agentRunDeadline adds the time the run is stopped at, in Unix seconds, when
+// the host said how long the run may take: the host cannot know when the
+// harness starts. Time a person takes to approve a tool call only moves the
+// real deadline later.
+func agentRunDeadline(env []string, requested map[string]string, now time.Time) []string {
+	seconds, err := strconv.Atoi(requested[api.AgentRunTimeoutEnv])
+	if err != nil || seconds < 1 {
+		return env
+	}
+	return append(env, api.AgentRunDeadlineEnv+"="+strconv.FormatInt(now.Add(time.Duration(seconds)*time.Second).Unix(), 10))
 }
 
 // agentContextLower is the overlay's lowerdir: source first, so it wins

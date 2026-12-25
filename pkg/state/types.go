@@ -81,6 +81,12 @@ type AppType string
 const (
 	AppTypeApp      AppType = "app"
 	AppTypeFunction AppType = "function"
+	// AppTypeAgents is an app that only releases hosted agents
+	// (ADR-20261223120000 §9): no VM, no URL, and no rootfs, so invariant
+	// §6.2-3 does not apply to it. It keeps the job execution mode and
+	// workload class, which already refuse requests and skip the boot at
+	// release. SettleAgentsOnlyApp is the only writer.
+	AppTypeAgents AppType = "agents"
 )
 
 // AppStatus is the app's lifecycle (distinct from an instance's State).
@@ -2147,6 +2153,11 @@ type ProjectEnvironmentEdgeRule struct {
 // (apps.managed_kind, ADR-20261206194000).
 const AppManagedKindAuth = "auth"
 
+// AppManagedKindAgentImage marks the platform-managed app that builds one
+// image of a hosted agent (ADR-20261223120000 §6). It is a template build app
+// too, so it is hidden, never boots, and publishes a full root filesystem.
+const AppManagedKindAgentImage = "agent_image"
+
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
 }
@@ -2329,6 +2340,10 @@ type AppManifest struct {
 	// Nil preserves legacy same-account reachability; an explicit empty list
 	// denies all internal callers. Values are logical app names.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the deployment scopes that accept calls
+	// from sandbox sessions naming this app (ADR-20261223130000 §1). A project
+	// apply keeps them: they are set on the app, not in its source.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is an optional, target-owned method/path policy.
 	// A non-nil empty map denies all callers; map keys are logical app names.
 	AllowedServiceCallScopes *api.ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2354,7 +2369,10 @@ type AppManifest struct {
 	Warmup *api.WarmupHook `json:"warmup,omitempty"`
 	// Pause is the app's declared pause value (ADR-1151); empty selects the
 	// default for the app's type (api.EffectivePause).
-	Pause            string               `json:"pause,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture is "auto" or "off"; empty means never chosen
+	// (ADR-20261223211542).
+	IssueCapture     string               `json:"issue_capture,omitempty"`
 	Profiling        *api.ProfilingConfig `json:"profiling,omitempty"`
 	Tracing          *api.TracingConfig   `json:"tracing,omitempty"`
 	StartupDeadlineS int                  `json:"startup_deadline_s,omitempty"`
@@ -2433,10 +2451,10 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
+	return m.APISandboxSourceDeploymentID == "" && len(m.SandboxCallerEnvironments) == 0 && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" && !m.AddedToProject &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
-		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
+		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.IssueCapture == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
@@ -3409,6 +3427,11 @@ type Deployment struct {
 	// credential. apid records it at creation and the column never changes;
 	// nil means not recorded. Written only; secretd reads the column.
 	BuildRegistryScope []string `json:"-"`
+	// AgentVersions maps each agent of the source's gregale.yaml to the
+	// version this deployment pins (ADR-20261223120000 §2). It is set at
+	// creation and never changes; nil carries forward the released pins.
+	// Written only; the agent store reads the column.
+	AgentVersions json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;

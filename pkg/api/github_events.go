@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -31,6 +33,11 @@ var gitHubPullRequestEventActions = map[string]bool{
 // published as a gregale.github event.
 func GitHubPullRequestEventAction(action string) bool { return gitHubPullRequestEventActions[action] }
 
+// GitHubPullRequestEventActions lists the published pull_request actions.
+func GitHubPullRequestEventActions() []string {
+	return slices.Sorted(maps.Keys(gitHubPullRequestEventActions))
+}
+
 // GitHubPullRequestEvent is the data of a gregale.github event of type
 // pull_request.<action>. It carries no pull request body or diff: an agent
 // reads those through its checkout and GitHub target.
@@ -43,6 +50,9 @@ type GitHubPullRequestEvent struct {
 }
 
 type GitHubEventRepository struct {
+	// ID is GitHub's own, which a rename or a transfer keeps. Events from an
+	// older githubd have none.
+	ID            int64  `json:"id,omitempty"`
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch,omitempty"`
 	Private       bool   `json:"private"`
@@ -83,6 +93,8 @@ func (e GitHubPullRequestEvent) Validate() error {
 		return invalid("installation_id is required")
 	case !validAgentRepository(e.Repository.FullName):
 		return invalid("repository must be owner/name")
+	case e.Repository.ID < 0:
+		return invalid("repository.id must be positive")
 	case pr.Number <= 0:
 		return invalid("pull_request.number is required")
 	case pr.State != "open" && pr.State != "closed":

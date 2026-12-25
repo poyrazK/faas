@@ -112,7 +112,17 @@ type EdgeRuleEventRuleLister interface {
 	ListEdgeRuleEventRuleIDs(ctx context.Context, appID string, since time.Time) ([]string, error)
 }
 
+// EdgeRuleEventByRuleReader lists rules' events across the apps that served
+// the requests (ADR-20261020105000 amendment 4). It reads RuleIDs, Outcome,
+// Since and Limit of the query; no rule ids reads nothing.
+type EdgeRuleEventByRuleReader interface {
+	ListEdgeRuleEventsForRules(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error)
+}
+
 var (
+	_ EdgeRuleEventByRuleReader = (*PgStore)(nil)
+	_ EdgeRuleEventByRuleReader = (*MemStore)(nil)
+
 	_ EdgeRuleEventRuleLister = (*PgStore)(nil)
 	_ EdgeRuleEventRuleLister = (*MemStore)(nil)
 	_ EdgeRuleEventStore      = (*PgStore)(nil)
@@ -199,6 +209,30 @@ func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) 
 	if err != nil {
 		return nil, fmt.Errorf("state: list edge-rule events: %w", err)
 	}
+	return edgeRuleEventsFromRows(rows), nil
+}
+
+func (s *PgStore) ListEdgeRuleEventsForRules(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
+	if len(q.RuleIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := sqlc.New().ListEdgeRuleEventsForRules(ctx, s.pool, sqlc.ListEdgeRuleEventsForRulesParams{
+		RuleIds:  q.RuleIDs,
+		Since:    pgTimestamptzUTC(q.Since),
+		Outcome:  pgText(q.Outcome),
+		RowLimit: int32(min(max(q.Limit, 0), math.MaxInt32)),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list edge-rule events for rules: %w", err)
+	}
+	same := make([]sqlc.ListEdgeRuleEventsRow, len(rows))
+	for i, r := range rows {
+		same[i] = sqlc.ListEdgeRuleEventsRow(r)
+	}
+	return edgeRuleEventsFromRows(same), nil
+}
+
+func edgeRuleEventsFromRows(rows []sqlc.ListEdgeRuleEventsRow) []EdgeRuleEvent {
 	var out []EdgeRuleEvent
 	for _, r := range rows {
 		e := EdgeRuleEvent{ID: r.ID, RuleID: r.RuleID, AppID: r.AppID, OccurredAt: r.OccurredAt.Time, Outcome: r.Outcome,
@@ -215,7 +249,7 @@ func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) 
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out
 }
 
 func (s *PgStore) PruneEdgeRuleEvents(ctx context.Context, before time.Time) (int64, error) {
@@ -269,6 +303,19 @@ func (m *MemStore) ListEdgeRuleEvents(_ context.Context, q EdgeRuleEventQuery) (
 		out = out[:q.Limit]
 	}
 	return out, nil
+}
+
+func (m *MemStore) ListEdgeRuleEventsForRules(_ context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []EdgeRuleEvent
+	for _, e := range m.edgeRuleEvents {
+		if slices.Contains(q.RuleIDs, e.RuleID) && !e.OccurredAt.Before(q.Since) && (q.Outcome == "" || e.Outcome == q.Outcome) {
+			out = append(out, e)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return edgeRuleEventBefore(out[j], out[i].OccurredAt, out[i].ID) })
+	return out[:min(len(out), max(q.Limit, 0))], nil
 }
 
 func (m *MemStore) ListEdgeRuleEventRuleIDs(_ context.Context, appID string, since time.Time) ([]string, error) {

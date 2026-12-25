@@ -68,7 +68,8 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 		}
 		payload, err := json.Marshal(api.AgentRunApprovalRequestedWebhookPayload{ApprovalID: out.ID, RunID: run.RunID,
 			AgentID: run.AgentID, Tenant: run.TenantID, Tool: req.Tool, ArgumentsSHA256: req.ArgumentsSHA256,
-			ArgumentsSummary: req.ArgumentsSummary, Reason: req.Reason, ExpiresAt: out.ExpiresAt.UTC()})
+			ArgumentsSummary: req.ArgumentsSummary, ArgumentsIncomplete: api.AgentRunArgumentsIncomplete(req.ArgumentsSummary, req.ArgumentsSHA256),
+			Reason: req.Reason, Approver: req.Approver, ExpiresAt: out.ExpiresAt.UTC()})
 		if err != nil {
 			return fmt.Errorf("encode approval webhook: %w", err)
 		}

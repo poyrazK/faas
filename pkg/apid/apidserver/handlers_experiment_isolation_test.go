@@ -102,6 +102,7 @@ func TestFlagExperimentLayersAndHoldout(t *testing.T) {
 // settings are validated against the metric kind.
 func TestFlagExperimentDesignValidation(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
+	// Product analytics is on by default (ADR-20261210122852).
 	(*f.e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{})
 	base := api.FlagExperimentCreateRequest{Key: "k", Flag: "checkout", RuleID: "weighted", Control: "legacy", MetricEvent: "order_completed"}
 	with := func(mut func(*api.FlagExperimentCreateRequest)) api.FlagExperimentCreateRequest {
@@ -299,7 +300,7 @@ func TestFeatureFlagRolloutMetricRollsBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			current.Flags[0].Rules[0].Progression.Metric = &flags.RolloutMetric{Event: "order_completed"}
-			if _, err := store.UpdateFeatureFlags(context.Background(), state.FeatureFlagUpdate{Scope: scope, ExpectedVersion: current.Version,
+			if _, err := store.MemStore.UpdateFeatureFlags(context.Background(), state.FeatureFlagUpdate{Scope: scope, ExpectedVersion: current.Version,
 				Config: current.Config, Actor: (*e.Acct()).ID}); err != nil {
 				t.Fatal(err)
 			}

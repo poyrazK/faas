@@ -252,6 +252,22 @@ echo "now=$(date +%s)"`
 		}
 	})
 
+	// adr: 20261027090010 amendment 2
+	t.Run("partial outputs and the deadline", func(t *testing.T) {
+		req := request(5, `echo "{\"deadline\":$GREGALE_RUN_DEADLINE,\"now\":$(date +%s)}" > /work/output/result.json
+echo half > /work/output/notes.md; sleep 600`)
+		req.PartialOutputs, req.Env[api.AgentRunTimeoutEnv] = true, "5"
+		result, _ := run(t, "agent-run-partial", 1024, req, nil)
+		var told struct{ Deadline, Now int64 }
+		if err := json.Unmarshal(result.Result, &told); err != nil || result.Status != agentrunproto.StatusTimedOut ||
+			len(result.Files) != 1 || string(result.Files[0].Content) != "half\n" {
+			t.Fatalf("result %+v %v", result, err)
+		}
+		if left := told.Deadline - told.Now; left < 3 || left > 5 {
+			t.Fatalf("told %d s are left of 5", left)
+		}
+	})
+
 	t.Run("times out", func(t *testing.T) {
 		result, took := run(t, "agent-run-timeout", 1024, request(3, `trap '' TERM; sleep 600`), nil)
 		if result.Status != agentrunproto.StatusTimedOut {
@@ -392,4 +408,42 @@ func metalInputImage(t *testing.T) (string, agentrunproto.Checkout) {
 	}
 	return path, agentrunproto.Checkout{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(archive.Len()),
 		MaxExtractedBytes: 1 << 20, MaxEntries: 100}
+}
+
+// adr: 20261223120000 §6 — a run boots the agent's own image, a full root
+// filesystem of another distribution, and leaves the image as it was.
+func TestMetalAgentRunFromItsOwnImage(t *testing.T) {
+	kernel := os.Getenv("FAAS_TEST_KERNEL")
+	base := os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
+	imageRoot := os.Getenv("FAAS_TEST_SANDBOX_IMAGE_ROOT")
+	if kernel == "" || base == "" || imageRoot == "" {
+		t.Skip("set FAAS_TEST_KERNEL, FAAS_TEST_AGENT_RUN_BASE and FAAS_TEST_SANDBOX_IMAGE_ROOT (an unpacked Debian image; the agent base is Alpine)")
+	}
+	withCgroupRootAt(t, "/sys/fs/cgroup")
+	image := sellerImageDrive(t, imageRoot)
+	before := fileSHA256(t, image)
+	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	ctx := context.Background()
+	const id = "agent-run-image"
+	// LayerKey is the preset's platform layer; ImageKey replaces it.
+	if _, err := m.WakeAgentRun(ctx, AgentRunWakeRequest{Instance: id, AccountID: "acct-agent-run", Plan: api.PlanPro,
+		BaseKey: base, LayerKey: agentRunLayer(t), ImageKey: image, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000}); err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), id) })
+	script := `set -e
+. /etc/os-release; echo "id=$ID uid=$(id -u)"; cat /input/prompt.txt
+mkdir -p /work/output; echo '{"verdict":"ok"}' > /work/output/result.json`
+	result, _, err := m.RunAgent(ctx, id, agentrunproto.Request{Version: agentrunproto.Version, RunID: "run-image", Command: []string{"sh", "-c", script},
+		Files:      []agentrunproto.File{{Path: "prompt.txt", Content: []byte("triage PR 7")}},
+		TimeoutSec: 60, MaxLogBytes: 1 << 20, MaxResultBytes: 64 << 10, MaxOutputFiles: 8, MaxOutputBytes: 1 << 20}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(result.Stdout); result.Status != agentrunproto.StatusSucceeded || !strings.Contains(out, "id=debian uid=1000") || !strings.Contains(out, "triage PR 7") {
+		t.Fatalf("status %s failure %q\nstdout %s\nstderr %s", result.Status, result.FailureCode, out, result.Stderr)
+	}
+	if fileSHA256(t, image) != before {
+		t.Error("the run changed the shared image")
+	}
 }

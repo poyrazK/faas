@@ -11,6 +11,134 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const appRevisionPinTTL = `-- name: AppRevisionPinTTL :one
+SELECT coalesce((manifest->>'revision_pin_ttl_seconds')::int, 0)::int FROM apps WHERE id = $1::uuid
+`
+
+func (q *Queries) AppRevisionPinTTL(ctx context.Context, db DBTX, appID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, appRevisionPinTTL, appID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const appScopeHasLiveDeployment = `-- name: AppScopeHasLiveDeployment :one
+SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = $1::uuid AND d.scope = $2::text
+  AND d.status = 'live' AND d.deleted_at IS NULL)
+`
+
+type AppScopeHasLiveDeploymentParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+func (q *Queries) AppScopeHasLiveDeployment(ctx context.Context, db DBTX, arg AppScopeHasLiveDeploymentParams) (bool, error) {
+	row := db.QueryRow(ctx, appScopeHasLiveDeployment, arg.AppID, arg.Scope)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const copyProjectReleaseStartSecrets = `-- name: CopyProjectReleaseStartSecrets :many
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+SELECT s.account_id, s.app_id, 'production', s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class, coalesce(s.value_changed_at, s.updated_at)
+FROM app_secrets s WHERE s.app_id = ANY($1::uuid[]) AND s.scope = 'default'
+  AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL
+ORDER BY s.app_id, s.key
+ON CONFLICT (app_id, scope, key) DO NOTHING
+RETURNING app_id::text AS app_id, key
+`
+
+type CopyProjectReleaseStartSecretsRow struct {
+	AppID string
+	Key   string
+}
+
+func (q *Queries) CopyProjectReleaseStartSecrets(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]CopyProjectReleaseStartSecretsRow, error) {
+	rows, err := db.Query(ctx, copyProjectReleaseStartSecrets, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CopyProjectReleaseStartSecretsRow{}
+	for rows.Next() {
+		var i CopyProjectReleaseStartSecretsRow
+		if err := rows.Scan(&i.AppID, &i.Key); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const copyProjectReleaseStartVariables = `-- name: CopyProjectReleaseStartVariables :many
+INSERT INTO app_envs (account_id, app_id, scope, key, value)
+SELECT e.account_id, e.app_id, 'production', e.key, e.value
+FROM app_envs e WHERE e.app_id = ANY($1::uuid[]) AND e.scope = 'default'
+ORDER BY e.app_id, e.key
+ON CONFLICT (app_id, scope, key) DO NOTHING
+RETURNING app_id::text AS app_id, key
+`
+
+type CopyProjectReleaseStartVariablesRow struct {
+	AppID string
+	Key   string
+}
+
+func (q *Queries) CopyProjectReleaseStartVariables(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]CopyProjectReleaseStartVariablesRow, error) {
+	rows, err := db.Query(ctx, copyProjectReleaseStartVariables, appIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CopyProjectReleaseStartVariablesRow{}
+	for rows.Next() {
+		var i CopyProjectReleaseStartVariablesRow
+		if err := rows.Scan(&i.AppID, &i.Key); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteCopiedProjectReleaseStartSecrets = `-- name: DeleteCopiedProjectReleaseStartSecrets :exec
+DELETE FROM app_secrets s USING (SELECT unnest($1::uuid[]) AS app_id, unnest($2::text[]) AS key) copied
+WHERE s.app_id = copied.app_id AND s.key = copied.key AND s.scope = 'production'
+  AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL
+`
+
+type DeleteCopiedProjectReleaseStartSecretsParams struct {
+	AppIds []pgtype.UUID
+	Keys   []string
+}
+
+func (q *Queries) DeleteCopiedProjectReleaseStartSecrets(ctx context.Context, db DBTX, arg DeleteCopiedProjectReleaseStartSecretsParams) error {
+	_, err := db.Exec(ctx, deleteCopiedProjectReleaseStartSecrets, arg.AppIds, arg.Keys)
+	return err
+}
+
+const deleteCopiedProjectReleaseStartVariables = `-- name: DeleteCopiedProjectReleaseStartVariables :exec
+DELETE FROM app_envs e USING (SELECT unnest($1::uuid[]) AS app_id, unnest($2::text[]) AS key) copied
+WHERE e.app_id = copied.app_id AND e.key = copied.key AND e.scope = 'production'
+`
+
+type DeleteCopiedProjectReleaseStartVariablesParams struct {
+	AppIds []pgtype.UUID
+	Keys   []string
+}
+
+func (q *Queries) DeleteCopiedProjectReleaseStartVariables(ctx context.Context, db DBTX, arg DeleteCopiedProjectReleaseStartVariablesParams) error {
+	_, err := db.Exec(ctx, deleteCopiedProjectReleaseStartVariables, arg.AppIds, arg.Keys)
+	return err
+}
+
 const deleteOwnedProject = `-- name: DeleteOwnedProject :execrows
 DELETE FROM projects WHERE account_id = $1::uuid AND id = $2::uuid
 `
@@ -48,6 +176,30 @@ func (q *Queries) DeleteProjectCloneConfigurationOwnership(ctx context.Context, 
 	return err
 }
 
+const deleteStaleProjectReleaseStartSecrets = `-- name: DeleteStaleProjectReleaseStartSecrets :exec
+DELETE FROM app_secrets p WHERE p.app_id = ANY($1::uuid[]) AND p.scope = 'production'
+  AND p.managed_postgres_binding_id IS NULL AND p.managed_object_storage_credential_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM app_secrets d WHERE d.app_id = p.app_id AND d.scope = 'default' AND d.key = p.key
+    AND coalesce(d.value_hash, md5(d.ciphertext)) = coalesce(p.value_hash, md5(p.ciphertext)))
+`
+
+func (q *Queries) DeleteStaleProjectReleaseStartSecrets(ctx context.Context, db DBTX, appIds []pgtype.UUID) error {
+	_, err := db.Exec(ctx, deleteStaleProjectReleaseStartSecrets, appIds)
+	return err
+}
+
+const deleteStaleProjectReleaseStartVariables = `-- name: DeleteStaleProjectReleaseStartVariables :exec
+DELETE FROM app_envs p WHERE p.app_id = ANY($1::uuid[]) AND p.scope = 'production'
+  AND NOT EXISTS (SELECT 1 FROM app_envs d WHERE d.app_id = p.app_id AND d.scope = 'default' AND d.key = p.key AND d.value = p.value)
+`
+
+// Removes production values the default lane does not have, or has with other
+// content. Production does not serve them; the caller confirmed the replacement.
+func (q *Queries) DeleteStaleProjectReleaseStartVariables(ctx context.Context, db DBTX, appIds []pgtype.UUID) error {
+	_, err := db.Exec(ctx, deleteStaleProjectReleaseStartVariables, appIds)
+	return err
+}
+
 const deploymentActivationServingMatches = `-- name: DeploymentActivationServingMatches :one
 SELECT (count(*) = 1 AND coalesce(bool_and(
   d.traffic_percent = 100 AND d.id IN ($1::uuid, $2::uuid)
@@ -75,6 +227,16 @@ func (q *Queries) DeploymentActivationServingMatches(ctx context.Context, db DBT
 	var matches bool
 	err := row.Scan(&matches)
 	return matches, err
+}
+
+const ensureAppRuntimeConfigChange = `-- name: EnsureAppRuntimeConfigChange :exec
+INSERT INTO app_runtime_config_changes(app_id, changed_at) VALUES ($1::uuid, clock_timestamp())
+ON CONFLICT (app_id) DO NOTHING
+`
+
+func (q *Queries) EnsureAppRuntimeConfigChange(ctx context.Context, db DBTX, appID pgtype.UUID) error {
+	_, err := db.Exec(ctx, ensureAppRuntimeConfigChange, appID)
+	return err
 }
 
 const environmentOnlyProjectAppIDs = `-- name: EnvironmentOnlyProjectAppIDs :many
@@ -124,6 +286,23 @@ func (q *Queries) EnvironmentOnlyProjectAppIDs(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	return items, nil
+}
+
+const markProjectReleaseStartBindingsDeleting = `-- name: MarkProjectReleaseStartBindingsDeleting :exec
+UPDATE managed_postgres_bindings SET state = 'deleting', attempt_count = 0, last_error_code = NULL, retry_at = clock_timestamp(), updated_at = clock_timestamp()
+WHERE id = ANY($1::uuid[]) AND account_id = $2::uuid AND scope = 'production' AND state NOT IN ('deleting', 'deleted')
+`
+
+type MarkProjectReleaseStartBindingsDeletingParams struct {
+	Ids       []pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// The binding reconciler revokes these. A current lease is kept, so a login
+// still being made is not revoked before it exists.
+func (q *Queries) MarkProjectReleaseStartBindingsDeleting(ctx context.Context, db DBTX, arg MarkProjectReleaseStartBindingsDeletingParams) error {
+	_, err := db.Exec(ctx, markProjectReleaseStartBindingsDeleting, arg.Ids, arg.AccountID)
+	return err
 }
 
 const projectEnvironmentAppIDs = `-- name: ProjectEnvironmentAppIDs :many
@@ -249,4 +428,94 @@ func (q *Queries) ProjectServiceHasDeletedApp(ctx context.Context, db DBTX, arg 
 	var deleted bool
 	err := row.Scan(&deleted)
 	return deleted, err
+}
+
+const readProjectReleaseStart = `-- name: ReadProjectReleaseStart :many
+SELECT a.id::text AS app_id, a.slug,
+  coalesce((a.manifest->>'revision_pin_ttl_seconds')::int, 0)::int AS retention_seconds,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', d.id, 'scope', coalesce(nullif(d.scope, ''), 'default'), 'percent', d.traffic_percent) ORDER BY d.id)
+    FROM deployments d WHERE d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+      AND d.scope IN ('', 'default', 'production')), '[]'::jsonb)::jsonb AS deployments,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('scope', e.scope, 'key', e.key, 'digest', md5(e.value)) ORDER BY e.scope, e.key)
+    FROM app_envs e WHERE e.app_id = a.id AND e.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS variables,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('scope', s.scope, 'key', s.key, 'digest', coalesce(s.value_hash, md5(s.ciphertext)),
+      'managed', CASE WHEN s.managed_postgres_binding_id IS NOT NULL THEN 'postgres' WHEN s.managed_object_storage_credential_id IS NOT NULL THEN 'object_storage' ELSE '' END) ORDER BY s.scope, s.key)
+    FROM app_secrets s WHERE s.app_id = a.id AND s.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS secrets,
+  (SELECT count(*) FROM app_envs e WHERE e.app_id = a.id)::int AS variable_count,
+  (SELECT count(*) FROM app_secrets s WHERE s.app_id = a.id
+    AND s.managed_postgres_binding_id IS NULL AND s.managed_object_storage_credential_id IS NULL)::int AS secret_count,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'scope', b.scope, 'key', b.environment_key, 'database', b.database_id, 'access', b.access,
+      'blocked', CASE WHEN b.access NOT IN ('read_write', 'read_only', 'replica_only', 'migration', 'session') THEN 'access'
+        WHEN EXISTS (SELECT 1 FROM native_postgres_binding_timeouts t WHERE t.binding_id = b.id
+          AND (t.statement_timeout_ms > 0 OR t.lock_timeout_ms > 0 OR t.idle_in_transaction_session_timeout_ms > 0)) THEN 'timeouts'
+        WHEN b.state <> 'ready' OR b.rotation_previous_generation IS NOT NULL OR b.cutover_id IS NOT NULL THEN 'not_ready' ELSE '' END) ORDER BY b.scope, b.environment_key)
+    FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.scope IN ('default', 'production') AND b.state <> 'deleted'), '[]'::jsonb)::jsonb AS postgres_bindings,
+  (SELECT count(*) FROM managed_postgres_bindings b WHERE b.app_id = a.id AND b.state <> 'deleted')::int AS postgres_binding_count,
+  array_remove(ARRAY[
+    CASE WHEN EXISTS (SELECT 1 FROM object_storage_s3_credentials c WHERE c.managed_app_id = a.id AND c.managed_scope IN ('default', 'production') AND c.status = 'active') THEN 'object_storage' END,
+    CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
+    CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,
+    CASE WHEN EXISTS (SELECT 1 FROM customer_operation_definitions o WHERE o.app_id = a.id AND o.scope = 'default') THEN 'operations' END,
+    CASE WHEN EXISTS (SELECT 1 FROM app_mcp_readiness_policies p WHERE p.app_id = a.id) THEN 'mcp_readiness' END,
+    CASE WHEN EXISTS (SELECT 1 FROM app_binding_release_policies p WHERE p.app_id = a.id AND p.scope IN ('default', 'production') AND p.mode = 'enforce') THEN 'binding_policy' END
+  ], NULL)::text[] AS connections
+FROM apps a
+WHERE a.account_id = $1::uuid AND a.project_id = $2::uuid
+  AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+  AND a.id = ANY($3::uuid[])
+ORDER BY a.slug
+`
+
+type ReadProjectReleaseStartParams struct {
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	AppIds    []pgtype.UUID
+}
+
+type ReadProjectReleaseStartRow struct {
+	AppID                string
+	Slug                 string
+	RetentionSeconds     int32
+	Deployments          []byte
+	Variables            []byte
+	Secrets              []byte
+	VariableCount        int32
+	SecretCount          int32
+	PostgresBindings     []byte
+	PostgresBindingCount int32
+	Connections          []string
+}
+
+// One row per production app (ADR-20261223170000). Values never leave the
+// database: variables and secrets are compared by digest.
+func (q *Queries) ReadProjectReleaseStart(ctx context.Context, db DBTX, arg ReadProjectReleaseStartParams) ([]ReadProjectReleaseStartRow, error) {
+	rows, err := db.Query(ctx, readProjectReleaseStart, arg.AccountID, arg.ProjectID, arg.AppIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectReleaseStartRow{}
+	for rows.Next() {
+		var i ReadProjectReleaseStartRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Slug,
+			&i.RetentionSeconds,
+			&i.Deployments,
+			&i.Variables,
+			&i.Secrets,
+			&i.VariableCount,
+			&i.SecretCount,
+			&i.PostgresBindings,
+			&i.PostgresBindingCount,
+			&i.Connections,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

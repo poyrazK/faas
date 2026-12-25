@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -83,6 +85,15 @@ const (
 	// CodeAgentBucketNotFound: a bucket delivery names a bucket the account
 	// does not have.
 	CodeAgentBucketNotFound = "agent_bucket_not_found"
+	// CodeAgentManaged: an app's gregale.yaml manages the agent, so only a
+	// deploy of that app changes it (ADR-20261223120000 §3).
+	CodeAgentManaged = "agent_managed"
+	// CodeAgentNotReleased: a run names no version, and no live release of
+	// the agent's app includes the agent.
+	CodeAgentNotReleased = "agent_not_released"
+	// CodeAgentEndpointNotFound: a webhook trigger of a gregale.yaml names
+	// an inbound endpoint the app does not have.
+	CodeAgentEndpointNotFound = "agent_endpoint_not_found"
 	// CodeIssueExplanationIntegration: an explanation needs one usable model
 	// integration, and the account has none or did not say which.
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
@@ -236,6 +247,15 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// What a run knows about its own limits (ADR-20261027090010 amendment 2): how
+// long it may take, the Unix time it is stopped at, and what its model calls
+// may cost.
+const (
+	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
+	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
+	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
+)
+
 // AgentCapabilityBrowse is the capability gateway's gregale_browse tool
 // (ADR-20261027090016 amendment 4): the agent tool catalog's browse, which
 // apid admits as a browser sandbox task for the run.
@@ -293,6 +313,28 @@ type AgentCapabilityPolicy struct {
 type AgentCapabilityTool struct {
 	Name string `json:"name"`
 	Mode string `json:"mode"`
+	// Approver is who may decide a call that waits: only the seller, or also
+	// the platform tenant the run is for (ADR-20261222164500 §8). Empty is
+	// the seller.
+	Approver string `json:"approver,omitempty"`
+}
+
+// Who decides a tool's approvals.
+const (
+	AgentApproverSeller   = "seller"
+	AgentApproverCustomer = "customer"
+)
+
+// Approver is who may decide a waiting call of the tool.
+func (p *AgentCapabilityPolicy) Approver(tool string) string {
+	if p != nil {
+		for _, t := range p.Tools {
+			if t.Name == tool && t.Approver == AgentApproverCustomer {
+				return AgentApproverCustomer
+			}
+		}
+	}
+	return AgentApproverSeller
 }
 
 // AgentCapabilityBudgets are a run's capability budgets. ToolCalls 0 takes
@@ -417,6 +459,8 @@ type AgentRunApproval struct {
 	Tool             string `json:"tool"`
 	ArgumentsSHA256  string `json:"arguments_sha256"`
 	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
 	// Reason is why the call waits: policy or taint.
 	Reason    string     `json:"reason,omitempty"`
 	State     string     `json:"state"`
@@ -440,15 +484,28 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string    `json:"approval_id"`
-	RunID            string    `json:"run_id"`
-	AgentID          string    `json:"agent_id"`
-	Tenant           string    `json:"tenant,omitempty"`
-	Tool             string    `json:"tool"`
-	ArgumentsSHA256  string    `json:"arguments_sha256"`
-	ArgumentsSummary string    `json:"arguments_summary"`
-	Reason           string    `json:"reason,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	ApprovalID       string `json:"approval_id"`
+	RunID            string `json:"run_id"`
+	AgentID          string `json:"agent_id"`
+	Tenant           string `json:"tenant,omitempty"`
+	Tool             string `json:"tool"`
+	ArgumentsSHA256  string `json:"arguments_sha256"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	// Approver is customer when the run's tenant may decide the call too.
+	Approver  string    `json:"approver,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AgentRunArgumentsIncomplete reports whether an approval's summary differs
+// from the arguments its digest names: it was cut at
+// AgentRunApprovalSummaryMaxBytes, or it held bytes that cannot be shown. The
+// approver must know, because the call sends all of them.
+func AgentRunArgumentsIncomplete(summary, argumentsSHA256 string) bool {
+	sum := sha256.Sum256([]byte(summary))
+	return hex.EncodeToString(sum[:]) != argumentsSHA256
 }
 
 // ToolCallBudget is the run's tool-call budget on plan: the policy's, capped
@@ -485,7 +542,14 @@ type Agent struct {
 	Version       *AgentVersion `json:"version,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
+	// AppID is the app whose gregale.yaml manages the agent
+	// (ADR-20261223120000 §3).
+	AppID string `json:"app_id,omitempty"`
 }
+
+// IssueExplainerAgentPrefix names the agents the platform makes to explain
+// issues.
+const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {
@@ -569,6 +633,9 @@ type AgentOutputFile struct {
 
 // AgentRunOutputs is a finished run's stored outputs.
 type AgentRunOutputs struct {
+	// Partial marks what a run that did not succeed left behind: it may be
+	// incomplete, and it is never delivered.
+	Partial      bool               `json:"partial,omitempty"`
 	Result       json.RawMessage    `json:"result,omitempty"`
 	Files        []AgentOutputFile  `json:"files"`
 	LogTail      string             `json:"log_tail"`

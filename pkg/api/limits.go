@@ -792,6 +792,18 @@ const (
 // the method, country, network owner and email domain stay with the account.
 const SignupFactsPersonalRetention = 90 * 24 * time.Hour
 
+// Docs feedback (ADR-20261223190000): an account's reports in 24 hours, the
+// size of one report, how long meterd keeps them, and the operator list's
+// bounds. The character limits are mirrored by docs_feedback's CHECKs.
+const (
+	DocsFeedbackPerDay           = 20
+	DocsFeedbackPageMaxChars     = 200
+	DocsFeedbackMessageMaxChars  = 2_000
+	DocsFeedbackRetention        = 180 * 24 * time.Hour
+	DocsFeedbackListDefaultLimit = 100
+	DocsFeedbackListMaxLimit     = 500
+)
+
 // MCPBrowserAuthorizationTTL bounds connection setup, including sign-in, MFA
 // and consent (ADR-20261117173000). It applies to the browser transaction and
 // purpose-bound native approval code and their form tokens, not the final
@@ -1194,7 +1206,19 @@ const (
 	// Customer API keys (ADR-20261216185411): live keys per workspace, name
 	// bytes, lifetime in days (default and maximum), the keys a list shows
 	// and how often a key's last use is recorded.
-	ProductControlMaxKeysPerWorkspace    = 20
+	ProductControlMaxKeysPerWorkspace = 20
+	// ProductControlMCPIdempotencyKeyMaxBytes bounds the idempotency_key a
+	// customer MCP start tool takes (ADR-20261223083954).
+	ProductControlMCPIdempotencyKeyMaxBytes = 128
+	// ProductControlMCPPathMaxBytes bounds a catalog's mcp.path.
+	ProductControlMCPPathMaxBytes = 64
+	// ProductControlMCPWorkspaceChoices bounds the workspaces the customer
+	// MCP server lists when a signed-in member must choose one.
+	ProductControlMCPWorkspaceChoices = 20
+	// ProductControlMCPDiscoveryPerMinute bounds, per client address, the
+	// customer MCP server's answers to calls with no credential (the 401
+	// that says where to sign in). They do not count as failed sign-ins.
+	ProductControlMCPDiscoveryPerMinute  = 120
 	ProductControlKeyNameMaxBytes        = 64
 	ProductControlKeyDefaultDays         = 90
 	ProductControlKeyMaxDays             = 365
@@ -2511,6 +2535,29 @@ const (
 	// PlatformTenantFeatureFirstRetryAfter is that wait when there is no
 	// earlier answer to use, so one slow read refuses for a moment only.
 	PlatformTenantFeatureFirstRetryAfter = 250 * time.Millisecond
+)
+
+// Refusals counted per platform tenant and UTC day (ADR-20261223121500 §2).
+const (
+	// PlatformTenantRefusalFlushInterval is how often a gateway writes the
+	// refusals it counted, and PlatformTenantRefusalFlushTimeout bounds one
+	// write.
+	PlatformTenantRefusalFlushInterval = 15 * time.Second
+	PlatformTenantRefusalFlushTimeout  = 5 * time.Second
+	// PlatformTenantRefusalBufferMax bounds the tenant, day, kind and
+	// feature counts a gateway holds between writes.
+	PlatformTenantRefusalBufferMax = 10_000
+	// PlatformTenantRefusalDays is how long the daily counts are kept.
+	PlatformTenantRefusalDays = 30
+)
+
+// Upgrade signals (ADR-20261223121500 §3): a customer refused on
+// UpgradeSignalMinDays of the last UpgradeSignalWindowDays UTC days, or
+// UpgradeSignalDayRefusals times in one of them, wants more than its plan.
+const (
+	UpgradeSignalWindowDays  = 7
+	UpgradeSignalMinDays     = 2
+	UpgradeSignalDayRefusals = 20
 )
 
 // Self-serve tenant plan changes (ADR-20261219084814).
@@ -4196,6 +4243,10 @@ const (
 	// response does not fit the budget left (ADR-20261128190000). Below it
 	// the call is refused: an answer cut that short is rarely useful.
 	OutboundAIBudgetOutputCapMinTokens int64 = 256
+	// OutboundAIThinkingBudgetMinTokens is the least thinking budget the
+	// Messages API takes; a body with one gets no output ceiling too low to
+	// hold it (ADR-20261224143815).
+	OutboundAIThinkingBudgetMinTokens int64 = 1024
 	// A generation call that names no output ceiling reserves its model's
 	// longest response from the price catalog for its cost, or this for a
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
@@ -4265,9 +4316,10 @@ const (
 	// OutboundAICustomerThresholdPercent is the share of a customer's daily
 	// limit whose first crossing publishes ai.customer_limit_threshold;
 	// the once-a-day markers behind both customer limit events are kept
-	// OutboundAICustomerLimitEventRetentionDays.
+	// OutboundAICustomerLimitEventRetentionDays, so upgrade signals and
+	// customer health read their whole window.
 	OutboundAICustomerThresholdPercent        = 80
-	OutboundAICustomerLimitEventRetentionDays = 2
+	OutboundAICustomerLimitEventRetentionDays = UpgradeSignalWindowDays
 	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
 	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
 	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
@@ -4472,7 +4524,7 @@ const (
 	// stay, the deadline of one candidate or judge call, how long one may
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
-	OutboundAIEvaluationSampleMax               = 50
+	OutboundAIEvaluationSampleMax               = 200
 	AIComparisonMaxCases                        = 10
 	AIComparisonMaxBytes                        = 64 << 10
 	AIComparisonMaxText                         = 8192
@@ -4491,8 +4543,17 @@ const (
 	OutboundAIEvaluationRetentionDays           = 30
 	OutboundAIEvaluationCallTimeoutSeconds      = 120
 	OutboundAIEvaluationInterruptedAfterMinutes = 90
-	OutboundAIEvaluationParallelCalls           = 4
-	OutboundAIEvaluationJudgeErrorMaxPercent    = 50
+	// Evaluations outboundd runs at once, in all and of one account, so long
+	// ones do not hold up every other account's (ADR-20261223220000). Two of
+	// an account: one a restart cut short counts until it is interrupted.
+	OutboundAIEvaluationWorkers           = 4
+	OutboundAIEvaluationWorkersPerAccount = 2
+	// Schedules (ADR-20261223220000): hours between a target's evaluations.
+	OutboundAIEvaluationEveryHoursMin        = 6
+	OutboundAIEvaluationEveryHoursMax        = 168
+	OutboundAIEvaluationEveryHoursDefault    = 24
+	OutboundAIEvaluationParallelCalls        = 4
+	OutboundAIEvaluationJudgeErrorMaxPercent = 50
 )
 
 // Managed realtime resume bounds per node and per connection. Each plan's
@@ -6527,6 +6588,14 @@ type Limits struct {
 	// rate, so many integrations cannot multiply one account's load on the
 	// gateway's shared state (ADR 20261027132936 amendment 2).
 	OutboundAIAccountRatePerSecondMax int
+	// OutboundAIAgentIntegrationsMax, OutboundAIAgentRequestsPerDayMax and
+	// OutboundAIAgentMaxInFlightMax are the agent allowance
+	// (ADR-20261223163000 slice 3): the only use of the AI gateway on a plan
+	// that does not include it. The account's own key pays for the calls. All
+	// are zero on a plan that includes the gateway.
+	OutboundAIAgentIntegrationsMax   int
+	OutboundAIAgentRequestsPerDayMax int64
+	OutboundAIAgentMaxInFlightMax    int
 	// OutboundAISemanticCacheAllowed lets an AI integration answer calls
 	// whose wording means the same as a cached one (ADR 20261112194947).
 	OutboundAISemanticCacheAllowed bool
@@ -8315,7 +8384,7 @@ var planLimits = map[Plan]Limits{
 		EnvironmentBranches:       1, // one 24 h branch without data (ADR-20261031193635 amendment 2026-12-22)
 		EnvironmentBranchMaxHours: 24,
 		OutboundRequestsPerDayMax: 100_000,
-		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
+		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIAgentIntegrationsMax: 1, OutboundAIAgentRequestsPerDayMax: 1_000, OutboundAIAgentMaxInFlightMax: 2, OutboundAIPromptsMax: 0, AgentContextPackagesMax: 0, AgentContextStoredBytesMax: 0, AgentContextRunRetentionDays: 0, AgentContextsMax: 0, AgentContextSourcesMax: 0, AgentContextImageMaxMB: 0, AgentContextVersionsRetained: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
 
 		DeploysPerHour:        10,
@@ -10605,6 +10674,16 @@ const (
 	// that stays down, or a build that keeps taking vmmd down, cannot hold
 	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
+	// BuildBaseScanRetryDelay is how long builderd waits, after vmmd refused
+	// a builder VM because the builder base has no finished vulnerability
+	// scan, before it returns the build to the queue. A release that carries
+	// a new builder base is in that state from the base's publication until
+	// its scan ends (about 1 to 6 minutes on production).
+	BuildBaseScanRetryDelay = 30 * time.Second
+	// BuildBaseScanMaxWait is how long after that first refusal a build is
+	// still returned to the queue on the next one. Past it the scan has
+	// failed or hangs, and the build fails as a build infrastructure failure.
+	BuildBaseScanMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -12005,6 +12084,13 @@ const (
 	// that a clean restart fixes; a repeat means the account's own code.
 	EgressFanoutHoldRecycles      = 2
 	EgressFanoutHoldWindowSeconds = 3600
+	// SandboxEgressAbuseRepeatSeconds is how long a sandbox session that was
+	// told to stop for an egress abuse signal has before the signal counts
+	// again (ADR-20261112121456 amendment 2). A persistent session cannot
+	// pause while a call runs in it, so one that keeps going past this
+	// reaches the account hold. It is the minute the signals are summed over
+	// plus two of vmmd's 15 s samples, so no connection counts twice.
+	SandboxEgressAbuseRepeatSeconds = 90
 	// ADR-373 DNS-gated egress: a resolved address stays reachable for its
 	// DNS TTL clamped to [DNSGatedEgressMinTTLSeconds,
 	// DNSGatedEgressMaxTTLSeconds]. The floor covers clients that cache
@@ -13182,10 +13268,21 @@ const (
 	// SandboxPreviewTokenTTLSec is a private preview token's life, and the
 	// preview cookie's.
 	SandboxPreviewTokenTTLSec = 3600
+	// SandboxPreviewUserDataMaxBytes bounds the JSON a preview token carries
+	// for its user, as compact ASCII (ADR-20261223210000 §1).
+	SandboxPreviewUserDataMaxBytes = 512
+	// SandboxUsageGroupsMax bounds the label values one sandbox usage
+	// report lists (ADR-20261223210000 §3); its totals cover them all.
+	SandboxUsageGroupsMax = 1000
 	// SandboxPreviewConnsPerSession bounds a session's open preview
 	// connections, each of which holds one of guest-init's 64 operations.
 	SandboxPreviewConnsPerSession = 32
 )
+
+// SandboxIdentity is whether a plan's sessions may have an OIDC identity
+// (ADR-20261223213000). Free sessions reach package registries only, so they
+// could not use one.
+var SandboxIdentity = [4]bool{false, true, true, true}
 
 // Sandbox CLI requests are limited per sandbox, with a separate database
 // concurrency budget to leave connections available for control-plane work.
@@ -13195,9 +13292,101 @@ const (
 	SandboxCLIDBConcurrency     = 2
 )
 
+// Agent offers (ADR-20261222164500).
+const (
+	// AgentOfferPriceMaxMillicents bounds one run's price: $10,000. No
+	// usage-priced run charges more either.
+	AgentOfferPriceMaxMillicents int64 = 1_000_000_000
+	// AgentOfferComputePriceMaxMillicents bounds what a usage-priced offer
+	// asks for a GB-hour of run memory: $100.
+	AgentOfferComputePriceMaxMillicents int64 = 10_000_000
+	// AgentPlanIncludedRunsMax bounds the runs of one agent a tenant plan
+	// includes per month.
+	AgentPlanIncludedRunsMax int64 = 1_000_000
+	// AgentPlanStartLimitMax bounds a tenant plan's own start limits for one
+	// agent (max_runs_per_day, max_concurrent).
+	AgentPlanStartLimitMax = 1_000_000
+	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
+	AgentOfferSchemaMaxBytes = 32 << 10
+	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
+	AgentCustomerInputBytes = 64 << 10
+	// AgentCustomerStartSharePercent is the share of the account's
+	// concurrent, queued and daily runs that its customers' own starts may
+	// take, so they never block the seller's.
+	AgentCustomerStartSharePercent = 50
+	// AgentCustomerMonthlySpendDefaultCents is what one customer's own starts
+	// may cost it in a UTC month until the seller sets another limit.
+	AgentCustomerMonthlySpendDefaultCents int64 = 5_000
+	// AgentCustomerLinkTTLSec is how long a customer has to open the link to
+	// its agents page, and AgentCustomerSessionTTLSec how long the session it
+	// becomes lasts.
+	AgentCustomerLinkTTLSec    = 600
+	AgentCustomerSessionTTLSec = 8 * 3600
+	// AgentCustomerPageOpensPerIPPerMinute bounds the links one client
+	// address may try to open.
+	AgentCustomerPageOpensPerIPPerMinute = 20
+	// AgentCustomerPageCallsPerMinute bounds the calls of one session of the
+	// page, which are not taken from the seller's API budget. An open run
+	// makes about 60 a minute.
+	AgentCustomerPageCallsPerMinute = 300
+	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
+	// seller.
+	AgentCustomerPageSellerNameMaxChars = 100
+)
+
+// AgentCustomerShare is the part of an account limit that runs its customers
+// start may take: at least one, unless the account has none.
+func AgentCustomerShare(limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	return max(1, limit*AgentCustomerStartSharePercent/100)
+}
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
+
+	// AgentOffersPerAccount caps the agents an account offers to its
+	// platform tenants (ADR-20261222164500).
+	AgentOffersPerAccount = [4]int{0, 3, 20, 100}
+
+	// AgentCustomerStartsPerTenantPerDay caps the runs one platform tenant
+	// starts itself per UTC day; a tenant plan can lower it per agent.
+	AgentCustomerStartsPerTenantPerDay = [4]int{0, 50, 500, 5_000}
+
+	// AgentsPerManifest caps the agents one gregale.yaml declares
+	// (ADR-20261223120000).
+	AgentsPerManifest = [4]int{0, 5, 20, 50}
+
+	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
+	// declares; each also counts toward the app's WorkflowMaxPerApp.
+	AgentTriggersPerAgent = 5
+
+	// AgentTestsPerAgent caps the test cases one agent declares, and
+	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
+	AgentTestsPerAgent = 10
+	AgentTestExpectMax = 20
+	// AgentTestAttempts is how often a case that could not run is started
+	// before it is reported as unavailable.
+	AgentTestAttempts = 3
+	// AgentTestGateMaxSec bounds how long a deployment waits for its cases,
+	// which also wait their turn under the plan's concurrent runs.
+	AgentTestGateMaxSec = 3 * 60 * 60
+	// AgentTestBatch bounds the cases one worker pass handles.
+	AgentTestBatch = 20
+
+	// AgentImagesPerAccount caps the images Gregale keeps for an account's
+	// agents that are built from their repositories (ADR-20261223120000 §6).
+	// Each is a platform-managed app, counted here instead of in DeployedApps.
+	AgentImagesPerAccount = [4]int{0, 10, 50, 200}
+	// AgentImageSweepBatch bounds the unused images one sweep removes.
+	AgentImageSweepBatch = 20
+
+	// AgentDevSourceBytesPerAccount caps the working files kept for dev runs
+	// (ADR-20261223120000 §7). An upload over it removes the account's files
+	// that no unfinished run needs.
+	AgentDevSourceBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
 
 	// OAuthClientsPerAccount caps the providers' OAuth clients an account
 	// registers for its tenants' connections (ADR-20261027090017).
@@ -13873,7 +14062,8 @@ var (
 	// kept SandboxToolCallRetentionDays for its result, then pruned.
 	// SandboxToolCallStartSec bounds the wait for a call's session before
 	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
-	// request's wait for the result.
+	// request's wait for the result; it stays below RequestBudgetMax so the
+	// request still answers with the unfinished call.
 	SandboxToolCallsActiveMax = [4]int{0, 5, 20, 100}
 	// SandboxToolGrantCallsActiveMax bounds the queued and running calls
 	// grantees hold on the owner's account together, below
@@ -13885,7 +14075,7 @@ var (
 	// SandboxToolCallFilesSec bounds the archive of the files a call's
 	// command left under SandboxToolFilesDir.
 	SandboxToolCallFilesSec   = 600
-	SandboxToolCallWaitMaxSec = 60
+	SandboxToolCallWaitMaxSec = 25
 	// SandboxToolCallsPageDefault and SandboxToolCallsPageMax bound one page
 	// of a tool's call history (ADR-20261218142233 amendment 3).
 	SandboxToolCallsPageDefault = 50
@@ -13980,10 +14170,15 @@ var (
 	// sessions on the node (an eighth of the node's), so one tenant cannot
 	// hold the node's streams and push its neighbours to Docker Hub.
 	// SandboxRegistryCacheIdleSec closes a connection left idle.
+	// HeaderMaxBytes bounds one request's headers and AcceptMaxBytes the
+	// media types it lists, which vmmd remembers with a tag: a session writes
+	// both, and Docker sends about 1 KiB.
 	SandboxRegistryCacheStreams           = 512
 	SandboxRegistryCacheStreamsPerSession = 16
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
+	SandboxRegistryCacheHeaderMaxBytes    = 32 << 10
+	SandboxRegistryCacheAcceptMaxBytes    = 4 << 10
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures, volume backups, browser profiles and recordings) an account
 	// keeps free each month (§8). Bytes above it are billed at
@@ -14012,6 +14207,9 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
+	// SandboxJobPullRequestTriggersMax caps the saved job definitions an
+	// account runs on pull requests (ADR-20261223224611). Free runs no jobs.
+	SandboxJobPullRequestTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
 	// platform-managed app counted in this pool instead of DeployedApps
@@ -14165,10 +14363,28 @@ const (
 	SandboxJobGroupWaitSec             = 12
 	SandboxJobDefinitionNamesMax       = 128
 	SandboxJobDefinitionRevisionsMax   = 256
-	SandboxJobOutputFileMaxBytes       = 16 << 10
-	SandboxJobOutputFieldsMax          = 64
-	SandboxJobOutputNumberMaxBytes     = 1024
-	SandboxJobOutputReadSec            = 5
+	SandboxJobTriggerBaseBranchesMax   = 16
+	SandboxJobTriggerBranchMaxBytes    = 200
+	// Jobs on pull requests (ADR-20261223224611): runs waiting for a job per
+	// account, how long one waits for capacity, and how long a finished
+	// record outlives its job.
+	SandboxJobPullRequestRunsWaitingMax        = 100
+	SandboxJobPullRequestWaitSeconds           = 3600
+	SandboxJobPullRequestRecordDays            = 7
+	SandboxJobPullRequestClaimSeconds          = 30
+	SandboxJobPullRequestInfrastructureRetries = 1
+	// Their GitHub Checks: how old an ended run may be to get its first one,
+	// the least time between two updates, and the attempts before githubd
+	// gives up while GitHub is down or when it refuses the Check.
+	SandboxJobCheckDiscoverHours   = 24
+	SandboxJobCheckClaimSeconds    = 60
+	SandboxJobCheckIntervalSeconds = 5
+	SandboxJobCheckAttemptsMax     = 100
+	SandboxJobCheckRefusalsMax     = 10
+	SandboxJobOutputFileMaxBytes   = 16 << 10
+	SandboxJobOutputFieldsMax      = 64
+	SandboxJobOutputNumberMaxBytes = 1024
+	SandboxJobOutputReadSec        = 5
 
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
@@ -14199,6 +14415,10 @@ const (
 	AgentRunDedupeKeyMaxLen = 200
 	// AgentHarnessArgsMax bounds a custom harness's argv.
 	AgentHarnessArgsMax = 64
+	// AgentImageDefaultRAMMB sizes the first run of an agent with an image of
+	// its own, before size history exists (ADR-20261027090010 §5); presets
+	// carry their own default.
+	AgentImageDefaultRAMMB = 1024
 	// AgentImageRefMaxBytes bounds a custom harness's image reference
 	// (agent_versions.harness_image).
 	AgentImageRefMaxBytes = 512
@@ -14211,6 +14431,11 @@ const (
 	AgentRunTimeoutDefaultSec = 600
 	// AgentListPageMax bounds one page of agents or agent runs.
 	AgentListPageMax = 100
+	// AgentDevRunRequestMaxBytes bounds a dev run's request, which holds a
+	// gregale.yaml, a prompt and inputs (ADR-20261223120000 §7).
+	AgentDevRunRequestMaxBytes = SourceManifestMaxBytes + 2*AgentPromptTemplateMaxBytes + 2*AgentRunInputsMaxBytes
+	// AgentDevSourceSweepBatch bounds one pass over old working files.
+	AgentDevSourceSweepBatch = 50
 	// AgentRequestMaxBytes bounds an agent API request body.
 	AgentRequestMaxBytes = 512 << 10
 
@@ -14221,6 +14446,11 @@ const (
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
+	// AgentPullRequestDiffMaxBytes bounds the diff a run gets with its pull
+	// request, and AgentPullRequestBodyMaxBytes its description. Together
+	// with a prompt and an event they fit AgentRunInputFilesMaxBytes.
+	AgentPullRequestDiffMaxBytes = 1 << 20
+	AgentPullRequestBodyMaxBytes = 64 << 10
 	// One run's timeline (ADR-20261222121500). AgentRunTimelineEventsMax is
 	// how many events it holds before tool, model and output events are
 	// counted instead of kept; it fits two events for each of Scale's
@@ -14397,6 +14627,11 @@ const (
 	// A tenant has TenantConnectionStartTTLSec to open a connection link and
 	// finish signing in with it.
 	TenantConnectionStartTTLSec = 600
+	// TenantConnectionPageMissesPerMinute bounds the well-formed links, and
+	// apart from them the provider answers, one address may send that match
+	// no sign-in. An office shares an address, so it is well above what
+	// people reach by reloading a used link.
+	TenantConnectionPageMissesPerMinute = 60
 	// TenantConnectionReturnWaitSec is how long the browser waits for
 	// outboundd's exchange before it goes back to the seller.
 	TenantConnectionReturnWaitSec = 8
@@ -14815,6 +15050,22 @@ const (
 	AgentContextCanaryMinOutcomesDefault   = 20
 	AgentContextCanaryJudgeIntervalSeconds = 30
 
+	// Packages that follow a branch (ADR-20261218233807 amendment 10): how
+	// often apid looks for a due sync, how long one may run, how often a
+	// failing one is tried, what may be unpacked from the repository besides
+	// the package's own limits, the files a pull request comment lists, and
+	// how long a finished pull request's row is kept. AgentContextImportRefsMax
+	// is how many @path imports an import looks up.
+	AgentContextGitSyncPollSeconds   = 5
+	AgentContextGitSyncLeaseSeconds  = 300
+	AgentContextGitSyncAttemptsMax   = 5
+	AgentContextGitSyncRetrySeconds  = 30
+	AgentContextImportRefsMax        = 1000
+	AgentContextGitImportFilesMax    = 5000
+	AgentContextGitImportBytesMax    = 64 << 20
+	AgentContextGitCommentFilesMax   = 50
+	AgentContextGitSyncRetentionDays = 30
+
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
 	// build VM limit, a node's context cache stays within this share of its
 	// data disk, and an account's build history is listed and kept this far.
@@ -14915,6 +15166,14 @@ const (
 	// gateway request's own timeout, so a crashed gateway's reservation
 	// lapses on its own (ADR-20261027090010 §7).
 	AgentRunAIReservationSlackSec = 60
+	// AgentRunAICappedCallShare divides what a run's spend cap leaves: a
+	// call capped to fit it takes one share when that holds a useful answer,
+	// so the run's parallel calls find room too (ADR-20261224143815).
+	AgentRunAICappedCallShare = 2
+	// AgentRunRequeueDelaySec is how long a run that went back to the queue,
+	// such as one no node had room for, waits before agentd claims it again
+	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
+	AgentRunRequeueDelaySec = 2
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000
@@ -15303,6 +15562,17 @@ func PlannedResidentGBPerCustomer(p Plan) (float64, bool) {
 		return 0, false
 	}
 	return concurrency * float64(BillableRAMMB(l.RAMMB)) / 1024, true
+}
+
+// OutboundAIAgentAllowanceOrigin is the only origin the agent allowance
+// covers.
+const OutboundAIAgentAllowanceOrigin = "https://api.anthropic.com"
+
+// OutboundAIAgentAllowanceForPlan returns the limits of a plan whose only use
+// of the AI gateway is the agent allowance. ok is false for every other plan.
+func OutboundAIAgentAllowanceForPlan(p Plan) (limits Limits, ok bool) {
+	limits, ok = LimitsFor(p)
+	return limits, ok && limits.OutboundAIAgentIntegrationsMax > 0
 }
 
 // OutboundRequestsPerDayMaxForPlan returns the maximum customer-selected
@@ -21056,6 +21326,9 @@ const (
 	AuthMaxRequestBytes = 1 << 20
 	// AuthMaxRedirectURLs bounds GOTRUE_URI_ALLOW_LIST entries.
 	AuthMaxRedirectURLs = 50
+	// AuthMaxOAuthOrgResources bounds AUTH_OAUTH_ORG_RESOURCES: the OAuth
+	// resources whose client tokens may list their user's organizations.
+	AuthMaxOAuthOrgResources = 10
 	// AuthMigrationStatementTimeoutMS replaces the login default for the
 	// release task's GoTrue migrations, which may rewrite large user tables.
 	AuthMigrationStatementTimeoutMS = 600000
@@ -24050,7 +24323,10 @@ const MaxObjectKeyScopeBytes = 512
 
 // Execution template capture is platform work, bounded independently of caller payloads.
 const (
-	ExecutionTemplateCaptureTimeout     = 90 * time.Second
+	ExecutionTemplateCaptureTimeout = 90 * time.Second
+	// ExecutionTemplateWarmTimeout bounds how long a capture waits for a data
+	// guest's imports (about 2 s of CPU) before capturing it without them.
+	ExecutionTemplateWarmTimeout        = 30 * time.Second
 	ExecutionTemplateVMStateMaxBytes    = 16 << 20
 	ExecutionTemplateBackingMaxBytes    = 64 << 10
 	ExecutionTemplateCaptureConcurrency = 1
@@ -24361,6 +24637,31 @@ const (
 	SandboxReadyMaxTimeoutMillis     = 60_000
 	SandboxReadyMaxConcurrent        = 4
 	SandboxDockerMirrorGuestPort     = 15100
+)
+
+// Private access of sandbox sessions (ADR-20261223130000 §4), the same on
+// every plan: the apps one session names, the environments one app opens to
+// sessions, the sessions of one group that have not ended, and the open
+// private connections of one session, into one session from the sessions of a
+// node, of one account's sessions on a node and of a node. A session opens at
+// most SandboxPrivateDialsPerSecond of them, and sends apps at most
+// SandboxPrivateRequestsPerSecond, each after a burst. A gateway checks access
+// in the database for SandboxPrivateLookupsPerNode calls at once, so sessions
+// cannot take its connection pool from public traffic.
+const (
+	SandboxPrivateAppsMax           = 20
+	SandboxCallerEnvironmentsMax    = 20
+	SandboxPrivateGroupMax          = 32
+	SandboxPrivateConnsPerSession   = 48
+	SandboxPrivateConnsPerPeer      = 256
+	SandboxPrivateConnsPerAccount   = 512
+	SandboxPrivateConnsPerNode      = 4096
+	SandboxPrivateDialsPerSecond    = 50
+	SandboxPrivateDialBurst         = 200
+	SandboxPrivateRequestsPerSecond = 100
+	SandboxPrivateRequestBurst      = 200
+	SandboxPrivateLookupsPerNode    = 3
+	SandboxPrivateConnectTimeoutSec = 10
 )
 
 // An edit bounds both the original and resulting file, including when
@@ -24699,6 +25000,16 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	}
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
+
+// Gregale-supplied AI models: the largest monthly allowance a plan can
+// include and the largest single operator credit grant (USD 1,000 and
+// USD 10,000 in millicents), credit entries listed, and the request body.
+const (
+	AIModelAllowanceMaxMillicents   int64 = 100_000_000
+	AIModelCreditGrantMaxMillicents int64 = 1_000_000_000
+	AIModelCreditEntriesListed            = 50
+	AIModelRequestMaxBytes                = 16 << 10
+)
 
 // Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
 // recipient is 1,959 characters where a classic one is 62, and its stanza

@@ -1,0 +1,13 @@
+{
+  "name": "issue-capture-tests",
+  "private": true,
+  "description": "Real framework releases for the automatic issue capture tests",
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "express": "^5.3.0",
+    "express4": "npm:express@^4.22.3",
+    "fastify": "^5.12.10",
+    "fastify4": "npm:fastify@^4.29.1",
+    "hono": "^5.0.5"
+  }
+}

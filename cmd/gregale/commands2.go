@@ -330,6 +330,7 @@ func cmdApp(args []string) int {
 	preAuthRPS := fs.Int("pre-auth-rps", 0, "pre-auth requests per second per source")
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
+	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
 	healthPath := fs.String("health-path", "", "monitor-facing health path (default /healthz)")
 	healthPathWakes := fs.Bool("health-path-wakes", false, "allow health probes to wake the app (Pro/Scale only)")
@@ -695,6 +696,13 @@ func cmdApp(args []string) int {
 			return printErr("Invalid --release-policy", fmt.Errorf("must be 'safe', 'fast' or 'immediate'; got %q", v))
 		}
 		req.ReleasePolicy = &v
+	}
+	if explicit["sandbox-callers"] {
+		environments, err := sandboxCallersFlag(*sandboxCallers)
+		if err != nil {
+			return printErr("Invalid --sandbox-callers", err)
+		}
+		req.SandboxCallerEnvironments = environments
 	}
 	if explicit["release-probe-paths"] {
 		paths := []string{}
@@ -1978,7 +1986,7 @@ func validateSingleAppManifestTargets(cwd, slug string) error {
 		return err
 	}
 	for i, trigger := range m.Triggers {
-		if trigger.App != slug {
+		if !trigger.Targets(slug) {
 			return fmt.Errorf("trigger %d targets app %q, but this single-app deploy targets %q; fix the app name or use --project", i+1, trigger.App, slug)
 		}
 		if trigger.Kind != gregalemanifest.TriggerKindCron && trigger.Kind != gregalemanifest.TriggerKindRealtime {
@@ -2021,6 +2029,9 @@ func validateProjectManifestConfig(cwd string) error {
 		return nil
 	}
 	if err := m.Validate(); err != nil {
+		return err
+	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
 		return err
 	}
 	if m.Scaling != nil {
@@ -2213,7 +2224,7 @@ func templateFunctionConfig(name string) (runtime, handler string, ok bool) {
 		// ADR-987: built from the template's Dockerfile; the handler value
 		// is vestigial, but the deploy API requires it to be non-empty.
 		return runtimeBinary, "handler", true
-	case "cron-worker", "event-worker", "queue-worker", "agent-stateless-node":
+	case "cron-worker", "event-worker", "queue-worker", "agent-stateless-node", "agent-team-node":
 		return runtimeNode22, defaultTemplateHandler, true
 	default:
 		return "", "", false
@@ -9500,12 +9511,19 @@ func deployedAppURL(appID string) string {
 	return "https://" + appID + "." + domain
 }
 
+// appTypeAgents is the type of an app that only releases hosted agents
+// (ADR-20261223120000 §9).
+const appTypeAgents = "agents"
+
 // canonicalAppURL prefers the server-resolved customer-facing URL while
 // retaining compatibility with older API responses that only include url.
 // appGetURL is the url row of `app get`. An internal app's canonical URL
 // answers 404 on the public edge (prod hunt r26), so it says so instead of
 // printing a dead link.
 func appGetURL(app api.AppResponse) string {
+	if app.Type == appTypeAgents {
+		return "none (this app only releases agents)"
+	}
 	if api.NormalizeAppVisibility(api.AppVisibility(app.Visibility)) == api.AppVisibilityInternal {
 		return "none (internal: reached by service bindings only)"
 	}
@@ -9513,6 +9531,9 @@ func appGetURL(app api.AppResponse) string {
 }
 
 func canonicalAppURL(app api.AppResponse) string {
+	if app.Type == appTypeAgents {
+		return "" // releases agents only: nothing answers requests
+	}
 	if value := strings.TrimSpace(app.CanonicalURL); value != "" {
 		return value
 	}
@@ -9536,7 +9557,11 @@ func printDeployColdWakeSentence() {
 
 // printDeployNoHTTPSentence replaces the cold-wake line for a worker or job,
 // which never answers requests and does not scale to zero between them.
-func printDeployNoHTTPSentence(executionMode, appSlug string) {
+func printDeployNoHTTPSentence(appType, executionMode, appSlug string) {
+	if appType == appTypeAgents {
+		_, _ = fmt.Fprintln(osStdout, "  This app only releases agents; it runs no VM and has no URL.\n  Their triggers use this release from now on.")
+		return
+	}
 	if executionMode == api.ExecutionModeJob {
 		_, _ = fmt.Fprintf(osStdout, "  Your job runs to completion when triggered; it does not serve HTTP.\n  Follow it with: gregale logs %s\n", appSlug)
 		return

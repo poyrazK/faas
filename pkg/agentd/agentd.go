@@ -26,6 +26,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentcontent"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
@@ -35,7 +36,7 @@ import (
 // Store is the agent_runs surface agentd writes; *agentstore.Store
 // implements it.
 type Store interface {
-	ClaimRun(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (agentstore.Claim, bool, error)
+	ClaimRunShared(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int, maxStarted int) (agentstore.Claim, bool, error)
 	MarkRunning(ctx context.Context, runID, token, nodeID, instanceID string, aiBudgetMillicents int64) error
 	RecordBoot(ctx context.Context, runID, token string, boot time.Duration) error
 	RecordUsage(ctx context.Context, runID, token string, u agentstore.Usage) error
@@ -45,6 +46,7 @@ type Store interface {
 	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
 	ExpireLeases(ctx context.Context) (int64, int64, error)
+	CancelSuspendedTenantRuns(ctx context.Context) (int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
 	RecordOutput(ctx context.Context, accountID, runID, token string, n int64, text agentcontent.Part) error
 	PruneTimelines(ctx context.Context) (int64, error)
@@ -72,6 +74,10 @@ type Config struct {
 	// wait (ADR-20261027090016 amendment 3). It stays off until every node
 	// runs a guest that accepts the higher timeout ceiling.
 	ApprovalDeadlineCredit bool
+	// PartialOutputs keeps what a run that did not succeed left in output/
+	// (ADR-20261027090010 amendment 2). It stays off until every node's
+	// schedd, vmmd and guest know the request field.
+	PartialOutputs bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -104,15 +110,17 @@ const recvMaxBytes = (api.AgentRunOutputFilesMaxBytes+agentrunproto.MaxResultByt
 
 // Agentd is one replica.
 type Agentd struct {
-	store      Store
-	schedd     Schedd
-	cfg        Config
-	log        *slog.Logger
-	checkouts  *Checkouts
-	contexts   RunContextStore
-	deliverer  *Deliverer
-	outputs    *OutputFiles
-	workspaces *Workspaces
+	store     Store
+	schedd    Schedd
+	cfg       Config
+	log       *slog.Logger
+	checkouts *Checkouts
+	// pullRequests is nil on a replica without githubd.
+	pullRequests PullRequests
+	contexts     RunContextStore
+	deliverer    *Deliverer
+	outputs      *OutputFiles
+	workspaces   *Workspaces
 	// workspaceCleanup deletes expired workspaces.
 	workspaceCleanup *workspaceCleanup
 	metrics          *Metrics
@@ -259,24 +267,31 @@ func (a *Agentd) ClaimOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// claim leaves one slot no single account can take, so an account whose plan
+// allows more runs than this replica has slots cannot hold them all.
 func (a *Agentd) claim(ctx context.Context) (agentstore.Claim, bool, error) {
-	return a.store.ClaimRun(ctx, a.cfg.Owner, uuid.NewString(), a.cfg.LeaseTTL, func(plan string) int {
+	return a.store.ClaimRunShared(ctx, a.cfg.Owner, uuid.NewString(), a.cfg.LeaseTTL, func(plan string) int {
 		p := api.Plan(plan)
 		if !p.Valid() {
 			return 0
 		}
 		return api.AgentRunConcurrentPerAccount[p.PlanIndex()]
-	})
+	}, a.cfg.Concurrency-1)
 }
 
-// SweepOnce handles expired leases once and refreshes the queue gauges.
+// SweepOnce handles expired leases once, cancels suspended tenants' queued
+// runs and refreshes the queue gauges.
 func (a *Agentd) SweepOnce(ctx context.Context) error {
 	requeued, failed, err := a.store.ExpireLeases(ctx)
 	if requeued+failed > 0 {
 		a.log.Info("agentd: expired leases", "requeued", requeued, "failed", failed)
 	}
+	cancelled, cancelErr := a.store.CancelSuspendedTenantRuns(ctx)
+	if cancelled > 0 {
+		a.log.Info("agentd: cancelled suspended tenants' queued runs", "cancelled", cancelled)
+	}
 	a.observeQueue(ctx)
-	return err
+	return errors.Join(err, cancelErr)
 }
 
 func (a *Agentd) sweep(ctx context.Context) {
@@ -362,6 +377,8 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// lateUsage is usage the store did not take yet; only receive uses it.
+	lateUsage *agentstore.Usage
 }
 
 // drive takes one claimed run from starting to a terminal state, or back to
@@ -381,13 +398,28 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return
 	}
+	if _, built := agentimage.Digest(claim.Harness.Image); built && claim.ImageKey == "" {
+		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "image_unavailable",
+			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
+		return
+	}
+	req.PartialOutputs = a.cfg.PartialOutputs
+	if claim.GitHub != nil && a.pullRequests != nil {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			a.addPullRequest(ctx, claim, &req)
+			return nil
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	inputKey, err := a.wireWorkspace(claim, &req)
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeWorkspaceUnavailable, OutcomeMessage: err.Error()})
 		return
 	}
 	// A continued run's workspace holds its checkout as the last run left it.
-	if claim.Checkout != nil && claim.Continue == nil {
+	if (claim.Checkout != nil || claim.Source != nil) && claim.Continue == nil {
 		prepared := time.Now()
 		key, checkout, err := a.prepareCheckout(ctx, claim)
 		if err != nil {
@@ -436,6 +468,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
 			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
+			ImageKey:              claim.ImageKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 		}}})
@@ -453,7 +486,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 // api.AgentSizeHistoryMinRuns measured runs of the run's input class. A
 // failed read is logged and sends 0, which books the run in full.
 func (a *Agentd) versionPeak(ctx context.Context, claim agentstore.Claim) int {
-	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil)
+	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil || claim.Source != nil)
 	if err != nil {
 		a.log.Warn("agentd: version peak", "run_id", claim.RunID, "err", err)
 		return 0
@@ -474,16 +507,28 @@ func (a *Agentd) prepareCheckout(ctx context.Context, claim agentstore.Claim) (s
 	if a.checkouts == nil {
 		return "", agentrunproto.Checkout{}, &CheckoutError{Code: outcomeCheckoutFailed, Err: errors.New("this agentd has no checkout source")}
 	}
-	prepCtx, stop := context.WithCancel(ctx)
+	var key string
+	var checkout agentrunproto.Checkout
+	err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+		key, checkout, err = a.checkouts.Prepare(ctx, claim)
+		return err
+	})
+	return key, checkout, err
+}
+
+// whileLeased runs do while renewing the starting run's lease. A lost lease
+// or a requested cancel ends do's context and is the error returned.
+func (a *Agentd) whileLeased(ctx context.Context, claim agentstore.Claim, do func(context.Context) error) error {
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	held := make(chan error, 1)
-	go func() { held <- a.holdLease(prepCtx, claim, stop) }()
-	key, checkout, err := a.checkouts.Prepare(prepCtx, claim)
+	go func() { held <- a.holdLease(ctx, claim, stop) }()
+	err := do(ctx)
 	stop()
 	if leaseErr := <-held; leaseErr != nil {
-		return "", agentrunproto.Checkout{}, leaseErr
+		return leaseErr
 	}
-	return key, checkout, err
+	return err
 }
 
 // holdLease renews a starting run's lease until ctx ends. It stops the
@@ -619,8 +664,8 @@ func (r *run) receive(ctx context.Context) {
 }
 
 // usage records vmmd's measured memory of the run VM (ADR-20261027090011,
-// not billed yet). A failed write is logged and the run goes on to its
-// outcome.
+// charged for a sold run by ADR-20261222164500). A failed write is tried
+// again with the run's end.
 func (r *run) usage(ctx context.Context, u *scheddpb.AgentRunUsage) {
 	usage := agentstore.Usage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()), ExpectedSamples: int(u.GetExpectedSamples()),
 		MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(), PrivateMBMillis: u.GetPrivateMbMs(),
@@ -629,6 +674,7 @@ func (r *run) usage(ctx context.Context, u *scheddpb.AgentRunUsage) {
 	r.a.metrics.used(usage, r.ramMB)
 	if err := r.a.store.RecordUsage(ctx, r.claim.RunID, r.claim.LeaseToken, usage); err != nil {
 		r.a.log.Warn("agentd: record usage", "run_id", r.claim.RunID, "err", err)
+		r.lateUsage = &usage
 	}
 }
 
@@ -674,6 +720,12 @@ func (r *run) result(ctx context.Context, body []byte) {
 	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
+		if err != nil && result.Status != agentrunproto.StatusSucceeded {
+			// The run's own end matters more than what it left behind.
+			r.a.log.Warn("agentd: keep partial outputs", "run_id", r.claim.RunID, "err", err)
+			r.finish(ctx, f)
+			return
+		}
 		if err != nil {
 			r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeOutputsUnavailable,
 				OutcomeMessage: err.Error(), ExitCode: &exit, LogTail: r.tail.String(), LogTruncated: f.LogTruncated,
@@ -720,8 +772,14 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 	}
 }
 
+// requeue puts a run back in the queue; it is not claimed again for
+// api.AgentRunRequeueDelaySec. A run no node has room for says nothing about
+// the next one, which may be smaller or go to another pool, so only another
+// cause pauses this replica's claims.
 func (a *Agentd) requeue(ctx context.Context, claim agentstore.Claim, cause error) {
-	a.holdOff()
+	if status.Code(cause) != codes.ResourceExhausted {
+		a.holdOff()
+	}
 	if err := a.store.Requeue(ctx, claim.RunID, claim.LeaseToken); err != nil {
 		a.log.Warn("agentd: requeue", "run_id", claim.RunID, "err", err)
 		return
@@ -745,6 +803,7 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
 	r.flushOutput(ctx, true)
+	f.Usage = r.lateUsage
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()

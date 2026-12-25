@@ -53,11 +53,23 @@ for the plain runtimes; nothing else needs setting.
 With Ansible, turn it on in two converges:
 
 1. `faas_code_runs_python_data_image` in `group_vars/compute_nodes/code_runs.yml`
-   (the linux/amd64 child manifest). Wait until every compute node has staged
-   the base and the layer.
+   (the linux/amd64 child manifest). Wait until every compute node logs
+   `imaged: run profile ready` on the serving release: the base, the layer and
+   a clean scan are then in place. Until then imaged retries in the background
+   and keeps preparing customer images.
 2. `faas_code_runs_python_data: true` in
    `group_vars/control_plane/code_runs.yml`. Add a `python-data-v1` template
    shape only after step 1.
+
+A data template is captured with NumPy and pandas already imported (ADR-171
+amendment 12). vmmd logs `execution template captured without its profile
+imported` when the import failed or did not finish within 30 s (`err` says
+which); Runs still work, but
+each one imports the libraries itself.
+
+No release moves this digest. The nightly CVE monitor scans it as
+`execution-python-data-v1-pinned`; when it reports a fixable CRITICAL, pin the
+current image within 72 h, or vmmd refuses data runs.
 
 An operator can still pin the profile by hand. Any one of the eight fields
 below switches the profile to the pinned path, which needs all of them, from

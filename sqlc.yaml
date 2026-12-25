@@ -461,8 +461,10 @@ sql:
       - "pkg/state/issue_frequency_alert_queries.sql"
       - "pkg/state/issue_lifecycle_alert_queries.sql"
       - "pkg/state/customer_360_queries.sql"
+      - "pkg/state/agent_charge_queries.sql"
       - "pkg/state/customer_margin_queries.sql"
       - "pkg/state/platform_tenant_health_queries.sql"
+      - "pkg/state/platform_tenant_refusal_queries.sql"
       - "pkg/state/platform_tenant_feature_queries.sql"
       - "pkg/state/flag_tenant_plan_queries.sql"
       - "pkg/state/outbound_ai_customer_queries.sql"
@@ -866,6 +868,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/signupfacts/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/docsfeedback/queries.sql
+    schema: pkg/state/docsfeedback/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/docsfeedback/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

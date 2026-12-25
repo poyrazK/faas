@@ -34,6 +34,10 @@ export type UpdateAppRequest = {
    */
   allowed_service_callers?: any[] | null;
   /**
+   * Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none.
+   */
+  sandbox_caller_environments?: any[] | null;
+  /**
    * Replace standalone target-side per-caller method/path grants. Omit to keep unchanged, null to clear, or an object (including {}) to replace. Project-managed and preview apps reject this PATCH.
    */
   allowed_service_call_scopes?: (ServiceCallerScopes | null);
@@ -88,6 +92,10 @@ export type UpdateAppRequest = {
    * When the platform may pause the app's VM: between_requests pauses it between requests and freezes it at the idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default: between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept only never. Omit to preserve; an empty string restores the default.
    */
   pause?: 'between_requests' | 'when_idle' | 'never' | '';
+  /**
+   * Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or user data. Omit to preserve. auto applies from the next deployment; off also refuses events from running instances at once.
+   */
+  issue_capture?: 'auto' | 'off';
   /**
    * Upper bound on time-to-ready in seconds. Omit for no change; 0 uses the plan default.
    */

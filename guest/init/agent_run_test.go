@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func agentRequest() agentrunproto.Request {
@@ -72,7 +75,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 		if err := os.Symlink(secret, filepath.Join(dir, "link")); err != nil {
 			t.Fatal(err)
 		}
-		out, err := collectAgentOutputs(dir, agentRequest())
+		out, err := collectAgentOutputs(dir, agentRequest(), false)
 		if err != nil || out.failureCode != "" {
 			t.Fatalf("%+v %v", out, err)
 		}
@@ -89,7 +92,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest())
+			out, err := collectAgentOutputs(dir, agentRequest(), false)
 			if err != nil || out.failureCode != agentrunproto.FailureInvalidResult || out.result != nil {
 				t.Fatalf("%+v %v", out, err)
 			}
@@ -104,13 +107,13 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest())
+			out, err := collectAgentOutputs(dir, agentRequest(), false)
 			if err != nil || out.failureCode != agentrunproto.FailureOutputLimit || len(out.files) != 0 {
 				t.Fatalf("%+v %v", out, err)
 			}
 		})
 	}
-	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest()); err != nil || out.result != nil {
+	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest(), false); err != nil || out.result != nil {
 		t.Fatalf("missing output dir: %+v %v", out, err)
 	}
 }
@@ -156,7 +159,7 @@ func TestOOMKillCount(t *testing.T) {
 }
 
 func TestAgentRunEnv(t *testing.T) {
-	env := agentRunEnv("/home/node", map[string]string{"OPENAI_BASE_URL": "http://relay", "HOME": "/override"})
+	env := agentRunEnv("/home/node", nil, map[string]string{"OPENAI_BASE_URL": "http://relay", "HOME": "/override"})
 	slices.Sort(env)
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{"HOME=/override", "OPENAI_BASE_URL=http://relay", "USER=app", "TMPDIR=/tmp"} {
@@ -174,7 +177,7 @@ func TestAgentRunRelayEndpointMatchesGuestInit(t *testing.T) {
 	if OutboundRelayEndpoint != agentrunproto.OutboundRelayEndpoint {
 		t.Fatalf("guest-init serves %s but agentd points harnesses at %s", OutboundRelayEndpoint, agentrunproto.OutboundRelayEndpoint)
 	}
-	env := strings.Join(agentRunEnv("/home/app", map[string]string{"GREGALE_OUTBOUND_URL": "http://elsewhere"}), "\n")
+	env := strings.Join(agentRunEnv("/home/app", nil, map[string]string{"GREGALE_OUTBOUND_URL": "http://elsewhere"}), "\n")
 	if !strings.Contains(env, "GREGALE_OUTBOUND_URL="+OutboundRelayEndpoint) || strings.Contains(env, "elsewhere") {
 		t.Fatalf("relay URL not platform-owned: %s", env)
 	}
@@ -187,5 +190,81 @@ func TestAgentContextLower(t *testing.T) {
 	// Source comes first, so it wins over a dependency path of the same name.
 	if got := agentContextLower("/run/c", true); got != "/run/c/src:/run/c/deps" {
 		t.Fatalf("with deps: %q", got)
+	}
+}
+
+// adr: 20261223120000 §6 — an agent's own image brings its ENV; HOME, the
+// run's values and the relay URL stay the platform's.
+func TestAgentImageEnv(t *testing.T) {
+	image, err := agentImageEnv(fstest.MapFS{"etc/faas/app.json": {Data: []byte(`{"env":{"PATH":"/opt/bin","HOME":"/root","MODE":"image"}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Join(agentRunEnv("/home/app", image, map[string]string{"MODE": "run"}), "\n") + "\n"
+	for _, want := range []string{"PATH=/opt/bin\n", "HOME=/home/app\n", "MODE=run\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %q:\n%s", want, env)
+		}
+	}
+	if image, err := agentImageEnv(fstest.MapFS{}); err != nil || image != nil {
+		t.Errorf("the preset base: %v, %v", image, err)
+	}
+	if _, err := agentImageEnv(fstest.MapFS{"etc/faas/app.json": {Data: []byte("{")}}); err == nil {
+		t.Error("accepted a damaged manifest")
+	}
+}
+
+// adr: 20261027090010 amendment 2 — a run that did not succeed returns what is
+// valid and fits, and never a failure of its own.
+func TestCollectPartialAgentOutputs(t *testing.T) {
+	dir, req := t.TempDir(), agentRequest()
+	for name, body := range map[string]string{"result.json": `{"cut":`, "a.md": "kept", "b.bin": strings.Repeat("x", req.MaxOutputBytes+1), "c.md": "kept"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := collectAgentOutputs(dir, req, true)
+	if err != nil || out.failureCode != "" || out.result != nil || len(out.files) != 2 || out.files[0].Name != "a.md" || out.files[1].Name != "c.md" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"done":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := collectAgentOutputs(dir, req, true); err != nil || string(out.result) != `{"done":1}` {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+func TestAgentRunDeadline(t *testing.T) {
+	now := time.Unix(1000, 0)
+	if got := agentRunDeadline(nil, map[string]string{api.AgentRunTimeoutEnv: "90"}, now); len(got) != 1 || got[0] != "GREGALE_RUN_DEADLINE=1090" {
+		t.Errorf("%q", got)
+	}
+	for _, v := range []string{"", "0", "x"} {
+		if got := agentRunDeadline(nil, map[string]string{api.AgentRunTimeoutEnv: v}, now); len(got) != 0 {
+			t.Errorf("%q: %q", v, got)
+		}
+	}
+}
+
+// One entry that cannot be read costs a stopped run only that entry.
+func TestCollectPartialAgentOutputsSkipsUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"a.tmp": 0, "b.md": 0o600} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("kept"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "aa"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := collectAgentOutputs(dir, agentRequest(), true); err != nil || len(out.files) != 1 || out.files[0].Name != "b.md" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if _, err := collectAgentOutputs(dir, agentRequest(), false); err == nil {
+		t.Fatal("a successful run lost an output silently")
 	}
 }

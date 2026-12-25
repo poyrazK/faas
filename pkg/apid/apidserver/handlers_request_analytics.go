@@ -58,7 +58,7 @@ var requestAnalyticsMethods = map[string]struct{}{
 }
 
 var requestAnalyticsGroupBys = map[string]struct{}{
-	"route": {}, "country": {}, "referrer_host": {}, "ua_family": {}, "status": {}, "consumer_id": {},
+	"route": {}, "country": {}, "referrer_host": {}, "ua_family": {}, "status": {}, "status_class": {}, "consumer_id": {},
 }
 
 type requestAnalyticsDeploymentReader interface {
@@ -265,14 +265,14 @@ func (s *server) getAppRequestAnalyticsTimeseries(w http.ResponseWriter, r *http
 
 // parseRequestAnalyticsStatus reads the ?status filter (a code or a class,
 // 404 or 4xx). Only the rollups' route rows carry a status, so the filter
-// goes with group_by route or status, or with an ungrouped series.
+// goes with group_by route, status or status_class, or with an ungrouped series.
 func parseRequestAnalyticsStatus(r *http.Request, groupBy string) (analyticsrollup.StatusFilter, error) {
 	filter, err := analyticsrollup.ParseStatusFilter(r.URL.Query().Get("status"))
 	if err != nil {
 		return analyticsrollup.StatusFilter{}, err
 	}
 	if filter.Active() && !analyticsrollup.SupportsStatusFilter(groupBy) {
-		return analyticsrollup.StatusFilter{}, fmt.Errorf("the status filter requires group_by=route or group_by=status")
+		return analyticsrollup.StatusFilter{}, fmt.Errorf("the status filter requires group_by=route, status or status_class")
 	}
 	return filter, nil
 }
@@ -291,7 +291,7 @@ func parseRequestAnalyticsGroupBy(raw, defaultValue string) (string, error) {
 		return defaultValue, nil
 	}
 	if _, ok := requestAnalyticsGroupBys[raw]; !ok {
-		return "", fmt.Errorf("group_by must be one of route, country, referrer_host, ua_family, status, consumer_id")
+		return "", fmt.Errorf("group_by must be one of route, country, referrer_host, ua_family, status, status_class, consumer_id")
 	}
 	return raw, nil
 }

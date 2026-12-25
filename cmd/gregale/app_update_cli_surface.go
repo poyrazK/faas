@@ -18,6 +18,7 @@ var updateAppRequestCLISurfaces = map[string]updateAppCLISurface{
 	"release_probe_paths":                  {Path: "gregale app <slug> --release-probe-paths", AppFlags: []string{"release-probe-paths"}},
 	"visibility":                           {Path: "gregale app <slug> --visibility", AppFlags: []string{"visibility"}},
 	"allowed_service_callers":              {Path: "gregale app binding service configure <app> --file"},
+	"sandbox_caller_environments":          {Path: "gregale app <slug> --sandbox-callers", AppFlags: []string{"sandbox-callers"}},
 	"allowed_service_call_scopes":          {Path: "gregale app binding service configure <app> --file"},
 	"service_binding_targets":              {Path: "gregale app binding service configure <app> --file"},
 	"service_reliability":                  {Path: "gregale app binding service configure <app> --file"},
@@ -86,6 +87,7 @@ var updateAppRequestCLISurfaces = map[string]updateAppCLISurface{
 	"cors_default_enabled":                 {Path: "gregale app <slug> --cors-default / --no-cors-default", AppFlags: []string{"cors-default", "no-cors-default"}},
 	"cors_default_origins":                 {Path: "gregale app <slug> --cors-default-origins", AppFlags: []string{"cors-default-origins"}},
 	"scaling_policy":                       {Path: "gregale app <slug> --min / --autoscale-target-rps / --autoscale-target-cpu-pct", AppFlags: []string{"min", "autoscale-target-rps", "autoscale-target-cpu-pct"}},
+	"issue_capture":                        {Path: "gregale.yaml lifecycle.issue_capture"},
 	"pause":                                {Path: "gregale.yaml lifecycle.pause"},
 	"deploy_settings_condition":            {Path: "deploy / deploy resume guarded post-ready settings (ADR-20261019120047/992)"},
 }

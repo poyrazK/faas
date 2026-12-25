@@ -2,6 +2,7 @@ package sandboxes_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -26,7 +27,12 @@ func TestDeleteSandboxJobDefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.inUse = true
-	conflict(c.DeleteSandboxJobDefinition(ctx, "ci"), api.CodeSandboxJobDefinitionInUse)
+	inUse := c.DeleteSandboxJobDefinition(ctx, "ci")
+	conflict(inUse, api.CodeSandboxJobDefinitionInUse)
+	var refused *api.APIError
+	if errors.As(inUse, &refused); !strings.Contains(refused.Problem.Detail, "pull-request-trigger") {
+		t.Fatalf("the refusal does not name the trigger: %q", refused.Problem.Detail)
+	}
 	s.inUse = false
 	if err := c.DeleteSandboxJobDefinition(ctx, "ci"); err != nil {
 		t.Fatalf("delete: %v", err)

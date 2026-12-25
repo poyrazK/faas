@@ -15,6 +15,7 @@
 
 # Agent runs, sandboxes and their browser and desktop sessions (internal).
 agent_*
+deployment_agent_tests_*
 issue_explanation_*
 sandbox_*
 browser_*
@@ -239,3 +240,10 @@ secret_sync_*
 
 # AI task studies and canaries (dark, ADR-20261217234800).
 outbound_ai_tasks_unavailable
+
+# AI models Gregale supplies (dark, ADR-20261223123851).
+gregale_models_unavailable
+gregale_model_*
+
+# First production release of a project (dark, ADR-20261223170000).
+project_release_start_*

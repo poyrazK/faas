@@ -278,6 +278,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	if req.MinInstances != nil && req.ScalingPolicy != nil {
 		req.ScalingPolicy.MinInstances = *req.MinInstances
 	}
+	if app.Type == state.AppTypeAgents && req.ExecutionMode != nil && *req.ExecutionMode != api.ExecutionModeJob {
+		return api.ErrValidation("this app only releases agents and has no process, so its execution mode cannot change")
+	}
 	if req.RetryPolicy != nil {
 		if _, problem := marshalAppRetryPolicy(req.RetryPolicy); problem != nil {
 			return problem
@@ -1191,6 +1194,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, callerProblem)
 		return
 	}
+	sandboxCallers, sandboxCallersProblem := sandboxCallersForPatch(req.SandboxCallerEnvironments, environment.Slug)
+	if sandboxCallersProblem != nil {
+		api.WriteProblem(w, sandboxCallersProblem)
+		return
+	}
 	allowedCallScopes, callScopesSet, callScopesProblem := serviceCallScopesForPatch(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
 		api.WriteProblem(w, callScopesProblem)
@@ -1477,6 +1485,13 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			lifecycleManifest = &copyOfManifest
 		}
 		lifecycleManifest.AllowedServiceCallers = allowedCallers
+	}
+	if req.SandboxCallerEnvironments != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.SandboxCallerEnvironments = sandboxCallers
 	}
 	if callScopesSet {
 		if lifecycleManifest == nil {
@@ -1985,6 +2000,10 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if callerPolicySet {
 		oldApp["allowed_service_callers"] = app.Manifest.AllowedServiceCallers
 		newApp["allowed_service_callers"] = updated.Manifest.AllowedServiceCallers
+	}
+	if req.SandboxCallerEnvironments != nil {
+		oldApp["sandbox_caller_environments"] = sandboxCallersView(app.Manifest.SandboxCallerEnvironments)
+		newApp["sandbox_caller_environments"] = sandboxCallersView(updated.Manifest.SandboxCallerEnvironments)
 	}
 	if callScopesSet {
 		oldApp["allowed_service_call_scopes"] = app.Manifest.AllowedServiceCallScopes
@@ -3266,6 +3285,9 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 
 func (s *server) verifyRollbackTargetArtifact(ctx context.Context, target state.Deployment) *api.Problem {
 	if strings.TrimSpace(target.RootfsKey) == "" {
+		if app, err := s.store.AppByID(ctx, target.AppID); err == nil && app.Type == state.AppTypeAgents {
+			return nil // no artifact to restore (ADR-20261223120000 §9)
+		}
 		return api.ErrRollbackTargetUnavailable(fmt.Sprintf("deployment %q has no immutable rootfs artifact key", target.ID))
 	}
 	return s.verifyRollbackArtifact(ctx, target.ID, target.RootfsKey)

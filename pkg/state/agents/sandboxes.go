@@ -55,17 +55,24 @@ func SandboxTerminal(state string) bool {
 type Sandbox struct {
 	ID              string
 	RequiresAppRead bool
+	// Identity names the session's OIDC identity (ADR-20261223213000);
+	// empty when it can mint no tokens.
+	Identity string
 	// CreatedByKeyID is the API key that created the session, empty for a
 	// sign-in or an agent tool (ADR-20261209153953 §1).
-	CreatedByKeyID   string
-	AccountID        string
-	TenantID         string
-	Kind             string
-	Preset           string
-	RAMMB            int
-	NetworkMode      string
-	State            string
-	IdleTimeoutSec   int
+	CreatedByKeyID string
+	AccountID      string
+	TenantID       string
+	Kind           string
+	Preset         string
+	RAMMB          int
+	NetworkMode    string
+	State          string
+	IdleTimeoutSec int
+	// LifetimeSec is the run time the session was admitted with, counted
+	// from the claim that starts it; 0 is a session whose ExpiresAt stays
+	// as admitted (a row older than the column).
+	LifetimeSec      int
 	ExpiresAt        time.Time
 	Labels           map[string]string
 	OutcomeCode      string
@@ -140,6 +147,9 @@ type Sandbox struct {
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Private is what the session may reach privately (ADR-20261223130000
+	// §1), nil for nothing. A list leaves it out.
+	Private *api.SandboxPrivate
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -153,6 +163,8 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Identity names the OIDC identity the session may mint tokens for.
+	Identity string
 	// Caps bounds the creating agent connection's and keyless run's open
 	// sessions (ADR-20261213183141); Caps.RunTokenID is recorded on the
 	// session.
@@ -165,6 +177,9 @@ type SandboxAdmission struct {
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
 	// An empty ID denotes an authenticated account session.
 	CLIAppIssuerKeyID string
+	// Private is the session's private access (ADR-20261223130000 §1). Its
+	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
+	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// TemplatePin is the template revision read by the admitting control plane.
@@ -213,8 +228,11 @@ type SandboxAdmission struct {
 	NetworkMode    string
 	IdleTimeoutSec int
 	ExpiresAt      time.Time
-	Labels         map[string]string
-	QueuedMax      int
+	// LifetimeSec, when set, is the run time ExpiresAt was computed from:
+	// agentd counts it again from the claim that starts the session.
+	LifetimeSec int
+	Labels      map[string]string
+	QueuedMax   int
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
@@ -338,11 +356,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	requiresAppRead := a.CLIApp != ""
-	if requiresAppRead {
-		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
-			return "", ErrSandboxCLIApp
-		}
+	callsApps := a.Private != nil && len(a.Private.Apps) > 0
+	requiresAppRead := a.CLIApp != "" || callsApps
+	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+		return "", ErrSandboxCLIApp
+	}
+	if a.CLIApp != "" {
 		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
 		if err != nil {
 			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
@@ -413,7 +432,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -486,6 +505,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", ErrSandboxCLIApp
 		}
 	}
+	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -552,7 +574,12 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("read sandbox session: %w", err)
 	}
-	return sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	sb, err := sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	if err != nil {
+		return Sandbox{}, err
+	}
+	sb.Private, err = s.sandboxPrivate(ctx, db, id)
+	return sb, err
 }
 
 // Sandboxes lists the account's sessions, newest first.
@@ -577,14 +604,16 @@ func (s *Store) Sandboxes(ctx context.Context, accountID string, f SandboxFilter
 	return out, nil
 }
 
-// UpdateSandboxTimeouts changes a live session's idle timeout and end.
+// UpdateSandboxTimeouts changes a live session's idle timeout and end. A
+// session with a stored lifetime moves its end by the change in lifetimeSec
+// (0 leaves it); one without takes expiresAt.
 // ErrFinished: the session ended.
-func (s *Store) UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (Sandbox, error) {
+func (s *Store) UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
 	n, err := s.q.UpdateSandboxSessionTimeouts(ctx, s.pool, sqlc.UpdateSandboxSessionTimeoutsParams{IdleTimeoutSec: int32(idleTimeoutSec),
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, SessionID: id, AccountID: accountID})
+		LifetimeSec: optInt(lifetimeSec), ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, SessionID: id, AccountID: accountID})
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("update sandbox session: %w", err)
 	}
@@ -755,9 +784,9 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
-		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
+		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,

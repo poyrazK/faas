@@ -45,7 +45,7 @@ func TestUnlistedWritesAsk(t *testing.T) {
 			t.Errorf("Classify(%q) needs no approval; Data API MCP changes must ask", pattern)
 		}
 	}
-	for _, pattern := range []string{"POST /v1/apps/{slug}/buckets", "POST /v1/jobs", "POST /v1/apps/{slug}/queues/send", "POST /v1/runtime/flags/events", "POST /v1/apps/{slug}/data-api/mcp/read"} {
+	for _, pattern := range []string{"POST /v1/apps/{slug}/buckets", "POST /v1/jobs", "POST /v1/docs/feedback", "POST /v1/apps/{slug}/queues/send", "POST /v1/runtime/flags/events", "POST /v1/apps/{slug}/data-api/mcp/read"} {
 		if rule, ok := Classify(pattern); ok {
 			t.Errorf("Classify(%q) = %+v; want no approval", pattern, rule)
 		}
