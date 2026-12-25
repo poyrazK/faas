@@ -447,8 +447,10 @@ type ActingSandboxDesktopRun struct {
 	MaxSteps    int
 	HelpReason  string
 	HelpAskedAt *time.Time
-	Content     json.RawMessage
-	Results     []SandboxDesktopRunResult
+	// View is a browser run's page view, empty on a desktop.
+	View    string
+	Content json.RawMessage
+	Results []SandboxDesktopRunResult
 }
 
 // SandboxDesktopRunsToAct is the acting and waiting runs of sessionIDs.
@@ -463,7 +465,7 @@ func (s *Store) SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string
 	out := make([]ActingSandboxDesktopRun, 0, len(rows))
 	for _, row := range rows {
 		r := ActingSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, State: row.State,
-			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, Content: row.Content}
+			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, View: row.View, Content: row.Content}
 		if row.HelpAskedAt.Valid {
 			t := row.HelpAskedAt.Time.UTC()
 			r.HelpAskedAt = &t

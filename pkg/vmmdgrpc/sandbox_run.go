@@ -2011,7 +2011,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	// started knows the flag. It goes after gregale-browser's action kind, or gregale-desktop's act (amendment 7).
 	if act.uploadRecording != nil && !exec {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
-			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
+			argv = withActionID(argv, a.GetActionId(), argv[0] == sandboxDesktopCmd)
 		}
 	}
 	if err := act.lockActions(ctx); err != nil {

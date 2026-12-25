@@ -332,6 +332,10 @@ func openAIOutputs(content json.RawMessage, results []Result) ([]any, error) {
 			shot := byID[it.CallID+openAIShotSuffix]
 			item := map[string]any{"type": "computer_call_output", "call_id": it.CallID}
 			if shot.Image != "" {
+				if shot.Text != "" {
+					// What a browser's viewport does not show.
+					notes = append(notes, shot.Text)
+				}
 				item["output"] = map[string]any{"type": "computer_screenshot", "image_url": "data:image/jpeg;base64," + shot.Image, "detail": "original"}
 			} else {
 				item["output"] = map[string]any{"type": "computer_screenshot", "image_url": "data:image/jpeg;base64," + blankJPEG, "detail": "original"}

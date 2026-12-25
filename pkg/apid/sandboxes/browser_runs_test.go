@@ -92,7 +92,6 @@ func TestCreateBrowserRun(t *testing.T) {
 		id, extra, code string
 		off             func()
 	}{
-		"screenshots":         {id: "sbx-web", extra: `,"view":"screenshots"`, code: api.CodeSandboxUnsupported},
 		"an unknown view":     {id: "sbx-web", extra: `,"view":"html"`, code: api.CodeValidation},
 		"an unknown confirm":  {id: "sbx-web", extra: `,"confirm":"maybe"`, code: api.CodeValidation},
 		"a view on a desktop": {id: "sbx-desk", extra: `,"view":"text"`, code: api.CodeValidation},

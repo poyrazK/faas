@@ -3,7 +3,9 @@
 package desktoprun_test
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,5 +132,36 @@ func TestBrowserPage(t *testing.T) {
 	}
 	if got := desktoprun.BrowserPage([]byte("not a page\n")); got != "not a page" {
 		t.Errorf("other output = %q", got)
+	}
+}
+
+// adr: 20261223230500 §2 — the screenshots view has the computer tools and,
+// beside them, what a browser without its bars needs.
+func TestBrowserScreenshotsViewRequest(t *testing.T) {
+	in := desktoprun.Input{Model: "m", Goal: "g", View: api.SandboxBrowserRunViewScreenshots, Confirm: api.SandboxBrowserRunConfirmAsk}
+	for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+		body, err := build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req struct {
+			Tools []struct{ Type, Name string }
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range req.Tools {
+			names = append(names, cmp.Or(tool.Name, tool.Type))
+		}
+		computer := map[string]string{"anthropic": desktoprun.ToolsetType, "openai": desktoprun.OpenAIComputerTool}[name]
+		want := []string{computer, "click_dialog", "navigate", "back", "answer_dialog", "tab_switch", "tab_close", "request_help"}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s tools = %q", name, names)
+		}
+		if s := string(body); strings.Contains(s, "parallel_tool") || strings.Contains(s, "Linux desktop") || !strings.Contains(s, "no address bar") ||
+			!strings.Contains(s, "request_help with confirmation") {
+			t.Errorf("%s request: %s", name, s)
+		}
 	}
 }
