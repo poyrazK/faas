@@ -299,7 +299,7 @@ func desktopRunError(u desktoprun.ToolUse, text string) agentstore.SandboxDeskto
 func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork, i int, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
 	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":" + strconv.Itoa(i)
 	switch {
-	case work.browser && i > 0 && desktoprun.BrowserRefTool(u.Name):
+	case work.browser && !work.screens && i > 0 && desktoprun.BrowserRefTool(u.Name):
 		// The turn's earlier call numbered the controls again: this ref may
 		// now name another one.
 		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
