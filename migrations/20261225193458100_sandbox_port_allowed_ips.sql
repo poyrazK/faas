@@ -1,4 +1,4 @@
--- filename: 20261225183539100_sandbox_port_allowed_ips.sql
+-- filename: 20261225193458100_sandbox_port_allowed_ips.sql
 -- migration-compat: expand
 -- ADR-20261224140700: the client addresses an exposed sandbox port answers.
 -- An older binary never names the column, so it keeps a port's list when it

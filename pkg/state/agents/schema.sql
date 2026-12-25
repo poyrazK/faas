@@ -1814,6 +1814,18 @@ CREATE TABLE sandbox_session_billing (
  billed_mb_ms bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- ADR-20261214155209 amendment 5: a session VM's transmitted bytes.
+CREATE TABLE sandbox_session_egress (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ node_id text NOT NULL,
+ counter_tx_bytes bigint NOT NULL,
+ counter_internal_tx_bytes bigint NOT NULL,
+ tx_bytes bigint NOT NULL DEFAULT 0,
+ internal_tx_bytes bigint NOT NULL DEFAULT 0,
+ metered_tx_bytes bigint NOT NULL DEFAULT 0,
+ observed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_running_billing_notices (
  account_id uuid NOT NULL,
  live_date date NOT NULL,
@@ -1833,6 +1845,7 @@ CREATE TABLE usage_minutes (
  instance_id uuid NOT NULL,
  minute timestamptz NOT NULL,
  mb_seconds bigint NOT NULL,
+ net_tx_bytes bigint NOT NULL DEFAULT 0,
  meter_kind text NOT NULL DEFAULT 'app',
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
