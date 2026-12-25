@@ -193,7 +193,7 @@ export type AppResponse = {
    */
   revision_pin_ttl_seconds?: number;
   /**
-   * Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds.
+   * Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds.
    */
   old_tab_protection?: boolean;
   /**

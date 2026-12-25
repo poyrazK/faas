@@ -4496,6 +4496,9 @@
       ],
       "docs_url": "/docs/old-browser-tabs",
       "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
       "parent": "progressive-rollouts"
     },
     {

@@ -28,7 +28,7 @@ func TestOldTabProtectionSetting(t *testing.T) {
 	}
 	flag := capabilityFlag(t, "old-tab-protection")
 	srv.SeedPlatformFlag(flag, platformflags.Definition{Enabled: true, Default: false})
-	if code, p, _ := patch(api.UpdateAppRequest{OldTabProtection: &on, MaxConcurrency: &two}); code < 400 || !strings.Contains(p.Detail, "preview") {
+	if code, p, _ := patch(api.UpdateAppRequest{OldTabProtection: &on, MaxConcurrency: &two}); code != http.StatusForbidden || p.Code != api.CodeCapabilityNotReleased {
 		t.Fatalf("with the preview off = %d %+v", code, p)
 	}
 	srv.SeedPlatformFlag(flag, platformflags.Definition{Enabled: true, Default: true})

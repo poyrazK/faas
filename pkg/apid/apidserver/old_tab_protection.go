@@ -8,17 +8,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const oldTabProtectionCapability = "old-tab-protection"
-
 // oldTabProtectionProblem refuses turning old tab protection on
-// (ADR-20261225160000) where the preview is off, or on an app that can run
-// only one instance: an old release answers beside the new one.
-func (s *server) oldTabProtectionProblem(acct state.Account, app state.App, req *api.UpdateAppRequest) *api.Problem {
+// (ADR-20261225160000) for an app that can run only one instance: an old
+// release answers beside the new one. The capability gate checks the preview.
+func oldTabProtectionProblem(app state.App, req *api.UpdateAppRequest) *api.Problem {
 	if req.OldTabProtection == nil || !*req.OldTabProtection {
 		return nil
-	}
-	if !s.capabilityEnabledFor(oldTabProtectionCapability, acct, app) {
-		return api.ErrValidation("old tab protection is a preview and is not turned on for this account")
 	}
 	concurrency := app.MaxConcurrency
 	if req.MaxConcurrency != nil {

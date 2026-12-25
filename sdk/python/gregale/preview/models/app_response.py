@@ -201,7 +201,7 @@ class AppResponse:
     """Retain superseded live deployments for revision-pinned requests for up to this many seconds. Zero disables
     revision pinning."""
     old_tab_protection: bool | Unset = False
-    """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
+    """Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for
     revision_pin_ttl_seconds."""
     release_policy: AppResponseReleasePolicy | Unset = UNSET
     """Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive

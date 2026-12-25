@@ -1313,7 +1313,7 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := s.oldTabProtectionProblem(acct, app, &req); prob != nil {
+	if prob := oldTabProtectionProblem(app, &req); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

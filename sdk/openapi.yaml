@@ -57776,7 +57776,7 @@ components:
           maximum: 604800
           default: 0
         old_tab_protection:
-          description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
+          description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
         release_policy:
