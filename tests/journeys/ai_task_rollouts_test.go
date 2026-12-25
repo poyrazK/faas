@@ -22,6 +22,8 @@ type aiTaskRolloutsJourney struct {
 	promptID  string
 	rollout   string
 	stopped   bool
+	// Enrollment window and outcome deadline in minutes.
+	window, deadline string
 	// One enrolled task per measured arm.
 	tasks map[string]string
 }
@@ -45,11 +47,7 @@ type aiTaskRolloutsJourney struct {
 func TestAITaskCanaries(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	j := &aiTaskRolloutsJourney{tg: tg, tasks: map[string]string{}}
-	// Apps are made here, not in a step: a step's cleanups run when it ends.
-	j.stack = newAIStackWithApp(t, tg, "canary", "ai-canary")
-	j.prompt = tg.slug("canary")
-	t.Cleanup(func() { j.cleanup(t) })
+	j := newAITaskRollouts(t, tg, "canary", "ai-canary")
 	s := newStory(t)
 	s.step("deploy_app", j.deployApp)
 	s.step("task_canaries_enabled", j.enabled)
@@ -66,6 +64,17 @@ func TestAITaskCanaries(t *testing.T) {
 	s.step("launch_failing_canary", j.launchFailing)
 	s.step("failing_candidate_stops_canary", j.automaticStop)
 	s.check("rolled_back_canary_serves_normal_traffic", j.normalAfterStop)
+}
+
+// newAITaskRollouts makes a journey with an app of its own. Call it in the
+// test, not in a step: a step's cleanups run when it ends.
+func newAITaskRollouts(t *testing.T, tg *target, key, app string) *aiTaskRolloutsJourney {
+	t.Helper()
+	j := &aiTaskRolloutsJourney{tg: tg, tasks: map[string]string{}, window: "30", deadline: "10"}
+	j.stack = newAIStackWithApp(t, tg, key, app)
+	j.prompt = tg.slug(app)
+	t.Cleanup(func() { j.cleanup(t) })
+	return j
 }
 
 // canaries runs `gregale ai task-canaries <verb> ... --app <app>`.
@@ -125,9 +134,9 @@ func (j *aiTaskRolloutsJourney) createRoutesAndPrompt(t *testing.T) {
 func (j *aiTaskRolloutsJourney) launchCanary(t *testing.T, candidate string) cliResult {
 	t.Helper()
 	return j.canaries(t, "launch", "--task-type", "support-reply", "--control", j.control, "--candidate", candidate,
-		"--min-completion", "80", "--min-quality", "80", "--max-p95-ms", "60000", "--deadline-minutes", "10",
+		"--min-completion", "80", "--min-quality", "80", "--max-p95-ms", "60000", "--deadline-minutes", j.deadline,
 		"--deployment", j.stack.deployment, "--prompt", j.promptID, "--prompt-version", "1",
-		"--enrollment-minutes", "30", "--success-rule", "reply-sent")
+		"--enrollment-minutes", j.window, "--success-rule", "reply-sent")
 }
 
 func (j *aiTaskRolloutsJourney) launch(t *testing.T) { j.launchTo(t, j.candidate) }
