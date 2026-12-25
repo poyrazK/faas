@@ -5834,7 +5834,9 @@ WITH open_run AS (
 ), run AS (
  -- An ended run's record is final, and its job may be pruned before it.
  SELECT r.id, r.recorded_at, concat_ws('/',r.generation,r.infrastructure_retry,r.state,r.result,r.reason,r.job_id,
-   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END)::text AS version
+   CASE WHEN r.state<>'done' THEN extract(epoch FROM j.updated_at) END, r.workflow_run_id,
+   CASE WHEN r.state<>'done' AND r.workflow_run_id IS NOT NULL THEN (SELECT string_agg(s.status,',' ORDER BY s.step_name)
+     FROM workflow_steps s WHERE s.run_id=r.workflow_run_id) END)::text AS version
  FROM open_run o JOIN sandbox_job_pull_request_runs r ON r.id=o.id
  LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
 ), due AS (
@@ -5847,7 +5849,8 @@ WITH open_run AS (
  ON CONFLICT (run_id) DO UPDATE SET claim=excluded.claim, next_at=excluded.next_at WHERE c.next_at<=now()
  RETURNING c.run_id, c.check_id, c.number, c.completed, c.settled, c.seen, c.delivered, c.attempts, c.claim, c.next_at
 )
-SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.matrix, r.state,
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.installation_id, r.event, r.head_sha, r.matrix, r.workflow,
+    COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id, r.state,
     COALESCE(r.result,'')::text AS result, r.reason, COALESCE(r.revision,0)::int AS revision, COALESCE(r.job_id::text,'')::text AS job_id,
     -- The version GitHub last saw starts with the run's generation then.
     (c.completed AND split_part(c.seen,'/',1)<>r.generation::text)::boolean AS restarted,
@@ -5870,6 +5873,8 @@ type ClaimSandboxJobPullRequestCheckRow struct {
 	Event          string
 	HeadSha        string
 	Matrix         string
+	Workflow       string
+	WorkflowRunID  string
 	State          string
 	Result         string
 	Reason         string
@@ -5900,6 +5905,8 @@ func (q *Queries) ClaimSandboxJobPullRequestCheck(ctx context.Context, db DBTX, 
 		&i.Event,
 		&i.HeadSha,
 		&i.Matrix,
+		&i.Workflow,
+		&i.WorkflowRunID,
 		&i.State,
 		&i.Result,
 		&i.Reason,
@@ -5921,15 +5928,19 @@ const claimSandboxJobPullRequestRun = `-- name: ClaimSandboxJobPullRequestRun :o
 WITH candidate AS (
  SELECT r.id, r.recheck FROM sandbox_job_pull_request_runs r
  LEFT JOIN sandbox_jobs j ON j.id=r.job_id AND j.account_id=r.account_id
+ LEFT JOIN workflow_runs w ON w.id=r.workflow_run_id
  WHERE r.state<>'done' AND r.next_at<=now() AND (r.state='waiting' OR r.recheck OR r.stop_reason<>''
-    OR j.id IS NULL OR j.state IN ('succeeded','failed','cancelled'))
+    OR CASE WHEN r.workflow_run_id IS NULL THEN j.id IS NULL OR j.state IN ('succeeded','failed','cancelled')
+       ELSE w.id IS NULL OR w.status IN ('succeeded','failed','dead') AND (w.finished_at<now()-interval '10 minutes'
+         OR NOT EXISTS (SELECT 1 FROM sandbox_workflow_stages s WHERE s.run_id=w.id)) END)
  ORDER BY r.next_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
 )
 UPDATE sandbox_job_pull_request_runs r
 SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>$1::int), recheck=r.recheck AND r.stop_reason<>''
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
-    r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds
 `
@@ -5946,6 +5957,8 @@ type ClaimSandboxJobPullRequestRunRow struct {
 	Branch              string
 	HeadSha             string
 	Matrix              string
+	Workflow            string
+	WorkflowRunID       string
 	State               string
 	Reason              string
 	StopReason          string
@@ -5959,7 +5972,8 @@ type ClaimSandboxJobPullRequestRunRow struct {
 }
 
 // A waiting run is due when its delay ends. A running one is due only when
-// its job ended, it must stop, or its pull request changed.
+// its job ended, it must stop, or its pull request changed. A pipeline has
+// ended when its last stage's sandbox is gone too; ten minutes bound that wait.
 // An event that arrives while the run stops is kept for its finish.
 func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, claimSeconds int32) (ClaimSandboxJobPullRequestRunRow, error) {
 	row := db.QueryRow(ctx, claimSandboxJobPullRequestRun, claimSeconds)
@@ -5976,6 +5990,8 @@ func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, cl
 		&i.Branch,
 		&i.HeadSha,
 		&i.Matrix,
+		&i.Workflow,
+		&i.WorkflowRunID,
 		&i.State,
 		&i.Reason,
 		&i.StopReason,
@@ -10412,6 +10428,27 @@ func (q *Queries) FindPostgresExport(ctx context.Context, db DBTX, arg FindPostg
 	return i, err
 }
 
+const findSandboxJobPullRequestWorkflow = `-- name: FindSandboxJobPullRequestWorkflow :one
+SELECT w.id::text AS id FROM apps a JOIN workflow_runs w ON w.app_id=a.id
+WHERE a.account_id=$1::text::uuid AND w.workflow_name=$2
+  AND w.platform_tenant_id IS NULL AND w.create_idempotency_key=$3::text
+LIMIT 1
+`
+
+type FindSandboxJobPullRequestWorkflowParams struct {
+	AccountID string
+	Workflow  string
+	Key       string
+}
+
+// The workflow run a pull request run started before it recorded it.
+func (q *Queries) FindSandboxJobPullRequestWorkflow(ctx context.Context, db DBTX, arg FindSandboxJobPullRequestWorkflowParams) (string, error) {
+	row := db.QueryRow(ctx, findSandboxJobPullRequestWorkflow, arg.AccountID, arg.Workflow, arg.Key)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const findSandboxJobSecret = `-- name: FindSandboxJobSecret :one
 SELECT s.id::text FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
  WHERE e.account_id=$1::text::uuid AND e.id=$2::text::uuid
@@ -11058,6 +11095,7 @@ UPDATE sandbox_job_pull_request_runs SET
     reason=CASE WHEN recheck AND stop_reason<>'' THEN '' ELSE $2::text END,
     generation=CASE WHEN recheck AND stop_reason<>'' THEN generation+1 ELSE generation END,
     job_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE job_id END,
+    workflow_run_id=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE workflow_run_id END,
     revision=CASE WHEN recheck AND stop_reason<>'' THEN NULL ELSE revision END,
     attempts=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE attempts END,
     infrastructure_retry=CASE WHEN recheck AND stop_reason<>'' THEN 0 ELSE infrastructure_retry END,
@@ -12679,7 +12717,7 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -12704,6 +12742,7 @@ type GetSandboxJobTriggerRow struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	ScheduleError    string
 	Matrix           []byte
+	Workflow         string
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -12723,6 +12762,7 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.ScheduleNextAt,
 		&i.ScheduleError,
 		&i.Matrix,
+		&i.Workflow,
 	)
 	return i, err
 }
@@ -17515,7 +17555,7 @@ const lastSuccessfulSandboxPipelinePlan = `-- name: LastSuccessfulSandboxPipelin
 SELECT p.plan FROM sandbox_pipeline_plans p
 JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id
 WHERE p.account_id=$1::text::uuid AND p.app_id=$2::text::uuid
-  AND p.workflow_name=$3 AND r.status='succeeded'
+  AND p.workflow_name=$3 AND r.status='succeeded' AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0
   AND EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id)
   AND NOT EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id AND ws.status<>'succeeded')
 ORDER BY r.finished_at DESC NULLS LAST,p.run_id DESC LIMIT 1
@@ -17528,7 +17568,8 @@ type LastSuccessfulSandboxPipelinePlanParams struct {
 }
 
 // A run with a skipped stage is not a baseline. Otherwise a sequence of
-// filtered updates could hide changes that never actually ran.
+// filtered updates could hide changes that never actually ran. A pull request's
+// run is not one either: its changes may never reach the branch.
 func (q *Queries) LastSuccessfulSandboxPipelinePlan(ctx context.Context, db DBTX, arg LastSuccessfulSandboxPipelinePlanParams) ([]byte, error) {
 	row := db.QueryRow(ctx, lastSuccessfulSandboxPipelinePlan, arg.AccountID, arg.AppID, arg.WorkflowName)
 	var plan []byte
@@ -24069,7 +24110,7 @@ func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX,
 }
 
 const matchSandboxJobPullRequestTriggers = `-- name: MatchSandboxJobPullRequestTriggers :many
-SELECT name, matrix FROM sandbox_job_pull_request_triggers
+SELECT name, matrix, workflow FROM sandbox_job_pull_request_triggers
 WHERE account_id=$1::text::uuid AND repository_id=$2
   AND NOT skip_pull_requests AND (cardinality(base_branches)=0 OR $3::text=ANY(base_branches))
 ORDER BY name
@@ -24082,8 +24123,9 @@ type MatchSandboxJobPullRequestTriggersParams struct {
 }
 
 type MatchSandboxJobPullRequestTriggersRow struct {
-	Name   string
-	Matrix []byte
+	Name     string
+	Matrix   []byte
+	Workflow string
 }
 
 func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBTX, arg MatchSandboxJobPullRequestTriggersParams) ([]MatchSandboxJobPullRequestTriggersRow, error) {
@@ -24095,7 +24137,7 @@ func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBT
 	items := []MatchSandboxJobPullRequestTriggersRow{}
 	for rows.Next() {
 		var i MatchSandboxJobPullRequestTriggersRow
-		if err := rows.Scan(&i.Name, &i.Matrix); err != nil {
+		if err := rows.Scan(&i.Name, &i.Matrix, &i.Workflow); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -24107,7 +24149,7 @@ func (q *Queries) MatchSandboxJobPullRequestTriggers(ctx context.Context, db DBT
 }
 
 const matchSandboxJobPushTriggers = `-- name: MatchSandboxJobPushTriggers :many
-SELECT name, matrix FROM sandbox_job_pull_request_triggers
+SELECT name, matrix, workflow FROM sandbox_job_pull_request_triggers
 WHERE account_id=$1::text::uuid AND repository_id=$2
   AND $3::text=ANY(push_branches)
 ORDER BY name
@@ -24120,8 +24162,9 @@ type MatchSandboxJobPushTriggersParams struct {
 }
 
 type MatchSandboxJobPushTriggersRow struct {
-	Name   string
-	Matrix []byte
+	Name     string
+	Matrix   []byte
+	Workflow string
 }
 
 func (q *Queries) MatchSandboxJobPushTriggers(ctx context.Context, db DBTX, arg MatchSandboxJobPushTriggersParams) ([]MatchSandboxJobPushTriggersRow, error) {
@@ -24133,7 +24176,7 @@ func (q *Queries) MatchSandboxJobPushTriggers(ctx context.Context, db DBTX, arg 
 	items := []MatchSandboxJobPushTriggersRow{}
 	for rows.Next() {
 		var i MatchSandboxJobPushTriggersRow
-		if err := rows.Scan(&i.Name, &i.Matrix); err != nil {
+		if err := rows.Scan(&i.Name, &i.Matrix, &i.Workflow); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -25415,17 +25458,17 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb)
+        $13::jsonb,$14)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, updated_at=now()
+    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -25442,6 +25485,7 @@ type PutSandboxJobTriggerParams struct {
 	ScheduleBranch   string
 	ScheduleNextAt   pgtype.Timestamptz
 	Matrix           []byte
+	Workflow         string
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -25459,6 +25503,7 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.ScheduleBranch,
 		arg.ScheduleNextAt,
 		arg.Matrix,
+		arg.Workflow,
 	)
 	return err
 }
@@ -26375,16 +26420,17 @@ func (q *Queries) RecordSandboxJobPublication(ctx context.Context, db DBTX, arg 
 }
 
 const recordSandboxJobPullRequestRun = `-- name: RecordSandboxJobPullRequestRun :exec
-INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,matrix,recheck,state,result,reason)
+INSERT INTO sandbox_job_pull_request_runs AS r (account_id,name,repository,repository_id,installation_id,event,pull_number,branch,head_sha,matrix,workflow,recheck,state,result,reason)
 VALUES ($1::text::uuid,$2,$3,$4,$5,
-        $6,$7,$8,$9,$10,
-        $6='pull_request',CASE WHEN $11::text='' THEN 'waiting' ELSE 'done' END,
-        NULLIF($11::text,''),$12)
+        $6,$7,$8,$9,$10,$11,
+        $6='pull_request',CASE WHEN $12::text='' THEN 'waiting' ELSE 'done' END,
+        NULLIF($12::text,''),$13)
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
-WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY($13::text[]))
+WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY($14::text[]))
 `
 
 type RecordSandboxJobPullRequestRunParams struct {
@@ -26398,6 +26444,7 @@ type RecordSandboxJobPullRequestRunParams struct {
 	Branch         string
 	HeadSha        string
 	Matrix         string
+	Workflow       string
 	Result         string
 	Reason         string
 	Repeatable     []string
@@ -26419,6 +26466,7 @@ func (q *Queries) RecordSandboxJobPullRequestRun(ctx context.Context, db DBTX, a
 		arg.Branch,
 		arg.HeadSha,
 		arg.Matrix,
+		arg.Workflow,
 		arg.Result,
 		arg.Reason,
 		arg.Repeatable,
@@ -28107,6 +28155,7 @@ UPDATE sandbox_job_pull_request_runs SET
     repository=$1, installation_id=$2,
     state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
+    workflow_run_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=$5::text::uuid AND state='done'
 `
@@ -30267,7 +30316,7 @@ WITH anchor AS (
    SELECT p.run_id FROM sandbox_pipeline_plans p
    JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
    WHERE p.account_id=t.account_id AND p.app_id=t.app_id AND p.workflow_name=t.workflow_name
-   AND p.created_at<t.created_at AND r.status='succeeded' AND r.finished_at<=t.created_at
+   AND p.created_at<t.created_at AND r.status='succeeded' AND r.finished_at<=t.created_at AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0
    AND coalesce(t.gate->>'reason','')<>'no_baseline'
    AND (t.gate->>'baseline_run_id' IS NULL OR p.run_id::text=t.gate->>'baseline_run_id')
    ORDER BY r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT 1
@@ -30453,7 +30502,7 @@ WITH target AS (
  JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
  WHERE p.run_id=t.run_id OR p.run_id=NULLIF($3::text,'')::uuid
   OR ($3::text='' AND $4::int > 0 AND p.created_at<t.created_at
-  AND r.status='succeeded' AND r.finished_at<=t.created_at)
+  AND r.status='succeeded' AND r.finished_at<=t.created_at AND COALESCE((p.plan #>> '{source,number}')::bigint,0)=0)
  ORDER BY is_target DESC, r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT (1+$4::int)
 )
 SELECT b.run_id::text AS run_id,b.app_id::text AS app_id,b.workflow_name,b.status,
@@ -30578,6 +30627,90 @@ func (q *Queries) SandboxPipelineSharedInput(ctx context.Context, db DBTX, arg S
 	var allowed bool
 	err := row.Scan(&allowed)
 	return allowed, err
+}
+
+const sandboxPipelineSource = `-- name: SandboxPipelineSource :one
+SELECT (r.create_idempotency_key LIKE 'pull request sandbox %')::boolean AS linked, COALESCE(p.id::text,'')::text AS id,
+  COALESCE(p.event,'')::text AS event, COALESCE(p.pull_number,0)::bigint AS pull_number, COALESCE(p.branch,'')::text AS branch,
+  COALESCE(p.head_sha,'')::text AS head_sha, COALESCE(p.generation,0)::int AS generation, COALESCE(p.repository,'')::text AS repository,
+  COALESCE(p.installation_id,0)::bigint AS installation_id
+FROM workflow_runs r JOIN apps a ON a.id=r.app_id
+LEFT JOIN sandbox_job_pull_request_runs p ON p.account_id=a.account_id AND p.state<>'done' AND p.workflow=r.workflow_name
+  AND r.create_idempotency_key='pull request sandbox '||p.id::text||' '||p.generation::text
+WHERE r.id=$1::text::uuid AND a.account_id=$2::text::uuid
+`
+
+type SandboxPipelineSourceParams struct {
+	RunID     string
+	AccountID string
+}
+
+type SandboxPipelineSourceRow struct {
+	Linked         bool
+	ID             string
+	Event          string
+	PullNumber     int64
+	Branch         string
+	HeadSha        string
+	Generation     int32
+	Repository     string
+	InstallationID int64
+}
+
+// The GitHub run a pipeline was started for. A run whose key has the form of
+// one but matches no current record must not fall back to a branch's code.
+func (q *Queries) SandboxPipelineSource(ctx context.Context, db DBTX, arg SandboxPipelineSourceParams) (SandboxPipelineSourceRow, error) {
+	row := db.QueryRow(ctx, sandboxPipelineSource, arg.RunID, arg.AccountID)
+	var i SandboxPipelineSourceRow
+	err := row.Scan(
+		&i.Linked,
+		&i.ID,
+		&i.Event,
+		&i.PullNumber,
+		&i.Branch,
+		&i.HeadSha,
+		&i.Generation,
+		&i.Repository,
+		&i.InstallationID,
+	)
+	return i, err
+}
+
+const sandboxPipelineStages = `-- name: SandboxPipelineStages :one
+SELECT w.status, (w.cancelled_at IS NOT NULL)::boolean AS cancelled, w.definition_snapshot,
+  (COALESCE(w.finished_at,now())>now()-interval '10 minutes'
+    AND EXISTS (SELECT 1 FROM sandbox_workflow_stages o WHERE o.run_id=w.id))::boolean AS open,
+  COALESCE((SELECT jsonb_object_agg(s.step_name,jsonb_build_object('status',s.status,'result',s.output,
+     'seconds',EXTRACT(EPOCH FROM s.finished_at-s.started_at))) FROM workflow_steps s WHERE s.run_id=w.id),'{}')::jsonb AS steps
+FROM workflow_runs w JOIN apps a ON a.id=w.app_id
+WHERE w.id=$1::text::uuid AND a.account_id=$2::text::uuid
+`
+
+type SandboxPipelineStagesParams struct {
+	RunID     string
+	AccountID string
+}
+
+type SandboxPipelineStagesRow struct {
+	Status             string
+	Cancelled          bool
+	DefinitionSnapshot []byte
+	Open               bool
+	Steps              []byte
+}
+
+// A run's own state and its stages in order, with their recorded results.
+func (q *Queries) SandboxPipelineStages(ctx context.Context, db DBTX, arg SandboxPipelineStagesParams) (SandboxPipelineStagesRow, error) {
+	row := db.QueryRow(ctx, sandboxPipelineStages, arg.RunID, arg.AccountID)
+	var i SandboxPipelineStagesRow
+	err := row.Scan(
+		&i.Status,
+		&i.Cancelled,
+		&i.DefinitionSnapshot,
+		&i.Open,
+		&i.Steps,
+	)
+	return i, err
 }
 
 const sandboxPrivateApps = `-- name: SandboxPrivateApps :many
@@ -32427,6 +32560,26 @@ func (q *Queries) StartSandboxJobPullRequestRun(ctx context.Context, db DBTX, ar
 		arg.ID,
 		arg.Claim,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const startSandboxJobPullRequestWorkflow = `-- name: StartSandboxJobPullRequestWorkflow :execrows
+UPDATE sandbox_job_pull_request_runs
+SET state='running', workflow_run_id=$1::text::uuid, reason='', claim=NULL, next_at=now(), updated_at=now()
+WHERE id=$2::text::uuid AND claim=$3::text::uuid AND state='waiting'
+`
+
+type StartSandboxJobPullRequestWorkflowParams struct {
+	WorkflowRunID string
+	ID            string
+	Claim         string
+}
+
+func (q *Queries) StartSandboxJobPullRequestWorkflow(ctx context.Context, db DBTX, arg StartSandboxJobPullRequestWorkflowParams) (int64, error) {
+	result, err := db.Exec(ctx, startSandboxJobPullRequestWorkflow, arg.WorkflowRunID, arg.ID, arg.Claim)
 	if err != nil {
 		return 0, err
 	}
