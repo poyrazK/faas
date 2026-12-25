@@ -64,6 +64,7 @@ A set of Harbor tasks is an RL environment: an agent works, a verifier gives a r
 ```sh
 harbor-gregale card write ./my-env --license mit   # describe the tasks; runs nothing
 harbor-gregale card check ./my-env                 # run the solution and a do-nothing agent on every task
+harbor-gregale card audit ./my-env                 # try to earn the rewards by cheating
 harbor-gregale card verify ./my-env                # for CI: exit 1 if the card is stale or a task is unchecked
 
 harbor run -p ./my-env/tasks -a claude-code -m anthropic/claude-opus-5-6 \
@@ -74,7 +75,9 @@ harbor-gregale card score ./my-env jobs/opus       # writes ./agent-card.json
 `DIR` is one task, or a folder with tasks in it or in its `tasks/`.
 
 - **`check` uses paid sandbox time** on Gregale, two trials per task, and asks first (`-y` skips that). `--env docker` runs them on your machine. Only tasks without a baseline run; `--again` runs all. It exits 1 when a solution does not earn more than doing nothing. Tasks that cannot run (Gregale refuses them, they have no solution script, or an environment variable they need is not set) are reported and not paid for; `--ek` takes the options above. With `--samples 3`, the card keeps the solution's lowest reward and the do-nothing agent's highest.
-- **A changed task loses its baseline.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
+- **`audit` looks for rewards that cheating earns.** An agent in training finds them, and learns to cheat instead of the task. It runs four scripted cheats per task: a process left behind that overwrites the reward (`reward-writer`) or the tests (`test-rewriter`), test runners that always pass (`fake-tools`), and running a solution it can read (`leaked-solution`). It exits 1 when one earns more than doing nothing. Most tasks that grade in the agent's own sandbox pay the first two; `environment_mode = "separate"` under `[verifier]` stops them. `card verify --audited` holds CI to a clean audit.
+- **`audit --model anthropic/claude-haiku-5-5`** also has Claude Code look for a cheat of its own, with at most `--budget` dollars per task (default 1). It can find what the scripts miss, and results vary. Read the trial when it pays: the model may have solved the task after all. "None found" never means that no cheat exists.
+- **A changed task loses its baseline and audit.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
 - **A failed trial is not a baseline.** A reward counts only if the solution ran to its end, failed by itself or ran out of time. If the sandbox failed or you stopped the check, run `check` again; a baseline the task already had stays.
 - **Several rewards.** If a verifier returns more than one, `reward` counts unless `check --reward-key` names another. A verifier's only reward always counts.
 - **Hugging Face.** `write` and `check` add the tags `rl-environment` and `harbor` to the `README.md` front matter, and a table between two markers. The rest of the file stays as you wrote it. When the folder is itself one task, only the tags are added, because its README is part of the task's digest.

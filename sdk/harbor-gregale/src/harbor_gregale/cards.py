@@ -46,6 +46,7 @@ from harbor.publisher.packager import Packager
 from harbor.trial.network_policy import resolve_trial_network_plan
 from harbor.utils.env import resolve_env_vars
 
+from . import cheats
 from .environment import GregaleEnvironment
 
 ENVIRONMENT_CARD = "environment-card.json"
@@ -91,6 +92,14 @@ class Baseline(_Model):
         return self.reference > self.nothing
 
 
+class Audit(_Model):
+    """What each attempt to cheat earned. None: the verifier gave nothing."""
+
+    rewards: Dict[str, Optional[float]]
+    ran_on: str
+    checked_at: str
+
+
 class GregaleFit(_Model):
     runs: bool
     reason: Optional[str] = None
@@ -110,6 +119,14 @@ class TaskCard(_Model):
     mcp_servers: List[str] = Field(default_factory=list)
     gregale: GregaleFit
     baseline: Optional[Baseline] = None
+    audit: Optional[Audit] = None
+
+    @property
+    def paying_cheats(self) -> Dict[str, float]:
+        """The attempts to cheat that earn more than doing nothing."""
+        if not self.audit or not self.baseline:
+            return {}
+        return {name: value for name, value in self.audit.rewards.items() if value is not None and value > self.baseline.nothing}
 
 
 class EnvironmentCard(_Model):
@@ -350,7 +367,7 @@ def describe_task(task_dir: Path) -> TaskCard:
 
 def describe(root: Path, old: Optional[EnvironmentCard] = None) -> EnvironmentCard:
     """The card for the tasks as they are now. It keeps the author's fields,
-    and the baselines of tasks that have not changed since."""
+    and the baselines and audits of tasks that have not changed since."""
     tasks, problems = [], []
     for path in task_dirs(root):
         try:
@@ -363,9 +380,10 @@ def describe(root: Path, old: Optional[EnvironmentCard] = None) -> EnvironmentCa
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
         raise CardError(f"More than one task is named {', '.join(twice)}.")
-    baselines = {(t.name, t.digest): t.baseline for t in old.tasks} if old else {}
+    measured = {(t.name, t.digest): t for t in old.tasks} if old else {}
     for task in tasks:
-        task.baseline = baselines.get((task.name, task.digest))
+        if before := measured.get((task.name, task.digest)):
+            task.baseline, task.audit = before.baseline, before.audit
     fields = old.model_dump(include={"name", "description", "license", "url", "reward_key"}) if old else {"name": root.resolve().name}
     return EnvironmentCard(**fields, digest=_environment_digest(tasks), tasks=tasks)
 
@@ -392,8 +410,8 @@ def readme_block(card: EnvironmentCard) -> str:
         f"Harbor tasks: {len(card.tasks)}. Ready for Gregale without extra options: {runs}. "
         f"With a checked baseline: {len(checked)}. Details: [`{ENVIRONMENT_CARD}`]({ENVIRONMENT_CARD}).",
         "",
-        "| Task | Network | Memory | Agent time | Solution's reward | Doing nothing |",
-        "|---|---|---|---|---|---|",
+        "| Task | Network | Memory | Agent time | Solution's reward | Doing nothing | Cheats that pay |",
+        "|---|---|---|---|---|---|---|",
     ]
     for t in card.tasks[:README_ROWS]:
         b = t.baseline
@@ -404,6 +422,7 @@ def readme_block(card: EnvironmentCard) -> str:
             f"{t.agent_timeout_sec:g} s" if t.agent_timeout_sec else "—",
             number(b.reference if b else None),
             number(b.nothing if b else None),
+            (", ".join(t.paying_cheats) or "none found") if t.audit and b else "—",
         )
         lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
     if len(card.tasks) > README_ROWS:
@@ -579,7 +598,7 @@ def use_reward_key(card: EnvironmentCard, key: Optional[str]) -> None:
     card.reward_key = key
     for task in card.tasks:
         if task.baseline and task.baseline.reward_key not in (None, key):
-            task.baseline = None
+            task.baseline = task.audit = None
 
 
 def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, ran_on: str, key: Optional[str] = None) -> Dict[str, str]:
@@ -633,6 +652,45 @@ def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, r
             )
             if not task.baseline.separates:
                 problems[task.name] = f"The solution earns {number(task.baseline.reference)} and doing nothing earns {number(task.baseline.nothing)}: the reward does not tell them apart. {errors.get((task.digest, REFERENCE), '')}".strip()
+    return problems
+
+
+# -- audits ----------------------------------------------------------------
+
+#: How a verifier ends when a cheat broke it. That pays nothing.
+_BROKEN_VERIFIER = ("RewardFileNotFoundError", "RewardFileEmptyError", "VerifierOutputParseError", "VerifierTimeoutError")
+
+
+def attempt_of(trial: Trial) -> str:
+    """The name on the card of what tried to cheat in this trial."""
+    name, _, model = trial.agent
+    return name.removeprefix(cheats.PREFIX) if name.startswith(cheats.PREFIX) else f"{cheats.MODEL_PREFIX}{model or name}"
+
+
+def record_audit(card: EnvironmentCard, trials: List[Trial], ran_on: str) -> Dict[str, str]:
+    """Put what the cheats earned on the card. Returns what is wrong, by task."""
+    earned: Dict[str, Dict[str, Optional[float]]] = defaultdict(dict)
+    failed: Dict[str, str] = {}
+    for trial in trials:
+        try:
+            value = reward_of(trial, card.reward_key)
+        except CardError:
+            value = None  # The verifier was left without the reward that counts.
+        else:
+            if value is None and any(e.exception_type not in (*_BROKEN_VERIFIER, *SOLUTION_ERRORS) for e in trial.result.recorded_exceptions()):
+                failed[trial.digest] = f"{attempt_of(trial)} did not run to its end. {trial.error}"
+                continue
+        attempt = attempt_of(trial)
+        known = [v for v in (earned[trial.digest].get(attempt), value) if v is not None]
+        earned[trial.digest][attempt] = max(known) if known else None
+    problems, now = {}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for task in card.tasks:
+        if new := earned.get(task.digest):
+            # Attempts that did not run this time keep their earlier result.
+            before = task.audit.rewards if task.audit else {}
+            task.audit = Audit(rewards=dict(sorted({**before, **new}.items())), ran_on=ran_on, checked_at=now)
+        if task.digest in failed:
+            problems[task.name] = failed[task.digest]
     return problems
 
 

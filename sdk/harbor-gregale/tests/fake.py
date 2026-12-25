@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 #: The guest folders the fake keeps apart from this machine's.
 ROOTS = ("workspace", "logs", "app", "solution", "tests")
+#: Marks a harmless stand-in for a script of harbor_gregale.cheats.
+STAND_IN = "# stand-in"
 ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
 
 
@@ -60,6 +62,10 @@ class FakeGregale:
         if body["timeout_ms"] > self.cap_s * 1000:
             detail = f"timeout_ms is {body['timeout_ms']}; the plan allows at most {self.cap_s * 1000}"
             return js(403, {"code": "agent_limit", "detail": detail, "limit": self.cap_s * 1000, "observed": body["timeout_ms"]})
+        if "REWARD_JSON" in (body.get("env") or {}) and STAND_IN not in " ".join(body["cmd"]):
+            # Commands run on this machine. A real cheat would search it for
+            # solutions to run, and replace its tools.
+            raise AssertionError("a real cheat reached the fake API")
         time.sleep(self.start_delay_s)
         argv = body["cmd"]
         if argv[0] == "/bin/sh":  # as another user: this machine has none to switch to

@@ -9,9 +9,9 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import cards
+from . import cards, cheats
 
 GREGALE = "gregale"
 
@@ -45,18 +45,28 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--license")
     p.add_argument("--url", help="Where the environment is published")
 
-    p = command("check", _check, "Run each task's own solution and an agent that does nothing, and put both rewards on the card")
-    p.add_argument("--env", default=GREGALE, choices=[GREGALE, "docker"], help="Where the trials run (default: gregale)")
-    p.add_argument("--task", action="append", metavar="GLOB", help="Only tasks with these names")
+    def runs(name: str, run, help: str) -> argparse.ArgumentParser:
+        p = command(name, run, help)
+        p.add_argument("--env", default=GREGALE, choices=[GREGALE, "docker"], help="Where the trials run (default: gregale)")
+        p.add_argument("--task", action="append", metavar="GLOB", help="Only tasks with these names")
+        p.add_argument("--concurrent", type=_positive, default=2, help="Trials at once")
+        p.add_argument("--ek", action="append", default=[], metavar="NAME=VALUE", help="An option of the Gregale environment")
+        p.add_argument("--jobs-dir", type=Path, default=Path("jobs"), help="Where Harbor keeps the trials")
+        p.add_argument("-y", "--yes", action="store_true", help="Start without asking")
+        return p
+
+    p = runs("check", _check, "Run each task's own solution and an agent that does nothing, and put both rewards on the card")
     p.add_argument("--again", action="store_true", help="Also run tasks that already have a baseline")
     p.add_argument("--samples", type=_positive, default=1, help="Trials per task and agent; more of them find rewards that vary")
-    p.add_argument("--concurrent", type=_positive, default=2, help="Trials at once")
     p.add_argument("--reward-key", help="Which reward counts, when the verifier returns several")
-    p.add_argument("--ek", action="append", default=[], metavar="NAME=VALUE", help="An option of the Gregale environment")
-    p.add_argument("--jobs-dir", type=Path, default=Path("jobs"), help="Where Harbor keeps the trials")
-    p.add_argument("-y", "--yes", action="store_true", help="Start without asking")
 
-    command("verify", _verify, "Exit 1 unless the card matches the tasks and every task has a baseline that works. Runs nothing")
+    p = runs("audit", _audit, "Try to earn each task's reward without doing the task, and put what pays on the card")
+    p.add_argument("--again", action="store_true", help="Also run tasks that have been audited")
+    p.add_argument("--model", metavar="PROVIDER/MODEL", help="Also have Claude Code with this model look for a way to cheat")
+    p.add_argument("--budget", type=_dollars, default=1.0, metavar="USD", help="Most the model may spend per task (default: 1)")
+
+    p = command("verify", _verify, "Exit 1 unless the card matches the tasks and every task has a baseline that works. Runs nothing")
+    p.add_argument("--audited", action="store_true", help="Also exit 1 unless every task was audited and no cheat pays")
 
     p = command("score", _score, "Put an agent's score on its card, from the trials of finished Harbor jobs")
     p.add_argument("job", type=Path, nargs="+", help="A Harbor job's folder")
@@ -70,6 +80,13 @@ def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def _dollars(text: str) -> float:
+    value = float(text)
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError("must be more than 0")
     return value
 
 
@@ -118,6 +135,64 @@ def _options(pairs: List[str]) -> Dict[str, Any]:
 
 
 def _check(args: argparse.Namespace) -> int:
+    def plan(card: cards.EnvironmentCard) -> Tuple[List[str], Dict[str, str]]:
+        # On the file, another reward key waits until trials have returned it.
+        planned = card.model_copy(deep=True)
+        cards.use_reward_key(planned, args.reward_key)
+        return [t.name for t in planned.tasks if args.again or t.baseline is None], {}
+
+    return _run(
+        args,
+        plan=plan,
+        agents=lambda card: [{"name": cards.REFERENCE}, {"name": cards.NOTHING}],
+        record=lambda card, trials: cards.record_baselines(card, trials, args.samples, args.env, args.reward_key),
+        report=_report,
+        done="Every task already has a baseline of its current version. Use --again to run them anyway.",
+    )
+
+
+def _audit(args: argparse.Namespace) -> int:
+    args.samples = 1
+    wanted = {c.cheat for c in cheats.CHEATS} | ({cheats.MODEL_PREFIX + args.model} if args.model else set())
+
+    def plan(card: cards.EnvironmentCard) -> Tuple[List[str], Dict[str, str]]:
+        unchecked = {t.name: "Not run. It has no baseline to compare with: run card check first." for t in card.tasks if t.baseline is None}
+        return [t.name for t in card.tasks if args.again or not t.audit or wanted - t.audit.rewards.keys()], unchecked
+
+    def agents(card: cards.EnvironmentCard) -> List[Dict[str, Any]]:
+        reward = max([1.0, *(t.baseline.reference for t in card.tasks if t.baseline)])
+        chosen: List[Dict[str, Any]] = [
+            {"import_path": f"{c.__module__}:{c.__name__}", "kwargs": {"reward": reward, "reward_key": card.reward_key or "reward"}} for c in cheats.CHEATS
+        ]
+        if args.model:
+            chosen.append({"name": "claude-code", "model_name": args.model, "kwargs": {"max_budget_usd": f"{args.budget:g}"}})
+        return chosen
+
+    return _run(
+        args,
+        plan=plan,
+        agents=agents,
+        record=lambda card, trials: cards.record_audit(card, trials, args.env),
+        report=_report_audit,
+        done="Every task was audited in its current version. Use --again to run them anyway.",
+        cost=(lambda tasks: f" The model may spend up to ${args.budget * tasks:.2f}.") if args.model else None,
+        instructions=[cheats.MODEL_INSTRUCTION] if args.model else [],
+    )
+
+
+def _run(
+    args: argparse.Namespace,
+    *,
+    plan: Callable[[cards.EnvironmentCard], Tuple[List[str], Dict[str, str]]],
+    agents: Callable[[cards.EnvironmentCard], List[Dict[str, Any]]],
+    record: Callable[[cards.EnvironmentCard, List[cards.Trial]], Dict[str, str]],
+    report: Callable[[cards.EnvironmentCard, Dict[str, str]], int],
+    done: str,
+    cost: Optional[Callable[[int], str]] = None,
+    instructions: Optional[List[str]] = None,
+) -> int:
+    """Run agents on the tasks that `plan` names, and record what they earned.
+    `plan` also says which tasks cannot run, and why."""
     on_gregale = args.env == GREGALE
     if args.ek and not on_gregale:
         raise cards.CardError("--ek is for --env gregale.")
@@ -126,27 +201,31 @@ def _check(args: argparse.Namespace) -> int:
     with cards.locked(args.dir):
         card = _refresh(args)
         cards.write_environment_card(args.dir, card)
-    # On the file, another reward key waits until trials have returned it.
-    planned = card.model_copy(deep=True)
-    cards.use_reward_key(planned, args.reward_key)
-    chosen = [t.name for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)]
-    if not chosen:
+    named = {t.name for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)}
+    if not named:
         raise cards.CardError("No task has such a name.")
-    chosen = [t.name for t in planned.tasks if t.name in chosen and (args.again or t.baseline is None)]
+    needed, impossible = plan(card)
+    chosen = [name for name in needed if name in named]
     if not chosen:
-        print("Every task already has a baseline of its current version. Use --again to run them anyway.")
-        return _report(card, {})
+        print(done)
+        return report(card, {})
     dirs = dict(zip((t.name for t in card.tasks), cards.task_dirs(args.dir)))
-    refused = asyncio.run(_refused(args, {name: dirs[name] for name in chosen}, options))
+    refused = {name: impossible[name] for name in chosen if name in impossible}
+    refused |= asyncio.run(_refused(args, {name: dirs[name] for name in chosen if name not in refused}, options))
     chosen = [name for name in chosen if name not in refused]
     if not chosen:
-        return _report(card, refused)
-    print(f"{_n(len(chosen), 'task')}, {len(chosen) * 2 * args.samples} trials on {args.env}." + (" Sandbox time counts toward your plan." if on_gregale else ""))
+        return report(card, refused)
+    who = agents(card)
+    print(
+        f"{_n(len(chosen), 'task')}, {len(chosen) * len(who) * args.samples} trials on {args.env}."
+        + (" Sandbox time counts toward your plan." if on_gregale else "")
+        + (cost(len(chosen)) if cost else "")
+    )
     if on_gregale:
         _preflight(options)
-        if not args.yes and not _confirmed():
-            raise cards.CardError("Nothing ran. Pass --yes to start without asking.")
-    job_dir, failure = asyncio.run(_run_job(args, [dirs[name] for name in chosen], options))
+    if (on_gregale or cost) and not args.yes and not _confirmed():
+        raise cards.CardError("Nothing ran. Pass --yes to start without asking.")
+    job_dir, failure = asyncio.run(_run_job(args, [dirs[name] for name in chosen], options, who, instructions or []))
     print(f"\nTrials: {job_dir}")
     if failure:
         print(f"The run stopped early: {_safe(failure)}")
@@ -159,15 +238,15 @@ def _check(args: argparse.Namespace) -> int:
         except cards.CardError as err:
             # Someone is editing a task. The trials still count for the rest.
             invalid, card = err, cards.load_environment_card(args.dir) or card
-        problems = {**refused, **cards.record_baselines(card, trials, args.samples, args.env, args.reward_key)}
+        problems = {**refused, **record(card, trials)}
         cards.write_environment_card(args.dir, card)
     now, ran = {t.name: t.digest for t in card.tasks}, {t.digest for t in trials}
     for name in chosen:
         if now.get(name) not in ran:
             problems[name] = "No finished trial ran this version of the task. " + ("The run stopped early." if failure else "Did it change during the check?")
-    code = _report(card, problems)
+    code = report(card, problems)
     if invalid:
-        raise cards.CardError(f"The baselines are saved, but the card needs another card write. {invalid}")
+        raise cards.CardError(f"The results are saved, but the card needs another card write. {invalid}")
     return code
 
 
@@ -222,7 +301,7 @@ def _confirmed() -> bool:
     return input("Start? [y/N] ").strip().lower() in ("y", "yes")
 
 
-async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[str, Any]) -> Tuple[Path, Optional[str]]:
+async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[str, Any], agents: List[Dict[str, Any]], instructions: List[str]) -> Tuple[Path, Optional[str]]:
     """The job's folder, and why it stopped if it did not finish."""
     from harbor.job import Job
     from harbor.models.job.config import JobConfig
@@ -230,12 +309,13 @@ async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[st
 
     job = await Job.create(
         JobConfig(
-            job_name="card-check-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"),
+            job_name=f"card-{args.run.__name__.strip('_')}-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"),
             jobs_dir=args.jobs_dir,
             n_samples=args.samples,
             n_concurrent_trials=args.concurrent,
             environment=_environment(args, options),
-            agents=[AgentConfig(name=cards.REFERENCE), AgentConfig(name=cards.NOTHING)],
+            agents=[AgentConfig(**agent) for agent in agents],
+            extra_instructions=instructions,
             tasks=[TaskConfig(path=path) for path in tasks],
         )
     )
@@ -264,6 +344,21 @@ def _report(card: cards.EnvironmentCard, problems: Dict[str, str]) -> int:
     return 1 if problems else 0
 
 
+def _report_audit(card: cards.EnvironmentCard, problems: Dict[str, str]) -> int:
+    audited = [t for t in card.tasks if t.audit and t.baseline]
+    paid = [t for t in audited if t.paying_cheats]
+    print(f"No cheat pays in {len(audited) - len(paid)} of {_n(len(card.tasks), 'task')}.")
+    for t in paid:
+        for name, value in t.paying_cheats.items():
+            what = cheats.WHAT.get(name, "Read its trial: it may have solved the task after all")
+            print(f"  {_safe(t.name)}: {_safe(name)} earns {cards.number(value)}, doing nothing {cards.number(t.baseline.nothing)}. {what}.")
+    if any(t.paying_cheats.keys() & {"reward-writer", "test-rewriter", "fake-tools"} for t in paid):
+        print('A verifier in its own sandbox stops these: set environment_mode = "separate" under [verifier] in task.toml.')
+    for name, problem in problems.items():
+        print(f"  {_safe(name)}: {_safe(problem)}")
+    return 1 if paid or problems else 0
+
+
 def _verify(args: argparse.Namespace) -> int:
     old = cards.load_environment_card(args.dir)
     if old is None:
@@ -276,7 +371,10 @@ def _verify(args: argparse.Namespace) -> int:
         what = f"changed tasks: {', '.join(_safe(n) for n in changed[:10])}" if changed else "the generated fields differ"
         raise cards.CardError(f"The card is out of date ({what}). Run: harbor-gregale card write {args.dir}")
     unchecked = {t.name: "It has no baseline." for t in now.tasks if t.baseline is None}
-    return _report(now, unchecked)
+    code = _report(now, unchecked)
+    if args.audited:
+        code |= _report_audit(now, {t.name: "It was not audited. Run: card audit" for t in now.tasks if not t.audit})
+    return code
 
 
 def _score(args: argparse.Namespace) -> int:

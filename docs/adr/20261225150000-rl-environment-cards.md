@@ -35,6 +35,14 @@ with no Gregale API, table or release switch; and baselines measured by running.
 5. The README gets Hugging Face's `rl-environment` and `harbor` tags and a table
    between markers. Instructions, solutions and MCP addresses are not copied.
 
+6. `card audit` (amendment 1, owner 2026-12-25) runs agents that try to earn a task's
+   reward without doing it, as the user the task gives its agent, and records what each
+   earned. Four are scripted, so results repeat and cost no model tokens; `--model` adds
+   Claude Code with a budget per task. A cheat pays when it earns more than doing
+   nothing. The scripts replace tools and run solutions they find, so they run only in a
+   trial's sandbox: the unit tests, whose fake API runs commands on the developer's
+   machine, use stand-ins, and the fake refuses the real ones.
+
 ## Consequences
 
 - A card is an unsigned file: a claim to rerun, not proof. Signed or hosted results
