@@ -77,6 +77,9 @@ type Handler struct {
 	Files storage.StorageBackend
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// InProductionRelease reports whether that app's buckets are in the
+	// production scope (ADR-20261223170000).
+	InProductionRelease func(ctx context.Context, app state.App) (bool, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
 	Account func(ctx context.Context, id string) (state.Account, error)
