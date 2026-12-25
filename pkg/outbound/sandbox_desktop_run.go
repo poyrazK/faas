@@ -45,6 +45,8 @@ type SandboxDesktopRunJob struct {
 	// View and Confirm are a browser run's (ADR-20261223230500 §1).
 	View    string
 	Confirm string
+	// StartURL is a one-call browser run's first page (§6).
+	StartURL string
 	// Claim is the store's own token for the claim; the worker hands it
 	// back unchanged.
 	Claim any
@@ -188,7 +190,7 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 		}
 	}
 	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps,
-		View: job.View, Confirm: job.Confirm}
+		View: job.View, Confirm: job.Confirm, StartURL: job.StartURL}
 	build, parse, path := desktoprun.Request, desktoprun.ParseResponse, "/v1/messages"
 	if integration.AIProvider == api.OutboundAIProviderOpenAI {
 		// Amendment 3: OpenAI's computer tool through the Responses API.
