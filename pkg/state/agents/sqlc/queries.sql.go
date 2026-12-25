@@ -5365,7 +5365,7 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
-  r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
+  coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -5379,6 +5379,8 @@ type ClaimSandboxDesktopRunRow struct {
 	MaxSteps         int32
 	Steps            int32
 	TypedCredentials []byte
+	View             string
+	Confirm          string
 	ClaimedAt        pgtype.Timestamptz
 	Calls            int32
 	InputTokens      int64
@@ -5403,6 +5405,8 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.MaxSteps,
 		&i.Steps,
 		&i.TypedCredentials,
+		&i.View,
+		&i.Confirm,
 		&i.ClaimedAt,
 		&i.Calls,
 		&i.InputTokens,
@@ -15261,13 +15265,13 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind <> 'desktop_help_status') AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status')) AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN $1::text = 'desktop_help_status' THEN true
+ AND CASE WHEN $1::text IN ('desktop_help_status', 'browser_help_status') THEN true
    WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
@@ -15301,8 +15305,8 @@ type InsertSandboxAPIActionRow struct {
 // the session's own max_actions too (ADR-20261206083500 amendment 1). A
 // pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
 // §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
-// desktop_help_status, which a waiting desktop run polls, counts against
-// nothing (ADR-20261215080439 §5). The count is checked in the same statement that takes the seq: two actions
+// desktop_help_status or browser_help_status, which a waiting run polls,
+// counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -15535,14 +15539,14 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials)
+  max_steps, typed_credentials, view, confirm)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
-  $6::integer, $7::jsonb
+  $6::integer, $7::jsonb, $8::text, $9::text
  FROM sandbox_sessions sb
- WHERE sb.id = $8::text::uuid AND sb.account_id = $9::text::uuid
+ WHERE sb.id = $10::text::uuid AND sb.account_id = $11::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $10::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $12::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -15555,6 +15559,8 @@ type InsertSandboxDesktopRunParams struct {
 	Schema           []byte
 	MaxSteps         int32
 	TypedCredentials []byte
+	View             pgtype.Text
+	Confirm          pgtype.Text
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -15579,6 +15585,8 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.Schema,
 		arg.MaxSteps,
 		arg.TypedCredentials,
+		arg.View,
+		arg.Confirm,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -18962,6 +18970,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 const listSandboxDesktopRuns = `-- name: ListSandboxDesktopRuns :many
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -18989,6 +18998,8 @@ type ListSandboxDesktopRunsRow struct {
 	Steps            int32
 	TypedCredentials []byte
 	State            string
+	View             string
+	Confirm          string
 	HelpReason       string
 	HelpAskedAt      pgtype.Timestamptz
 	Answer           pgtype.Text
@@ -19026,6 +19037,8 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.Steps,
 			&i.TypedCredentials,
 			&i.State,
+			&i.View,
+			&i.Confirm,
 			&i.HelpReason,
 			&i.HelpAskedAt,
 			&i.Answer,
@@ -24584,8 +24597,12 @@ SELECT sb.account_id, sb.id, 'browser', $1::text, 'browser_help', $2::text
   FROM sandbox_sessions sb
  WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
-                    WHERE c.sandbox_id=sb.id AND (c.kind='browser_help' OR (c.kind='captcha' AND $2::text='captcha'))
-                      AND c.created_at > now() - make_interval(secs => $5::integer))
+                    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+                                         WHERE r.session_id=sb.id AND r.state='acting') AS acting) run
+                    WHERE c.sandbox_id=sb.id
+                      AND ((c.kind='browser_help' AND NOT run.acting) OR (c.kind='captcha' AND $2::text='captcha'))
+                      AND c.created_at > now() - make_interval(secs => CASE WHEN run.acting
+                            THEN $5::integer ELSE $6::integer END))
 `
 
 type RecordSandboxBrowserHelpParams struct {
@@ -24593,18 +24610,23 @@ type RecordSandboxBrowserHelpParams struct {
 	Reason      string
 	SandboxID   string
 	LeaseToken  string
+	RunAlertSec int32
 	IntervalSec int32
 }
 
 // agentd asks a person to help a browser session's agent (ADR-20261202083459
 // amendment 1), under the session's lease and at most once per interval per
-// session. A CAPTCHA alert already asked for reason captcha.
+// session. A CAPTCHA alert already asked for reason captcha. A hosted run
+// (ADR-20261223230500 §3) asks each time: it waits for a hand-back, so a
+// new request follows one a person answered; only the alert of the CAPTCHA
+// it asks about, seconds old, already did.
 func (q *Queries) RecordSandboxBrowserHelp(ctx context.Context, db DBTX, arg RecordSandboxBrowserHelpParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxBrowserHelp,
 		arg.PageOrigin,
 		arg.Reason,
 		arg.SandboxID,
 		arg.LeaseToken,
+		arg.RunAlertSec,
 		arg.IntervalSec,
 	)
 	if err != nil {
@@ -27860,6 +27882,7 @@ func (q *Queries) SandboxCheckpointWarmNodes(ctx context.Context, db DBTX, arg S
 const sandboxDesktopRun = `-- name: SandboxDesktopRun :one
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -27886,6 +27909,8 @@ type SandboxDesktopRunRow struct {
 	Steps            int32
 	TypedCredentials []byte
 	State            string
+	View             string
+	Confirm          string
 	HelpReason       string
 	HelpAskedAt      pgtype.Timestamptz
 	Answer           pgtype.Text
@@ -27917,6 +27942,8 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.Steps,
 		&i.TypedCredentials,
 		&i.State,
+		&i.View,
+		&i.Confirm,
 		&i.HelpReason,
 		&i.HelpAskedAt,
 		&i.Answer,

@@ -15,6 +15,23 @@ import (
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 )
 
+// adr: 20261223230500 §4 — agentd arms and polls a run's wait for a person
+// with one fixed command that an older guest refuses as an unknown kind.
+func TestBrowserHelpStatusActionCommand(t *testing.T) {
+	web := fcvm.SandboxWakeRequest{Plan: api.PlanPro, Network: api.SandboxNetworkWeb, Browser: true}
+	for text, want := range map[string][]string{
+		"":     {"gregale-browser", "act", "help_status"},
+		"arm":  {"gregale-browser", "act", "help_status", "--arm"},
+		"--rm": nil,
+	} {
+		argv, problem := vmmdgrpc.SessionActionCommand(&vmmdpb.RunSandboxAction{ActionId: desktopActionID, Kind: api.SandboxBrowserActionHelpStatus,
+			Text: text, TimeoutMs: 30_000, MaxOutputBytes: 4096, MaxChars: 4000}, web)
+		if (problem != "") != (want == nil) || !slices.Equal(argv, want) {
+			t.Errorf("%q = %q %q, want %q", text, argv, problem, want)
+		}
+	}
+}
+
 func TestBrowserHelpActionCommand(t *testing.T) {
 	web := fcvm.SandboxWakeRequest{Plan: api.PlanPro, Network: api.SandboxNetworkWeb, Browser: true}
 	help := func(reason string) *vmmdpb.RunSandboxAction {
