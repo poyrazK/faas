@@ -231,6 +231,21 @@ touch them. The tables below map each earlier name.
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |
+| `gregale agents offers charge-waive` | `gregale agent offer charge waive` |
+| `gregale agents offers charges` | `gregale agent offer charge list` |
+| `gregale agents offers delete` | `gregale agent offer delete` |
+| `gregale agents offers get` | `gregale agent offer get` |
+| `gregale agents offers key-delete` | `gregale agent offer key delete` |
+| `gregale agents offers keys` | `gregale agent offer key list` |
+| `gregale agents offers limits-set` | `gregale agent offer limits set` |
+| `gregale agents offers limits` | `gregale agent offer limits get` |
+| `gregale agents offers link-create` | `gregale agent offer link create` |
+| `gregale agents offers link-revoke` | `gregale agent offer link revoke` |
+| `gregale agents offers list` | `gregale agent offer list` |
+| `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
+| `gregale agents offers plan-set` | `gregale agent offer plan set` |
+| `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers set` | `gregale agent offer set` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |

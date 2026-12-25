@@ -49,6 +49,8 @@ type sandboxAPI struct {
 	actions      []api.SandboxActionRequest
 	actionAnswer func(req api.SandboxActionRequest) api.SandboxActionResult
 	shot         []byte
+	// syncRoutes, when set, serves the workspace sync routes.
+	syncRoutes func(w http.ResponseWriter, r *http.Request, id string)
 }
 
 func newSandboxAPI() *sandboxAPI {
@@ -79,6 +81,14 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	id, op, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	if op != "" {
 		op = "/" + op
+	}
+	if f.syncRoutes != nil && slices.Contains([]string{"/files:manifest", "/files:fetch", "/files:sync"}, op) {
+		if r.Header.Get("Authorization") != "Bearer "+testSessionToken {
+			http.NotFound(w, r)
+			return
+		}
+		f.syncRoutes(w, r, id)
+		return
 	}
 	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:range" || op == "/files:search" || op == "/files:edit" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
 	if data || op == "/stack" || strings.HasPrefix(op, "/stack/") || op == "/events" || op == "/services" || strings.HasPrefix(op, "/services/") || op == "/workspace:baseline" || op == "/workspace:diff" || op == "/workspace:restore" || op == "/workspace:apply" || op == "/workspace:undo" || op == "/workspace:plan" {
