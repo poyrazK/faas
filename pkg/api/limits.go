@@ -13714,6 +13714,10 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// ADR-20261223230500 §7: a run on a browser session starts while the
+	// account's active runs, on browsers and desktops together, are fewer
+	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
+	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13740,6 +13744,10 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxBrowserRunCaptchaAlertSec: a hosted run's request for a person
+	// about a CAPTCHA sends nothing when the CAPTCHA's own alert went out
+	// this recently (ADR-20261223230500 §3).
+	SandboxBrowserRunCaptchaAlertSec = 120
 	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
 	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
 	// person is in the interactive view, until they leave or the request is
@@ -14259,9 +14267,9 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
-	// SandboxJobPullRequestTriggersMax caps the saved job definitions an
-	// account runs on pull requests (ADR-20261223224611). Free runs no jobs.
-	SandboxJobPullRequestTriggersMax = [4]int{0, 32, 32, 32}
+	// SandboxJobTriggersMax caps the saved job definitions an account runs
+	// on pull requests and pushes (ADR-20261223224611). Free runs no jobs.
+	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
 	// platform-managed app counted in this pool instead of DeployedApps
@@ -14415,9 +14423,9 @@ const (
 	SandboxJobGroupWaitSec             = 12
 	SandboxJobDefinitionNamesMax       = 128
 	SandboxJobDefinitionRevisionsMax   = 256
-	SandboxJobTriggerBaseBranchesMax   = 16
+	SandboxJobTriggerBranchesMax       = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
-	// Jobs on pull requests (ADR-20261223224611): runs waiting for a job per
+	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
 	SandboxJobPullRequestRunsWaitingMax        = 100

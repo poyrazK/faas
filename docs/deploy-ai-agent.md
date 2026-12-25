@@ -61,8 +61,20 @@ visitor before each one, unless you mark it `readOnly`:
 
 **Tell it who is signed in.** A short-lived token from your backend names the
 user, and your tools in `tools.js` can then look up that person's own records.
-The README in your agent's directory covers both. An agent created before these
-existed does not have them; create a new one to get them.
+The README in your agent's directory covers both.
+
+**Keep it up to date.** New CLI versions bring a newer agent. In the agent's
+directory:
+
+```bash
+gregale agent update --dry-run   # what would change
+gregale agent update
+gregale deploy --rollout immediate
+```
+
+Your instructions, knowledge, settings and tools stay as they are. If you
+edited the agent's own code, the command changes nothing and names the files;
+`--replace-changed` replaces them and keeps your versions beside them.
 
 **What it can cost you.** The key goes to the [AI gateway](ai-gateway.md), not
 into the app, and the agent stops at $5 a day in all and 200,000 tokens a day

@@ -6160,7 +6160,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--diff] [--only <[VERSION=]PATH>] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] [--timeout <DURATION>] <id> [local-directory] [-- <program> [args...]]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6169,20 +6169,26 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--on-conflict <POLICY>` | a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox&#39;s version saved as NAME.remote-conflict) | one of `fail` · `local` · `remote` · `keep-both` |
 | `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
+| `--diff` | review: print what the sandbox would change here, as a diff, without changing anything |  |
+| `--only <[VERSION=]PATH>` | sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
 | `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
 | `--show-conflicts` | print the conflicting lines of each path both sides changed, without changing anything |  |
 | `--resolved <VERSION=PATH>` | the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
+| `--timeout <DURATION>` | with a program: stop it after this long, up to 1h (default: the plan&#39;s longest) |  |
 
 Examples:
 
 ```sh
 gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
+gregale sandbox session sync $SANDBOX_ID . --diff
+gregale sandbox session sync $SANDBOX_ID . --only src --only README.md
+gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
@@ -6558,37 +6564,39 @@ Delete a definition and all its revisions
 
 #### sandbox job trigger
 
-Run a saved definition on pull requests
+Run a saved definition on pull requests and pushes
 
 `gregale sandbox job trigger <get|set|delete>`
 
 ##### sandbox job trigger get
 
-Show a definition&#39;s pull request trigger
+Show a definition&#39;s trigger
 
 `gregale sandbox job trigger get <definition>`
 
 ##### sandbox job trigger set
 
-Run a definition on a repository&#39;s pull requests
+Run a definition on a repository&#39;s pull requests and pushes
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--no-pull-requests] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--repo <OWNER/REPO>` | connected GitHub repository | required |
 | `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
+| `--push <BRANCH>` | also run on pushes to this branch |  |
+| `--no-pull-requests` | run only on pushes |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
 
 ```sh
-gregale sandbox job trigger set ci --repo acme/api --base main
+gregale sandbox job trigger set ci --repo acme/api --base main --push main
 ```
 
 ##### sandbox job trigger delete
 
-Stop running a definition on pull requests
+Stop running a definition on GitHub events
 
 `gregale sandbox job trigger delete <definition>`
 
@@ -22997,6 +23005,31 @@ The app is public: visitors have no Gregale key. The caps and the starter&#39;s 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
 
 If it stops halfway, run the same command again.
+
+### agent update
+
+Bring an agent&#39;s files up to the newest starter and keep your changes
+
+`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--dry-run` | show what would change and change nothing |  |
+| `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
+
+Examples:
+
+```sh
+gregale agent update --dry-run
+gregale agent update --path ./support
+```
+
+Works on files only. Deploy the agent afterwards.
+
+agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
+
+If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
 
 ### agent run
 

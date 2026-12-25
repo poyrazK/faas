@@ -6204,14 +6204,16 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale sandbox job definition run ci --repo acme/api --ref main"}},
 				{Name: "delete", Short: "Delete a definition and all its revisions", Positionals: []string{"<name>"}},
 			}},
-			{Name: "trigger", Short: "Run a saved definition on pull requests", Subcommands: []cliSub{
-				{Name: subGet, Short: "Show a definition's pull request trigger", Positionals: []string{"<definition>"}},
-				{Name: "set", Short: "Run a definition on a repository's pull requests", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+			{Name: "trigger", Short: "Run a saved definition on pull requests and pushes", Subcommands: []cliSub{
+				{Name: subGet, Short: "Show a definition's trigger", Positionals: []string{"<definition>"}},
+				{Name: "set", Short: "Run a definition on a repository's pull requests and pushes", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO", Req: true},
 					{Name: "base", Short: "run only for pull requests into this branch (default every branch)", Value: "BRANCH", Repeatable: true},
+					{Name: "push", Short: "also run on pushes to this branch", Value: "BRANCH", Repeatable: true},
+					{Name: "no-pull-requests", Short: "run only on pushes", Bool: true},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main"}},
-				{Name: "delete", Short: "Stop running a definition on pull requests", Positionals: []string{"<definition>"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main"}},
+				{Name: "delete", Short: "Stop running a definition on GitHub events", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},
@@ -6485,21 +6487,24 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
 				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
-			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]"},
+			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]", "[-- <program> [args...]]"},
 				Flags: []cliFlag{
 					{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 					{Name: "direction", Short: "both (default), push (local to sandbox only) or pull (sandbox to local only)", Value: "DIRECTION", ClosedSet: []string{"both", "push", "pull"}},
 					{Name: "on-conflict", Short: "a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox's version saved as NAME.remote-conflict)", Value: "POLICY", ClosedSet: []string{"fail", "local", "remote", "keep-both"}},
 					{Name: "allow-deletes", Short: "delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops", Bool: true},
 					{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
+					{Name: "diff", Short: "review: print what the sandbox would change here, as a diff, without changing anything", Bool: true},
+					{Name: "only", Short: "sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since", Value: "[VERSION=]PATH"},
 					{Name: "git", Short: "let the sandbox fetch a repository's commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree)", Bool: true},
 					{Name: "merge", Short: "merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict)", Bool: true},
 					{Name: "show-conflicts", Short: "print the conflicting lines of each path both sides changed, without changing anything", Bool: true},
 					{Name: "resolved", Short: "the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict", Value: "VERSION=PATH"},
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
+					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
-				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},
@@ -7147,6 +7152,18 @@ var cliCommands = []cliCommand{
 					"gregale agent create support --site https://www.example.com",
 					"gregale agent create support --prompt \"Answer questions about our store.\" --daily-cost 2",
 				}},
+			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
+				Notes: []string{
+					"Works on files only. Deploy the agent afterwards.",
+					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
+					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
+				},
+				Flags: []cliFlag{
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
+					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
+				},
+				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
 		},
 	},
 	{

@@ -21,12 +21,18 @@ func (b *githubdBridge) PublishGitHubEvent(ctx context.Context, req *githubdpb.P
 	if !ok {
 		return nil, status.Error(codes.Unavailable, "github events need the Postgres store")
 	}
-	events := agents.GitHubEvents{Store: store, Allowed: b.agentSteps, Notify: b.notifyEventPublished, Subscriptions: b.githubSubscriptions, Observe: b.postgresMigrationPRs, Reruns: b.checkReruns}
+	events := agents.GitHubEvents{Store: store, Allowed: b.agentSteps, Notify: b.notifyEventPublished, Subscriptions: b.githubSubscriptions, Observe: b.postgresMigrationPRs}
+	if b.sandboxJobs != nil {
+		events.Reruns, events.Pushes = b.sandboxJobs.rerunSandboxJobPullRequest, b.sandboxJobs.recordSandboxJobPush
+	}
 	var result agents.GitHubEventResult
 	var err error
-	if req.GetEventType() == api.GitHubCheckRerunEventType {
+	switch req.GetEventType() {
+	case api.GitHubCheckRerunEventType:
 		result, err = events.Rerun(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetData())
-	} else {
+	case api.GitHubPushEventType:
+		result, err = events.Push(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetData())
+	default:
 		result, err = events.Publish(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetEventType(), req.GetData())
 	}
 	switch {
