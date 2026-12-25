@@ -127,7 +127,7 @@ func TestPullRequestPipelineDoesNotStart(t *testing.T) {
 		name, want string
 		edit       func(*pullRequestTest, *pipelineRunFixture, *workflowRunsFixture)
 	}{
-		{"calls an app", "finish failure validation", func(_ *pullRequestTest, _ *pipelineRunFixture, w *workflowRunsFixture) {
+		{"calls an app", "finish failure " + api.CodeValidation, func(_ *pullRequestTest, _ *pipelineRunFixture, w *workflowRunsFixture) {
 			w.workflows = `[{"name":"release","steps":[{"name":"call","path":"/x","method":"POST"}]}]`
 		}},
 		{"trigger names another workflow", "finish cancelled trigger_removed", func(f *pullRequestTest, _ *pipelineRunFixture, _ *workflowRunsFixture) {
@@ -208,7 +208,7 @@ func TestSandboxPipelineTestsThePullRequest(t *testing.T) {
 	f, s, b := newSourcedPipeline(t)
 	base := strings.Repeat("d", 40)
 	compared := []string{}
-	files := []ci.ChangedFile{{Path: "backend/api.go"}}
+	files := []ci.ChangedFile{{Path: "backend/api.go", Status: "modified"}}
 	f.h.PipelineChanges = func(_ context.Context, _ ci.GitHubBinding, from, to string) (ci.ChangedFiles, error) {
 		compared = append(compared, from[:1]+to[:1])
 		return ci.ChangedFiles{BaseSHA: from, HeadSHA: to, MergeBaseSHA: base, Complete: true, Files: files}, nil
@@ -221,14 +221,14 @@ func TestSandboxPipelineTestsThePullRequest(t *testing.T) {
 		t.Fatalf("stage job %+v", req)
 	}
 	// The filter compares with the merge base, not with the branch's head.
-	if got := s.plan.Check.Stages[0].Decision; got.Skip || got.BaseSHA != base || strings.Join(compared, " ") != "ac dc" || b.calls != 1 {
+	if got := s.plan.Check.Stages[0].Decision; got.Skip || got.Reason == "changes_unavailable" || got.BaseSHA != base || strings.Join(compared, " ") != "ac dc" || b.calls != 1 {
 		t.Fatalf("decision %+v compared %v with %d head reads", got, compared, b.calls)
 	}
 	if s.plan.Source == nil || s.plan.Source.Number != 5 {
 		t.Fatalf("plan keeps source %+v", s.plan.Source)
 	}
 
-	s.plan, files = nil, []ci.ChangedFile{{Path: "README.md"}}
+	s.plan, files = nil, []ci.ChangedFile{{Path: "README.md", Status: "modified"}}
 	s.stage.RunID, s.event = uuid.NewString(), nil
 	if err := f.h.ProcessWorkflowStage(t.Context()); err != nil || s.plan == nil || !s.plan.Check.Stages[0].Decision.Skip {
 		t.Fatalf("an unrelated change ran the stage: %+v %v", s.plan, err)
