@@ -27091,6 +27091,7 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "confirm",
       "created_at",
       "data",
       "error_code",
@@ -27111,7 +27112,8 @@
       "state",
       "steps",
       "typed_credentials",
-      "updated_at"
+      "updated_at",
+      "view"
     ],
     "kind": "operational"
   },
