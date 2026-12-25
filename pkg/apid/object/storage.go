@@ -354,7 +354,12 @@ func (s *Service) ListBuckets(w http.ResponseWriter, r *http.Request, acct state
 		view.ResumableVerifiedDownloads = backend.ResumableVerifiedDownloads
 		items = append(items, view)
 	}
-	httpkit.WriteJSON(w, 200, s.objectBucketCatalog(items))
+	catalog := s.objectBucketCatalog(items)
+	if catalog.DefaultScope, err = s.ReleasedBucketScope(r.Context(), app, api.DefaultEnvScope); err != nil {
+		BucketProblem(w, err)
+		return
+	}
+	httpkit.WriteJSON(w, 200, catalog)
 }
 
 func (s *Service) objectBucketCatalog(items []BucketView) api.ObjectBucketList {
@@ -403,6 +408,47 @@ type CreateBucketRequest struct {
 	Versioning bool `json:"versioning,omitempty"`
 }
 
+// ReleasedBucketScope is the scope a bucket asked for in scope belongs in: an
+// app in a production release has no deployment that reads default.
+func (s *Service) ReleasedBucketScope(ctx context.Context, app state.App, scope string) (string, error) {
+	if scope != api.DefaultEnvScope {
+		return scope, nil
+	}
+	released, err := state.AppInProductionRelease(ctx, s.Host.Store(), app)
+	if err != nil {
+		return "", err
+	}
+	if released {
+		return "production", nil
+	}
+	return scope, nil
+}
+
+// confirmBucketScope returns the bucket reserved for requested in the scope it
+// has now. A first production release that commits before the reservation does
+// not move the new bucket.
+func (s *Service) confirmBucketScope(ctx context.Context, st state.ObjectBucketStore, app state.App, requested string, b state.ObjectBucket) (state.ObjectBucket, *api.Problem) {
+	unconfirmed := func() (state.ObjectBucket, *api.Problem) {
+		return b, api.ErrCapacity("the bucket was reserved, but its environment could not be confirmed; try again")
+	}
+	now, err := s.ReleasedBucketScope(ctx, app, requested)
+	if err != nil {
+		return unconfirmed()
+	}
+	if now == b.Scope {
+		return b, nil
+	}
+	current, err := st.GetObjectBucket(ctx, b.AccountID, b.AppID, b.ID)
+	if err != nil {
+		return unconfirmed()
+	}
+	if current.Scope != now {
+		return b, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
+			fmt.Sprintf("the project's first production release started while bucket %q was created, so production does not have it; delete bucket %s and create it again", b.Name, b.ID))
+	}
+	return current, nil
+}
+
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, st, ok := s.bucketStore(w, r, acct)
 	if !ok {
@@ -447,6 +493,12 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 			return
 		}
 	}
+	requested := req.Scope
+	var err error
+	if req.Scope, err = s.ReleasedBucketScope(r.Context(), app, req.Scope); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not resolve the production environment's scope"))
+		return
+	}
 	if s.providerRefusingCredentials() {
 		BucketProblem(w, ErrObjectStorageProviderRefused)
 		return
@@ -465,6 +517,11 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 	b, err := s.reserveBucket(r.Context(), st, acct.ID, app.ID, req)
 	if err != nil {
 		BucketProblem(w, err)
+		return
+	}
+	var prob *api.Problem
+	if b, prob = s.confirmBucketScope(r.Context(), st, app, requested, b); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if b.State == "ready" {
