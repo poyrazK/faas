@@ -13677,7 +13677,9 @@ var (
 	// ADR-20261128180713 §2: an account keeps at most
 	// SandboxBrowserProfilesMax browser profiles, each saved at most
 	// SandboxBrowserProfileMaxMB (a save over it fails and keeps the last
-	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted.
+	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted,
+	// at least SandboxBrowserProfileExpiryNoticeDays after its owner was
+	// first warned.
 	// A plan with no profiles (idle days 0) keeps a downgraded account's
 	// profiles for SandboxBrowserProfileDowngradeGraceDays unused instead.
 	// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces.
@@ -13685,6 +13687,7 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	SandboxBrowserProfileExpiryNoticeDays   = 7
 	// ADR-20261124075005 amendment 10: an account keeps at most
 	// SandboxDesktopProfilesMax desktop profiles (a desktop user's home
 	// without caches), each saved at most SandboxDesktopProfileMaxMB.
