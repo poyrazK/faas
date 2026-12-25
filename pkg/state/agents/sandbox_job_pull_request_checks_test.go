@@ -75,7 +75,7 @@ func TestSandboxJobPullRequestCheckLifecycle(t *testing.T) {
 	_, err = f.pool.Exec(ctx, `UPDATE sandbox_job_pull_request_runs SET updated_at=now()-interval '3 days'`)
 	f.ok(err)
 	c = f.checkDue(false)
-	if c.State != agents.SandboxJobPullRequestDone || c.Result != agents.SandboxJobPullRequestCancelled || c.Reason != agents.SandboxJobPullRequestSuperseded {
+	if c.State != agents.SandboxJobPullRequestDone || c.Result != agents.SandboxJobPullRequestCancelled || c.Reason != agents.SandboxJobPullRequestSuperseded || c.Restarted {
 		t.Fatalf("ended Check %+v", c)
 	}
 	c.Completed, c.Delivered = true, "cancelled"
@@ -85,13 +85,13 @@ func TestSandboxJobPullRequestCheckLifecycle(t *testing.T) {
 	// The same commit runs again under a new Check.
 	f.record(sha, nil)
 	c = f.checkDue(true)
-	if !c.Completed || c.ID != 71 || c.State != agents.SandboxJobPullRequestWaiting {
+	if !c.Completed || !c.Restarted || c.ID != 71 || c.State != agents.SandboxJobPullRequestWaiting {
 		t.Fatalf("restarted Check %+v", c)
 	}
 	c, err = f.RenewSandboxJobPullRequestCheck(ctx, c)
 	f.ok(err)
 	f.ok(f.DelaySandboxJobPullRequestCheck(ctx, c, 0))
-	if c = f.checkDue(true); c.Number != 2 || c.ID != 0 || c.Completed || c.Delivered != "" {
+	if c = f.checkDue(true); c.Number != 2 || c.ID != 0 || c.Completed || c.Restarted || c.Delivered != "" {
 		t.Fatalf("renewed Check %+v", c)
 	}
 }

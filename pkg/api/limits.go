@@ -1014,6 +1014,25 @@ const (
 	// ~100 s origin timeout and apid's write timeout.
 	ProjectEnvironmentCloneCopyWait = 60 * time.Second
 
+	// ProjectEnvironmentCreateTimeout bounds `environment create --from`,
+	// which outlives its request so that a copy is never abandoned halfway:
+	// the copy wait above plus the bindings and the final transaction.
+	ProjectEnvironmentCreateTimeout = 90 * time.Second
+
+	// ProjectEnvironmentPromotionTimeout bounds one environment promotion or
+	// rollback request, which outlives its client: services go live one by
+	// one, and stopping between two of them leaves the target half promoted.
+	ProjectEnvironmentPromotionTimeout = 90 * time.Second
+
+	// ProjectEnvironmentPromotionInterruptedAfter is how long a basic
+	// promotion may go without a checkpoint before it counts as interrupted.
+	// Longer than the request may run, so nothing can still be executing it.
+	ProjectEnvironmentPromotionInterruptedAfter = 2 * time.Minute
+
+	// ProjectEnvironmentsMax bounds the named environments of one project,
+	// environment branches included.
+	ProjectEnvironmentsMax = 50
+
 	MigrationCutoverMaxHostnameBytes       = 253
 	MigrationCutoverMaxLabelBytes          = 63
 	MigrationCutoverMaxRecords             = 16
