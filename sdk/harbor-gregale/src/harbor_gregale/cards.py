@@ -13,6 +13,7 @@ A card is a file its author can edit. It is evidence to rerun, not proof.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -22,15 +23,24 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import fmean
-from typing import Dict, Iterable, List, Literal, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from harbor.models.task.config import NetworkMode, NetworkPolicy
+from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy
 from harbor.models.task.task import Task
+from harbor.models.task.verifier_mode import (
+    resolve_step_verifier_mode,
+    resolve_task_verifier_mode,
+    resolve_verifier_environment_definition,
+)
+from harbor.models.trial.config import AgentConfig as TrialAgentConfig
+from harbor.models.trial.config import EnvironmentConfig as TrialEnvironmentConfig
+from harbor.models.trial.config import VerifierConfig as TrialVerifierConfig
 from harbor.models.trial.paths import TrialPaths
 from harbor.models.trial.result import TrialResult
 from harbor.publisher.packager import Packager
+from harbor.trial.network_policy import resolve_trial_network_plan
 
 from .environment import GregaleEnvironment
 
@@ -38,6 +48,11 @@ ENVIRONMENT_CARD = "environment-card.json"
 AGENT_CARD = "agent-card.json"
 #: Harbor's names for the task's own solution and for doing nothing.
 REFERENCE, NOTHING = "oracle", "nop"
+#: How a solution itself can fail. After any other error, such as a lost
+#: sandbox, the reward says nothing about the task.
+SOLUTION_ERRORS = ("NonZeroAgentExitCodeError", "AgentTimeoutError")
+#: Harbor's version of an installed agent until its setup has finished.
+NO_VERSION = "unknown"
 #: Hugging Face lists dataset repositories with the first tag as RL
 #: environments, and shows how to run them with the second.
 HUB_TAGS = ("rl-environment", "harbor")
@@ -61,6 +76,8 @@ class Baseline(_Model):
 
     reference: float
     nothing: float
+    #: Which reward this is, when the verifier returned several.
+    reward_key: Optional[str] = None
     samples: int
     ran_on: str
     checked_at: str
@@ -114,6 +131,8 @@ class EnvironmentRef(_Model):
 
 class Score(_Model):
     environment: EnvironmentRef
+    #: The environment's reward_key at the time: which reward this is.
+    reward_key: Optional[str] = None
     #: The mean over the scored tasks of each task's mean reward.
     reward: float
     #: The baselines on those same tasks, when all of them have been checked.
@@ -159,6 +178,23 @@ def save(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+@contextlib.contextmanager
+def locked(folder: Path) -> Iterator[None]:
+    """One command at a time reads and rewrites the cards in a folder. It
+    locks the folder itself: a lock file would change a task's digest."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        yield
+        return
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def dump(card: BaseModel) -> str:
@@ -213,28 +249,38 @@ def _environment_digest(tasks: Iterable[TaskCard]) -> str:
     return "sha256:" + hashlib.sha256(body.encode()).hexdigest()
 
 
-def gregale_fit(task: Task) -> GregaleFit:
-    """Whether the adapter takes the task with no options, asked of the
-    adapter itself so the card cannot disagree with it."""
+def gregale_fit(task: Task, options: Optional[Dict[str, Any]] = None) -> GregaleFit:
+    """Whether the adapter takes the task, with these --ek options. Harbor
+    resolves the environments and networks and the adapter itself accepts or
+    refuses them, so the card cannot disagree with a trial."""
     config = task.config
-    baseline = config.environment.resolve_baseline()
-    phases = [config.agent, config.verifier]
-    for step in config.steps or []:
-        phases += [step.agent, step.verifier]
-    if any(p not in (None, baseline) for p in (phase.explicit_phase_policy() for phase in phases)):
-        return GregaleFit(runs=False, reason="Its phases need different network policies; a session has one.")
-    try:
+
+    def construct(folder: Path, env: EnvironmentConfig, policy: NetworkPolicy) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             GregaleEnvironment(
-                environment_dir=task.paths.environment_dir,
+                environment_dir=folder,
                 environment_name=task.short_name,
                 session_id="card",
                 trial_paths=TrialPaths(trial_dir=Path(tmp)),
-                task_env_config=config.environment,
-                network_policy=baseline,
+                # Its variables may name ones that only some machines have.
+                task_env_config=env.model_copy(update={"env": {}}),
+                network_policy=policy,
+                **(options or {}),
             )
+
+    try:
+        construct(task.paths.environment_dir, config.environment, config.environment.resolve_baseline())
+        for step in config.steps or [None]:
+            mode = resolve_step_verifier_mode(config, step) if step else resolve_task_verifier_mode(config)
+            plan = resolve_trial_network_plan(config, TrialAgentConfig(), TrialEnvironmentConfig(), TrialVerifierConfig(), step, verifier_mode=mode)
+            if plan.agent_phase != plan.agent_env_baseline or plan.verifier_phase != plan.verifier_phase_baseline:
+                return GregaleFit(runs=False, reason="Its phases need different network policies; a session has one.")
+            separate = resolve_verifier_environment_definition(config, task.paths, step)
+            if separate:
+                construct(separate.directory, separate.config, plan.verifier_env_baseline)
     except (ValueError, OSError, RuntimeError) as err:
-        return GregaleFit(runs=False, reason=_first_sentence(str(err)))
+        # Without this machine's path to the task: the card is published.
+        return GregaleFit(runs=False, reason=_first_sentence(str(err).replace(f"{task.paths.task_dir}/", "")))
     return GregaleFit(runs=True)
 
 
@@ -431,50 +477,77 @@ def read_trials(job_dir: Path) -> List[Trial]:
     return trials
 
 
+def reward_key_of(trial: Trial, key: Optional[str]) -> Optional[str]:
+    """Which reward counts when the verifier returned several: the named one,
+    or `reward`. None when it returned one, which then counts."""
+    rewards = trial.result.verifier_result.rewards
+    if len(rewards) == 1:
+        return None
+    key = key or "reward"
+    if key not in rewards:
+        raise CardError(f"{trial.result.task_name} returns {', '.join(sorted(rewards))}, not {key!r}. Choose one with: card check --reward-key")
+    return key
+
+
 def reward_of(trial: Trial, key: Optional[str]) -> Optional[float]:
-    """One number from a verifier that may return several: the named key, the
-    only one, or `reward`. None when the trial has no valid reward."""
+    """The reward that counts. None when the trial has no valid reward."""
     if not trial.result.reward_valid:
         return None
     rewards = trial.result.verifier_result.rewards
-    if key is None:
-        key = next(iter(rewards)) if len(rewards) == 1 else "reward"
-    if key not in rewards:
-        raise CardError(f"{trial.result.task_name} returns {', '.join(sorted(rewards))}, not {key!r}. Choose one with --reward-key.")
-    value = float(rewards[key])
+    key = reward_key_of(trial, key)
+    value = float(rewards[key] if key else next(iter(rewards.values())))
     return value if math.isfinite(value) else None
 
 
 # -- baselines -------------------------------------------------------------
 
 
+def use_reward_key(card: EnvironmentCard, key: Optional[str]) -> None:
+    """Count another reward from now on. Baselines read from a different one
+    of several rewards go; those of tasks with a single reward stay."""
+    if key is None or key == card.reward_key:
+        return
+    card.reward_key = key
+    for task in card.tasks:
+        if task.baseline and task.baseline.reward_key not in (None, key):
+            task.baseline = None
+
+
 def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, ran_on: str) -> Dict[str, str]:
-    """Put the baselines on the card. Returns what is wrong, by task."""
+    """Put the baselines on the card. Returns what is wrong, by task. A task
+    whose trials did not all give a reward keeps the baseline it had."""
     rewards: Dict[Tuple[str, str], List[float]] = defaultdict(list)
     errors: Dict[Tuple[str, str], str] = {}
+    keys: Dict[str, Optional[str]] = {}
     for trial in trials:
         at = (trial.digest, trial.agent[0])
-        value = reward_of(trial, card.reward_key)
-        if value is None or trial.result.exception_info:
+        exceptions = trial.result.recorded_exceptions()
+        try:
+            value = reward_of(trial, card.reward_key)
+        except CardError as err:
+            errors[at] = str(err)
+            continue
+        if value is None or exceptions:
             errors[at] = trial.error
-        if value is not None:
+        if value is not None and all(e.exception_type in SOLUTION_ERRORS for e in exceptions):
             rewards[at].append(value)
+            keys[trial.digest] = reward_key_of(trial, card.reward_key)
     problems, now = {}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     ran = {digest for digest, _ in [*rewards, *errors]}
     for task in card.tasks:
         if task.digest not in ran:
             continue
-        # An older baseline is of this same version, but this run is newer.
-        task.baseline = None
         for agent, what in ((REFERENCE, "The solution"), (NOTHING, "Doing nothing")):
             got = len(rewards[task.digest, agent])
             if got < samples:
-                problems[task.name] = f"{what} got a reward in {got} of {samples} trials. {errors.get((task.digest, agent), '')}".strip()
+                kept = "The earlier baseline stays." if task.baseline else ""
+                problems[task.name] = " ".join(filter(None, [f"{what} got a reward in {got} of {samples} trials.", errors.get((task.digest, agent)), kept]))
                 break
         else:
             task.baseline = Baseline(
                 reference=min(rewards[task.digest, REFERENCE]),
                 nothing=max(rewards[task.digest, NOTHING]),
+                reward_key=keys[task.digest],
                 samples=samples,
                 ran_on=ran_on,
                 checked_at=now,
@@ -487,19 +560,28 @@ def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, r
 # -- scores ----------------------------------------------------------------
 
 
+#: What a run can change that moves a score, by section of Harbor's trial
+#: config. The agent's own options and credentials are not among them.
+_SETTINGS = {
+    "": ("agent_timeout_multiplier", "verifier_timeout_multiplier", "extra_instructions", "extra_instruction_paths", "user_agent", "override_error_policy", "source_trial"),
+    "agent": ("override_timeout_sec", "max_timeout_sec", "extra_allowed_hosts", "skills", "mcp_servers", "load_trajectory", "resume_trajectory"),
+    "environment": ("override_cpus", "override_memory_mb", "override_storage_mb", "override_gpus", "override_tpu", "extra_allowed_hosts", "mounts", "extra_docker_compose", "env"),
+    "verifier": ("override_timeout_sec", "max_timeout_sec", "extra_allowed_hosts", "import_path", "kwargs", "env"),
+}
+
+
 def _changed_settings(trials: List[Trial]) -> List[str]:
     changed = set()
     for trial in trials:
         config = trial.result.config
-        for name in ("timeout_multiplier", "agent_timeout_multiplier", "verifier_timeout_multiplier"):
-            if getattr(config, name, None) not in (None, 1, 1.0):
-                changed.add(name)
-        for name in ("extra_instructions", "extra_instruction_paths"):
-            if getattr(config, name, None):
-                changed.add(name)
-        for name in ("override_cpus", "override_memory_mb", "override_storage_mb", "override_gpus", "extra_allowed_hosts"):
-            if getattr(config.environment, name, None):
-                changed.add(name)
+        if config.timeout_multiplier != 1:
+            changed.add("timeout_multiplier")
+        for section, names in _SETTINGS.items():
+            values = getattr(config, section) if section else config
+            for name in names:
+                value = getattr(values, name)
+                if value and not (name.endswith("_multiplier") and value == 1):
+                    changed.add(f"{section}.{name}" if section else name)
     return sorted(changed)
 
 
@@ -508,13 +590,18 @@ def _total(values: Iterable[Optional[float]]) -> Optional[float]:
     return sum(known) if known else None
 
 
-def pick_agent(trials: List[Trial], name: Optional[str], model: Optional[str]) -> List[Trial]:
+def pick_agent(trials: List[Trial], name: Optional[str], model: Optional[str]) -> Tuple[List[Trial], AgentIdentity]:
+    """The trials of one agent and model. Those whose setup failed have no
+    version; they are the same agent, without a reward."""
     picked = [t for t in trials if name in (None, t.agent[0]) and model in (None, t.agent[2])]
-    agents = sorted({t.agent for t in picked or trials}, key=str)
+    agents = sorted({(t.agent[0], t.agent[2]) for t in picked or trials}, key=str)
     if not picked or len(agents) > 1:
-        have = ", ".join(f"{a} {v}" + (f" with {m}" if m else "") for a, v, m in agents)
+        have = ", ".join(a + (f" with {m}" if m else "") for a, m in agents)
         raise CardError(f"A card is for one agent and model; these trials have {have}. Choose with --agent and --model.")
-    return picked
+    versions = sorted({t.agent[1] for t in picked} - {NO_VERSION})
+    if len(versions) > 1:
+        raise CardError(f"A card is for one version of an agent; these trials have {agents[0][0]} {', '.join(versions)}. Score the jobs of each version apart.")
+    return picked, AgentIdentity(name=agents[0][0], version=versions[0] if versions else NO_VERSION, model=agents[0][1])
 
 
 def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int]:
@@ -538,6 +625,7 @@ def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int]:
     per_task = {tasks[digest].name: fmean(values) for digest, values in rewards.items()}
     return Score(
         environment=EnvironmentRef(name=card.name, digest=card.digest, url=card.url),
+        reward_key=card.reward_key,
         reward=fmean(per_task.values()),
         reference=fmean(b.reference for b in baselines) if complete else None,
         nothing=fmean(b.nothing for b in baselines) if complete else None,
@@ -553,11 +641,10 @@ def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int]:
     ), len(trials) - len(ours)
 
 
-def add_score(old: Optional[AgentCard], agent: Tuple[str, str, Optional[str]], new: Score) -> AgentCard:
-    """The agent's card with this score, in place of an earlier one on the
-    same environment version."""
-    identity = AgentIdentity(name=agent[0], version=agent[1], model=agent[2])
+def add_score(old: Optional[AgentCard], identity: AgentIdentity, new: Score) -> AgentCard:
+    """The agent's card with this score, in place of an earlier one of the
+    same reward on the same environment version."""
     if old and old.agent != identity:
         raise CardError(f"That card is for {old.agent.name} {old.agent.version} ({old.agent.model or 'no model'}), not {identity.name} {identity.version} ({identity.model or 'no model'}). Write to another file with --output.")
-    kept = [s for s in old.scores if s.environment.digest != new.environment.digest] if old else []
+    kept = [s for s in old.scores if (s.environment.digest, s.reward_key) != (new.environment.digest, new.reward_key)] if old else []
     return AgentCard(agent=identity, scores=[*kept, new])

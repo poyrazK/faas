@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import gregale_sandbox_e2b.commands as shim_commands
-from gregale_sandbox_e2b import AsyncSandbox
+from gregale_sandbox_e2b import AsyncSandbox, SandboxException
 
 from harbor_gregale import cards, cli
 
@@ -32,10 +32,12 @@ class Case(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.root = self.tmp / "env"
         self.root.mkdir()
-        self.sessions = []
+        self.sessions, self.outage = [], False
         real = AsyncSandbox.create
 
         def create(**options):
+            if self.outage:
+                raise SandboxException("the API is down")
             guest = self.tmp / f"guest-{len(self.sessions)}"
             guest.mkdir()
             self.sessions.append(FakeGregale(guest))
@@ -110,6 +112,26 @@ class Write(Case):
         self.assertIn("prebuilt image", fits["build"].reason)
         self.assertIn("network", fits["phases"].reason)
 
+    def test_the_fit_does_not_depend_on_this_machine(self):
+        self.task("vars", env='docker_image = "i"\n[environment.env]\nKEY = "${NOT_SET_HERE}"\n')
+        self.task("none", env="")
+        self.run_cli("write", self.root)
+        text = (self.root / cards.ENVIRONMENT_CARD).read_text()
+        fits = {t.name: t.gregale for t in self.card().tasks}
+        self.assertTrue(fits["acme/vars"].runs)
+        self.assertIn("environment defines no environment", fits["acme/none"].reason)
+        self.assertNotIn(str(self.tmp), text)
+
+    def test_a_separate_verifier_has_to_fit_too(self):
+        built = self.task("built", env='docker_image = "i"\n[verifier]\nenvironment_mode = "separate"\n')
+        (built / "tests" / "Dockerfile").write_text("FROM x\n")
+        # Its own session, so its own network.
+        self.task("own", env='docker_image = "i"\n[verifier.environment]\ndocker_image = "v"\nnetwork_mode = "no-network"\n')
+        self.run_cli("write", self.root)
+        fits = {t.name: t.gregale for t in self.card().tasks}
+        self.assertIn("prebuilt image", fits["acme/built"].reason)
+        self.assertTrue(fits["acme/own"].runs, fits["acme/own"].reason)
+
     def test_the_readme_keeps_what_the_author_wrote(self):
         self.task("a")
         readme = self.root / "README.md"
@@ -181,11 +203,12 @@ class Check(Case):
         d = self.task("good")
         real = cli._run_job
 
-        async def edit_first(*args):
+        async def edit_after(*args):
+            result = await real(*args)
             (d / "instruction.md").write_text("other")
-            return await real(*args)
+            return result
 
-        with mock.patch.object(cli, "_run_job", edit_first):
+        with mock.patch.object(cli, "_run_job", edit_after):
             code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn("Did it change during the check?", out)
@@ -209,7 +232,91 @@ class Check(Case):
         self.assertEqual(code, 1)
         self.assertIn("--reward-key", out)
         self.assertEqual(self.check("--reward-key", "solved")[0], 0)
+        self.assertEqual(self.card().tasks[0].baseline.reward_key, "solved")
         self.assertEqual((self.card().reward_key, self.baseline("two")), ("solved", (1, 0)))
+
+    def test_one_task_with_other_rewards_does_not_cost_the_rest(self):
+        self.task("good")
+        self.task("two", test=TWO)
+        code, out = self.check()
+        self.assertEqual((code, self.baseline("good"), self.baseline("two")), (1, (1, 0), None))
+        self.assertIn("--reward-key", out)
+        # Only the task with several rewards runs again.
+        self.assertEqual(self.check("--reward-key", "solved")[0], 0)
+        self.assertEqual((len(self.sessions), self.baseline("two")), (6, (1, 0)))
+
+    def test_a_refused_task_does_not_stop_the_rest(self):
+        self.task("good")
+        build = self.task("build", env="")
+        (build / "environment" / "Dockerfile").write_text("FROM x\n")
+        code, out = self.check()
+        self.assertEqual((code, self.baseline("good"), self.baseline("build")), (1, (1, 0), None))
+        self.assertIn("acme/build: Not run. Gregale starts a task from a prebuilt image", out)
+        # With a template the same task runs.
+        self.assertEqual(self.check("--ek", "template=mine", "--ek", "workdir=/app")[0], 0)
+        self.assertEqual(self.sessions[-1].created[0]["template"], "mine")
+
+    def test_a_job_that_stops_keeps_what_finished(self):
+        self.task("good")
+        from harbor.job import Job
+
+        real = Job.run
+
+        async def stop(job):
+            await real(job)
+            raise ExceptionGroup("trials", [ValueError("no such host")])
+
+        with mock.patch.object(Job, "run", stop):
+            _, out = self.check()
+        self.assertEqual(self.baseline("good"), (1, 0))
+        self.assertIn("The run stopped early: ValueError: no such host", out)
+
+    def test_an_outage_does_not_cost_a_baseline(self):
+        self.task("good")
+        self.check()
+        self.outage = True
+        code, out = self.check("--again")
+        self.assertEqual((code, self.baseline("good")), (1, (1, 0)))
+        self.assertIn("The earlier baseline stays.", out)
+
+    def test_a_missing_key_starts_nothing(self):
+        self.task("good")
+        with mock.patch.dict("os.environ"):
+            del os.environ["GREGALE_API_KEY"]
+            code, out = self.check()
+        self.assertEqual((code, (self.tmp / "jobs").exists()), (1, False))
+        self.assertIn("GREGALE_API_KEY", out)
+
+    def test_a_reward_after_a_lost_sandbox_is_no_baseline(self):
+        self.task("good")
+        from harbor.agents.oracle import OracleAgent
+
+        async def lost(*args, **kwargs):
+            raise SandboxException("connection lost")
+
+        with mock.patch.object(OracleAgent, "run", lost):
+            code, out = self.check()
+        self.assertEqual((code, self.baseline("good")), (1, None))
+        self.assertIn("connection lost", out)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_what_changed_during_the_check_stays(self):
+        self.task("a")
+        self.task("b")
+        real = cli._run_job
+
+        async def meanwhile(args, *rest):
+            result = await real(args, *rest)
+            if args.task == ["acme/a"]:
+                card = self.card()
+                card.license = "mit"
+                next(t for t in card.tasks if t.name == "acme/b").baseline = cards.Baseline(reference=1, nothing=0, samples=1, ran_on="docker", checked_at="2026-12-25T00:00:00Z")
+                cards.write_environment_card(self.root, card)
+            return result
+
+        with mock.patch.object(cli, "_run_job", meanwhile):
+            self.assertEqual(self.check("--task", "acme/a")[0], 0)
+        self.assertEqual((self.card().license, self.baseline("a"), self.baseline("b")), ("mit", (1, 0), (1, 0)))
 
     def test_a_single_task_repository(self):
         self.task("solo", root=self.root)
@@ -247,7 +354,7 @@ class Score(Case):
     def test_one_card_is_one_agent(self):
         code, out = self.score()
         self.assertEqual(code, 1)
-        self.assertIn("nop 1.0.0, oracle 1.0.0", out)
+        self.assertIn("nop, oracle", out)
         self.score("--agent", "nop")
         before = self.out.read_text()
         self.assertEqual(self.score("--agent", "oracle")[0], 1)
@@ -266,13 +373,37 @@ class Score(Case):
         for path in self.job().glob("*/result.json"):
             r = json.loads(path.read_text())
             r["config"]["timeout_multiplier"] = 3
+            r["config"]["agent"]["override_timeout_sec"] = 36000
+            r["config"]["agent"]["extra_allowed_hosts"] = ["pypi.org"]
             if r["task_name"] == "acme/good":
                 r["verifier_result"] = None
             path.write_text(json.dumps(r))
         code, out = self.score("--agent", "oracle")
         self.assertEqual(code, 0, out)
         s = cards.load_agent_card(self.out).scores[0]
-        self.assertEqual((s.trials, s.trials_without_reward, s.changed_settings), (2, 1, ["timeout_multiplier"]))
+        self.assertEqual((s.trials, s.trials_without_reward, s.changed_settings), (2, 1, ["agent.extra_allowed_hosts", "agent.override_timeout_sec", "timeout_multiplier"]))
+
+
+    def test_a_plain_run_changed_nothing(self):
+        self.score("--agent", "oracle")
+        self.assertEqual(cards.load_agent_card(self.out).scores[0].changed_settings, [])
+
+    def test_a_trial_whose_setup_failed_is_the_same_agent(self):
+        for path in self.job().glob("*/result.json"):
+            r = json.loads(path.read_text())
+            if r["task_name"] == "acme/good":
+                r["agent_info"]["version"], r["verifier_result"] = "unknown", None
+                path.write_text(json.dumps(r))
+        code, out = self.score("--agent", "oracle")
+        self.assertEqual(code, 0, out)
+        card = cards.load_agent_card(self.out)
+        self.assertEqual((card.agent.version, card.scores[0].trials_without_reward), ("1.0.0", 1))
+
+    def test_scores_of_different_rewards_stay_apart(self):
+        self.score("--agent", "oracle")
+        self.check("--reward-key", "solved")
+        self.score("--agent", "oracle")
+        self.assertEqual([s.reward_key for s in cards.load_agent_card(self.out).scores], [None, "solved"])
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import fnmatch
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import cards
 
@@ -85,11 +85,13 @@ def _refresh(args: argparse.Namespace) -> cards.EnvironmentCard:
 
 
 def _write(args: argparse.Namespace) -> int:
-    card = _refresh(args)
-    for field in ("name", "description", "license", "url"):
-        if getattr(args, field) is not None:
-            setattr(card, field, getattr(args, field))
-    cards.write_environment_card(args.dir, card)
+    cards.task_dirs(args.dir)
+    with cards.locked(args.dir):
+        card = _refresh(args)
+        for field in ("name", "description", "license", "url"):
+            if getattr(args, field) is not None:
+                setattr(card, field, getattr(args, field))
+        cards.write_environment_card(args.dir, card)
     refused = [t for t in card.tasks if not t.gregale.runs]
     print(f"Wrote {args.dir / cards.ENVIRONMENT_CARD}: {_n(len(card.tasks), 'task')}, {len(card.tasks) - len(refused)} of them ready for Gregale without extra options.")
     for t in refused[:10]:
@@ -112,36 +114,65 @@ def _options(pairs: List[str]) -> Dict[str, Any]:
 
 
 def _check(args: argparse.Namespace) -> int:
-    if args.ek and args.env != GREGALE:
+    on_gregale = args.env == GREGALE
+    if args.ek and not on_gregale:
         raise cards.CardError("--ek is for --env gregale.")
     options = _options(args.ek)
-    card = _refresh(args)
-    if args.reward_key and args.reward_key != card.reward_key:
-        # Baselines read from another key are not comparable.
-        card.reward_key = args.reward_key
-        for t in card.tasks:
-            t.baseline = None
-    dirs = dict(zip((t.name for t in card.tasks), cards.task_dirs(args.dir)))
-    chosen = [t for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)]
+    cards.task_dirs(args.dir)
+    with cards.locked(args.dir):
+        card = _refresh(args)
+        cards.use_reward_key(card, args.reward_key)
+        cards.write_environment_card(args.dir, card)
+    chosen = [t.name for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)]
     if not chosen:
         raise cards.CardError("No task has such a name.")
-    chosen = [t for t in chosen if args.again or t.baseline is None]
+    chosen = [t.name for t in card.tasks if t.name in chosen and (args.again or t.baseline is None)]
     if not chosen:
-        cards.write_environment_card(args.dir, card)
         print("Every task already has a baseline of its current version. Use --again to run them anyway.")
         return _report(card, {})
-    trials = len(chosen) * 2 * args.samples
-    print(f"{_n(len(chosen), 'task')}, {trials} trials on {args.env}." + (" Sandbox time counts toward your plan." if args.env == GREGALE else ""))
-    if args.env == GREGALE and not args.yes and not _confirmed():
-        raise cards.CardError("Nothing ran. Pass --yes to start without asking.")
-    job_dir = asyncio.run(_run_job(args, [dirs[t.name] for t in chosen], options))
-    problems = cards.record_baselines(card, cards.read_trials(job_dir), args.samples, args.env)
-    for t in chosen:
-        if t.baseline is None:
-            problems.setdefault(t.name, "None of its trials ran this version of the task. Did it change during the check?")
-    cards.write_environment_card(args.dir, card)
+    dirs = dict(zip((t.name for t in card.tasks), cards.task_dirs(args.dir)))
+    # One refused task would stop Harbor's whole job.
+    refused = _refused({name: dirs[name] for name in chosen}, options) if on_gregale else {}
+    chosen = [name for name in chosen if name not in refused]
+    if not chosen:
+        return _report(card, refused)
+    print(f"{_n(len(chosen), 'task')}, {len(chosen) * 2 * args.samples} trials on {args.env}." + (" Sandbox time counts toward your plan." if on_gregale else ""))
+    if on_gregale:
+        _preflight(options)
+        if not args.yes and not _confirmed():
+            raise cards.CardError("Nothing ran. Pass --yes to start without asking.")
+    job_dir, failure = asyncio.run(_run_job(args, [dirs[name] for name in chosen], options))
     print(f"\nTrials: {job_dir}")
+    if failure:
+        print(f"The run stopped early: {_safe(failure)}")
+    trials = cards.read_trials(job_dir)
+    with cards.locked(args.dir):
+        # The card and the tasks may have changed while the trials ran.
+        card = _refresh(args)
+        cards.use_reward_key(card, args.reward_key)
+        problems = {**refused, **cards.record_baselines(card, trials, args.samples, args.env)}
+        cards.write_environment_card(args.dir, card)
+    now, ran = {t.name: t.digest for t in card.tasks}, {t.digest for t in trials}
+    for name in chosen:
+        if now.get(name) not in ran:
+            problems[name] = "No finished trial ran this version of the task. " + ("The run stopped early." if failure else "Did it change during the check?")
     return _report(card, problems)
+
+
+def _refused(dirs: Dict[str, Path], options: Dict[str, Any]) -> Dict[str, str]:
+    from harbor.models.task.task import Task
+
+    fits = {name: cards.gregale_fit(Task(path), options) for name, path in dirs.items()}
+    return {name: f"Not run. {fit.reason}" for name, fit in fits.items() if not fit.runs}
+
+
+def _preflight(options: Dict[str, Any]) -> None:
+    from .environment import GregaleEnvironment
+
+    try:
+        GregaleEnvironment.preflight(options)
+    except SystemExit as err:
+        raise cards.CardError(str(err)) from err
 
 
 def _confirmed() -> bool:
@@ -150,7 +181,8 @@ def _confirmed() -> bool:
     return input("Start? [y/N] ").strip().lower() in ("y", "yes")
 
 
-async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[str, Any]) -> Path:
+async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[str, Any]) -> Tuple[Path, Optional[str]]:
+    """The job's folder, and why it stopped if it did not finish."""
     from harbor.job import Job
     from harbor.models.job.config import JobConfig
     from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
@@ -167,8 +199,13 @@ async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[st
             tasks=[TaskConfig(path=path) for path in tasks],
         )
     )
-    await job.run()
-    return Path(job.job_dir)
+    try:
+        await job.run()
+    except Exception as err:
+        while isinstance(err, ExceptionGroup):
+            err = err.exceptions[0]
+        return Path(job.job_dir), f"{type(err).__name__}: {err}"
+    return Path(job.job_dir), None
 
 
 def _broken(card: cards.EnvironmentCard) -> Dict[str, str]:
@@ -203,10 +240,13 @@ def _score(args: argparse.Namespace) -> int:
     card = cards.load_environment_card(args.dir)
     if card is None:
         raise cards.CardError(f"{args.dir} has no {cards.ENVIRONMENT_CARD}. Write one with: harbor-gregale card write {args.dir}")
-    trials = cards.pick_agent([t for job in dict.fromkeys(p.resolve() for p in args.job) for t in cards.read_trials(job)], args.agent, args.model)
+    trials, agent = cards.pick_agent([t for job in dict.fromkeys(p.resolve() for p in args.job) for t in cards.read_trials(job)], args.agent, args.model)
     new, other = cards.score(card, trials)
-    agent_card = cards.add_score(cards.load_agent_card(args.output), trials[0].agent, new)
-    cards.save(args.output, cards.dump(agent_card))
+    if not args.output.parent.is_dir():
+        raise cards.CardError(f"{args.output.parent} is not a folder.")
+    with cards.locked(args.output.parent):
+        agent_card = cards.add_score(cards.load_agent_card(args.output), agent, new)
+        cards.save(args.output, cards.dump(agent_card))
     print(f"{_safe(agent_card.agent.name)} earns {cards.number(new.reward)} on {_safe(card.name)}: {new.tasks_scored} of {_n(new.tasks_total, 'task')}, {_n(new.trials, 'trial')}.")
     if new.reference is not None:
         print(f"On the same tasks the solution earns {cards.number(new.reference)} and doing nothing {cards.number(new.nothing)}.")
