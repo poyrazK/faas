@@ -15,6 +15,7 @@ type Account struct {
 	SuspendedReason pgtype.Text
 	AbuseHoldAt     pgtype.Timestamptz
 	AbuseHoldReason pgtype.Text
+	OverageCapCents pgtype.Int8
 }
 
 type AccountAbuseStrike struct {
@@ -23,6 +24,14 @@ type AccountAbuseStrike struct {
 	Reason    string
 	AppID     pgtype.UUID
 	StruckAt  pgtype.Timestamptz
+}
+
+type AccountSpendCapHold struct {
+	AccountID     pgtype.UUID
+	Month         pgtype.Date
+	CapCents      int64
+	ObservedCents int64
+	ReachedAt     pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -855,6 +864,15 @@ type AgentRunApprovalDecision struct {
 	DecidedAt  pgtype.Timestamptz
 }
 
+type AgentRunBilling struct {
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Mode        string
+	MeteredMbMs int64
+	BilledMbMs  int64
+	MeteredAt   pgtype.Timestamptz
+}
+
 type AgentRunCallback struct {
 	RunID          pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1250,6 +1268,7 @@ type Org struct {
 	SuspendedReason        pgtype.Text
 	AbuseHoldAt            pgtype.Timestamptz
 	AbuseHoldReason        pgtype.Text
+	OverageCapCents        pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
 }
 
@@ -1911,6 +1930,7 @@ type SandboxSession struct {
 	PlacedNodeID                pgtype.Text
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
+	IdentityName                pgtype.Text
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedRegistryRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text

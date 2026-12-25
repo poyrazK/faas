@@ -160,7 +160,20 @@
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
-        "/dashboard/agent-mcp"
+        "/dashboard/agent-mcp",
+        "/v1/a2a",
+        "/v1/agent-directory",
+        "/v1/agent-listing-offers",
+        "/v1/agent-listings",
+        "/v1/agent-missions",
+        "/v1/orgs/{}/agent-allowances",
+        "/v1/orgs/{}/agent-approvals",
+        "/v1/orgs/{}/agent-remotes",
+        "/v1/oauth-clients",
+        "/v1/tenant-connections",
+        "/oauth/connect",
+        "/oauth/connections",
+        "/v1/sandbox-usage"
       ],
       "cli": [
         "agents",
@@ -176,6 +189,10 @@
       ],
       "consumers": [
         "schedd"
+      ],
+      "settings": [
+        "manifest.agent",
+        "app.sandbox_caller_environments"
       ]
     },
     {
@@ -189,7 +206,8 @@
       "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
       "parent": "agents",
       "settings": [
-        "manifest.agents"
+        "manifest.agents",
+        "manifest.agents_only"
       ],
       "routes": [
         "/v1/agent-tests",
@@ -2042,7 +2060,8 @@
         "/docs",
         "/privacy",
         "/terms",
-        "=/v1/analytics/organic"
+        "=/v1/analytics/organic",
+        "/v1/docs/feedback"
       ]
     },
     {
@@ -2544,7 +2563,6 @@
       "description": "Clone an environment, including its databases.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -2588,12 +2606,11 @@
       "description": "Promote releases between environments with approvals.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
+      "docs_url": "/docs/environment-promotion",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_promotion_test.go::TestProjectEnvironmentPromotionBlockedWhilePastDue",
       "parent": "environments",
       "routes": [
@@ -2615,7 +2632,6 @@
       "description": "Release several services together as a release set.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -3518,6 +3534,9 @@
       ],
       "cli": [
         "issues"
+      ],
+      "settings": [
+        "app.issue_capture=auto"
       ]
     },
     {

@@ -53217,7 +53217,7 @@ components:
         target: {type: integer, minimum: 2, maximum: 5, description: The 1-based route position evaluated.}
         judge_integration_id: {type: string, format: uuid, description: One of the account's enabled AI integrations.}
         judge_model: {type: string, minLength: 1, maxLength: 128}
-        sample_size: {type: integer, minimum: 1, maximum: 50}
+        sample_size: {type: integer, minimum: 1, maximum: 200}
         max_loss_rate: {type: integer, minimum: 0, maximum: 100}
         canary: {$ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest'}
     OutboundAIEvaluationTargetStats:
@@ -53253,7 +53253,7 @@ components:
         target: {type: integer, minimum: 2, maximum: 5}
         judge_integration_id: {type: string, format: uuid}
         judge_model: {type: string}
-        sample_size: {type: integer, minimum: 1, maximum: 50}
+        sample_size: {type: integer, minimum: 1, maximum: 200}
         max_loss_rate: {type: integer, minimum: 0, maximum: 100}
         canary:
           oneOf:
@@ -57214,7 +57214,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: {type: string, format: date-time}
@@ -77582,7 +77582,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: {type: [string, "null"], format: date-time}
@@ -77665,7 +77665,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
@@ -77697,7 +77697,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project."}
@@ -82337,7 +82337,7 @@ components:
           items: {$ref: '#/components/schemas/ExecutionProfileCapability'}
         network_modes:
           type: array
-          items: {type: string, enum: [none]}
+          items: {type: string, enum: [none, allowlist]}
         limits: {$ref: '#/components/schemas/ExecutionCapabilityLimits'}
     ExecutionProfileCapability:
       description: One dependency profile and its accepted runtime versions.
@@ -82619,12 +82619,18 @@ components:
         ephemeral_disk_mb: {type: integer, enum: [0, 64, 128, 256, 512, 1024, 2048]}
         max_output_bytes: {type: integer, minimum: 0, description: "Combined result/stdout/stderr/serialized-artifacts cap; zero uses the plan default."}
     ExecutionNetworkPolicy:
-      description: Network policy for a disposable run; v1 is loopback-only.
+      description: Network policy for a disposable run. The default is loopback only.
       type: object
       required: [mode]
       additionalProperties: false
       properties:
-        mode: {type: string, enum: [none], description: "Loopback only; no tenant bridge, DNS, or public egress."}
+        mode: {type: string, enum: [none, allowlist], description: "none is loopback only, without DNS or public egress. allowlist reaches only the domains in allow, on TCP 80 and 443; it needs a paid plan and a control plane that lists it in network_modes."}
+        allow:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: {type: string, maxLength: 253}
+          description: Lowercase public domain names an allowlist run may reach. A name covers every name below it. Addresses, ports and wildcards are refused.
     ResolvedExecutionLimits:
       description: Immutable limits admitted and enforced for one execution.
       type: object
@@ -82726,6 +82732,7 @@ components:
         step_label: {type: string, maxLength: 128, description: "Optional step label, when assigned."}
         status: {type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled]}
         runtime: {type: string, enum: [node22, node24, python312, python313]}
+        network: {$ref: '#/components/schemas/ExecutionNetworkPolicy'}
         limits: {$ref: '#/components/schemas/ResolvedExecutionLimits'}
         artifacts:
           type: array

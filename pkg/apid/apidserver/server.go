@@ -893,11 +893,14 @@ type server struct {
 	executionPipelinesEnabled    bool
 	executionExtendedEnabled     bool
 	executionPythonDataEnabled   bool
+	executionFreePlanEnabled     bool
 	executionEnvironmentsEnabled bool
-	executionEnvironmentBases    map[api.ExecutionRuntime]string
-	executionFileStorage         artifactstorage.StorageBackend
-	runArtifactDeliveryOnce      sync.Once
-	runArtifactDeliverySlots     chan struct{}
+	// executionNetworkAllowlistEnabled admits Runs that name hosts to reach.
+	executionNetworkAllowlistEnabled bool
+	executionEnvironmentBases        map[api.ExecutionRuntime]string
+	executionFileStorage             artifactstorage.StorageBackend
+	runArtifactDeliveryOnce          sync.Once
+	runArtifactDeliverySlots         chan struct{}
 	// appTaskAPIEnabled is the fail-closed public admission gate for commands
 	// attached to an app deployment (ADR-230). It remains separate from
 	// schedd's dispatch gate so apid cannot enqueue work into a disabled fleet.
@@ -2594,7 +2597,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.listExecutions))))
 	mux.HandleFunc("GET /v1/execution-workflows/{workflow_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.getExecutionWorkflow))))
 	mux.HandleFunc("POST /v1/execution-workflows", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.idempotent(s.createManagedExecutionWorkflow)))))
-	mux.HandleFunc("POST /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.createExecution))))
+	mux.HandleFunc("POST /v1/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.requireVerifiedEmail(s.createExecution)))))
 	mux.HandleFunc("GET /v1/run-controls/budgets/{kind}/{ref}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBudget))))
 	mux.HandleFunc("PUT /v1/run-controls/budgets/{kind}/{ref}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBudget))))
 	mux.HandleFunc("GET /v1/run-controls/bindings/{kind}/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runBinding))))
@@ -2617,7 +2620,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/execution-files/{id}/content", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.downloadExecutionFile))))
 	mux.HandleFunc("DELETE /v1/execution-files/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.deleteExecutionFile))))
 	mux.HandleFunc("POST /v1/execution-files/{id}/agent-grants", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAgentExecutionFileGrant))))
-	mux.HandleFunc("POST /v2/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.createExecution))))
+	mux.HandleFunc("POST /v2/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.requireVerifiedEmail(s.createExecution)))))
 	mux.HandleFunc("POST /v2/execution-workflows", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.idempotent(s.createManagedExecutionWorkflow)))))
 	mux.HandleFunc("GET /v1/execution-pipelines/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsReadSurface...)(s.executionPipelineEvents))))
 	mux.HandleFunc("POST /v2/execution-pipelines/{id}/reruns", s.authLimited(s.requireMFA(s.requireScope(api.ScopesRunsWriteSurface...)(s.rerunExecutionPipeline))))
@@ -4435,6 +4438,7 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	mux.HandleFunc("GET /v1/sandbox-sdk", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDK)))))
 	mux.HandleFunc("GET /v1/sandbox-sdk/{file}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDKFile)))))
+	mux.HandleFunc("GET /v1/sandbox-usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).UsageReport)))))
 	mux.HandleFunc("GET /v1/sandbox-storage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Storage)))))
 	mux.HandleFunc("GET /v1/sandbox-storage/insights", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
 	mux.HandleFunc("POST /v1/sandbox-storage/cleanup-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
@@ -4525,6 +4529,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/ports", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).ExposePort)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/ports", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListPorts)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/ports/{port}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPort)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/ports/{port}/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreatePreviewToken)))))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/ports/{port}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).UnexposePort)))))
 	// ADR-20261027090013 step 7: persisted workspaces.
 	mux.HandleFunc("POST /v1/sandbox-snapshots/source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).UploadSource))))))
@@ -5556,6 +5561,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAIContentReadSurface...)(s.aiGateway(s.outboundAI.GetComparison)))))
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluations)))))
+	// ADR-20261223220000: repeated evaluations of a route target.
+	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluation-schedules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluationSchedules)))))
+	mux.HandleFunc("PUT /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.PutEvaluationSchedule)))))
+	mux.HandleFunc("DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.DeleteEvaluationSchedule)))))
 	mux.HandleFunc("GET /v1/outbound/ai-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetEvaluation)))))
 	// ADR 20261114180740: managed prompts.
 	mux.HandleFunc("GET /v1/outbound/ai-prompts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListPrompts)))))
@@ -8225,6 +8234,9 @@ func (s *server) idempotentWithInEnvironment(environmentID string, next accountH
 		if sandboxCreate && !sandboxes.CanAccessLinkedApp(r, acct) {
 			key = "sandbox without app reads\n" + key
 		}
+		if sandboxCreate {
+			key = sandboxes.IdentityIdempotencyKey(r, acct, key)
+		}
 		if strings.HasPrefix(r.URL.Path, "/v1/executions") || strings.HasPrefix(r.URL.Path, "/v1/execution-workflows") || strings.HasPrefix(r.URL.Path, "/v1/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v2/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v1/run-tasks") || strings.HasPrefix(r.URL.Path, "/v1/execution-artifact-grants/") {
 			access, problem := executionAccessForRequest(r)
 			if problem != nil {
@@ -8536,6 +8548,22 @@ func (s *server) WithExtendedExecutionsEnabled(enabled bool) *server {
 // every such run fails before it starts (ADR-171 amendment 8).
 func (s *server) WithPythonDataProfileEnabled(enabled bool) *server {
 	s.executionPythonDataEnabled = enabled
+	return s
+}
+
+// WithFreePlanExecutionsEnabled opens plain Runs to the Free plan
+// (ADR-20261224120000). Turning it off refuses new and existing Free access;
+// Runs already admitted finish.
+func (s *server) WithFreePlanExecutionsEnabled(enabled bool) *server {
+	s.executionFreePlanEnabled = enabled
+	return s
+}
+
+// WithExecutionNetworkAllowlistEnabled admits Runs that name hosts to reach
+// (ADR-20261224160000). Every node's vmmd, schedd and gatewayd-internal must
+// have the allowlist release first.
+func (s *server) WithExecutionNetworkAllowlistEnabled(enabled bool) *server {
+	s.executionNetworkAllowlistEnabled = enabled
 	return s
 }
 

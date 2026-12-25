@@ -214,7 +214,7 @@ type VmmdClient interface {
 	// calls. Signed identity assertions are emitted only to schedd, never to the
 	// guest.
 	ExecuteExecutionBrokerStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ExecuteExecutionBrokerRequest, ExecuteExecutionBrokerEvent], error)
-	// RestoreExecution creates a fresh, networkless disposable execution VM.
+	// RestoreExecution creates a fresh disposable execution VM.
 	// The envelope contains only immutable machine/artifact metadata; caller
 	// source and input cross the boundary later through ExecuteExecution.
 	RestoreExecution(ctx context.Context, in *RestoreExecutionRequest, opts ...grpc.CallOption) (*RestoreExecutionResponse, error)
@@ -2202,7 +2202,7 @@ type VmmdServer interface {
 	// calls. Signed identity assertions are emitted only to schedd, never to the
 	// guest.
 	ExecuteExecutionBrokerStream(grpc.BidiStreamingServer[ExecuteExecutionBrokerRequest, ExecuteExecutionBrokerEvent]) error
-	// RestoreExecution creates a fresh, networkless disposable execution VM.
+	// RestoreExecution creates a fresh disposable execution VM.
 	// The envelope contains only immutable machine/artifact metadata; caller
 	// source and input cross the boundary later through ExecuteExecution.
 	RestoreExecution(context.Context, *RestoreExecutionRequest) (*RestoreExecutionResponse, error)

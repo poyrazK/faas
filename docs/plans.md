@@ -89,7 +89,7 @@ With overage on (`gregale postgres overage on`), compute past the allowance cost
 
 ## Sandbox running time
 
-A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a 256 MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the $0.05 per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).
+A running sandbox session or hosted agent run counts as compute, like an app or a job: GiB of private memory held for an hour, with a 256 MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the $0.05 per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap). At the cap, sandboxes stop and new sessions and agent runs are refused.
 
 `gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session used and cost, and `gregale billing usage summary` shows the month's sandbox GB-hours.
 

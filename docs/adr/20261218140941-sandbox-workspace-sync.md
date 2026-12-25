@@ -51,8 +51,8 @@ files identically.
   to the guest, so the sandbox's own ignore files never decide.
 - **Manifest.** Every file and symlink the rules keep: slash-separated path,
   type, permission bits, size, and the SHA-256 of a file's contents or a
-  link's target. Links are never followed; special files and empty
-  directories are not synced. A file's *version* is `f:<sha256>` with `:x`
+  link's target. Links are never followed; special files are
+  not synced, and empty directories are since amendment 12. A file's *version* is `f:<sha256>` with `:x`
   when executable, a link's `s:<sha256>`, and `-` is absent; two sides with
   one version are in sync. Hashing runs on up to 8 workers, and a cache keyed
   by (path, device, inode, size, mtime, ctime) lets a rescan read only what
@@ -420,6 +420,37 @@ a program that expects its `tmp/` or `logs/` to exist failed after a sync.
   field is asked again without it by the gateway, and a gateway that refuses it
   by the client. For a sandbox directory that does not exist yet, a client with
   empty directories to send asks `/workspace` whether the session takes them.
+
+### Forks (amendment 13, owner 2026-12-25)
+
+A fork, or a session started from a checkpoint, is a new session, so it had
+no record of a last sync: a file edited in it was a conflict on its first
+sync, although only one side had changed it. Its first sync now starts from
+the record of the session it came from.
+
+- **Which record.** With no record of its own and files in the sandbox, a
+  sync reads `forked_from`, or the checkpoint's `source_sandbox_id`, and
+  takes that session's record for the same local and sandbox directory. A
+  source never synced here is passed over for its own source, 16 levels up.
+- **When it holds.** The record carries `synced_at_ms`. Saved no later than
+  the fork (or checkpoint) was created, it is an ancestor of both sides and
+  is used whole: entries, empty directories, Git HEAD, and the kept texts,
+  so edits on both sides merge. The capture is always taken after the row
+  is created, so the created time is the safe side to compare with.
+- **When it does not.** Saved later, or by a client from before the field,
+  the record may name versions the fork never had. Planning on it would
+  read the fork's older file as an edit and bring it back over a newer
+  local one. Only the entries the fork holds exactly as recorded are then
+  used; every other path has no base, and is a conflict where the two sides
+  differ, as before.
+- **Clocks.** `synced_at_ms` is this computer's clock and the created time
+  the server's. The answer's `Date` header corrects a clock that is wrong;
+  it counts whole seconds, so a difference within one second is not seen.
+- **Cost.** One session read on a first sync, and nothing after it: the
+  fork has its own record from then on. Reports name the source as
+  `inherited_from`.
+- The CLI, the MCP tool and the three SDKs do the same (`pkg/wsync`'s
+  `inherit.go`).
 
 ### Tool surfaces (slice 5b)
 
