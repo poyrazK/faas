@@ -242,6 +242,13 @@ ones pause, which ends any call still running in them, and keep their disk,
 so you can resume them once the account is
 active again.
 
+When a paid account reaches its [spend cap](billing.md#spend-cap), its
+sandboxes stop within about a minute: ephemeral sessions close with
+`spend_cap_reached`, and persistent ones pause after the call running in
+them ends. New sessions, resumes and agent runs fail with
+`402 admission_refused` until you raise the cap
+(`gregale billing spend-cap <cents>`) or the next month starts.
+
 A request past a limit fails with an error that names the limit, the value
 it saw and a docs link.
 
@@ -251,7 +258,8 @@ it saw and a docs link.
 
 - Running time is compute: the session's memory (256 MB floor, plus 8 MB),
   billed per running second against your plan's included GB-hours, then at
-  $0.05 per GB-hour. It counts toward your spend cap.
+  $0.05 per GB-hour. It counts toward your spend cap, and sessions stop
+  when the cap is reached.
 - Paused and frozen time is free.
 - A hosted agent run's own VM is billed the same way, as sandbox running
   time. A session the run opens is billed as a session.

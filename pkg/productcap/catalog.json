@@ -1143,6 +1143,22 @@
       ]
     },
     {
+      "id": "canary-audience",
+      "name": "Canary by customer",
+      "category": "delivery",
+      "description": "Release to chosen customers, customer plans or cohorts first, then continue the canary to everyone.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/rollouts#start-with-chosen-customers",
+      "acceptance_test": "pkg/apid/apidserver/canary_audience_test.go::TestDeployWithCanaryAudience",
+      "parent": "progressive-rollouts"
+    },
+    {
       "id": "change-timeline",
       "name": "Change timeline",
       "category": "observability",

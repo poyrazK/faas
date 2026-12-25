@@ -608,6 +608,8 @@ export type { CacheWakeRefillImpact } from './models/CacheWakeRefillImpact.js';
 export type { CacheWakeRefillPause } from './models/CacheWakeRefillPause.js';
 export type { CacheWakeRefillWindow } from './models/CacheWakeRefillWindow.js';
 export type { CanaryAdvanceResponse } from './models/CanaryAdvanceResponse.js';
+export type { CanaryAudience } from './models/CanaryAudience.js';
+export type { CanaryAudienceRequest } from './models/CanaryAudienceRequest.js';
 export type { CanaryCachePreparation } from './models/CanaryCachePreparation.js';
 export type { CanaryCacheRecovery } from './models/CanaryCacheRecovery.js';
 export type { CanaryImpactRange } from './models/CanaryImpactRange.js';
