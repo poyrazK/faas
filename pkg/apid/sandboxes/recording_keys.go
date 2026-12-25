@@ -14,13 +14,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
-	"github.com/onebox-faas/faas/pkg/secretbox"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
-
-// recordingKeyPlainMax bounds a recording key's private half, an age
-// identity string.
-const recordingKeyPlainMax = 256
 
 // RecordingKeys makes and opens recording keys.
 type RecordingKeys struct {
@@ -33,11 +28,8 @@ type RecordingKeys struct {
 	Identities func(ctx context.Context) []*agekey.Identity
 }
 
-// recordingKeyNamespace binds a sealed key to its account and its own
-// public half, so a key copied to another row does not open.
-func recordingKeyNamespace(accountID, recipient string) string {
-	return "browser_recording:" + accountID + ":" + recipient
-}
+// recordingKeyID binds a sealed key to its account.
+func recordingKeyID(accountID string) string { return "browser_recording:" + accountID }
 
 func (k RecordingKeys) newKey(accountID string) (*agentstore.BrowserRecordingKey, error) {
 	if k.Recipients == nil {
@@ -47,33 +39,24 @@ func (k RecordingKeys) newKey(accountID string) (*agentstore.BrowserRecordingKey
 	if err != nil {
 		return nil, fmt.Errorf("recording key: %w", err)
 	}
-	identity, err := agekey.GenerateClassicIdentity()
+	identity, sealed, err := crashcrypt.NewKeyTo(to, recordingKeyID(accountID))
 	if err != nil {
 		return nil, fmt.Errorf("recording key: %w", err)
 	}
-	recipient := identity.Recipient().String()
-	sealed, err := secretbox.SealBytesTo(to, recordingKeyNamespace(accountID, recipient), []byte(identity.String()), recordingKeyPlainMax)
-	if err != nil {
-		return nil, fmt.Errorf("seal recording key: %w", err)
-	}
-	return &agentstore.BrowserRecordingKey{Recipient: recipient, Sealed: sealed}, nil
+	return &agentstore.BrowserRecordingKey{Recipient: identity.Recipient().String(), Sealed: sealed}, nil
 }
 
 func (k RecordingKeys) open(ctx context.Context, accountID string, key *agentstore.BrowserRecordingKey) (*agekey.Identity, error) {
 	if key == nil || k.Identities == nil {
 		return nil, errors.New("recording key: none to open the segment with")
 	}
-	namespace, raw, err := secretbox.OpenBytesMulti(k.Identities(ctx), key.Sealed)
+	identity, err := crashcrypt.OpenKey(k.Identities(ctx), recordingKeyID(accountID), key.Sealed)
 	if err != nil {
-		return nil, fmt.Errorf("open recording key: %w", err)
+		return nil, fmt.Errorf("recording key: %w", err)
 	}
-	defer clear(raw)
-	if namespace != recordingKeyNamespace(accountID, key.Recipient) {
+	// A key copied from another of the account's recordings is refused.
+	if identity.Recipient().String() != key.Recipient {
 		return nil, errors.New("recording key: sealed for another recording")
-	}
-	identity, err := agekey.ParseIdentity(string(raw))
-	if err != nil {
-		return nil, fmt.Errorf("parse recording key: %w", err)
 	}
 	return identity, nil
 }

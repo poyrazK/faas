@@ -571,6 +571,20 @@ UPDATE agent_runs SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_se
  WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state IN ('starting','running','delivering')
  RETURNING (cancel_requested_at IS NOT NULL)::boolean AS cancel_requested;
 
+-- name: HandOverAgentRun :execrows
+-- ADR-20261225190100: a running run without an owner waits for the next
+-- agentd. Its lease token stays, because its model calls are fenced on it.
+UPDATE agent_runs SET lease_owner=NULL, lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='running';
+
+-- name: AdoptAgentRun :one
+UPDATE agent_runs SET lease_owner=sqlc.arg(lease_owner)::text,
+  lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=(SELECT r.id FROM agent_runs r
+   WHERE r.lease_token IS NOT NULL AND r.lease_owner IS NULL AND r.state='running' AND r.lease_expires_at>now()
+   ORDER BY r.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING id::text AS id, account_id::text AS account_id, lease_token::text AS lease_token;
+
 -- name: RequeueAgentRun :execrows
 -- Only a starting run, which reached no VM, goes back to the queue.
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
@@ -1000,7 +1014,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSessions :many
@@ -1026,7 +1043,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions
  WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND (sqlc.narg(state)::text IS NULL OR state=sqlc.narg(state)::text)
@@ -1286,8 +1306,10 @@ SELECT DISTINCT t.key_id::text AS key_id, t.account_id::text AS account_id FROM 
 
 -- name: RequestSandboxSessionPause :execrows
 -- A running persistent session's pause is agentd's: apid records the
--- request (ADR-20261122132055 §1). A pause cancels a pending resume.
-UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), resume_requested_at=NULL, updated_at=now()
+-- request (ADR-20261122132055 §1), and whether it keeps the disk alone
+-- (ADR-20261224185300; the last request before the pause begins decides). A
+-- pause cancels a pending resume.
+UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), pause_disk_only=sqlc.arg(disk_only)::boolean, resume_requested_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND kind='persistent' AND state IN ('ready','frozen') AND close_requested_at IS NULL;
 
@@ -1438,7 +1460,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
-  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth, coalesce(cap.disk_only, false)::boolean AS capture_disk_only,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(sb.static_egress, '')::text AS static_egress,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
@@ -1503,7 +1525,7 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, pause_disk_only,
   (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
     AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
@@ -1579,11 +1601,11 @@ WITH session AS (
    WHERE b.id=NULLIF(sqlc.arg(delta_base)::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only)
   SELECT sqlc.arg(capture_id)::text::uuid, session.id, session.account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
     sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
     sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid,
-    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint, sqlc.arg(disk_only)::boolean
   FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
@@ -1785,7 +1807,7 @@ SELECT id::text AS id FROM ended;
 -- so does a running session's newest capture: the VM was restored from it,
 -- so its next pause may upload as a delta against it (ADR-20261122132055
 -- memory delta amendment).
-SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
+SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
  AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
@@ -1826,7 +1848,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   (vol.session_id IS NOT NULL)::boolean AS has_volume,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
@@ -2162,7 +2184,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
  ORDER BY cap.created_at, cap.id;
@@ -2191,7 +2213,8 @@ UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_source_ended',
 -- the volume grows when the session resumes, never shrinks. The capture's
 -- memory holds the filesystem at its old size, so a grow uses the capture
 -- up: the session resumes cold onto the grown volume, its files kept and
--- its processes started again. A session with a checkpoint still saving
+-- its processes started again. A filesystem pause's capture holds no memory
+-- (ADR-20261224185300) and stays. A session with a checkpoint still saving
 -- is not grown (ADR-20261209094558 §1.4): that capture is taken at the
 -- size the checkpoint recorded.
 WITH old AS (
@@ -2206,7 +2229,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < sqlc.arg(volume_gb)::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint' AND NOT disk_only
 )
 SELECT id::text AS id FROM grown;
 
@@ -8645,6 +8668,19 @@ SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: LastAgentRunToFollowUp :one
+-- The newest finished run about the same GitHub target and commit that a
+-- follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+-- account, so the search starts from them.
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.agent_version=sqlc.arg(agent_version)::integer
+ AND r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid
+ AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
+ AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
 INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)

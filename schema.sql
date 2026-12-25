@@ -79969,7 +79969,6 @@ CREATE TABLE public.sandbox_browser_recording_segments (
     end_ms bigint NOT NULL,
     frames integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    sealed boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_browser_recording_segments_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_recording_segments_check CHECK ((end_ms >= start_ms)),
     CONSTRAINT sandbox_browser_recording_segments_frames_check CHECK ((frames >= 0)),
@@ -79988,13 +79987,6 @@ CREATE TABLE public.sandbox_browser_recording_segments (
 --
 
 COMMENT ON TABLE public.sandbox_browser_recording_segments IS 'ADR-20261201081510 recording segments agentd reserved (pending) and vmmd stored (stored); agentd inserts, updates and deletes rows.';
-
-
---
--- Name: COLUMN sandbox_browser_recording_segments.sealed; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.sandbox_browser_recording_segments.sealed IS 'ADR-20261201081510 amendment 1: the stored archive is encrypted to its session''s record_recipient (object storage_key.age); bytes and sha256 stay the archive''s own.';
 
 
 --
@@ -81079,9 +81071,11 @@ CREATE TABLE public.sandbox_session_captures (
     uploaded_at timestamp with time zone,
     delta_base uuid,
     delta_depth smallint DEFAULT 0 NOT NULL,
+    disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
-    CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
     CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
+    CONSTRAINT sandbox_session_captures_disk_only_check CHECK (((NOT disk_only) OR ((purpose = 'pause'::text) AND (mem_bytes = 0) AND (vmstate_bytes = 0) AND (NOT has_backing) AND (delta_base IS NULL)))),
+    CONSTRAINT sandbox_session_captures_live_v2_check CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (disk_only OR (mem_bytes > 0))))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_session_captures_purpose_v2_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text, 'checkpoint'::text]))),
@@ -81090,6 +81084,13 @@ CREATE TABLE public.sandbox_session_captures (
     CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_vmstate_storage_key_check CHECK ((vmstate_storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/vmstate'::text))
 );
+
+
+--
+-- Name: COLUMN sandbox_session_captures.disk_only; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_session_captures.disk_only IS 'ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.';
 
 
 --
@@ -81329,8 +81330,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_payment_frames boolean DEFAULT false NOT NULL,
     lifetime_sec integer,
     identity_name text,
-    record_recipient text,
-    record_key_sealed bytea,
+    pause_disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -81555,17 +81555,10 @@ COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only_booted IS 'ADR-20
 
 
 --
--- Name: COLUMN sandbox_sessions.record_recipient; Type: COMMENT; Schema: public; Owner: -
+-- Name: COLUMN sandbox_sessions.pause_disk_only; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.sandbox_sessions.record_recipient IS 'ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session''s recording to; NULL stores it unencrypted. apid writes it at create.';
-
-
---
--- Name: COLUMN sandbox_sessions.record_key_sealed; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-20261201081510 amendment 1: record_recipient''s private key, sealed to the account domain; only apid opens it, to serve the recording.';
+COMMENT ON COLUMN public.sandbox_sessions.pause_disk_only IS 'ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.';
 
 
 --

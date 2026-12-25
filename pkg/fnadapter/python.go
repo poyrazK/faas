@@ -311,6 +311,22 @@ def _gregale_context(request):
     if enter is None or not isinstance(headers, dict):
         return contextlib.nullcontext()
     return enter(headers)
+
+@contextlib.contextmanager
+def _request_scope(request):
+    # Request tracing (ADR-958 amendment 2026-12-24): when the app has tracing
+    # on, the platform's bootstrap registers request_span; the handler and any
+    # body it streams run in the request's span. _await below runs inside the
+    # same span: asyncio copies the calling thread's context.
+    enter = getattr(sys.modules.get("_gregale_function_tracing"), "request_span", None)
+    span = contextlib.nullcontext()
+    if enter is not None and isinstance(request, dict):
+        try:
+            span = enter(request.get("headers"), request.get("method"), request.get("path"))
+        except Exception:
+            pass
+    with span, _gregale_context(request):
+        yield
 ` + PythonInputSchema + PythonWorkflow + `
 def _serve_lines():
     for line in sys.stdin:
@@ -337,12 +353,12 @@ def _serve_lines():
             # A workflow function runs under the SDK's code-workflow
             # protocol (ADR-20261113120824 section 1).
             if _is_workflow_call(request):
-                with _gregale_context(request):
+                with _request_scope(request):
                     envelope = loop.run_until_complete(_workflow_envelope(request))
                 real_stdout.write(json.dumps(envelope) + "\n")
                 real_stdout.flush()
                 continue
-            with _gregale_context(request):
+            with _request_scope(request):
                 event, invocation_id = _event(request)
                 result = handler(event, _Context(invocation_id, lifecycle_hook=request.get("lifecycle_hook", "")))
                 if inspect.isawaitable(result): result = loop.run_until_complete(result)
@@ -389,13 +405,13 @@ async def _serve_one(request, rid, cancelled):
         emit(problem)
         return
     if _is_workflow_call(request):
-        with _gregale_context(request):
+        with _request_scope(request):
             emit(await _workflow_envelope(request))
         return
     invocation_id = ""
     streaming = False
     try:
-        with _gregale_context(request):
+        with _request_scope(request):
             event, invocation_id = _event(request)
             status, headers_out, response_body = _shape(await handler(event, _Context(invocation_id, cancelled, request.get("lifecycle_hook", ""))))
             if _is_stream_body(response_body):
@@ -432,12 +448,13 @@ def _serve_sync(request, rid, cancelled):
         emit(problem)
         return
     if _is_workflow_call(request):
-        emit(asyncio.run_coroutine_threadsafe(_await(_workflow_envelope(request), request), loop).result())
+        with _request_scope(request):
+            emit(asyncio.run_coroutine_threadsafe(_await(_workflow_envelope(request), request), loop).result())
         return
     invocation_id = ""
     streaming = False
     try:
-        with _gregale_context(request):
+        with _request_scope(request):
             event, invocation_id = _event(request)
             result = handler(event, _Context(invocation_id, cancelled, request.get("lifecycle_hook", "")))
             if inspect.isawaitable(result):

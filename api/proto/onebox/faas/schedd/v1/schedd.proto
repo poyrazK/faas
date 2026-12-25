@@ -1433,6 +1433,10 @@ message SandboxRunPause {
   // for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
   // that predates it refuses as before.
   bool cut_calls = 3;
+  // disk_only: capture the session's disk without its memory (filesystem
+  // pause, ADR-20261224185300). A node from before it, or one whose guest
+  // could not sync, captures the memory too; the answer's disk_only tells.
+  bool disk_only = 4;
 }
 
 // SandboxRunResume restores a paused session from its capture
@@ -1454,7 +1458,8 @@ message SandboxRunResume {
   // fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
   string forked_from = 8;
   // disk_only: boot the capture's disk without its memory
-  // (ADR-20261218142233 §5). Only with fork.
+  // (ADR-20261218142233 §5), also when the capture has none
+  // (ADR-20261224185300).
   bool disk_only = 9;
   // warm_node_ids are nodes that recently started sessions from the same
   // checkpoint, newest first: their node caches likely hold the capture,
@@ -1949,6 +1954,9 @@ message SandboxRunPaused {
   // delta_base_key is the base vmmd handed the capture's memory upload, or
   // empty when it uploads whole (memory delta amendment).
   string delta_base_key = 9;
+  // disk_only: the capture holds the disk alone (ADR-20261224185300): its
+  // memory keys name no object and its sizes are zero.
+  bool disk_only = 10;
 }
 
 message SandboxRunPauseRefused {
@@ -2070,7 +2078,32 @@ message AgentRunRequest {
     AgentRunCancel cancel = 2;
     AgentRunProceed proceed = 3;
     AgentRunExtend extend = 4;
+    AgentRunDetach detach = 5;
+    AgentRunHandOver hand_over = 6;
+    AgentRunAttach attach = 7;
   }
+}
+
+// AgentRunDetach asks schedd to pause a booted run's events, because this
+// agentd is stopping (ADR-20261225190100). schedd answers detached, after
+// every event it already sent. It ignores the frame before proceed and once
+// the run's result or workspace is on its way; so does a schedd that
+// predates it.
+message AgentRunDetach {}
+
+// AgentRunHandOver answers detached: schedd keeps the run and state, which
+// it does not read, and ends the stream without an error. If no agentd
+// attaches in api.AgentRunHandoverSec, schedd stops the run.
+message AgentRunHandOver {
+  bytes state = 1;
+}
+
+// AgentRunAttach is the first frame of a stream that takes over a run handed
+// over to this schedd. lease_token is the run's own; NOT_FOUND means schedd
+// does not hold that run.
+message AgentRunAttach {
+  string run_id = 1;
+  string lease_token = 2;
 }
 
 // AgentRunExtend is the run's total approval-wait credit (ADR-20261027090016
@@ -2155,7 +2188,18 @@ message AgentRunEvent {
     AgentRunOutput output = 3;
     AgentRunResult result = 4;
     AgentRunUsage usage = 5;
+    AgentRunDetached detached = 6;
+    AgentRunAttached attached = 7;
   }
+}
+
+// AgentRunDetached is the last event before the run is handed over.
+message AgentRunDetached {}
+
+// AgentRunAttached answers attach with the state handed over; the run's
+// events continue after it.
+message AgentRunAttached {
+  bytes state = 1;
 }
 
 message AgentRunPlaced {

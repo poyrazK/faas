@@ -37,11 +37,16 @@ func Namespace(captureID string) string { return "crash_capture:" + captureID }
 
 // NewKey generates a capture identity and seals it to recipient.
 func NewKey(recipient *agekey.Recipient, captureID string) (*agekey.Identity, []byte, error) {
+	return NewKeyTo([]*agekey.Recipient{recipient}, captureID)
+}
+
+// NewKeyTo is NewKey for a domain that seals to more than one recipient.
+func NewKeyTo(recipients []*agekey.Recipient, captureID string) (*agekey.Identity, []byte, error) {
 	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return nil, nil, fmt.Errorf("crashcrypt: generate capture key: %w", err)
 	}
-	sealed, err := secretbox.SealBytes(recipient, Namespace(captureID), []byte(identity.String()), sealedKeyMax)
+	sealed, err := secretbox.SealBytesTo(recipients, Namespace(captureID), []byte(identity.String()), sealedKeyMax)
 	if err != nil {
 		return nil, nil, fmt.Errorf("crashcrypt: seal capture key: %w", err)
 	}

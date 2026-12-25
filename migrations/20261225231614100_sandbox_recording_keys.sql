@@ -1,4 +1,4 @@
--- filename: 20261225211500100_sandbox_recording_keys.sql
+-- filename: 20261225231614100_sandbox_recording_keys.sql
 -- migration-compat: expand
 
 -- +goose Up
