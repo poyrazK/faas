@@ -8773,6 +8773,19 @@ WITH turn AS (
 INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, truncated, run_id)
 SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(truncated)::boolean, sqlc.arg(run_id)::text::uuid FROM taken;
 
+-- name: NotifyAgentRunQueued :exec
+-- ADR-20261224213000 amendment 1: wakes agentd to claim a queued run at commit.
+SELECT pg_notify('agent_run_queued', '');
+
+-- name: NotifyAgentConversationChanged :exec
+-- Amendment 1: wakes the streams open on a conversation at commit.
+SELECT pg_notify('agent_conversation_changed', sqlc.arg(conversation_id)::text);
+
+-- name: NotifyAgentConversationReply :exec
+-- The same, for the conversation a run answered.
+SELECT pg_notify('agent_conversation_changed', m.conversation_id::text) FROM agent_conversation_messages m
+ WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND m.role='assistant';
+
 -- name: InsertAgentConversationToken :one
 INSERT INTO agent_conversation_tokens (conversation_id, token_hash, allowed_origins, messages_left, expires_at)
 VALUES (sqlc.arg(conversation_id)::text::uuid, sqlc.arg(token_hash)::bytea, sqlc.arg(allowed_origins)::text[], sqlc.arg(messages_left)::integer,
