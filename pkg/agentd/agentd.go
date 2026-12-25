@@ -510,7 +510,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		a.requeue(ctx, claim, err)
 		return
 	}
-	r.startLease()
+	r.startLease(runCtx)
 	if a.handsOver() {
 		//nolint:contextcheck // shutdown runs because ctx ended; the run's own context bounds it.
 		defer context.AfterFunc(ctx, r.shutdown)()
@@ -642,10 +642,10 @@ func (r *run) sendCancel() {
 	_ = r.send(&scheddpb.AgentRunRequest{Frame: &scheddpb.AgentRunRequest_Cancel{Cancel: &scheddpb.AgentRunCancel{}}})
 }
 
-// startLease keeps the run's lease until stopLease, or the stream's end.
-func (r *run) startLease() {
-	var ctx context.Context
-	ctx, r.stopLease = context.WithCancel(r.runCtx)
+// startLease keeps the run's lease until stopLease, or until ctx, the run
+// stream's, ends.
+func (r *run) startLease(ctx context.Context) {
+	ctx, r.stopLease = context.WithCancel(ctx)
 	r.leaseDone = make(chan struct{})
 	go func() {
 		defer close(r.leaseDone)

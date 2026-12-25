@@ -226,7 +226,7 @@ func (a *Agentd) resume(ctx context.Context, handed agentstore.HandedRun) {
 	defer stop()
 	r := &run{a: a, claim: agentstore.Claim{RunID: handed.RunID, AccountID: handed.AccountID, LeaseToken: handed.LeaseToken},
 		stopRun: stop, runCtx: runCtx, running: true, proceeded: true}
-	r.startLease()
+	r.startLease(runCtx)
 	if err := r.attach(ctx); err != nil {
 		r.notAttached(ctx, err)
 		return
