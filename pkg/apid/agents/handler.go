@@ -75,6 +75,7 @@ type Handler struct {
 	// capability gate sees only requests that carry an account's key.
 	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
 	conversationStreams streamCounter
+	conversationWakes   conversationWakes
 	chatStreams         streamCounter
 	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files

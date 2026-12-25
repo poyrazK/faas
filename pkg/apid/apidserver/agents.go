@@ -766,6 +766,14 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	}
 }
 
+// runConversationWakes wakes open conversation streams on a new message or
+// reply (ADR-20261224213000 amendment 1).
+func (s *server) runConversationWakes(ctx context.Context) {
+	if s.agentAPI != nil {
+		s.agentAPI.RunConversationWakes(ctx)
+	}
+}
+
 // agentRunToolRoute guards a host-to-host route of the capability gateway.
 // The run's lease is the credential, so a caller that is not the gateway
 // only ever sees 404s: off the host those are rate limited per address, as

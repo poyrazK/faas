@@ -321,9 +321,9 @@ func TestRequeueAndExpiry(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE lease_token IS NOT NULL`); err != nil {
 		t.Fatal(err)
 	}
-	queued, failed, err := s.ExpireLeases(ctx)
-	if err != nil || queued != 1 || failed != 1 {
-		t.Fatalf("expire %d %d %v", queued, failed, err)
+	expired, err := s.ExpireLeases(ctx, 1)
+	if err != nil || expired != (agents.Expired{Requeued: 1, Failed: 1}) {
+		t.Fatalf("expire %+v %v", expired, err)
 	}
 	if got, _ := s.Run(ctx, account, starting.ID); got.State != agents.StateQueued {
 		t.Fatalf("expired starting run %s", got.State)
@@ -587,8 +587,8 @@ func TestFinishedRunsAreAnnounced(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, lost.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, failed, err := s.ExpireLeases(ctx); err != nil || failed != 1 {
-		t.Fatalf("expire %d %v", failed, err)
+	if expired, err := s.ExpireLeases(ctx, 1); err != nil || expired.Failed != 1 {
+		t.Fatalf("expire %+v %v", expired, err)
 	}
 	if got := deliveries(lost.ID); len(got) != 1 || got[0].Outcome == nil || got[0].Outcome.Code != "lease_lost" {
 		t.Fatalf("lease-lost deliveries %+v", got)

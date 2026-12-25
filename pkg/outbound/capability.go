@@ -121,8 +121,11 @@ type AgentCapabilityStore interface {
 	// running under the identity's lease and has not been cancelled.
 	AgentRunCapabilities(ctx context.Context, run AgentRunIdentity) (AgentRunCapabilities, bool, error)
 	// ReserveToolCall counts one call against the run's budget, unless the
-	// run has already made budget calls.
-	ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int) (bool, error)
+	// run has already made budget calls. readsOnly: the call cannot act
+	// outside the run (ADR-20261224110000). It fails once the run no longer
+	// runs under the identity's lease, so a call held over a restart never
+	// happens.
+	ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int, readsOnly bool) (bool, error)
 	// RecordDecision records a refused call: denied, budget or disabled.
 	RecordDecision(ctx context.Context, run AgentRunIdentity, tool, decision string) error
 	// MarkTainted records that the run is about to read a result of tool
@@ -469,7 +472,8 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			defer done()
 		}
 		budget := call.caps.Policy.ToolCallBudget(call.caps.Plan)
-		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget)
+		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget,
+			agenttools.ReadsOnly(cr.caps.Policy, tool.Name(), req.Params.Arguments))
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
 			if checked {
@@ -528,7 +532,7 @@ const capabilityChargeTimeout = 2 * time.Second
 func (g *CapabilityGateway) chargeFailedCall(ctx context.Context, cr capabilityRun, tool string, began time.Time, cause error) (*mcp.CallToolResult, error) {
 	budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
 	charge, done := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
-	ok, err := g.Store.ReserveToolCall(charge, cr.run, budget)
+	ok, err := g.Store.ReserveToolCall(charge, cr.run, budget, true) // it never ran
 	done()
 	if err == nil && !ok {
 		return g.budgetExhausted(ctx, cr, tool, budget, began), nil

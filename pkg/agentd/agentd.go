@@ -45,7 +45,8 @@ type Store interface {
 	Requeue(ctx context.Context, runID, token string) error
 	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
-	ExpireLeases(ctx context.Context) (int64, int64, error)
+	ExpireLeases(ctx context.Context, maxAttempts int) (agentstore.Expired, error)
+	RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (bool, error)
 	CancelSuspendedTenantRuns(ctx context.Context) (int64, error)
 	QueueStats(ctx context.Context) (int, time.Duration, error)
 	RecordOutput(ctx context.Context, accountID, runID, token string, n int64, text agentcontent.Part) error
@@ -88,6 +89,19 @@ type Config struct {
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
+	// RestartLostRuns starts a run again, up to api.AgentRunAttemptsMax
+	// attempts, when its machine was lost before it acted outside its VM
+	// (ADR-20261224110000). It stays off until every outboundd counts the
+	// calls that only read.
+	RestartLostRuns bool
+}
+
+// maxAttempts is how many times one run may start on a machine.
+func (c Config) maxAttempts() int {
+	if c.RestartLostRuns {
+		return api.AgentRunAttemptsMax
+	}
+	return 1
 }
 
 func (c Config) withDefaults() Config {
@@ -229,6 +243,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
+	queued := a.queuedRuns(ctx)
 	slots := make(chan struct{}, a.cfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -250,7 +265,7 @@ func (a *Agentd) Run(ctx context.Context) error {
 			if err != nil && ctx.Err() == nil {
 				a.log.Warn("agentd: claim failed", "err", err)
 			}
-			if !sleep(ctx, a.cfg.PollInterval) {
+			if !a.waitQueued(ctx, &queued) {
 				return nil
 			}
 			continue
@@ -261,6 +276,47 @@ func (a *Agentd) Run(ctx context.Context) error {
 			defer func() { <-slots }()
 			a.drive(ctx, claim)
 		}()
+	}
+}
+
+// queuedRunSource is the store's notifications of queued runs
+// (ADR-20261224213000 amendment 1); without it claims wait out the poll.
+type queuedRunSource interface {
+	QueuedRunNudges(ctx context.Context, log *slog.Logger) (<-chan struct{}, error)
+}
+
+// queuedRuns receives as runs are queued; nil, which never receives, when
+// the store sends none.
+func (a *Agentd) queuedRuns(ctx context.Context) <-chan struct{} {
+	src, ok := a.store.(queuedRunSource)
+	if !ok {
+		return nil
+	}
+	queued, err := src.QueuedRunNudges(ctx, a.log)
+	if err != nil {
+		a.log.Warn("agentd: queued runs are claimed on the poll only", "err", err)
+		return nil
+	}
+	return queued
+}
+
+// waitQueued waits out the claim poll, or less when a run is queued. It
+// reports false once ctx ends.
+func (a *Agentd) waitQueued(ctx context.Context, queued *<-chan struct{}) bool {
+	t := time.NewTimer(a.cfg.PollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		case _, ok := <-*queued:
+			if ok {
+				return true
+			}
+			*queued = nil // closed: the poll goes on alone
+		}
 	}
 }
 
@@ -290,10 +346,11 @@ func (a *Agentd) claim(ctx context.Context) (agentstore.Claim, bool, error) {
 // SweepOnce handles expired leases once, cancels suspended tenants' queued
 // runs and refreshes the queue gauges.
 func (a *Agentd) SweepOnce(ctx context.Context) error {
-	requeued, failed, err := a.store.ExpireLeases(ctx)
-	if requeued+failed > 0 {
-		a.log.Info("agentd: expired leases", "requeued", requeued, "failed", failed)
+	expired, err := a.store.ExpireLeases(ctx, a.cfg.maxAttempts())
+	if expired != (agentstore.Expired{}) {
+		a.log.Info("agentd: expired leases", "requeued", expired.Requeued, "restarted", expired.Restarted, "failed", expired.Failed)
 	}
+	a.metrics.restarted(agentstore.LostLease, expired.Restarted)
 	cancelled, cancelErr := a.store.CancelSuspendedTenantRuns(ctx)
 	if cancelled > 0 {
 		a.log.Info("agentd: cancelled suspended tenants' queued runs", "cancelled", cancelled)
@@ -395,7 +452,7 @@ type run struct {
 // drive takes one claimed run from starting to a terminal state, or back to
 // the queue if it never reached a VM.
 func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
-	if !claim.QueuedAt.IsZero() {
+	if !claim.QueuedAt.IsZero() && claim.Attempt <= 1 { // a restarted run keeps its place, not a new wait
 		a.metrics.stage(stageQueue, time.Since(claim.QueuedAt))
 	}
 	if claim.CancelRequested {
@@ -491,6 +548,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			ImageKey:              claim.ImageKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
+			Attempt: int32(claim.Attempt), AvoidNodeId: claim.LostNodeID,
 		}}})
 	}
 	if err != nil {
@@ -767,7 +825,8 @@ func (r *run) result(ctx context.Context, body []byte) {
 // streamEnded decides what an early end means. Before placed nothing booted:
 // no capacity and transient failures queue the run again, a refusal fails
 // it, a cancel before boot cancels it. After placed the run may have
-// reached a VM, so it fails and is never replayed.
+// reached a VM: it restarts only if it has not acted outside that VM
+// (ADR-20261224110000), and fails otherwise.
 func (r *run) streamEnded(ctx context.Context, err error) {
 	r.mu.Lock()
 	running, lost, cancelled := r.running, r.lost, r.cancel
@@ -786,13 +845,35 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 		// The seller sees a generic outcome; schedd's cause, which can name a
 		// host path or a vmmd refusal, goes to the operator's log.
 		r.a.log.Warn("agentd: run stream ended before its result", "run_id", r.claim.RunID, "err", err)
-		r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "transport_failed",
+		if r.restart(ctx) {
+			return
+		}
+		r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: agentstore.LostTransport,
 			OutcomeMessage: "the run's stream ended before its result", LogTail: r.tail.String(), LogTruncated: r.tail.dropped})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
 		r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "rejected", OutcomeMessage: status.Convert(err).Message()})
 	default:
 		r.a.requeue(ctx, r.claim, err)
 	}
+}
+
+// restart queues the lost run as its next attempt and reports whether it
+// did. A failed write leaves the run to fail, as it would without restarts.
+func (r *run) restart(ctx context.Context) bool {
+	if !r.a.cfg.RestartLostRuns {
+		return false
+	}
+	r.flushOutput(ctx, true)
+	restarted, err := r.a.store.RestartRun(ctx, r.claim.RunID, r.claim.LeaseToken, agentstore.LostTransport, r.a.cfg.maxAttempts())
+	if err != nil {
+		r.a.log.Warn("agentd: restart", "run_id", r.claim.RunID, "err", err)
+		return false
+	}
+	if restarted {
+		r.a.metrics.restarted(agentstore.LostTransport, 1)
+		r.a.log.Info("agentd: lost run queued as its next attempt", "run_id", r.claim.RunID, "lost_attempt", r.claim.Attempt)
+	}
+	return restarted
 }
 
 // requeue puts a run back in the queue; it is not claimed again for
