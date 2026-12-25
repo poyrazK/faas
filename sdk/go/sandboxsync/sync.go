@@ -157,6 +157,9 @@ type Result struct {
 	Conflicts  []Conflict  `json:"conflicts,omitempty"`
 	LeftLocal  []string    `json:"left_local,omitempty"`
 	LeftRemote []string    `json:"left_remote,omitempty"`
+	// InheritedFrom is the session whose record this first sync of a fork
+	// compared with.
+	InheritedFrom string `json:"inherited_from,omitempty"`
 	// Merged are the files both sides edited that were merged, here and in
 	// the sandbox.
 	Merged []string `json:"merged,omitempty"`
@@ -250,6 +253,10 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	statePath := BasePath(stateDir, sandboxID, local, rel)
 	kept := loadBase(statePath, sandboxID, local, rel)
+	inherited := ""
+	if kept.SandboxID == "" && len(remoteEntries) > 0 {
+		kept, inherited = s.inheritBase(ctx, stateDir, local, rel, remoteEntries, remoteDirs)
+	}
 	agreed, gitHead := wsync.NewIndex(kept.Entries), kept.GitHead
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
 	if state != nil {
@@ -257,6 +264,9 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		state.matcher.Store(matcher)
 	}
 	bases := wsync.OpenBases(statePath)
+	if inherited != "" {
+		bases.Inherit(BasePath(stateDir, inherited, local, rel))
+	}
 	merges := !o.NoMerge && direction == DirectionBoth && (policy == OnConflictFail || policy == OnConflictKeepBoth)
 	var m merged
 	if merges {
@@ -268,7 +278,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	base, localIdx := m.rebase(agreed, before, remoteIdx)
 	plan := wsync.PlanSync(base, localIdx, remoteIdx, direction, policy)
 	res := Result{SandboxID: sandboxID, Local: local, Remote: "/workspace/" + rel, Direction: direction, DryRun: o.DryRun,
-		InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
+		InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
 	if rel == "." {
 		res.Remote = "/workspace"
 	}
@@ -728,6 +738,8 @@ type baseFile struct {
 	// Dirs are the empty directories both sides had.
 	Dirs    []string `json:"dirs,omitempty"`
 	GitHead string   `json:"git_head,omitempty"`
+	// SyncedAt is when the record was saved, in Unix milliseconds.
+	SyncedAt int64 `json:"synced_at_ms,omitempty"`
 }
 
 // BasePath names the base file of one local and sandbox directory pair in
@@ -753,6 +765,7 @@ func saveBase(p string, b baseFile) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
+	b.SyncedAt = time.Now().UnixMilli()
 	data, err := json.Marshal(b)
 	if err != nil {
 		return err

@@ -109,6 +109,10 @@ type Handler struct {
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
+	// SpendCapReached refuses resuming a paused session for an account at
+	// its monthly spend cap (ADR-20261214155209 amendment 4); nil checks
+	// nothing. BudgetExhausted refuses a new session at the cap.
+	SpendCapReached func(ctx context.Context, acct state.Account) *api.Problem
 	// CreatorCaps returns the open-session caps a session the calling key
 	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
 	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
@@ -815,6 +819,12 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 		body, ok := decodeResumeBody(w, r)
 		if !ok {
 			return
+		}
+		if h.SpendCapReached != nil {
+			if prob := h.SpendCapReached(r.Context(), acct); prob != nil {
+				api.WriteProblem(w, prob)
+				return
+			}
 		}
 		if body.AcceptOlderVolumeVersions {
 			// ADR-20261209094558 amendment 1: the owner takes the newest
