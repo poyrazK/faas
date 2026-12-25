@@ -23374,14 +23374,34 @@ WHERE executions.status = 'queued'
   AND executions.created_at <= $1::timestamptz
   AND executions.deadline_at > $1::timestamptz
   AND ($2::uuid IS NULL OR executions.account_id > $2::uuid)
+  -- ADR-20261224120000: a Free account is offered only while no paid standard
+  -- Run waits and Free holds fewer than its share of the fleet's slots.
+  AND (
+    NOT EXISTS (SELECT 1 FROM accounts free WHERE free.id = executions.account_id AND free.plan = 'free')
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM executions waiting JOIN accounts paid ON paid.id = waiting.account_id
+        WHERE waiting.status = 'queued' AND paid.plan <> 'free'
+          AND waiting.execution_class = 'standard'
+          AND waiting.cancel_requested_at IS NULL
+          AND waiting.created_at <= $1::timestamptz
+          AND waiting.deadline_at > $1::timestamptz
+      )
+      AND (
+        SELECT count(*) FROM executions live JOIN accounts holder ON holder.id = live.account_id
+        WHERE live.status IN ('restoring', 'running') AND holder.plan = 'free'
+      ) < $3::bigint
+    )
+  )
 GROUP BY executions.account_id
 ORDER BY executions.account_id
-LIMIT $3::int
+LIMIT $4::int
 `
 
 type ExecutionQueueAccountsParams struct {
 	At             pgtype.Timestamptz
 	AfterAccountID pgtype.UUID
+	FreeLiveMax    int64
 	PageLimit      int32
 }
 
@@ -23392,7 +23412,12 @@ type ExecutionQueueAccountsRow struct {
 }
 
 func (q *Queries) ExecutionQueueAccounts(ctx context.Context, db DBTX, arg ExecutionQueueAccountsParams) ([]ExecutionQueueAccountsRow, error) {
-	rows, err := db.Query(ctx, executionQueueAccounts, arg.At, arg.AfterAccountID, arg.PageLimit)
+	rows, err := db.Query(ctx, executionQueueAccounts,
+		arg.At,
+		arg.AfterAccountID,
+		arg.FreeLiveMax,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
