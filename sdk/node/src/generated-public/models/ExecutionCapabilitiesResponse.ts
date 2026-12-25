@@ -54,7 +54,7 @@ export type ExecutionCapabilitiesResponse = {
   unavailable_reasons?: Array<'plan_not_entitled' | 'control_plane_disabled'>;
   runtimes: Array<'node22' | 'node24' | 'python312' | 'python313'>;
   profiles: Array<ExecutionProfileCapability>;
-  network_modes: Array<'none'>;
+  network_modes: Array<'none' | 'allowlist'>;
   limits?: ExecutionCapabilityLimits;
 };
 
