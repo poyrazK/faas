@@ -32820,6 +32820,560 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/send:
+    post:
+      tags: [queues]
+      operationId: queueSend
+      summary: Send a message to one of the app's queues.
+      description: |
+        Refused with 429 when the app's pending messages are at the plan's
+        limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+        pending bytes are. API keys require `queues:send`, `deploy:write`,
+        or `admin`.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/GregaleRevision'
+        - $ref: '#/components/parameters/GregaleRelease'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueSendRequest'}
+      responses:
+        '201':
+          description: The enqueued row.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueSendResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PlanSourceBytes'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/send-batch:
+    post:
+      tags: [queues]
+      operationId: queueSendBatch
+      summary: Send up to 100 messages to one queue as one request.
+      description: |
+        Sends the messages in order with the same admission as a single send:
+        queue depth, backlog bytes and message size are checked for each one.
+        The first refused message ends the batch; the messages after it are
+        not attempted. Resend from the first message that was not accepted.
+        The batch counts as one request against the account's API budget.
+        API keys require `queues:send`, `deploy:write`, or `admin`.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueSendBatchRequest'}
+      responses:
+        '200':
+          description: The outcome of every message, in input order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueSendBatchResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PlanSourceBytes'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queue-workload:
+    description: Production queue workload profile. Stage environment or scope queries are rejected before changing production resources; stage definitions use the project environment workload queue-bindings endpoint.
+    put:
+      tags: [queues]
+      operationId: configureQueueWorkload
+      summary: Configure the simple queue workload profile.
+      description: |
+        Idempotently creates or updates the app's default push queue
+        binding, consumer projection, and queue-depth scaling policy.
+        Zero-valued request fields use platform defaults; advanced
+        resources remain available through the individual APIs.
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueWorkloadProfileRequest'}
+      responses:
+        '200':
+          description: Existing profile converged.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueWorkloadProfileResponse'}
+        '201':
+          description: New profile created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueWorkloadProfileResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queue-bindings:
+    description: Production queue bindings. Stage environment or scope queries are rejected before production access or idempotent replay. Stage definitions use the project environment workload queue-bindings endpoint.
+    get:
+      tags: [queues]
+      operationId: listQueueBindings
+      summary: List first-class queue bindings for an app.
+      description: |
+        Returns the durable mappings between logical queues and worker/job
+        workloads. Bindings are the configuration source for push consumers
+        and queue-depth autoscaling; queue messages remain under /queues/*.
+        Active bindings are returned by default. Set include_retired=true to
+        retrieve retained identities and retirement timestamps for reviewed recovery.
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: include_retired
+          in: query
+          required: false
+          description: Include retained retired bindings belonging to this app.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Queue bindings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/QueueBindingResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [queues]
+      operationId: createQueueBinding
+      summary: Create a first-class queue binding.
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateQueueBindingRequest'}
+      responses:
+        '201':
+          description: Created queue binding.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queue-bindings/{id}:
+    description: Production queue binding identity. Stage environment or scope queries are rejected; stage definitions use logical names in the project environment workload queue-bindings endpoint.
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [queues]
+      operationId: getQueueBinding
+      summary: Get one queue binding.
+      responses:
+        '200':
+          description: Queue binding.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    patch:
+      tags: [queues]
+      operationId: updateQueueBinding
+      summary: Update one queue binding.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateQueueBindingRequest'}
+      responses:
+        '200':
+          description: Updated queue binding.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [queues]
+      operationId: deleteQueueBinding
+      summary: Delete one queue binding.
+      responses:
+        '204': {description: Queue binding deleted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queue-bindings/{id}/status:
+    description: Production consumer status. Stage environment or scope queries are rejected before reading production counters.
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [queues]
+      operationId: getQueueBindingStatus
+      summary: Read queue binding consumer state and queue counters.
+      description: |
+        Returns the durable push-consumer projection and binding-scoped
+        queue counters. `consumer_state` is control-plane state
+        (`active`, `paused`, `not_configured`, or `external`), while
+        `consumer_liveness` and the poll timestamps expose the scheduler's
+        last-known health. A push snapshot is stale after 30 seconds without
+        a completed poll; pull bindings report `external` liveness.
+      responses:
+        '200':
+          description: Queue binding status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingStatusResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/receive:
+    post:
+      tags: [queues]
+      operationId: queueReceive
+      summary: Long-poll for the next dispatched row.
+      description: |
+        Returns 200 with the dequeued row, or 204 (no body) if the
+        server-side 30s budget elapses with no event. The customer
+        retries on 204.
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: A dispatched row.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueReceiveResponse'}
+        '204': {description: No row dispatched within the budget.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/{id}/ack:
+    post:
+      tags: [queues]
+      operationId: queueAck
+      summary: Ack a queue row (idempotent).
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/Id32'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': {description: No body. The ack (or a re-ack) was accepted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  # ADR-1140 — pull leases for worker and job consumers.
+  /v1/apps/{slug}/queues/{queue}/leases:
+    post:
+      tags: [queues]
+      operationId: leaseQueueMessages
+      summary: Lease ready messages from a pull-bound queue.
+      description: |
+        Leases up to `max_messages` ready messages from a queue with an
+        enabled pull binding on this app. Each message stays hidden for the
+        visibility timeout and is redelivered with a new attempt if it is not
+        acked, nacked or extended in time. Unexpired leases never exceed the
+        binding's `max_concurrency`. An empty list means nothing is ready;
+        poll again with back-off. Authenticate with an API key carrying
+        `queues:consume`, `deploy:write` or `admin`, or with a workload
+        identity token for audience `gregale:queues` from a live instance of
+        this app.
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueLeaseRequest'}
+      responses:
+        '200':
+          description: Leased messages, possibly none.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueLeaseResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/{queue}/leases:ack:
+    post:
+      tags: [queues]
+      operationId: ackQueueLeases
+      summary: Complete leased messages.
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueLeaseReceiptsRequest'}
+      responses:
+        '200':
+          description: Receipts that completed their messages, and receipts that no longer own one.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueLeaseReceiptsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/{queue}/leases:nack:
+    post:
+      tags: [queues]
+      operationId: nackQueueLeases
+      summary: Return leased messages for a retry.
+      description: |
+        Applies the message's retry policy and the plan's attempt budget:
+        the message returns to the queue after the back-off (or after
+        `delay_seconds` if later), or moves to the dead-letter queue once the
+        budget is spent. `error` is recorded as the attempt's last error.
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueLeaseReceiptsRequest'}
+      responses:
+        '200':
+          description: Receipts whose messages went back for a retry or to the dead-letter queue, and receipts that no longer own one.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueLeaseReceiptsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/{queue}/leases:extend:
+    post:
+      tags: [queues]
+      operationId: extendQueueLeases
+      summary: Extend the visibility timeout of leased messages.
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QueueLeaseReceiptsRequest'}
+      responses:
+        '200':
+          description: Receipts whose visibility deadline moved, and receipts that no longer own their message.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueLeaseReceiptsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  # Issue #394 — queue introspection (read-only).
+  /v1/apps/{slug}/queues/state:
+    get:
+      tags: [queues]
+      operationId: queueState
+      summary: Read queue depth, in-flight count, and oldest pending age.
+      description: |
+        Read-only depth / in-flight / oldest-pending stats. NO lease is
+        acquired and no row is mutated — the response can be polled at
+        any cadence without affecting drain behaviour. Free plans can
+        call this for diagnostics even though they cannot send.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: Queue stats for the app.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueStateResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/peek:
+    get:
+      tags: [queues]
+      operationId: queuePeek
+      summary: List pending queue rows without acquiring a lease.
+      description: |
+        Read-only peek at pending rows, oldest first. Repeated calls
+        return the same rows in the same order — the underlying SQL has
+        no FOR UPDATE / FOR SHARE / advisory lock, so attempts is
+        never incremented and no row state changes. Cursor pagination
+        matches the existing `?before=<id>` convention. NOT equivalent
+        to `queues/receive` — peek never leases.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueCursorLimit'
+        - $ref: '#/components/parameters/QueueCursorBefore'
+      responses:
+        '200':
+          description: A page of pending rows.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueuePeekResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/dead_letter:
+    get:
+      tags: [queues]
+      operationId: queueDeadLetter
+      summary: List queue rows that exhausted the plan's retry budget.
+      description: |
+        Read-only list of rows in `state='dead_letter'`, newest first.
+        The drain transitions a row here once it has failed
+        `MaxQueueAttempts` times for the app's plan (Hobby 3, Pro 10,
+        Scale 25). NO lease is acquired and no row is mutated. Replaying
+        a dead-letter row is out of scope for this endpoint — see
+        `POST /v1/apps/{slug}/queues/dead_letter/{id}/replay`.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueCursorLimit'
+        - $ref: '#/components/parameters/QueueCursorBefore'
+      responses:
+        '200':
+          description: A page of dead-letter rows.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueDeadLetterResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/queues/dead_letter/{id}/replay:
+    post:
+      tags: [queues]
+      operationId: queueDeadLetterReplay
+      summary: Reset a dead-letter queue row back to pending.
+      description: |
+        Resets the row's `state` to `pending` with
+        `attempts=0`, `last_error=null`, `due_at=now`,
+        `last_replayed_at=now`. Distinct from
+        `POST /v1/invocations/{id}/replay`, which enqueues a NEW row
+        tagged Source=InvocationReplay. This endpoint mutates the
+        existing row in place so the dashboard's replay history view
+        tracks the chain on a single row id.
+
+        Idempotent: a second POST after the first has succeeded
+        finds the row in 'pending' and returns 404. The
+        Idempotency-Key middleware (issued automatically by the SDK)
+        covers double-POST across network retries.
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-f0-9]{32}$'}
+          description: The invocation id of the dead-letter row to replay.
+      responses:
+        '202':
+          description: Replay accepted; row is back to pending.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AsyncInvokeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   # Issue #1278 — unified app-scoped dead-letter ledger. The legacy
   # queue-specific and trigger-specific DLQ routes remain supported.
   /v1/apps/{slug}/dlq:
@@ -42078,6 +42632,106 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/bindings/queue-canaries/{canary}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}, description: "Slug of the app for inspecting or cancelling an existing queue completion canary."}
+      - {name: canary, in: path, required: true, schema: {type: string, format: uuid}, description: "Identifier of the push queue completion canary selected for inspection or cancellation."}
+    get:
+      tags: [apps]
+      operationId: getQueueBindingCanary
+      summary: Observe exact-deployment queue completion evidence.
+      responses:
+        '200':
+          description: Current evidence; an in-flight handler may finish after cancellation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingCanary'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [apps]
+      operationId: cancelQueueBindingCanary
+      summary: Cancel the canary and revoke its evidence.
+      responses:
+        '200':
+          description: "Queue canary cancellation. Current evidence; an in-flight handler may finish after cancellation."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingCanary'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/bindings/queue-canaries:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}, description: "Slug of the app for publishing a consented push queue completion canary."}
+    post:
+      tags: [apps]
+      operationId: createQueueBindingCanary
+      summary: Publish one explicitly consented safe message through a push queue binding.
+      description: Requires a live pinned deployment declaring this binding in GREGALE_QUEUE_CANARY_BINDINGS. Uses normal queue and runtime capacity; no traffic change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateQueueBindingCanaryRequest'}
+      responses:
+        '201':
+          description: Published canary; publication does not prove delivery or handler completion.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueBindingCanary'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/bindings/release-policy-with-queues:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: scope
+        in: query
+        description: Deployment scope whose queue release requirements will be replaced. Omit for default.
+        schema: {type: string, default: default, maxLength: 40, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'}
+    put:
+      tags: [apps]
+      operationId: setQueueBindingReleasePolicy
+      summary: Replace release policy with explicit per-binding queue readiness requirements.
+      description: |
+        Requires deploy:write or admin and completed MFA. queue_requirements is
+        explicit, including an empty object to clear it. Names select one shared
+        or selected-environment push binding; consumer_readiness requires a
+        confirmed queue environment and an enabled, active, healthy scheduler
+        consumer with a poll at most thirty seconds old. Missing, ambiguous,
+        disabled, external pull, unobserved or
+        stale consumers block. Connectivity and message delivery remain
+        unverified; passed readiness policies retain partial coverage. Unlisted
+        queues retain strict unsupported coverage. Existing storage requirements
+        must be explicitly retained or cleared. Policy and queue facts, and poll
+        expiry, are checked at the traffic write. This call sends no messages and
+        performs no probes. Older servers return 404 before mutation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetQueueBindingReleasePolicyRequest'}
+      responses:
+        '200':
+          description: Saved policy with explicit queue requirements and incremented revision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BindingReleasePolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/orgs/{slug}/billing/status:
     parameters:
       - $ref: '#/components/parameters/OrgSlug'
@@ -44613,6 +45267,777 @@ paths:
         description: Company whose aggregate object storage accounting is requested.
         schema:
           type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/send:
+    post:
+      tags:
+        - queues
+      operationId: sendOrgQueueMessage
+      summary: 'Organization queues: Enqueue a row on the per-app FIFO queue'
+      description: 'Organization queues: Enqueue a row on the per-app FIFO queue. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Cap-checked against the plan''s MaxQueueDepth (Hobby 5, Pro 25,
+
+        Scale 100). The drain re-checks at dispatch tick. API keys require
+
+        `queues:send`, `deploy:write`, or `admin`.'
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/GregaleRevision'
+        - $ref: '#/components/parameters/GregaleRelease'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueSendRequest'
+      responses:
+        '201':
+          description: 'Organization queues: Enqueue a row on the per-app FIFO queue. The enqueued row.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueSendResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413':
+          $ref: '#/components/responses/PlanSourceBytes'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Enqueue a row on the per-app FIFO queue. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/send-batch:
+    post:
+      tags:
+        - queues
+      operationId: sendOrgQueueMessageBatch
+      summary: 'Organization queues: Send up to 100 messages to one queue as one request'
+      description: 'Organization queues: Send up to 100 messages to one queue as one request. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. The first refused message ends the batch; resend from the first message that was not accepted. API keys require `queues:send`, `deploy:write`, or `admin`.'
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueSendBatchRequest'
+      responses:
+        '200':
+          description: 'Organization queues: The outcome of every message, in input order.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueSendBatchResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413':
+          $ref: '#/components/responses/PlanSourceBytes'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Send up to 100 messages to one queue as one request. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queue-bindings:
+    description: 'Organization queues: List first-class queue bindings for an app. Production queue bindings. Stage environment or scope queries are rejected before production access or idempotent replay. Stage definitions use the project environment workload queue-bindings endpoint.'
+    get:
+      tags:
+        - queues
+      operationId: listOrgQueueBindings
+      summary: 'Organization queues: List first-class queue bindings for an app'
+      description: 'Organization queues: List first-class queue bindings for an app. Owners, admins, developers and viewers can read metadata. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Returns the durable mappings between logical queues and worker/job
+
+        workloads. Bindings are the configuration source for push consumers
+
+        and queue-depth autoscaling; queue messages remain under /queues/*.
+
+        Active bindings are returned by default. Set include_retired=true to
+
+        retrieve retained identities and retirement timestamps for reviewed recovery.'
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: include_retired
+          in: query
+          required: false
+          description: 'Organization queues: List first-class queue bindings for an app. Include retained retired bindings belonging to this app.'
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: 'Organization queues: List first-class queue bindings for an app. Queue bindings.'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QueueBindingResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags:
+        - queues
+      operationId: createOrgQueueBinding
+      summary: 'Organization queues: Create a first-class queue binding'
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateQueueBindingRequest'
+      responses:
+        '201':
+          description: 'Organization queues: Create a first-class queue binding. Created queue binding.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueBindingResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Create a first-class queue binding. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: List first-class queue bindings for an app. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queue-bindings/{id}:
+    description: 'Organization queues: Get one queue binding. Production queue binding identity. Stage environment or scope queries are rejected; stage definitions use logical names in the project environment workload queue-bindings endpoint.'
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Get one queue binding. Company owning the application or project.'
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags:
+        - queues
+      operationId: getOrgQueueBinding
+      summary: 'Organization queues: Get one queue binding'
+      responses:
+        '200':
+          description: 'Organization queues: Get one queue binding. Queue binding.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueBindingResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Get one queue binding. Owners, admins, developers and viewers can read metadata. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    patch:
+      tags:
+        - queues
+      operationId: updateOrgQueueBinding
+      summary: 'Organization queues: Update one queue binding'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateQueueBindingRequest'
+      responses:
+        '200':
+          description: 'Organization queues: Update one queue binding. Updated queue binding.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueBindingResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Update one queue binding. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    delete:
+      tags:
+        - queues
+      operationId: deleteOrgQueueBinding
+      summary: 'Organization queues: Delete one queue binding'
+      responses:
+        '204':
+          description: 'Organization queues: Delete one queue binding. Queue binding deleted.'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Delete one queue binding. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+  /v1/orgs/{organization}/apps/{slug}/queue-bindings/{id}/status:
+    description: 'Organization queues: Read queue binding consumer state and queue counters. Production consumer status. Stage environment or scope queries are rejected before reading production counters.'
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Read queue binding consumer state and queue counters. Company owning the application or project.'
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags:
+        - queues
+      operationId: getOrgQueueBindingStatus
+      summary: 'Organization queues: Read queue binding consumer state and queue counters'
+      description: 'Organization queues: Read queue binding consumer state and queue counters. Owners, admins, developers and viewers can read metadata. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Returns the durable push-consumer projection and binding-scoped
+
+        queue counters. `consumer_state` is control-plane state
+
+        (`active`, `paused`, `not_configured`, or `external`), while
+
+        `consumer_liveness` and the poll timestamps expose the scheduler''s
+
+        last-known health. A push snapshot is stale after 30 seconds without
+
+        a completed poll; pull bindings report `external` liveness.'
+      responses:
+        '200':
+          description: 'Organization queues: Read queue binding consumer state and queue counters. Queue binding status.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueBindingStatusResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/apps/{slug}/queues/receive:
+    post:
+      tags:
+        - queues
+      operationId: receiveOrgQueueResult
+      summary: 'Organization queues: Long-poll for the next dispatched row'
+      description: 'Organization queues: Long-poll for the next dispatched row. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Returns 200 with the dequeued row, or 204 (no body) if the
+
+        server-side 30s budget elapses with no event. The customer
+
+        retries on 204.'
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: 'Organization queues: Long-poll for the next dispatched row. A dispatched row.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueReceiveResponse'
+        '204':
+          description: 'Organization queues: Long-poll for the next dispatched row. No row dispatched within the budget.'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403':
+          $ref: '#/components/responses/PlanFeatureGated'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Long-poll for the next dispatched row. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/{id}/ack:
+    post:
+      tags:
+        - queues
+      operationId: ackOrgQueueRow
+      summary: 'Organization queues: Ack a queue row (idempotent)'
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/Id32'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: 'Organization queues: Ack a queue row (idempotent). No body. The ack (or a re-ack) was accepted.'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Ack a queue row (idempotent). Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Ack a queue row (idempotent). Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/{queue}/leases:
+    post:
+      tags:
+        - queues
+      operationId: leaseOrgQueueMessages
+      summary: 'Organization queues: Lease ready messages from a pull-bound queue'
+      description: 'Organization queues: Lease ready messages from a pull-bound queue. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Leases up to `max_messages` ready messages from a queue with an
+
+        enabled pull binding on this app. Each message stays hidden for the
+
+        visibility timeout and is redelivered with a new attempt if it is not
+
+        acked, nacked or extended in time. Unexpired leases never exceed the
+
+        binding''s `max_concurrency`. An empty list means nothing is ready;
+
+        poll again with back-off. Authenticate with an API key carrying
+
+        `queues:consume`, `deploy:write` or `admin`, or with a workload
+
+        identity token for audience `gregale:queues` from a live instance of
+
+        this app.'
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueLeaseRequest'
+      responses:
+        '200':
+          description: 'Organization queues: Lease ready messages from a pull-bound queue. Leased messages, possibly none.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueLeaseResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403':
+          $ref: '#/components/responses/PlanFeatureGated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Lease ready messages from a pull-bound queue. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/{queue}/leases:ack:
+    post:
+      tags:
+        - queues
+      operationId: ackOrgQueueLeases
+      summary: 'Organization queues: Complete leased messages'
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueLeaseReceiptsRequest'
+      responses:
+        '200':
+          description: 'Organization queues: Complete leased messages. Receipts that completed their messages, and receipts that no longer own one.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueLeaseReceiptsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403':
+          $ref: '#/components/responses/PlanFeatureGated'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Complete leased messages. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Complete leased messages. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/{queue}/leases:nack:
+    post:
+      tags:
+        - queues
+      operationId: nackOrgQueueLeases
+      summary: 'Organization queues: Return leased messages for a retry'
+      description: 'Organization queues: Return leased messages for a retry. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Applies the message''s retry policy and the plan''s attempt budget:
+
+        the message returns to the queue after the back-off (or after
+
+        `delay_seconds` if later), or moves to the dead-letter queue once the
+
+        budget is spent. `error` is recorded as the attempt''s last error.'
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueLeaseReceiptsRequest'
+      responses:
+        '200':
+          description: 'Organization queues: Return leased messages for a retry. Receipts whose messages went back for a retry or to the dead-letter queue, and receipts that no longer own one.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueLeaseReceiptsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403':
+          $ref: '#/components/responses/PlanFeatureGated'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Return leased messages for a retry. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/{queue}/leases:extend:
+    post:
+      tags:
+        - queues
+      operationId: extendOrgQueueLeases
+      summary: 'Organization queues: Extend the visibility timeout of leased messages'
+      x-faas-queue-leases: true
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueLeaseQueue'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueueLeaseReceiptsRequest'
+      responses:
+        '200':
+          description: 'Organization queues: Extend the visibility timeout of leased messages. Receipts whose visibility deadline moved, and receipts that no longer own their message.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueLeaseReceiptsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403':
+          $ref: '#/components/responses/PlanFeatureGated'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+      description: 'Organization queues: Extend the visibility timeout of leased messages. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Extend the visibility timeout of leased messages. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/state:
+    get:
+      tags:
+        - queues
+      operationId: getOrgQueueState
+      summary: 'Organization queues: Read queue depth, in-flight count, and oldest pending age'
+      description: "Organization queues: Read queue depth, in-flight count, and oldest pending age. Owners, admins, developers and viewers can read metadata. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Read-only depth / in-flight / oldest-pending stats. NO lease is\nacquired and no row is mutated — the response can be polled at\nany cadence without affecting drain behaviour. Free plans can\ncall this for diagnostics even though they cannot send."
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: 'Organization queues: Read queue depth, in-flight count, and oldest pending age. Queue stats for the app.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueStateResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Read queue depth, in-flight count, and oldest pending age. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/peek:
+    get:
+      tags:
+        - queues
+      operationId: peekOrgQueue
+      summary: 'Organization queues: List pending queue rows without acquiring a lease'
+      description: "Organization queues: List pending queue rows without acquiring a lease. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Read-only peek at pending rows, oldest first. Repeated calls\nreturn the same rows in the same order — the underlying SQL has\nno FOR UPDATE / FOR SHARE / advisory lock, so attempts is\nnever incremented and no row state changes. Cursor pagination\nmatches the existing `?before=<id>` convention. NOT equivalent\nto `queues/receive` — peek never leases."
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueCursorLimit'
+        - $ref: '#/components/parameters/QueueCursorBefore'
+      responses:
+        '200':
+          description: 'Organization queues: List pending queue rows without acquiring a lease. A page of pending rows.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueuePeekResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: List pending queue rows without acquiring a lease. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/dead_letter:
+    get:
+      tags:
+        - queues
+      operationId: listOrgQueueDeadLetters
+      summary: 'Organization queues: List queue rows that exhausted the plan''s retry budget'
+      description: "Organization queues: List queue rows that exhausted the plan's retry budget. Owners, admins and developers can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Read-only list of rows in `state='dead_letter'`, newest first.\nThe drain transitions a row here once it has failed\n`MaxQueueAttempts` times for the app's plan (Hobby 3, Pro 10,\nScale 25). NO lease is acquired and no row is mutated. Replaying\na dead-letter row is out of scope for this endpoint — see\n`POST /v1/apps/{slug}/queues/dead_letter/{id}/replay`."
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - $ref: '#/components/parameters/QueueCursorLimit'
+        - $ref: '#/components/parameters/QueueCursorBefore'
+      responses:
+        '200':
+          description: 'Organization queues: List queue rows that exhausted the plan''s retry budget. A page of dead-letter rows.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueDeadLetterResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500': {$ref: '#/components/responses/ServerError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: List queue rows that exhausted the plan''s retry budget. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/apps/{slug}/queues/dead_letter/{id}/replay:
+    post:
+      tags:
+        - queues
+      operationId: replayOrgQueueDeadLetter
+      summary: 'Organization queues: Reset a dead-letter queue row back to pending'
+      description: 'Organization queues: Reset a dead-letter queue row back to pending. Owners and admins can replay dead letters. Requires current membership and the corresponding credential scope. Mutations require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. Resets the row''s `state` to `pending` with
+
+        `attempts=0`, `last_error=null`, `due_at=now()`,
+
+        `last_replayed_at=now()`. Distinct from
+
+        `POST /v1/invocations/{id}/replay`, which enqueues a NEW row
+
+        tagged Source=InvocationReplay. This endpoint mutates the
+
+        existing row in place so the dashboard''s replay history view
+
+        tracks the chain on a single row id.
+
+
+        Idempotent: a second POST after the first has succeeded
+
+        finds the row in ''pending'' and returns 404. The
+
+        Idempotency-Key middleware (issued automatically by the SDK)
+
+        covers double-POST across network retries.'
+      x-faas-queue-leases: false
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-f0-9]{32}$
+          description: 'Organization queues: Reset a dead-letter queue row back to pending. The invocation id of the dead-letter row to replay.'
+      responses:
+        '202':
+          description: 'Organization queues: Reset a dead-letter queue row back to pending. Replay accepted; row is back to pending.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AsyncInvokeResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: 'Organization queues: Reset a dead-letter queue row back to pending. Company owning the application or project.'
+        schema:
+          type: string
+  /v1/orgs/{organization}/queue-usage:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Read aggregate organization queue usage. Company whose aggregate queue usage is requested.
+        schema:
+          type: string
+    get:
+      operationId: getOrgQueueUsage
+      summary: Read aggregate organization queue usage
+      tags:
+        - queues
+      description: Read aggregate organization queue usage. Owners, admins, developers, viewers and billing seats can read counts with usage:read or admin. Requires billing adoption. Includes company queues across retained creator namespaces and excludes personal queues. Reserved async counts include all invocation sources sharing the organization cap. Pull leases use binding concurrency and do not reserve async slots.
+      responses:
+        '200':
+          description: Read aggregate organization queue usage. Current company queue counters and plan limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgQueueUsageResponse'
+        default:
+          description: Read aggregate organization queue usage. Authentication, authorization or accounting error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/projects/{slug}/environments/{environment}/insights/event-catalog:
     get:
       tags: [flags]
@@ -48205,6 +49630,12 @@ components:
       required: true
       schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40}
       description: App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+    QueueLeaseQueue:
+      name: queue
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+      description: Queue name of an enabled pull binding on this app.
     Id32:
       name: id
       in: path
@@ -87139,6 +88570,86 @@ components:
         status: {type: string, enum: [pending, dispatching, completed, failed, cancelled]}
         result: {type: object, additionalProperties: true}
         error: {type: string}
+    QueueSendResponse:
+      description: "201 — body of a freshly-enqueued queue row."
+      type: object
+      required: [id]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Environment recorded for the newly accepted queue message."}
+        queue_binding_id: {type: string, description: "Binding identity captured for this accepted message; absent for unbound legacy sends."}
+        id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
+        trace_id: {type: string, pattern: '^[a-f0-9]{32}$', description: "Canonical platform trace id when the request carried a valid trace context."}
+    QueueReceiveResponse:
+      description: "200 — a settled queue invocation observed by the long-poll feed: every waiting receive sees it, and one that settles while none waits is not replayed. 204 (no body) on timeout. Consume with pull leases instead."
+      type: object
+      required: [id, payload]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Original environment of the completed invocation in this queue feed."}
+        queue_binding_id: {type: string, description: "Retained binding identity of the completed queue invocation; absent for legacy work."}
+        id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
+        payload: {description: "The message as sent; any JSON value, including null."}
+        result: {description: "What the handler returned; any JSON value, including null."}
+        state: {type: string, description: "How the message settled: completed, failed or cancelled. A failed or cancelled message's result is its error."}
+        trace_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        traceparent: {type: string, description: "W3C traceparent propagated from the producer."}
+    QueueLeaseRequest:
+      description: "Pull lease. Zero values lease one message for the default visibility timeout (30s) and return at once."
+      type: object
+      properties:
+        max_messages: {type: integer, minimum: 0, maximum: 100, description: "A lease also stops once its payloads and headers would pass 8 MiB; it always returns at least one ready message."}
+        visibility_timeout_seconds: {type: integer, minimum: 0, description: "At most the plan's async invocation deadline."}
+        wait_seconds: {type: integer, minimum: 0, maximum: 20, description: "When no message is ready, hold the call until one arrives or this many seconds pass, then return an empty list."}
+    QueueLeaseMessage:
+      description: "One leased message. Its receipt acts only while this lease is current."
+      type: object
+      required: [id, receipt, payload, attempt, enqueued_at, lease_expires_at]
+      properties:
+        id: {type: string}
+        receipt: {type: string, description: "Opaque; acts only while this lease is current."}
+        payload: {description: "The leased message as sent; any JSON value, including null."}
+        headers: {type: object, additionalProperties: {type: string}}
+        attempt: {type: integer, minimum: 1}
+        enqueued_at: {type: string, format: date-time}
+        lease_expires_at: {type: string, format: date-time}
+    QueueLeaseResponse:
+      description: "Leased messages; empty when none were ready before the wait ended."
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/QueueLeaseMessage'}
+    QueueLeaseReceiptsRequest:
+      description: "Receipts for ack, nack or extend. delay_seconds and error apply to nack; visibility_timeout_seconds to extend."
+      type: object
+      required: [receipts]
+      properties:
+        receipts:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: {type: string}
+        delay_seconds: {type: integer, minimum: 0, maximum: 86400}
+        error: {type: string, maxLength: 1024}
+        visibility_timeout_seconds: {type: integer, minimum: 0}
+    QueueLeaseReceiptFailure:
+      description: "A receipt that was not applied. lease_expired means it no longer owns its message."
+      type: object
+      required: [receipt, reason]
+      properties:
+        receipt: {type: string}
+        reason: {type: string, enum: [lease_expired, invalid_receipt]}
+    QueueLeaseReceiptsResponse:
+      description: "Per-receipt outcome of an ack, nack or extend call."
+      type: object
+      required: [succeeded, failed]
+      properties:
+        succeeded:
+          type: array
+          items: {type: string}
+        failed:
+          type: array
+          items: {$ref: '#/components/schemas/QueueLeaseReceiptFailure'}
     PromotionRepairPatchRequest:
       description: "A proposed source edit to validate against a recorded promotion failure."
       type: object
@@ -87241,6 +88752,64 @@ components:
           required: [repository]
           properties:
             repository: {type: string, description: The GitHub repository of the failing release.}
+    QueueStateResponse:
+      description: "200 — queue depth / in-flight / oldest-pending stats. Read-only."
+      type: object
+      required: [app_slug, plan, plan_cap, depth, in_flight, generated_at]
+      properties:
+        app_slug: {type: string}
+        plan: {type: string, enum: [free, hobby, pro, scale]}
+        plan_cap: {type: integer, description: "MaxQueueDepth for the plan."}
+        depth: {type: integer, description: "Pending + dispatching row count."}
+        in_flight: {type: integer, description: "Rows with a live dispatch lease (state=dispatching, lease_expires_at > now or NULL)."}
+        oldest_pending_at: {type: [string, "null"], format: date-time, description: "Oldest pending row's created_at; null when the queue is empty."}
+        oldest_pending_age_seconds: {type: [integer, "null"], description: "Convenience field — seconds since oldest_pending_at; null when the queue is empty."}
+        generated_at: {type: string, format: date-time}
+        backlog_by_source:
+          type: object
+          additionalProperties: {type: integer, format: int64}
+          description: "Every pending or in-delivery invocation of the app per source (async_invoke, inbound_webhook, queue, ...), so async work waiting for the scheduler is visible beside the queue's depth. Omitted when nothing waits."
+    QueuePeekMessage:
+      description: "One pending row. No lease was acquired and `attempts` was not incremented."
+      type: object
+      required: [id, created_at, attempts, payload]
+      properties:
+        id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        created_at: {type: string, format: date-time}
+        attempts: {type: integer}
+        payload: {type: string, description: "Stored payload rendered as a JSON string (verbatim from the jsonb column)."}
+        last_error: {type: string, description: "Most recent failure reason, when attempts > 0."}
+    QueuePeekResponse:
+      description: "200 — a page of pending rows ordered by created_at ASC, id ASC. Pass `next_before` as `?before=<id>` for the next page."
+      type: object
+      required: [app_slug, messages]
+      properties:
+        app_slug: {type: string}
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/QueuePeekMessage'}
+        next_before: {type: string, pattern: '^[a-f0-9]{32}$', description: "Omitted when the page is the final one."}
+    QueueDeadLetterMessage:
+      description: "One row that exhausted the plan's retry budget (state='dead_letter')."
+      type: object
+      required: [id, created_at, failed_at, attempts, last_error, payload]
+      properties:
+        id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        created_at: {type: string, format: date-time}
+        failed_at: {type: string, format: date-time, description: "When the drain transitioned the row to dead_letter."}
+        attempts: {type: integer}
+        last_error: {type: string}
+        payload: {type: string}
+    QueueDeadLetterResponse:
+      description: "200 — a page of dead-letter rows ordered by created_at DESC, id DESC."
+      type: object
+      required: [app_slug, messages]
+      properties:
+        app_slug: {type: string}
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/QueueDeadLetterMessage'}
+        next_before: {type: string, pattern: '^[a-f0-9]{32}$', description: "Cursor for the previous page; absent on the final page."}
     DeadLetterEvent:
       description: "One unified queue invocation, broker trigger, outbound webhook, job run, workflow run, or event routing failure dead-letter event."
       type: object
@@ -88391,6 +89960,166 @@ components:
         KeyPrefix: {type: string}
         Endpoint: {type: string}
         Region: {type: string}
+    QueueSendRequest:
+      description: "Body for POST /v1/apps/{slug}/queues/send. Cap-checked against MaxQueueDepth. Unkeyed messages retain legacy FIFO dispatch; keyed messages use per-key ordering."
+      type: object
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Target registered environment with an enabled scoped queue binding. Omission sends through the default environment and legacy shared queues."}
+        payload: {type: object, additionalProperties: true}
+        flag_context: {type: string, maxLength: 12288, description: "Optional bounded Gregale Flags context produced by the Node SDK from decisions marked used. The platform validates the envelope, binds it to its active customer, and restores it on the queued request."}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: "Optional logical queue name. Required when an app has multiple enabled queue consumers."}
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicyDTO'
+          description: Optional per-message retry curve override.
+        work:
+          allOf: [{$ref: '#/components/schemas/InvokeWork'}]
+          description: "Optional keyed ordering policy for a queue message. Scoped environment bindings reject this option until their policy adapter is available."
+        group_key: {type: string, minLength: 1, maxLength: 128, description: "Messages with the same group_key are delivered one at a time, in send order, on push and pull consumers; a message waiting to retry holds later ones with its key. Cannot be combined with work. Preview: refused with queue_groups_unavailable until released to the account."}
+    QueueSendBatchRequest:
+      description: "Body for POST /v1/apps/{slug}/queues/send-batch: up to 100 messages for one queue, sent in order. The body is at most 8 MiB; each message meets its plan's message size."
+      type: object
+      required: [messages]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Target registered environment with an enabled scoped queue binding. Omission sends through the default environment."}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', description: "Logical queue that receives every message in the batch. Required when an app has multiple enabled queue consumers."}
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicyDTO'
+          description: Optional retry curve override for every message of the batch.
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: {$ref: '#/components/schemas/QueueSendBatchMessage'}
+    QueueSendBatchMessage:
+      description: One message of a batch send.
+      type: object
+      properties:
+        payload: {type: object, additionalProperties: true}
+        group_key: {type: string, minLength: 1, maxLength: 128, description: "Ordering key for this message: it is delivered after earlier messages with the same group_key, from this batch or any send, and before later ones. Preview: refused with queue_groups_unavailable until released to the account."}
+    QueueSendBatchResult:
+      description: "The outcome of one message by its zero-based input index: accepted, rejected with the problem, or not attempted after an earlier rejection."
+      type: object
+      required: [index, status]
+      properties:
+        index: {type: integer, minimum: 0, description: "Zero-based position of the message in the request's messages array."}
+        status: {type: string, enum: [accepted, rejected, not_attempted]}
+        message: {$ref: '#/components/schemas/QueueSendResponse'}
+        problem: {$ref: '#/components/schemas/Problem'}
+    QueueSendBatchResponse:
+      description: Per-message outcomes in the original input order.
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/QueueSendBatchResult'}
+    QueueWorkloadProfileRequest:
+      description: |
+        Declarative setup for the common queue worker profile. The server
+        reconciles the default push binding, consumer projection, and
+        queue-depth scaling policy as one idempotent operation.
+      type: object
+      properties:
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$', default: default}
+        workload_class: {type: string, enum: [worker, job], description: Defaults to the app workload class.}
+        max_concurrency: {type: integer, minimum: 1, maximum: 10000, default: 1}
+        target_depth: {type: number, exclusiveMinimum: 0, default: 10}
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicyDTO'
+          description: Optional per-binding retry curve.
+        force: {type: boolean, default: false, description: Replace an existing default binding that points at another queue.}
+    QueueWorkloadProfileResponse:
+      description: The converged queue binding and queue-depth scaling policy.
+      type: object
+      required: [app, binding, scaling_policy, created]
+      properties:
+        app: {$ref: '#/components/schemas/AppResponse'}
+        binding: {$ref: '#/components/schemas/QueueBindingResponse'}
+        scaling_policy: {$ref: '#/components/schemas/ScalingPolicy'}
+        created: {type: boolean, description: True when the default binding was created by this request.}
+    CreateQueueBindingRequest:
+      description: Durable queue mapping. HTTP functions may use push mode; pull mode remains for worker/job workloads.
+      type: object
+      required: [name, queue_name]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Immutable registered project environment. The binding captures its catalog UUID; omitted creates a shared legacy binding."}
+        name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        mode: {type: string, enum: [pull, push], default: pull}
+        workload_class: {type: string, enum: [worker, job, http], default: worker}
+        enabled: {type: boolean, default: true}
+        max_concurrency: {type: integer, minimum: 1, maximum: 10000, default: 1}
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicyDTO'
+          description: Optional per-binding retry curve; zero values use platform defaults.
+    UpdateQueueBindingRequest:
+      description: Partial queue-binding update; omitted fields are unchanged.
+      type: object
+      properties:
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        mode: {type: string, enum: [pull, push]}
+        workload_class: {type: string, enum: [worker, job, http]}
+        enabled: {type: boolean}
+        max_concurrency: {type: integer, minimum: 1, maximum: 10000}
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicyDTO'
+    QueueBindingResponse:
+      description: Durable queue-to-workload binding.
+      type: object
+      required: [id, app_id, account_id, name, queue_name, mode, workload_class, enabled, max_concurrency, created_at, updated_at]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Immutable project environment slug; omitted for a shared legacy binding."}
+        environment_id: {type: string, format: uuid, description: "Original catalog environment identity; omitted for a shared legacy binding."}
+        id: {type: string, pattern: '^[0-9a-f]{32}$'}
+        app_id: {type: string, pattern: '^[0-9a-f]{32}$'}
+        account_id: {type: string, format: uuid}
+        name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        mode: {type: string, enum: [pull, push]}
+        workload_class: {type: string, enum: [worker, job, http]}
+        enabled: {type: boolean}
+        max_concurrency: {type: integer, minimum: 1, maximum: 10000}
+        retry_policy: {$ref: '#/components/schemas/RetryPolicyDTO'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        retired_at: {type: string, format: date-time, description: "Retirement hold timestamp; present only for a retained retired binding."}
+    QueueBindingStatusResponse:
+      description: Read-only queue binding consumer projection and queue counters.
+      type: object
+      required: [binding_id, name, queue_name, mode, workload_class, enabled, consumer_state, consumer_liveness, depth, in_flight, dead_letter, generated_at]
+      properties:
+        environment: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Captured environment slug of the observed consumer; absent for legacy shared consumers."}
+        environment_id: {type: string, format: uuid, description: "Original environment catalog UUID of this consumer status; absent for a shared legacy consumer."}
+        binding_id: {type: string}
+        name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        queue_name: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        mode: {type: string, enum: [pull, push]}
+        workload_class: {type: string, enum: [worker, job, http]}
+        enabled: {type: boolean}
+        consumer_state: {type: string, enum: [active, paused, not_configured, external]}
+        consumer_state_reason: {type: string}
+        consumer_liveness: {type: string, enum: [healthy, degraded, stale, not_observed, external]}
+        trigger_id: {type: string}
+        last_poll_at: {type: [string, "null"], format: date-time}
+        last_success_at: {type: [string, "null"], format: date-time}
+        last_error_at: {type: [string, "null"], format: date-time}
+        last_error: {type: string}
+        lag_messages: {type: [integer, "null"], minimum: 0}
+        lag_age_seconds: {type: [number, "null"], minimum: 0}
+        depth: {type: integer, minimum: 0}
+        in_flight: {type: integer, minimum: 0}
+        dead_letter: {type: integer, minimum: 0}
+        oldest_pending_at: {type: [string, "null"], format: date-time}
+        oldest_pending_age_seconds: {type: [integer, "null"], minimum: 0}
+        blocked_groups: {type: integer, minimum: 0, description: "group_key groups whose first message has failed and holds later messages with its key until it succeeds or dead-letters. Omitted when zero."}
+        oldest_blocked_age_seconds: {type: integer, minimum: 0, description: "Age of the oldest message holding its group_key group."}
+        generated_at: {type: string, format: date-time}
     RetryPolicyDTO:
       description: |
         Wire shape for dispatch.RetryPolicy. max_attempts
@@ -99716,6 +101445,14 @@ components:
         applicability:
           $ref: '#/components/schemas/OperationWorkflowPlaybookApplicability'
           description: OperationWorkflowPlaybookReview.applicability. Retained exact-case observation reviewed by this decision; distinct from the live applicability field.
+    SetQueueBindingReleasePolicyRequest:
+      description: Revision-guarded release policy replacement with explicit per-binding queue readiness requirements and optional storage requirements.
+      allOf:
+        - $ref: '#/components/schemas/SetBindingReleasePolicyRequest'
+        - type: object
+          required: [queue_requirements]
+          properties:
+            queue_requirements: {$ref: '#/components/schemas/QueueReleaseRequirements'}
     QueueReleaseRequirements:
       type: object
       maxProperties: 32
@@ -99737,6 +101474,16 @@ components:
         delivered_at: {type: string, format: date-time}
         completed_at: {type: string, format: date-time}
       description: "Retained deployment-bound receipt for an explicitly authorized push queue completion probe."
+    CreateQueueBindingCanaryRequest:
+      type: object
+      additionalProperties: false
+      required: [deployment_id, binding, ttl_seconds, publish_consent]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        binding: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        ttl_seconds: {type: integer, minimum: 1, maximum: 600}
+        publish_consent: {type: boolean, enum: [true]}
+      description: "Publication consent and deployment selection for a bounded push queue canary."
     BindingVerificationRun:
       type: object
       description: Public frozen review with no credentials, private probe pins or stdout. Status is an observation; traffic changes still require current atomic policy checks.
@@ -100139,6 +101886,60 @@ components:
           minimum: 0
         full:
           type: boolean
+    OrgQueueUsageResponse:
+      description: Company queue counters and current plan limits across retained application namespaces.
+      type: object
+      additionalProperties: false
+      required:
+        - organization_id
+        - plan
+        - bindings
+        - pending
+        - processing
+        - dead_letter
+        - reserved_async
+        - max_async_invocations
+        - max_triggers
+      properties:
+        organization_id:
+          type: string
+          format: uuid
+        plan:
+          type: string
+          enum:
+            - free
+            - hobby
+            - pro
+            - scale
+        bindings:
+          type: integer
+          format: int64
+          minimum: 0
+        pending:
+          type: integer
+          format: int64
+          minimum: 0
+        processing:
+          type: integer
+          format: int64
+          minimum: 0
+        dead_letter:
+          type: integer
+          format: int64
+          minimum: 0
+        reserved_async:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Reservations across all async invocation sources sharing company capacity.
+        max_async_invocations:
+          type: integer
+          format: int64
+          minimum: 0
+        max_triggers:
+          type: integer
+          format: int64
+          minimum: 0
     OrgPlanResponse:
       description: Provider-confirmed organization entitlements and any pending change.
       type: object

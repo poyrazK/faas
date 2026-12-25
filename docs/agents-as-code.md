@@ -75,10 +75,38 @@ uses it instead of its own, and it does not start in a container.
 |---|---|
 | `schedule: "0 6 * * 1"` | on a cron schedule, in `timezone` (UTC by default) |
 | `github: pull_request` | for the `actions` of a `repository`; not for forks, unless `forks: true` |
+| `github: comment` | when someone writes `@gregale <agent> <request>` on a pull request of a `repository` |
 | `webhook: crm-events` | for events of one of the app's inbound endpoints |
 
 Only production releases have triggers. A pull request preview gets the new
 version of the agent, but no trigger starts it.
+
+### Ask an agent in a comment
+
+```yaml
+    keep_workspace: true
+    triggers:
+      - { github: comment, repository: acme/shop }
+```
+
+Start a comment on an open pull request with the agent's name:
+
+```text
+@gregale pr-triage fix the second point too
+```
+
+- Only people who can push to the repository can ask. Other comments are
+  ignored without an answer, and so is one that names no agent.
+- The request is the run's prompt. It is also in `/input/event.json`, as
+  `comment`.
+- With `keep_workspace`, the agent goes on from its last finished run on that
+  pull request: its files and, for a preset agent, its conversation. After a new
+  commit, or a new version of the agent, it starts afresh.
+- Add a `deliver` entry to get the answer on the pull request. A run that fails
+  writes nothing there; read it with `gregale agent runs`.
+- Editing a comment, or replying to a review comment on a line, starts nothing.
+- Pull requests from forks need `forks: true`. An agent named `repair` cannot
+  take comments.
 
 An endpoint that starts an agent no longer delivers its events to the app.
 
