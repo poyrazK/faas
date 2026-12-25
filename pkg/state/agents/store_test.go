@@ -250,7 +250,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
-		"20261225080930100_sandbox_browser_runs.sql", "20261225080930200_sandbox_browser_runs_validate.sql"} {
+		"20261225102309100_sandbox_browser_runs.sql", "20261225102309200_sandbox_browser_runs_validate.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
