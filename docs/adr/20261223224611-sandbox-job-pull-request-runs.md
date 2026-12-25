@@ -284,3 +284,35 @@ branch's head.
 - **No secrets** here either, so one definition serves both.
 
 The migration is a contract change: it replaces the runs' unique key.
+
+## Amendment 3 (2026-12-25): schedules
+
+A nightly run finds failures that no commit causes, such as a changed
+dependency, and suits suites too slow for every pull request.
+
+**The trigger** gets an optional `schedule`: `cron` (five fields), `timezone`
+(an IANA name, UTC by default) and `branch`. A trigger has one schedule. It may
+run at most once an hour (`SandboxJobScheduleRunsPerHourMax`). Reading the
+trigger also returns `next_run_at` and `last_error`.
+
+**Runs.** The trigger's row holds the next slot. An apid worker leases a due one,
+reads the branch's head commit from GitHub, and in one transaction records a run
+and moves the slot. The rest is the push runs' path: table, worker, limits, cache,
+Re-run and switch.
+
+- **The same commit runs again**, whatever its last result was: finding a change
+  outside the commit is the point. It keeps the run's record under a new
+  generation, with a new Check. If the last run of the commit is still going, the
+  slot is skipped.
+- **A push does not replace a scheduled run.** The run tests the commit it
+  recorded, because nothing else would test the branch before the next slot.
+- **A late slot runs once.** GitHub errors and the waiting-run limit are retried
+  each minute. After an hour the slot is skipped, so older slots, from while apid
+  was down or the switch was off, are never made up.
+- **The plan is read at each slot**, since no GitHub event has checked it. An
+  account without sandbox jobs skips its slots and keeps its trigger.
+- **The Check** is named `Gregale / <definition> (schedule)`.
+- **No secrets**, as for every trigger.
+
+Not chosen: stored workflows' schedules, which need an app and a stored workflow
+and give the commit no Check. This adds no notification for a failed run.
