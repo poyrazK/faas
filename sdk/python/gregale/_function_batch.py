@@ -21,7 +21,8 @@ import inspect
 import os
 import sys
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 #: How long after its first request a batch waits by default, in ms.
 BATCH_DEFAULT_WAIT_MS = 10
