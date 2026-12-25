@@ -1085,9 +1085,9 @@ func TestQueuedRunIsClaimedAtOnce(t *testing.T) {
 	go func() { loop <- a.Run(ctx) }()
 	time.Sleep(300 * time.Millisecond) // the first claim finds nothing
 	run := queueRun(t, store, "ok")
-	for deadline := time.Now().Add(10 * time.Second); runState(t, store, run.ID).State != agentstore.StateSucceeded; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); runState(t, store, run).State != agentstore.StateSucceeded; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the run is still %s", runState(t, store, run.ID).State)
+			t.Fatalf("the run is still %s", runState(t, store, run).State)
 		}
 	}
 	cancel()
