@@ -60,6 +60,9 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentConversationTurns lets accounts hold conversations with hosted
+	// agents (ADR-20261224213000).
+	AgentConversationTurns = "agent_conversation_turns"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -339,20 +342,37 @@ var catalog = []Spec{
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:   AgentConversationTurns,
+		Label: "Conversations with hosted agents",
+		Description: "Start conversations with hosted agents and send them messages. Turn it on only after every agentd runs a release that saves " +
+			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:         AIGatewayModelComparisons,
+		Capability:  "ai-model-comparisons",
 		Label:       "AI gateway model comparisons",
 		Description: "Compare candidate models in the playground, apply stricter evaluation scoring and run extended route canary checks.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217151500",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayDevCredentialsAndCI,
+		Capability:  "ai-development-credentials",
 		Label:       "AI gateway development credentials and CI",
 		Description: "Issue scoped development credentials, isolate preview usage and check reviewed fixtures in CI. Includes the bring-your-own-key pilot.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217191000",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it, except the
+		// Free bring-your-own-key pilot, which stays off.
+		Default: Definition{Enabled: true, Default: true, Rules: []Rule{{ID: "no-free-pilot", Plans: []string{"free"}, Value: boolValue(false)}}},
 	},
 	{
 		Key:         GregaleModels,
@@ -365,19 +385,27 @@ var catalog = []Spec{
 	},
 	{
 		Key:         AIGatewayTaskOutcomes,
+		Capability:  "ai-task-studies",
 		Label:       "AI gateway task outcomes",
 		Description: "Record task outcomes and compare cost per completion across two routes without changing traffic.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217222500",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayTaskCanaries,
+		Capability:  "ai-task-canaries",
 		Label:       "AI gateway task canaries",
 		Description: "Compare pinned routes on live tasks for one deployment and require manual promotion.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217234800",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayCanaryPlanning,
@@ -1306,3 +1334,5 @@ func IsConfigKey(configKey string) bool {
 	_, ok := FlagKeyFromConfigKey(configKey)
 	return ok
 }
+
+func boolValue(v bool) *bool { return &v }

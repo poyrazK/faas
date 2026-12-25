@@ -21491,6 +21491,7 @@
       "infrastructure_retry",
       "installation_id",
       "job_id",
+      "matrix",
       "name",
       "next_at",
       "pull_number",
@@ -21503,7 +21504,9 @@
       "revision",
       "state",
       "stop_reason",
-      "updated_at"
+      "updated_at",
+      "workflow",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },
@@ -21514,12 +21517,20 @@
       "base_branches",
       "created_at",
       "installation_id",
+      "matrix",
       "name",
       "push_branches",
       "repository",
       "repository_id",
+      "schedule_branch",
+      "schedule_cron",
+      "schedule_error",
+      "schedule_next_at",
+      "schedule_timezone",
+      "schedule_try_at",
       "skip_pull_requests",
-      "updated_at"
+      "updated_at",
+      "workflow"
     ],
     "kind": "operational"
   },
@@ -25134,6 +25145,7 @@
       "account_id",
       "amount_minor",
       "amount_paid_minor",
+      "amount_refunded_minor",
       "amount_remaining_minor",
       "attempt",
       "automatic_tax",
@@ -25150,6 +25162,7 @@
       "hosted_invoice_url",
       "id",
       "livemode",
+      "next_refund_check_at",
       "next_status_sync_at",
       "overdue_notified_at",
       "paid_at",
@@ -26147,6 +26160,7 @@
       "prompt_template",
       "ram_mb",
       "record_content",
+      "result_schema",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26190,6 +26204,7 @@
       "prompt",
       "queued_at",
       "ram_mb",
+      "requested_ai_budget_millicents",
       "running_at",
       "signal",
       "source_bytes",
@@ -27135,6 +27150,7 @@
     "columns": [
       "account_id",
       "calls",
+      "refused_at",
       "run_id",
       "spent_millicents",
       "updated_at"
@@ -27223,6 +27239,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "has_session",
@@ -27242,6 +27259,67 @@
       "created_at",
       "from_run_id",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "agent_version",
+      "checkout_commit",
+      "checkout_installation_id",
+      "checkout_repository",
+      "created_at",
+      "dedupe_key",
+      "deleted_at",
+      "expires_at",
+      "id",
+      "input_untrusted",
+      "inputs",
+      "last_message_at",
+      "next_seq",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_messages",
+    "columns": [
+      "content",
+      "conversation_id",
+      "created_at",
+      "dedupe_key",
+      "error_code",
+      "role",
+      "run_id",
+      "seq",
+      "truncated",
+      "untrusted"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_drafts",
+    "columns": [
+      "call_id",
+      "content",
+      "run_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_tokens",
+    "columns": [
+      "allowed_origins",
+      "conversation_id",
+      "created_at",
+      "expires_at",
+      "id",
+      "messages_left",
+      "token_hash"
     ],
     "kind": "operational"
   },

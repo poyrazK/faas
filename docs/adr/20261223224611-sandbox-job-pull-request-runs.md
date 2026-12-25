@@ -218,7 +218,8 @@ a rollout step: release, set both switches, pass
 ## Not included
 
 Comments with results, merge
-commits, matrix runs, and pipelines on a pull request's commit.
+commits, matrix runs (added in amendment 4), and pipelines on a pull request's
+commit.
 
 ## Amendment 1 (2026-12-24): Re-run, and the base branch's cache
 
@@ -284,3 +285,108 @@ branch's head.
 - **No secrets** here either, so one definition serves both.
 
 The migration is a contract change: it replaces the runs' unique key.
+
+## Amendment 3 (2026-12-25): schedules
+
+A nightly run finds failures that no commit causes, such as a changed
+dependency, and suits suites too slow for every pull request.
+
+**The trigger** gets an optional `schedule`: `cron` (five fields), `timezone`
+(an IANA name, UTC by default) and `branch`. A trigger has one schedule. It may
+run at most once an hour (`SandboxJobScheduleRunsPerHourMax`). Reading the
+trigger also returns `next_run_at` and `last_error`.
+
+**Runs.** The trigger's row holds the next slot. An apid worker leases a due one,
+reads the branch's head commit from GitHub, and in one transaction records a run
+and moves the slot. The rest is the push runs' path: table, worker, limits, cache,
+Re-run and switch.
+
+- **The same commit runs again**, whatever its last result was: finding a change
+  outside the commit is the point. It keeps the run's record under a new
+  generation, with a new Check. If the last run of the commit is still going, the
+  slot is skipped.
+- **A push does not replace a scheduled run.** The run tests the commit it
+  recorded, because nothing else would test the branch before the next slot.
+- **A late slot runs once.** GitHub errors and the waiting-run limit are retried
+  each minute. After an hour the slot is skipped, so older slots, from while apid
+  was down or the switch was off, are never made up.
+- **The plan is read at each slot**, since no GitHub event has checked it. An
+  account without sandbox jobs skips its slots and keeps its trigger.
+- **The Check** is named `Gregale / <definition> (schedule)`.
+- **No secrets**, as for every trigger.
+
+Not chosen: stored workflows' schedules, which need an app and a stored workflow
+and give the commit no Check. This adds no notification for a failed run.
+
+## Amendment 4 (2026-12-25): matrix runs
+
+One commit can need several jobs: a test suite split into parallel parts, or the
+same tests on several runtime versions.
+
+**The trigger** gets an optional `matrix`: environment variables with the values
+each one takes. Every pull request, push and schedule run starts one job per
+combination, with the values set as environment variables. At most 3 variables and
+16 combinations (`SandboxJobMatrixRunsMax`).
+
+- **One record, job and Check per combination.** Check names add the values, such as
+  `Gregale / ci (push, NODE=22, SHARD=1)`, so each can be required and re-run alone.
+  Values are therefore public and use a small character set.
+- **The trigger holds the matrix, not the definition.** A saved job stays one job for
+  `definition run`, pipelines and comparisons, whose callers expect one result.
+- **Combinations of a commit never replace each other.** A newer commit replaces all of
+  an older pull request commit's runs, and waits for a branch's running ones, as before.
+- **A changed matrix** cancels waiting runs whose combination is gone. New combinations
+  start with the next event.
+- **Cache and concurrency group** are separate per combination, except a `queue` group,
+  which protects a shared resource. Flaky test detection compares only equal
+  combinations.
+- **No fail-fast and no separate parallelism limit.** The plan's sessions bound how many
+  run, and 100 runs may wait per account. A schedule starts all its combinations or
+  waits.
+
+Not chosen: one Check for the whole matrix. It would need a second record that
+aggregates runs, and hides which part to re-run.
+
+The migration is a contract change: it widens the runs' unique key.
+
+## Amendment 5 (2026-12-25): pipelines
+
+Stored workflows can chain up to 16 saved definitions (ADR-20261206154100), but only
+app events, schedules and manual starts run them, on the branches that the definitions
+name. A pull request could only run one job.
+
+**The trigger** gets an optional `workflow`: the name of a stored workflow in the app of
+the definition's `workflow` binding. The binding is the owner's existing consent for that
+app to run the definition, so a trigger needs one that names the trigger's repository. A
+trigger takes a workflow or a matrix, not both.
+
+**Runs.** The run's record, limits, worker, Re-run and switch stay. Instead of a job, the
+worker starts a workflow run through `workflowstart`, with the record's key as the
+idempotency key, and follows it. A workflow with any step that is not a sandbox stage is
+refused: a GitHub event must not call an app or run its code.
+
+- **The commit comes from the record.** The planner finds the GitHub run by the workflow
+  run's key and tests its commit in every stage that names a branch of that repository. The
+  source is kept in the locked plan. The workflow's input repeats it for readers only. A
+  workflow run whose GitHub run ended or started over fails, and never falls back to the
+  branch.
+- **One Check** for the pipeline, `Gregale / <definition> (pipeline <workflow>)`, with a
+  table of stages. Stages are not separate Checks: one that is never reached would block a
+  pull request that requires it.
+- **`changes` filters** compare a pull request with its merge base, not with the last
+  successful run. If all stages are filtered out, the Check passes with "Nothing to run".
+- **Baselines.** A pull request's run is no baseline for filters, comparisons or regression
+  gates. Its own gate compares with the branch's runs.
+- **Replacing** a run cancels its workflow run. The next commit starts when the last
+  stage's sandbox is gone, or after ten minutes. `supersession` does not apply.
+- **Caches and concurrency groups** of the stages are scoped as for a job (§6, amendment 2).
+- **No secrets** in any stage's definition, checked when the run is planned.
+- **A quota on concurrent workflow runs** makes the run wait, like a full session limit.
+
+Not chosen: building the chain into triggers. Pipelines already have handoffs, budgets,
+gates and retries, and a second chain would need them all again.
+
+A manual resume of an ended pipeline does not change its Check. Re-run does.
+
+The migration is a contract change: a running record may now have a workflow run and no
+job.
