@@ -36,6 +36,7 @@ type SandboxJobTestCase struct {
 
 type SandboxJobReliabilityRun struct {
 	ID, State, Repository, SnapshotSHA, BuildID, Network string
+	Matrix                                               string
 	RAMMB, InfrastructureRetry                           int
 	ExtraInputs                                          bool
 	Progress                                             SandboxJobProgress
@@ -62,7 +63,7 @@ func (s *Store) sandboxJobHistory(ctx context.Context, account string, ref api.S
 	runs := make([]SandboxJobReliabilityRun, len(rows))
 	for i, r := range rows {
 		runs[i] = SandboxJobReliabilityRun{ID: r.JobID, State: r.State, Repository: r.Repository, SnapshotSHA: r.SnapshotSha,
-			BuildID: r.BuildID, Network: r.Network, RAMMB: int(r.RamMb), ExtraInputs: r.ExtraInputs, InfrastructureRetry: int(r.InfrastructureRetry)}
+			BuildID: r.BuildID, Network: r.Network, Matrix: r.Matrix, RAMMB: int(r.RamMb), ExtraInputs: r.ExtraInputs, InfrastructureRetry: int(r.InfrastructureRetry)}
 		if err = json.Unmarshal(r.Progress, &runs[i].Progress); err != nil {
 			return nil, fmt.Errorf("decode sandbox reliability receipt: %w", err)
 		}

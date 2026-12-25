@@ -187,7 +187,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--adopt] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--adopt] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--canary-audience <WHO,...>] [--canary-audience-for <DURATION>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -266,6 +266,8 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when a scheduled release starts or cannot start (with --at) |  |
 | `--canary-preset <PRESET>` | deprecated: use --rollout. Canary ladder preset | one of `none` · `slow` · `balanced` · `aggressive` · `1-10-50-100` · `adaptive` · `custom` |
 | `--canary-stages <STAGES>` | deprecated: use --rollout; custom percent@duration canary stages (requires --canary-preset custom) |  |
+| `--canary-audience <WHO,...>` | preview: release to these customers first, then to everyone in stages: customer:ID, customer:ref:REF, plan:NAME or cohort:KEY |  |
+| `--canary-audience-for <DURATION>` | how long only the chosen customers get the release, 5m to 24h (default 1h) |  |
 | `--safe` | deprecated: use --rollout safe |  |
 | `--require-authn` | require bearer auth on every request |  |
 | `--no-require-authn` | drop the token requirement |  |
@@ -5700,6 +5702,29 @@ gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idem
 
 A changed file blocks the batch. Check per-file results if rollback is partial.
 
+#### sandbox session token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token <create>`
+
+##### sandbox session token create
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token create [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session create
 
 Queue one or more identical sessions as one all-or-nothing batch
@@ -6030,23 +6055,6 @@ Show one session
 
 `gregale sandbox session get <id>`
 
-#### sandbox session preview-token
-
-Mint a private port&#39;s preview token carrying your data about a user
-
-`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
-| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
-
-Examples:
-
-```sh
-gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
-```
-
 #### sandbox session usage
 
 Show a session&#39;s measured use and cost, or the account&#39;s sandbox use by label
@@ -6130,6 +6138,30 @@ Examples:
 gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 ```
 
+#### sandbox session transfer
+
+Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
+
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-dir <WORKSPACE_DIRECTORY>` | directory to read in the first session (default /workspace) |  |
+| `--to-dir <WORKSPACE_DIRECTORY>` | directory to change in the second session (default: --from-dir) |  |
+| `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
+| `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
+| `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--dry-run` | print what would change without changing anything |  |
+
+Examples:
+
+```sh
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
+```
+
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+
 #### sandbox session watch
 
 Print a desktop session&#39;s live view link to watch or take over
@@ -6152,7 +6184,7 @@ The link carries a short-lived preview token: open it once in your browser and d
 
 Keep a local directory and a session&#39;s workspace directory in step
 
-`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] <id> [local-directory]`
+`gregale sandbox session sync [--to <WORKSPACE_DIRECTORY>] [--direction <DIRECTION>] [--on-conflict <POLICY>] [--allow-deletes] [--dry-run] [--diff] [--only <[VERSION=]PATH>] [--git] [--merge] [--show-conflicts] [--resolved <VERSION=PATH>] [--watch] [--timeout <DURATION>] <id> [local-directory] [-- <program> [args...]]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6161,20 +6193,26 @@ Keep a local directory and a session&#39;s workspace directory in step
 | `--on-conflict <POLICY>` | a path changed on both sides: fail (default), local, remote, or keep-both (the sandbox&#39;s version saved as NAME.remote-conflict) | one of `fail` · `local` · `remote` · `keep-both` |
 | `--allow-deletes` | delete any number of files; without it a sync that would lose more than 50 files on one side, or over a quarter of the synced files, stops |  |
 | `--dry-run` | print what would change without changing anything |  |
+| `--diff` | review: print what the sandbox would change here, as a diff, without changing anything |  |
+| `--only <[VERSION=]PATH>` | sync only this file or directory (repeatable); every other change stays on its side for a later sync. With the VERSION that --diff --json reports, the sync stops if the sandbox changed the file since |  |
 | `--git` | let the sandbox fetch a repository&#39;s commit from origin on a first sync and send only local changes, then move its HEAD to yours (default true; --git=false sends the whole tree) |  |
 | `--merge` | merge a text file edited on both sides when the edits are on different lines (default true; --merge=false makes it a conflict) |  |
 | `--show-conflicts` | print the conflicting lines of each path both sides changed, without changing anything |  |
 | `--resolved <VERSION=PATH>` | the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict |  |
 | `--watch` | keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it) |  |
+| `--timeout <DURATION>` | with a program: stop it after this long, up to 1h (default: the plan&#39;s longest) |  |
 
 Examples:
 
 ```sh
 gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app
 gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run
+gregale sandbox session sync $SANDBOX_ID . --diff
+gregale sandbox session sync $SANDBOX_ID . --only src --only README.md
+gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
@@ -6550,37 +6588,47 @@ Delete a definition and all its revisions
 
 #### sandbox job trigger
 
-Run a saved definition on pull requests
+Run a saved definition on pull requests, pushes and a schedule
 
 `gregale sandbox job trigger <get|set|delete>`
 
 ##### sandbox job trigger get
 
-Show a definition&#39;s pull request trigger
+Show a definition&#39;s trigger
 
 `gregale sandbox job trigger get <definition>`
 
 ##### sandbox job trigger set
 
-Run a definition on a repository&#39;s pull requests
+Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--repo <OWNER/REPO>` | connected GitHub repository | required |
 | `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
+| `--push <BRANCH>` | also run on pushes to this branch |  |
+| `--schedule <CRON>` | also run at these times, as a cron expression |  |
+| `--schedule-branch <BRANCH>` | branch that the schedule tests |  |
+| `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
+| `--no-pull-requests` | do not run on pull requests |  |
+| `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
+| `--workflow <NAME>` | run this stored workflow of sandbox stages instead of the definition alone |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
 
 ```sh
-gregale sandbox job trigger set ci --repo acme/api --base main
+gregale sandbox job trigger set ci --repo acme/api --base main --push main
+gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
+gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4
+gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci
 ```
 
 ##### sandbox job trigger delete
 
-Stop running a definition on pull requests
+Stop running a definition on its own
 
 `gregale sandbox job trigger delete <definition>`
 
@@ -15367,7 +15415,7 @@ List, create or revoke tokens; a token acts as the app.
 
 ### ai studies
 
-Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+Compare two AI routes by what an app&#39;s tasks cost and how they end (beta)
 
 `gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
 
@@ -15391,9 +15439,9 @@ show prints both arms and a recommendation.
 
 ### ai task-canaries
 
-Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+Send a measured share of an app&#39;s tasks to a second AI route (beta)
 
-`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--ci-run <ID>] [--ci-suite <NAME>] [--ci-version <N>] [--ci-file <PATH>] [--ci-digest <SHA256>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -15411,8 +15459,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
 | `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
 | `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
-| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
-| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--ci-run <ID>` | launch: the numeric ID of the CI run that passed the fixture suite, as evidence |  |
+| `--ci-suite <NAME>` | launch: the fixture suite approved with ai dev approve |  |
+| `--ci-version <N>` | launch: the approved suite version |  |
+| `--ci-file <PATH>` | launch: the suite&#39;s fixture file to take the SHA-256 of |  |
+| `--ci-digest <SHA256>` | launch: the SHA-256 of the suite&#39;s fixture file, in hex |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose (private testing) |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required (private testing) |  |
 | `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
 | `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
 | `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
@@ -15420,13 +15473,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
 | `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
 
-plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+plan forecasts the sample and spend and starts nothing; it is in private testing. launch is your approval to send measured tasks to the candidate route.
 
 show prints the review; promote needs the --revision that review printed.
 
 ### ai dev
 
-Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (beta)
 
 `gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
 
@@ -22989,6 +23042,31 @@ The app is public: visitors have no Gregale key. The caps and the starter&#39;s 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
 
 If it stops halfway, run the same command again.
+
+### agent update
+
+Bring an agent&#39;s files up to the newest starter and keep your changes
+
+`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--dry-run` | show what would change and change nothing |  |
+| `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
+
+Examples:
+
+```sh
+gregale agent update --dry-run
+gregale agent update --path ./support
+```
+
+Works on files only. Deploy the agent afterwards.
+
+agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
+
+If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
 
 ### agent run
 

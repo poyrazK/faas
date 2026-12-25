@@ -63,7 +63,7 @@ func confirmProjectPlan(plan api.PlanResponse, excludeList []string, showAffecte
 func validateRepoProjectFlags(explicit map[string]bool, sourceBranch string) error {
 	var unsupported []string
 	for _, name := range []string{
-		"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "safe", "rollback-on-5xx",
+		"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "safe", "rollback-on-5xx",
 		"disable-startup-cpu-boost", "mcp-task-migration-override", "reason", "tag", "deployed-by", "pr-number",
 		"idempotency-key", "app-protocol", "persist-exclude", "atomic", "verify", "config-file",
 	} {

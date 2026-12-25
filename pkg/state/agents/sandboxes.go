@@ -458,7 +458,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", fmt.Errorf("pin sandbox registry image: %w", err)
 		}
 		jobID, valid := storagekey.JobLayerJobID(key)
-		if !valid || jobID != a.ImageJobID || key == storagekey.JobLayer(jobID) {
+		ownAttempt := valid && jobID == a.ImageJobID && key != storagekey.JobLayer(jobID)
+		if !ownAttempt && !storagekey.IsSharedImageLayer(key) {
 			return "", ErrSandboxBootImageUnavailable
 		}
 		params.PinnedRegistryRootfsKey = optText(key)
