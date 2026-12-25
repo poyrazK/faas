@@ -64,6 +64,13 @@ shows the command that reads the logs:
 gregale sandbox job logs <job-id>
 ```
 
+## Run it again
+
+Choose **Re-run** on the Check in GitHub to test the same commit again, for
+example after a flaky test. The new run gets its own Check and uses the latest
+saved definition. It works for the latest commit of an open pull request, for at
+least 7 days after the last run.
+
 ## What runs, and what does not
 
 - **The latest commit.** The job tests the commit itself, not a merge with the
@@ -77,8 +84,14 @@ gregale sandbox job logs <job-id>
 - **No secrets.** A definition with `secrets` or `registry_credentials` cannot
   run on pull requests, because anyone who can push a branch could read them.
 
-A dependency cache is kept for each pull request. The first push starts
-without one, and later pushes reuse it.
+Each pull request keeps its own dependency cache. Until it has one, it reads
+the cache of its base branch, and it can never change that cache. To fill the
+base branch's cache, run the job on the branch by name, for example after the
+lock file changes:
+
+```sh
+gregale sandbox job definition run ci --repo acme/api --ref main
+```
 
 Runs use your plan's sessions, GB-hours and spend cap like any other job. When
 no session is free, a run waits for up to an hour.
