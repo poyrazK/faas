@@ -66,7 +66,10 @@ func (s *Service) SyncOnce(ctx context.Context) error {
 			return err
 		}
 	}
-	return s.notifyOverdue(ctx, payments, now)
+	if err := s.notifyOverdue(ctx, payments, now); err != nil {
+		return err
+	}
+	return s.checkRefunds(ctx, exports, now)
 }
 
 type invoiceSyncConnection struct {

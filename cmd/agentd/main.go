@@ -93,7 +93,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 		}()
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
-			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
+			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns, "browser_runs", scfg.BrowserRuns)
 	}
 	// ADR-20261027090019 §3: attach context drives to runs that name a
 	// context. Off until the runtime release whose guest-init mounts them
@@ -160,8 +160,9 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 		// Those kept before the switch went off still expire.
 		replica.WithWorkspaceCleanup(f.store, storage.BackendFromEnvContext)
 	}
+	replica.WithConversations(f.store, storage.BackendFromEnvContext)
 	if deliveries {
-		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)
+		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics).WithGitHubResults(github, backend)
 		if buckets {
 			deliverer.WithBuckets(&agentd.Buckets{Grants: f.grants, Files: backend, Endpoint: endpoint,
 				HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
@@ -237,6 +238,7 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.EphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
 	// ADR-20261215080439: hosted computer-use runs, off unless their switch is on.
 	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
+	scfg.BrowserRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_BROWSER_RUNS")) == "1"
 	// Amendment 1: a turn's actions in one call, and the screen after it.
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	// Amendment 5: a wait between them no longer ends the group.
@@ -268,6 +270,7 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.ApprovalDeadlineCredit = strings.TrimSpace(getenv("FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT")) == "1"
 	// ADR-20261027090010 amendment 2: off until every node knows the field.
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
+	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"

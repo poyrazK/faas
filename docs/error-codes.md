@@ -6,7 +6,7 @@ The list is generated from the code that builds each error, so a new code appear
 
 If you are fixing a failure rather than looking up one code, start with [the common codes](errors.md#common-codes), which group the frequent ones by what went wrong, or [Troubleshooting](troubleshooting.md), which goes by symptom.
 
-Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#g) · [H](#h) · [I](#i) · [J](#j) · [L](#l) · [M](#m) · [N](#n) · [O](#o) · [P](#p) · [Q](#q) · [R](#r) · [S](#s) · [T](#t) · [U](#u) · [V](#v) · [W](#w)
+Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#g) · [H](#h) · [I](#i) · [J](#j) · [K](#k) · [L](#l) · [M](#m) · [N](#n) · [O](#o) · [P](#p) · [Q](#q) · [R](#r) · [S](#s) · [T](#t) · [U](#u) · [V](#v) · [W](#w)
 
 ## A
 
@@ -179,6 +179,18 @@ See [Plans and pricing](plans.md#at-a-glance).
 HTTP 410 Gone · App deleted; App was deleted while wake was in flight
 
 See [Verify and handle alert webhooks](alerts-webhooks.md), [Alerts](alerts.md), [Crons](crons.md).
+
+### `app_event_identity_mismatch`
+
+HTTP 409 Conflict · Application changed
+
+### `app_event_publish_too_large`
+
+HTTP 413 Request Entity Too Large · Event too large
+
+### `app_event_verification_too_large`
+
+HTTP 413 Request Entity Too Large · Verification too large
 
 ### `app_has_borrowed_bucket_bindings`
 
@@ -642,6 +654,12 @@ HTTP 403 Forbidden · Challenge required
 
 See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Edge rules](edge-rules.md), [Security](security.md).
 
+### `circuit_open`
+
+HTTP 503 Service Unavailable · Circuit open
+
+See [Events and subscriptions](events.md).
+
 ### `cli_auth_code_pending`
 
 HTTP 404 Not Found · Awaiting approval
@@ -783,6 +801,12 @@ HTTP 409 Conflict · Cannot recheck this switch
 HTTP 429 Too Many Requests · Too many database switches in progress
 
 See [Safe releases](releases.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
+
+### `dead_letter_not_replayable`
+
+HTTP 409 Conflict · Dead-letter event cannot be replayed
+
+See [Events and subscriptions](events.md#routing-failures-in-the-dead-letter-queue).
 
 ### `debug_regressions_unavailable`
 
@@ -1322,23 +1346,75 @@ HTTP 409 Conflict · Environment work ownership conflict
 
 HTTP 409 Conflict · Stage policy collection unavailable
 
+### `event_acceptance_replaced`
+
+HTTP 409 Conflict · Event acceptance replaced
+
+### `event_backlog_read_timeout`
+
+HTTP 503 Service Unavailable · Event backlog read timed out
+
+See [Events and subscriptions](events.md).
+
+### `event_delivery_capacity_exhausted`
+
+HTTP 429 Too Many Requests · Event delivery capacity exhausted
+
 ### `event_envelope_too_large`
 
 HTTP 413 Request Entity Too Large · Event envelope too large
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
+See [Events and subscriptions](events.md), [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
+
+### `event_loss_budget_exceeded`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_minimum_samples`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_observation_stale`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_promotion_timeout`
+
+HTTP 503 Service Unavailable · Event loss check timed out
+
+### `event_loss_promotion_unavailable`
+
+HTTP 409 Conflict · Event loss check unavailable
+
+### `event_loss_scan_empty`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_scan_truncated`
+
+The response's `title` and `detail` describe the failure.
 
 ### `event_publish_batch_too_large`
 
 HTTP 413 Request Entity Too Large · Batch too large
 
-See [Errors](errors.md).
+See [Events and subscriptions](events.md#batch-event-publishing), [Errors](errors.md).
 
 ### `event_publish_not_attempted`
 
 HTTP 503 Service Unavailable · Event not attempted
 
-See [Errors](errors.md).
+See [Errors](errors.md), [Events and subscriptions](events.md).
+
+### `event_publish_rate_limited`
+
+HTTP 429 Too Many Requests · Event publish rate limited
+
+See [Events and subscriptions](events.md#publish-rate).
+
+### `event_recipient_blocker_read_timeout`
+
+HTTP 503 Service Unavailable · Recipient blocker read timed out
 
 ### `event_recovery_changed`
 
@@ -1346,17 +1422,87 @@ HTTP 409 Conflict · Recovery plan changed
 
 See [Recover stored workflow runs](stored-workflow-recovery.md).
 
+### `event_replay_backfill_conflict`
+
+HTTP 409 Conflict · Replay job changed
+
+### `event_replay_backfill_disabled`
+
+HTTP 409 Conflict · Subscription disabled
+
+### `event_replay_backfill_limit`
+
+HTTP 429 Too Many Requests · Active backfill limit reached
+
+### `event_replay_backfill_read_timeout`
+
+HTTP 503 Service Unavailable · Replay item read timed out
+
+### `event_replay_backfill_state`
+
+HTTP 409 Conflict · Replay job is not retryable
+
+### `event_replay_backfill_timeout`
+
+HTTP 503 Service Unavailable · Replay request timed out
+
+### `event_replay_backfill_unsupported`
+
+HTTP 409 Conflict · Subscription unsupported
+
+### `event_replay_generation_changed`
+
+HTTP 409 Conflict · Replay generation changed
+
+### `event_replay_preview_changed`
+
+HTTP 409 Conflict · Subscription changed
+
+### `event_replay_preview_disabled`
+
+HTTP 409 Conflict · Subscription disabled
+
+### `event_replay_preview_read_timeout`
+
+HTTP 503 Service Unavailable · Replay preview read timed out
+
+### `event_replay_preview_unsupported`
+
+HTTP 409 Conflict · Subscription unsupported
+
+### `event_routing_impact_timeout`
+
+HTTP 503 Service Unavailable · Event routing impact read timed out
+
 ### `event_storage_capacity_exhausted`
 
 HTTP 429 Too Many Requests · Event storage capacity exhausted
 
-See [Errors](errors.md).
+See [Events and subscriptions](events.md#settled-receipt-retention), [Errors](errors.md).
 
 ### `event_stream_unavailable`
 
 The response's `title` and `detail` describe the failure.
 
 See [Errors](errors.md).
+
+### `event_subscription_filter_too_deep`
+
+HTTP 422 Unprocessable Entity · Event filter nested too deeply
+
+See [Events and subscriptions](events.md#filter-limits).
+
+### `event_subscription_filter_too_large`
+
+HTTP 422 Unprocessable Entity · Event filter too large
+
+See [Events and subscriptions](events.md#filter-limits).
+
+### `events_paused`
+
+HTTP 503 Service Unavailable · Event publishing is paused
+
+See [Events and subscriptions](events.md#pausing-events).
 
 ### `exclude_only_overlap`
 
@@ -1840,7 +1986,7 @@ HTTP 403 Forbidden · Many operations send this code; the response's `title` and
 
 HTTP 500 Internal Server Error · List failed; Delete failed; Lookup failed
 
-See [Application companions](companions.md), [Networking](networking.md).
+See [Application companions](companions.md), [Events and subscriptions](events.md), [Networking](networking.md).
 
 ### `internal_error`
 
@@ -2072,6 +2218,8 @@ See [Event-driven workloads](event-driven.md#invocation-history-retention).
 
 HTTP 409 Conflict · Invocation replay unavailable
 
+See [Events and subscriptions](events.md).
+
 ### `invocation_version_conflict`
 
 HTTP 409 Conflict · Invocation version conflict
@@ -2261,6 +2409,26 @@ HTTP 401 Unauthorized · JWT bearer token required
 ### `jwt_signature_invalid`
 
 HTTP 401 Unauthorized · JWT signature invalid
+
+## K
+
+### `keyed_replay_expired`
+
+HTTP 409 Conflict · Keyed replay deadline expired
+
+See [Events and subscriptions](events.md#keyed-delivery-deadlines).
+
+### `keyed_replay_not_allowed`
+
+HTTP 409 Conflict · Keyed replay unavailable
+
+### `keyed_replay_requires_policy`
+
+HTTP 409 Conflict · Keyed replay requires its policy
+
+### `keyed_replay_unavailable`
+
+HTTP 409 Conflict · Keyed replay unavailable
 
 ## L
 
@@ -2914,6 +3082,10 @@ The response's `title` and `detail` describe the failure.
 
 X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
 
+### `outbound_ai_tasks_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_ai_trace_invalid`
 
 X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
@@ -3311,6 +3483,12 @@ See [Networking](networking.md#outbound-connections).
 ### `plan_empty`
 
 HTTP 422 Unprocessable Entity · Project plan is empty
+
+### `plan_event_subscription_quota`
+
+HTTP 403 Forbidden · Event subscription limit reached
+
+See [Events and subscriptions](events.md#subscription-limits-and-removal).
 
 ### `plan_eviction_priority_reserved_not_allowed`
 
@@ -5555,6 +5733,12 @@ HTTP 422 Unprocessable Entity · Synthetic check limit reached
 See [Synthetic checks](synthetic-checks.md).
 
 ## T
+
+### `target_lookup_failed`
+
+MCP instance probe failed
+
+See [Events and subscriptions](events.md).
 
 ### `temporarily_unavailable`
 

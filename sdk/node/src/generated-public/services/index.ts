@@ -46,6 +46,7 @@ export { SecretsService } from './SecretsService.js';
 export { StatusService } from './StatusService.js';
 export { StorageService } from './StorageService.js';
 export { TemplatesService } from './TemplatesService.js';
+export { TriggersService } from './TriggersService.js';
 export { UploadsService } from './UploadsService.js';
 export { UsageService } from './UsageService.js';
 export { WebhooksService } from './WebhooksService.js';

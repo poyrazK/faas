@@ -224,8 +224,10 @@ test('typed errors and binary responses use the isolated transport', async () =>
 test('public and preview client surfaces preserve generated signatures and capability boundaries', () => {
   const client = createClient('https://public.test');
   const preview = createPreviewClient('https://preview.test');
-  assert.equal('upstreams' in client, false);
-  assert.equal(typeof preview.upstreams, 'object');
+  assert.equal('email' in client, false);
+  assert.equal(typeof preview.email, 'object');
+  // Dead letters are beta and share the queues namespace.
+  assert.equal(typeof client.queues.listDeadLetterEvents, 'function');
   assert.equal(typeof client.flags.getProjectFlags, 'function');
   assert.equal(typeof preview.flags.postAnalyticsEvents, 'function');
   assert.equal(typeof preview.flags.getProjectAnalyticsSettings, 'function');
@@ -239,7 +241,7 @@ test('public and preview client surfaces preserve generated signatures and capab
     // Flag management is in the default client since the beta.
     void client.flags.getProjectFlags;
     // @ts-expect-error preview-only namespace is excluded from the default entry
-    client.upstreams;
+    client.email;
     // @ts-expect-error generated static names are accessed through namespaces
     client.AppsService;
     // @ts-expect-error clients expose no global installation lifecycle
