@@ -61,6 +61,7 @@
     {"path": "migrate-cloudflare-workers-static-site", "external": true},
     {"path": "migrate-django-sqlite-to-postgres", "external": true},
     {"path": "migrate-docker-volume-uploads-to-s3", "external": true},
+    {"path": "postgres-import", "external": true},
     {"path": "postgres-migration-role-vs-app-role", "external": true},
     {"path": "product-control", "source": "docs/product-control.md", "unpublished": "internal capability (product_control platform flag); publish at beta"},
     {"path": "product-control-customer-mcp", "source": "docs/product-control-customer-mcp.md", "unpublished": "internal capability (product_control platform flag) behind product_control_customer_mcp_enabled; publish with product-control"},
