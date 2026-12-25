@@ -6441,7 +6441,7 @@ var cliCommands = []cliCommand{
 					{Name: "user-data", Short: "JSON object the port's app reads from the Gregale-Preview-User-Data header", Value: "JSON"},
 					{Name: "ttl", Short: "how long the token lasts, at most 1h (default 1h)", Value: "DURATION"},
 				},
-				Examples: []string{`gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
+				Examples: []string{`gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`}},
 			{Name: "usage", Short: "Show a session's measured use and cost, or the account's sandbox use by label", Positionals: []string{"[id]"},
 				Flags: []cliFlag{
 					{Name: "by", Short: "group the account's use by this label's values", Value: "LABEL"},
