@@ -261,6 +261,8 @@ it saw and a docs link.
 - Paused and frozen time is free.
 - A hosted agent run's own VM is billed the same way, as sandbox running
   time. A session the run opens is billed as a session.
+- Data a session sends to the internet counts toward your plan's monthly
+  [egress](plans.md), together with your apps.
 - Paused-session storage is measured but not billed yet. Once it is, storage
   beyond the free amount above costs $0.03 per GiB-month.
 
