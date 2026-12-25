@@ -606,8 +606,8 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
 	act.stats = s.startSandboxStats(wake, act)
-	s.sandboxRuns.Store(wake.Instance, act)
 	s.watchSandboxVM(wake.Instance, act)
+	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
 			s.endSandboxActivity(wake.Instance, act)

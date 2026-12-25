@@ -29,7 +29,8 @@ const sandboxVMEndedWait = 500 * time.Millisecond
 
 // watchSandboxVM follows the session's VM until the session ends. A served
 // session's stream sees the exit itself; one waiting for a reattach is
-// destroyed here, so the reattach is answered NotFound.
+// destroyed here, so the reattach is answered NotFound. Call it before the
+// activity is stored for calls to find.
 func (s *Server) watchSandboxVM(instance string, act *sandboxActivity) {
 	watcher, ok := s.vmm.(sandboxExitWatcher)
 	if !ok {
@@ -70,6 +71,12 @@ func (a *sandboxActivity) vmLost() bool {
 func (a *sandboxActivity) callErr(ctx context.Context, err error) error {
 	if status.Code(err) != codes.Unavailable || a.vmEnded == nil {
 		return err
+	}
+	a.mu.Lock()
+	pausing := a.pausing
+	a.mu.Unlock()
+	if pausing {
+		return err // A pause refused or cut the call.
 	}
 	wait := time.NewTimer(sandboxVMEndedWait)
 	defer wait.Stop()
