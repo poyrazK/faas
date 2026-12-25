@@ -33,6 +33,8 @@ type Metrics struct {
 	// deadlineCredit is approval-wait credit sent to vmmd
 	// (ADR-20261027090016 amendment 3).
 	deadlineCredit prometheus.Counter
+	// handovers counts runs that changed agentd (ADR-20261225190100).
+	handovers *prometheus.CounterVec
 	// Persistent session pauses and resumes (ADR-20261122132055, Metrics).
 	sandboxPause prometheus.Histogram
 	// sandboxDeltaDepth is each pause capture's place in its memory delta
@@ -186,6 +188,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "sandbox_session_paused_seconds_total",
 			Help: "Seconds sandbox session VMs spent quiet-paused or frozen, which are not billed (ADR-20261027090013 §5).",
 		}),
+		handovers: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_run_handovers_total",
+			Help: "Agent runs a stopping agentd left for the next one, by result: left, adopted, or lost.",
+		}, []string{"result"}),
 		deadlineCredit: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "agent_run_deadline_credit_seconds_total",
 			Help: "Seconds agent run deadlines grew by while a person decided an approval (ADR-20261027090016 amendment 3).",
@@ -289,7 +295,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		m.memory.WithLabelValues(measure)
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
-		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
+		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit, m.handovers,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
 		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
@@ -537,6 +543,20 @@ func (m *Metrics) checkpointSaved(outcome string, n int) {
 		return
 	}
 	m.checkpoints.WithLabelValues(outcome).Add(float64(n))
+}
+
+// Results of agent_run_handovers_total.
+const (
+	handoverLeft    = "left"
+	handoverAdopted = "adopted"
+	handoverLost    = "lost"
+)
+
+func (m *Metrics) handover(result string) {
+	if m == nil {
+		return
+	}
+	m.handovers.WithLabelValues(result).Inc()
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

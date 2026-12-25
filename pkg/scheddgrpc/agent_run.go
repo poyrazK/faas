@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"sync"
 	"time"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
@@ -32,7 +30,8 @@ func (s *Server) WithAgentRunner(runner AgentRunRunner) *Server {
 
 // RunAgent admits one agent run on the agent pool and streams it. A placed
 // run boots only after agentd's proceed frame; an error before proceed means
-// nothing booted, so agentd may queue the run again.
+// nothing booted, so agentd may queue the run again. A stream that starts
+// with attach takes over a run another agentd handed over.
 func (s *Server) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 	const op = "RunAgent"
 	started := time.Now()
@@ -47,57 +46,72 @@ func (s *Server) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		opErr = err
 		return err
 	}
+	if attach := first.GetAttach(); attach != nil {
+		opErr = s.attachAgentRun(stream, attach)
+		return opErr
+	}
 	admission, run, err := agentRunStartFromProto(first.GetStart())
 	if err != nil {
 		opErr = err
 		return err
 	}
-	ctx := stream.Context()
-	var sendMu sync.Mutex
-	send := func(ev *scheddpb.AgentRunEvent) error {
-		sendMu.Lock()
-		defer sendMu.Unlock()
-		return stream.Send(ev)
+	var leaseToken string
+	if admission.Relay != nil {
+		leaseToken = admission.Relay.LeaseToken
 	}
-	frames := watchAgentRunFrames(stream)
-	placed := func(p sched.AgentRunPlacement) error {
-		if err := send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Placed{Placed: &scheddpb.AgentRunPlaced{Instance: p.Instance, NodeId: p.NodeID}}}); err != nil {
-			return err
-		}
-		// Nothing boots until agentd has recorded the run as running.
-		select {
-		case <-frames.proceed:
-			return nil
-		case <-frames.cancel:
-			return errAgentRunNotProceeded
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	session, out := newAgentRunSession(stream, admission.RunID, leaseToken)
+	go session.watch(out, &s.heldRuns)
+	go func() {
+		defer close(session.done)
+		session.result, session.err = s.agentRuns.Run(session.ctx, admission, run, session.placed, session.hooks(), session.cancel)
+	}()
+	opErr = session.serve(out)
+	return opErr
+}
+
+// attachAgentRun continues a run handed over to this schedd on a new stream.
+func (s *Server) attachAgentRun(stream scheddpb.Schedd_RunAgentServer, attach *scheddpb.AgentRunAttach) error {
+	session := s.heldRuns.take(attach.GetRunId(), attach.GetLeaseToken())
+	if session == nil {
+		return status.Error(codes.NotFound, "no such agent run was handed over")
 	}
-	hooks := sched.AgentRunHooks{
+	out := newAgentRunStream(stream)
+	if err := session.attach(out); err != nil {
+		return session.broken(out)
+	}
+	go session.watch(out, &s.heldRuns)
+	return session.serve(out)
+}
+
+// placed tells agentd where the run will boot and waits for its proceed:
+// nothing boots until agentd has recorded the run as running.
+func (s *agentRunSession) placed(p sched.AgentRunPlacement) error {
+	if err := s.emit(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Placed{Placed: &scheddpb.AgentRunPlaced{Instance: p.Instance, NodeId: p.NodeID}}}); err != nil {
+		return err
+	}
+	select {
+	case <-s.proceed:
+		return nil
+	case <-s.cancel:
+		return errAgentRunNotProceeded
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+}
+
+func (s *agentRunSession) hooks() sched.AgentRunHooks {
+	return sched.AgentRunHooks{
 		Booted: func(_ context.Context, method string, bootMs int64) error {
-			return send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: bootMs}}})
+			return s.emit(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: bootMs}}})
 		},
 		Output: func(_ context.Context, name string, chunk []byte) error {
-			return send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: name, Chunk: append([]byte(nil), chunk...)}}})
+			return s.emit(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: &scheddpb.AgentRunOutput{Stream: name, Chunk: append([]byte(nil), chunk...)}}})
 		},
 		Usage: func(_ context.Context, u sched.AgentRunUsage) error {
-			return send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Usage{Usage: agentRunUsageToProto(u)}})
+			return s.emit(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Usage{Usage: agentRunUsageToProto(u)}})
 		},
-		Extend: frames.extend,
+		Extend: s.extend,
 	}
-	result, err := s.agentRuns.Run(ctx, admission, run, placed, hooks, frames.cancel)
-	if err != nil {
-		opErr = err
-		return agentRunStatus(err)
-	}
-	body, err := json.Marshal(result)
-	if err != nil {
-		opErr = err
-		return status.Error(codes.Internal, "schedd could not encode the agent run result")
-	}
-	opErr = send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Result{Result: &scheddpb.AgentRunResult{Result: body}}})
-	return opErr
 }
 
 func agentRunUsageToProto(u sched.AgentRunUsage) *scheddpb.AgentRunUsage {
@@ -192,43 +206,6 @@ func isAgentRunAdmissionError(err error) bool {
 // errAgentRunNotProceeded ends a placed run that agentd cancelled, or whose
 // stream broke, before it sent proceed.
 var errAgentRunNotProceeded = errors.New("scheddgrpc: agent run was not told to proceed")
-
-type agentRunFrames struct {
-	proceed <-chan struct{}
-	cancel  <-chan struct{}
-	// extend holds the latest credit agentd sent (ADR-20261027090016
-	// amendment 3); an older credit not yet forwarded is replaced.
-	extend <-chan time.Duration
-}
-
-// watchAgentRunFrames reads agentd's frames after start: proceed lets the
-// placed run boot; cancel, or the stream breaking, cancels; extend carries
-// the run's credit on to vmmd. A clean half-close is none of them.
-func watchAgentRunFrames(stream scheddpb.Schedd_RunAgentServer) agentRunFrames {
-	proceed, cancel := make(chan struct{}), make(chan struct{})
-	extend := make(chan time.Duration, 1)
-	var proceedOnce, cancelOnce sync.Once
-	go func() {
-		for {
-			frame, err := stream.Recv()
-			if err != nil {
-				if !errors.Is(err, io.EOF) {
-					cancelOnce.Do(func() { close(cancel) })
-				}
-				return
-			}
-			switch {
-			case frame.GetProceed() != nil:
-				proceedOnce.Do(func() { close(proceed) })
-			case frame.GetCancel() != nil:
-				cancelOnce.Do(func() { close(cancel) })
-			case frame.GetExtend() != nil:
-				latestCredit(extend, time.Duration(frame.GetExtend().GetCreditMs())*time.Millisecond)
-			}
-		}
-	}()
-	return agentRunFrames{proceed: proceed, cancel: cancel, extend: extend}
-}
 
 // latestCredit offers credit on a one-slot channel, replacing an older value
 // the reader has not taken. Credit only grows, so the newest frame is the

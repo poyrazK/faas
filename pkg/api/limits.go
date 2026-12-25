@@ -15243,6 +15243,13 @@ const (
 	// such as one no node had room for, waits before agentd claims it again
 	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
 	AgentRunRequeueDelaySec = 2
+	// ADR-20261225190100: a run that agentd hands over when it stops keeps
+	// its VM for AgentRunHandoverSec until another agentd attaches, and
+	// takes at most AgentRunHandoverStateMaxBytes of state along. The agentd
+	// that stops has AgentRunHandoverDrainSec to hand its runs over.
+	AgentRunHandoverSec           = 90
+	AgentRunHandoverDrainSec      = 10
+	AgentRunHandoverStateMaxBytes = 1 << 20
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000
