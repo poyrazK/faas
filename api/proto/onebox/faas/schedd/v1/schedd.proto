@@ -2040,6 +2040,9 @@ message SandboxRunPersistGrant {
   int64 expires_at_unix_ms = 5;
   // refusal is an RFC 7807 problem as JSON.
   bytes refusal = 6;
+  // seal_recipient is the public age key a recording segment is encrypted
+  // to (ADR-20261201081510 amendment 1); empty stores it as it is.
+  string seal_recipient = 7;
 }
 
 message SandboxRunPersistDone {
@@ -2052,6 +2055,8 @@ message SandboxRunPersistDone {
   bytes sealed_key = 6;
   // Present for workspace captures that measured the unpacked size.
   optional int64 unpacked_bytes = 7;
+  // sealed says the segment was encrypted to the grant's seal_recipient.
+  bool sealed = 8;
 }
 
 message SandboxRunPersistRecorded {

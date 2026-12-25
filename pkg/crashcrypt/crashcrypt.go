@@ -110,18 +110,22 @@ type Backend struct {
 var _ storage.StorageBackend = Backend{}
 
 func (b Backend) Put(ctx context.Context, key string, r io.Reader) error {
+	encrypt := Encrypt
+	if b.Chunked {
+		encrypt = EncryptChunked
+	}
+	return put(ctx, b.Inner, key, r, func(w io.Writer, r io.Reader) error { return encrypt(w, r, b.Identity.Recipient()) })
+}
+
+func put(ctx context.Context, inner storage.StorageBackend, key string, r io.Reader, encrypt func(io.Writer, io.Reader) error) error {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		encrypt := Encrypt
-		if b.Chunked {
-			encrypt = EncryptChunked
-		}
-		err := encrypt(pw, r, b.Identity.Recipient())
+		err := encrypt(pw, r)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()
-	putErr := b.Inner.Put(ctx, key+Suffix, pr)
+	putErr := inner.Put(ctx, key+Suffix, pr)
 	_ = pr.CloseWithError(errors.New("crashcrypt: put finished"))
 	encErr := <-done
 	if putErr != nil {
@@ -160,6 +164,28 @@ func (b Backend) MaterializeTo(ctx context.Context, key string, dst *os.File) (i
 
 func (b Backend) Delete(ctx context.Context, key string) error {
 	return errors.Join(ignoreNotFound(b.Inner.Delete(ctx, key+Suffix)), ignoreNotFound(b.Inner.Delete(ctx, key)))
+}
+
+// ErrWriteOnly: a Sealer holds only the public key.
+var ErrWriteOnly = errors.New("crashcrypt: this store encrypts to a public key and cannot read")
+
+// Sealer is Backend for a writer that must not read back what it wrote: it
+// holds only the recipient. Backend with the recipient's identity reads it.
+type Sealer struct {
+	Inner     storage.StorageBackend
+	Recipient *agekey.Recipient
+}
+
+var _ storage.StorageBackend = Sealer{}
+
+func (s Sealer) Put(ctx context.Context, key string, r io.Reader) error {
+	return put(ctx, s.Inner, key, r, func(w io.Writer, r io.Reader) error { return Encrypt(w, r, s.Recipient) })
+}
+
+func (Sealer) Get(context.Context, string) (io.ReadCloser, error) { return nil, ErrWriteOnly }
+
+func (s Sealer) Delete(ctx context.Context, key string) error {
+	return Backend{Inner: s.Inner}.Delete(ctx, key)
 }
 
 func ignoreNotFound(err error) error {

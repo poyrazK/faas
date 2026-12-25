@@ -3207,7 +3207,10 @@ SELECT account_id::text AS account_id, sum(bytes)::bigint AS bytes FROM sandbox_
 -- ADR-20261201081510: browser session recordings.
 
 -- name: SetSandboxSessionRecord :exec
-UPDATE sandbox_sessions SET record=true WHERE id=sqlc.arg(session_id)::text::uuid;
+-- key_sealed and recipient are the session's recording key
+-- (ADR-20261201081510 amendment 1), NULL when recordings are not encrypted.
+UPDATE sandbox_sessions SET record=true, record_recipient=sqlc.narg(recipient)::text, record_key_sealed=sqlc.narg(key_sealed)::bytea
+ WHERE id=sqlc.arg(session_id)::text::uuid;
 
 -- name: EnsureSandboxBrowserRecording :one
 -- A recording session's recording, made when agentd first starts it; a
@@ -3229,8 +3232,9 @@ SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_byt
 
 -- name: LockSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
-  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid FOR UPDATE;
+  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  coalesce((SELECT sb.record_recipient FROM sandbox_sessions sb WHERE sb.id = r.sandbox_id), '')::text AS recipient
+  FROM sandbox_browser_recordings r WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid FOR UPDATE OF r;
 
 -- name: GetSandboxBrowserRecordingSegment :one
 SELECT state, storage_key, reserved_bytes FROM sandbox_browser_recording_segments
@@ -3244,7 +3248,8 @@ VALUES (sqlc.arg(recording_id)::text::uuid, sqlc.arg(n)::integer, sqlc.arg(accou
 -- name: CompleteSandboxBrowserRecordingSegment :one
 -- A written segment becomes stored and counts toward its recording.
 WITH seg AS (
-  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text
+  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
+    sealed=sqlc.arg(sealed)::boolean
    WHERE g.recording_id=sqlc.arg(recording_id)::text::uuid AND g.n=sqlc.arg(n)::integer AND g.state='pending'
      AND g.reserved_bytes >= sqlc.arg(bytes)::bigint
      AND g.created_at >= now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
@@ -3291,12 +3296,13 @@ DELETE FROM sandbox_browser_recordings WHERE id=sqlc.arg(recording_id)::text::uu
 
 -- name: GetSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.max_bytes, r.bytes, r.frames, r.duration_ms, r.truncated,
-  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r
+  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  sb.record_recipient, sb.record_key_sealed
+  FROM sandbox_browser_recordings r LEFT JOIN sandbox_sessions sb ON sb.id=r.sandbox_id
  WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxBrowserRecordingSegments :many
-SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_recording_segments
+SELECT n, bytes, start_ms, end_ms, frames, storage_key, sealed FROM sandbox_browser_recording_segments
  WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND state='stored' ORDER BY n;
 
 -- name: ListSandboxBrowserRecordings :many

@@ -216,6 +216,8 @@ type Handler struct {
 	// recordings and agentd reserves their segments. Off, they are
 	// sandbox_unsupported.
 	BrowserRecording bool
+	// RecordingKeys makes and opens the recordings' keys (amendment 1).
+	RecordingKeys RecordingKeys
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
