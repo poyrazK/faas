@@ -43,7 +43,7 @@ func (f *fakeAgentRunner) Run(ctx context.Context, a sched.AgentRunAdmission, ru
 	if f.err != nil {
 		return agentrunproto.Result{}, f.err
 	}
-	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID), NodeID: "agents-1"}); err != nil {
+	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID, a.Attempt), NodeID: "agents-1"}); err != nil {
 		return agentrunproto.Result{}, err
 	}
 	f.booted = true

@@ -26253,7 +26253,8 @@
       "updated_at",
       "workflow_event",
       "workflow_run_id",
-      "workflow_step"
+      "workflow_step",
+      "workflow_wait_until"
     ],
     "kind": "operational"
   },
@@ -27208,10 +27209,12 @@
     "table": "agent_run_capability_summaries",
     "columns": [
       "account_id",
+      "acted_at",
       "first_call_at",
       "last_call_at",
       "refused_calls",
       "run_id",
+      "safe_tool_calls",
       "taint_source",
       "tainted_at",
       "tool_calls"

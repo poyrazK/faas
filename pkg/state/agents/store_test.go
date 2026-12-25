@@ -265,7 +265,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
 		// ADR-20261224185300: filesystem pauses.
-		"20261225191500100_sandbox_filesystem_pause.sql", "20261225191500200_sandbox_filesystem_pause_validate.sql",
+		"20261225202415200_sandbox_filesystem_pause.sql", "20261225191500200_sandbox_filesystem_pause_validate.sql",
 	} {
 
 		raw, err := migrations.FS.ReadFile(name)
@@ -313,7 +313,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-	"20261224201203800_agent_page_sessions.sql"}
+	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

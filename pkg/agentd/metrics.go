@@ -17,6 +17,7 @@ import (
 type Metrics struct {
 	runs             *prometheus.CounterVec
 	requeues         *prometheus.CounterVec
+	restarts         *prometheus.CounterVec
 	startSeconds     *prometheus.HistogramVec
 	runSeconds       prometheus.Histogram
 	queueDepth       prometheus.Gauge
@@ -134,6 +135,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "agent_runs_total",
 			Help: "Agent runs this replica finished, by terminal state (succeeded, failed, timed_out, out_of_memory, cancelled).",
 		}, []string{"outcome"}),
+		restarts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_run_restarts_total",
+			Help: "Agent runs started again after their machine was lost, by how it was lost (ADR-20261224110000).",
+		}, []string{"reason"}),
 		requeues: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "agent_run_requeues_total",
 			Help: "Claimed agent runs queued again before reaching a VM, by the gRPC code of the cause.",
@@ -288,7 +293,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, measure := range []string{measurePrivate, measureUnpausedPrivate, measureBillable, measureConfigured} {
 		m.memory.WithLabelValues(measure)
 	}
-	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
+	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
 		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
@@ -350,6 +355,15 @@ func (m *Metrics) requeued(cause string) {
 		return
 	}
 	m.requeues.WithLabelValues(cause).Inc()
+}
+
+// restarted counts running runs that started again after their machine was
+// lost, by how it was lost.
+func (m *Metrics) restarted(reason string, n int64) {
+	if m == nil || n < 1 {
+		return
+	}
+	m.restarts.WithLabelValues(reason).Add(float64(n))
 }
 
 // queue records the queue's depth and the oldest queued run's wait.
