@@ -1274,7 +1274,7 @@ Set up the AI gateway for an app in one step
 | Flag | Meaning | |
 |---|---|---|
 | `--app <APP>` | app slug (defaults to the linked app) |  |
-| `--provider <PROVIDER>` | AI provider | required; one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` |
+| `--provider <PROVIDER>` | AI provider; gregale needs no key | required; one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` · `gregale` |
 | `--integration <ID>` | existing AI integration to bind instead of creating one |  |
 | `--name <NAME>` | integration name (default the provider) |  |
 | `--origin <URL>` | provider origin, for Azure OpenAI or an OpenAI-compatible API |  |
@@ -5702,7 +5702,7 @@ A changed file blocks the batch. Check per-file results if rollback is partial.
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5732,6 +5732,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--mobile` | with --viewport: a mobile layout with touch |  |
 | `--user-agent <UA>` | the browser&#39;s user agent, over the device&#39;s; {chrome} is its version |  |
 | `--cli-app` | grant the guest CLI read-only access to this personal app |  |
+| `--identity <NAME>` | let processes in the session mint OIDC tokens for this identity name |  |
 | `--private-app <APP[@ENV]>` | let the session call this internal app at APP.internal, or APP.ENV.internal outside production (repeatable) |  |
 | `--private-group <GROUP>` | join the sessions of this group; each reaches the others at NAME.sandbox.internal |  |
 | `--private-name <NAME>` | with --private-group: this session&#39;s name in the group |  |
@@ -5745,8 +5746,8 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--storage-state <FILE>` | load these logins (a Playwright storageState file) into the browser once it runs |  |
 | `--credential <ENV=GROUP/KEY@HOSTS>` | broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS |  |
 | `--credential-value <ENV@HOSTS>` | broker the local variable ENV&#39;s value the same way; it never goes in argv |  |
-| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
-| `--type-credential-value <NAME=ENV@SITES[:totp]>` | a desktop&#39;s typed credential from the local variable ENV, the same way |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
+| `--type-credential-value <NAME=ENV@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from the local variable ENV, the same way |  |
 | `--idempotency-key <KEY>` | a key of your own; run again with the same key after a timeout and it returns the first run&#39;s sessions instead of starting more (24 h) |  |
 
 Examples:
@@ -6027,16 +6028,40 @@ Show one session
 
 `gregale sandbox session get <id>`
 
+#### sandbox session preview-token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session usage
 
-Show a session&#39;s measured running, paused and memory use and cost
+Show a session&#39;s measured use and cost, or the account&#39;s sandbox use by label
 
-`gregale sandbox session usage <id>`
+`gregale sandbox session usage [--by <LABEL>] [--from <TIME>] [--to <TIME>] [id]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--by <LABEL>` | group the account&#39;s use by this label&#39;s values |  |
+| `--from <TIME>` | start, RFC 3339 or YYYY-MM-DD (default the start of this UTC month) |  |
+| `--to <TIME>` | end, RFC 3339 or YYYY-MM-DD, exclusive (default now) |  |
 
 Examples:
 
 ```sh
 gregale sandbox session usage $SANDBOX_ID --json
+gregale sandbox session usage --by team --from 2026-12-01
 ```
 
 Running time draws on your plan&#39;s included GB-hours first, then costs the GB-hour overage rate. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes.
@@ -15280,20 +15305,21 @@ Compares status, tokens, cost, latency and output across integrations or models,
 
 Judge a route target against its first target on captured calls
 
-`gregale ai evaluate [--position <N>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--sample <N>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] [list|show] <route-id|evaluation-id>`
+`gregale ai evaluate [--position <N>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--sample <N>] [--max-loss-rate <N>] [--canary-percent <N>] [--every <duration>] [--no-wait] [--timeout <duration>] [list|show|schedules|unschedule] <route-id|evaluation-id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--position <N>` | the route target (2 to 5) to evaluate |  |
 | `--judge <INTEGRATION>` | the AI integration whose model judges the answers |  |
 | `--judge-model <MODEL>` | the judge model |  |
-| `--sample <N>` | captured calls to replay, 1 to 50 (default 20) |  |
+| `--sample <N>` | captured calls to replay, 1 to 200 (default 20) |  |
 | `--max-loss-rate <N>` | pass when losses and errors are at most this percent of the sample (default 20) |  |
 | `--canary-percent <N>` | start a canary with this share of calls when the evaluation passes |  |
+| `--every <duration>` | repeat the evaluation this often on newly captured calls, 6h to 168h |  |
 | `--no-wait` | print the evaluation without waiting for its verdict |  |
 | `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
 
-Optionally starts a canary when the target passes; also lists and shows evaluations.
+Optionally starts a canary when the target passes, or repeats on a schedule; also lists and shows evaluations and schedules.
 
 ### ai prompts
 

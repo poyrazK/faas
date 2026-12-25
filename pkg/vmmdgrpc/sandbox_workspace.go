@@ -141,10 +141,11 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxPersistTimeoutSec)*time.Second)
 	defer cancel()
 	// A pause capturing the VM refuses the persist, as it does a call.
-	if !act.tryBegin() {
+	ctx, end, ok := act.beginCall(ctx)
+	if !ok {
 		return nil, status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 	}
-	defer func() { act.end(time.Now()) }()
+	defer end()
 	s.beginActivity(instance)
 	defer s.endActivity(instance)
 	if err := s.thawSandbox(ctx, instance, act); err != nil {

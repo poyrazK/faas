@@ -170,7 +170,13 @@ func TestWorkflowAgentStepThatCannotRun(t *testing.T) {
 		for name, orchestrator := range map[string]*sched.WorkflowOrchestrator{
 			"no agents":     sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil),
 			"unknown agent": sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: agentstore.ErrNotFound}),
-			"not released":  sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: agentstore.ErrNotReleased}),
+			// adr: 20261222164500 — an offer the tenant cannot buy fails the
+			// step instead of retrying it forever.
+			"preset not sold":  refusing(store, agentstore.ErrPresetNotOfferable),
+			"other currency":   refusing(store, agentstore.ErrTenantCurrency),
+			"no customer key":  refusing(store, &agentstore.CustomerKeyError{Providers: []string{"openai"}}),
+			"key cannot apply": refusing(store, agentstore.ErrCustomerKeyIntegration),
+			"not released":     sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: agentstore.ErrNotReleased}),
 		} {
 			run := agentStepRun(t, store)
 			if err := orchestrator.DispatchTick(ctx); err != nil {
@@ -181,4 +187,8 @@ func TestWorkflowAgentStepThatCannotRun(t *testing.T) {
 			}
 		}
 	})
+}
+
+func refusing(store state.Store, err error) *sched.WorkflowOrchestrator {
+	return sched.NewWorkflowOrchestrator(store, &recordingExecutor{}, nil, nil, nil).WithAgents(&fakeAgents{err: err})
 }

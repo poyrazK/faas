@@ -23,6 +23,10 @@ import (
 // SandboxCLIAppGrantsKey controls admission and use of sandbox app grants.
 const SandboxCLIAppGrantsKey = "sandbox_cli_app_grants_enabled"
 
+// SandboxIdentityKey is the operator's switch for sandbox OIDC identities:
+// creating sessions with one, and minting their tokens (ADR-20261223213000).
+const SandboxIdentityKey = "sandbox_identity_enabled"
+
 // Sandbox session kinds and network modes (ADR-20261027090013 §1, §6).
 const (
 	SandboxKindEphemeral     = "ephemeral"
@@ -403,7 +407,12 @@ type CreateSandboxRequest struct {
 	RAMMB  int    `json:"ram_mb,omitempty"`
 	Tenant string `json:"tenant,omitempty"`
 	// CLIApp grants the session read-only CLI access to one personal app.
-	CLIApp       string            `json:"cli_app,omitempty"`
+	CLIApp string `json:"cli_app,omitempty"`
+	// Identity names the OIDC identity processes in the session can mint
+	// tokens for (ADR-20261223213000): 3-40 lowercase letters, digits and
+	// hyphens. It needs the sandboxes:identity scope and an ephemeral
+	// session, as does every later call that enters the session.
+	Identity     string            `json:"identity,omitempty"`
 	Network      *SandboxNetwork   `json:"network,omitempty"`
 	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
 	LifetimeS    int               `json:"lifetime_s,omitempty"`
@@ -610,13 +619,14 @@ const SandboxBrowserLivePort = 9223
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
 // ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
 // ADR-20261208072512 §2, ADR-20261210083758 §1, ADR-20261211201414 §3–§4,
-// ADR-20261202083459 amendment 1),
+// ADR-20261202083459 amendments 1–2),
 // as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
 	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
-	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck, SandboxBrowserActionRequestHelp}
+	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck, SandboxBrowserActionRequestHelp,
+	SandboxBrowserActionTypeSecret}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -1008,6 +1018,37 @@ type SandboxUsage struct {
 	Estimate SandboxUsageEstimate `json:"estimate"`
 }
 
+// SandboxUsageReport is GET /v1/sandbox-usage (ADR-20261223210000 §3): the
+// account's billed sandbox running time in [From, To), in total and, with
+// GroupBy, by that label's value, most use first. GroupsOmitted counts the
+// values past SandboxUsageGroupsMax, which the totals include.
+type SandboxUsageReport struct {
+	From    time.Time `json:"from"`
+	To      time.Time `json:"to"`
+	GroupBy string    `json:"group_by,omitempty"`
+	SandboxUsageTotal
+	RateMillicentsPerGBHour int64               `json:"rate_millicents_per_gb_hour"`
+	Groups                  []SandboxUsageGroup `json:"groups"`
+	GroupsOmitted           int64               `json:"groups_omitted,omitempty"`
+}
+
+// SandboxUsageTotal sums sessions' billed running time. ValueMillicents is
+// it at the overage rate, before the plan's included GB-hours, which the
+// whole account shares: it compares groups and is not an invoice amount.
+type SandboxUsageTotal struct {
+	GBHours         float64 `json:"gb_hours"`
+	Sessions        int64   `json:"sessions"`
+	ValueMillicents int64   `json:"value_millicents"`
+}
+
+// SandboxUsageGroup is the use of the sessions sharing one label value.
+// Unlabelled marks the sessions without the label, whose Value is empty.
+type SandboxUsageGroup struct {
+	Value      string `json:"value"`
+	Unlabelled bool   `json:"unlabelled,omitempty"`
+	SandboxUsageTotal
+}
+
 // SandboxUsageCharge is what the session's running time costs this month
 // (ADR-20261214155209 amendment 1). Basis is included while the account's
 // monthly allowance covers it (AmountMillicents 0) and overage once part of
@@ -1145,23 +1186,29 @@ type ForkSandboxResponse struct {
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
 type Sandbox struct {
-	ID               string            `json:"id"`
-	State            string            `json:"state"`
-	Kind             string            `json:"kind"`
-	Preset           string            `json:"preset"`
-	RAMMB            int               `json:"ram_mb"`
-	Network          SandboxNetwork    `json:"network"`
-	Tenant           string            `json:"tenant,omitempty"`
-	IdleTimeoutS     int               `json:"idle_timeout_s"`
-	ExpiresAt        time.Time         `json:"expires_at"`
-	Labels           map[string]string `json:"labels"`
-	Outcome          *SandboxOutcome   `json:"outcome,omitempty"`
-	CloseRequestedAt *time.Time        `json:"close_requested_at,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	ClosedAt         *time.Time        `json:"closed_at,omitempty"`
-	Token            string            `json:"token,omitempty"`
-	TokenExpiresAt   *time.Time        `json:"token_expires_at,omitempty"`
+	ID           string            `json:"id"`
+	State        string            `json:"state"`
+	Kind         string            `json:"kind"`
+	Preset       string            `json:"preset"`
+	RAMMB        int               `json:"ram_mb"`
+	Network      SandboxNetwork    `json:"network"`
+	Tenant       string            `json:"tenant,omitempty"`
+	IdleTimeoutS int               `json:"idle_timeout_s"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	Labels       map[string]string `json:"labels"`
+	Outcome      *SandboxOutcome   `json:"outcome,omitempty"`
+	// EndedInError is whether the session broke, once it has ended
+	// (ADR-20261223210000 §2): false for a close, an expiry or a limit,
+	// whatever the outcome code; absent until it ends.
+	EndedInError     *bool      `json:"ended_in_error,omitempty"`
+	CloseRequestedAt *time.Time `json:"close_requested_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	ClosedAt         *time.Time `json:"closed_at,omitempty"`
+	Token            string     `json:"token,omitempty"`
+	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
+	// Identity is the OIDC identity the session can mint tokens for.
+	Identity string `json:"identity,omitempty"`
 	// SnapshotID is the persisted workspace the session started from.
 	SnapshotID string `json:"snapshot_id,omitempty"`
 	// Image is the normalized seller image the session boots, if any.
@@ -1332,7 +1379,7 @@ type SandboxSyncConflict struct {
 	Base   string `json:"base"`
 }
 
-// SandboxOutcome says how a session ended. On a paused session it says why
+// SandboxOutcome says how a session ended, Code one of SandboxEndReasons. On a paused session it says why
 // its last resume did not start (code docker_unavailable: Docker did not
 // start, ADR-20261207161113 §1; private_unavailable: private access did not,
 // ADR-20261223130000 §2); it clears when the session resumes.
@@ -1470,6 +1517,26 @@ type SandboxPort struct {
 	// paused session refuses its connections until it resumes.
 	TCPPublicPort int    `json:"tcp_public_port,omitempty"`
 	TCPAddress    string `json:"tcp_address,omitempty"`
+}
+
+// CreateSandboxPreviewTokenRequest mints a private port's preview token for
+// one of the account's own users (ADR-20261223210000 §1). UserData is a JSON
+// object of at most SandboxPreviewUserDataMaxBytes; the port's app reads it
+// from the Gregale-Preview-User-Data header, which only the gateway sets.
+// TTLSeconds is at most SandboxPreviewTokenTTLSec, its default.
+type CreateSandboxPreviewTokenRequest struct {
+	UserData   json.RawMessage `json:"user_data,omitempty"`
+	TTLSeconds int             `json:"ttl_seconds,omitempty"`
+}
+
+// SandboxPreviewToken is a minted preview token. OpenURL is the port's
+// preview URL carrying the token, to open once in a browser.
+type SandboxPreviewToken struct {
+	Port      int       `json:"port"`
+	URL       string    `json:"url"`
+	Token     string    `json:"token"`
+	OpenURL   string    `json:"open_url"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // SandboxPortList is a session's exposed ports, by port.
@@ -1647,8 +1714,9 @@ type SandboxActionRequest struct {
 	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
 	// Reason is a desktop_request_help action's reason, one of
 	// SandboxDesktopHelpReasons, or a browser's request_help's, one of
-	// SandboxBrowserHelpReasons, and Name a desktop_type_secret action's
-	// typed credential (ADR-20261124075005 amendment 27). The desktop_ kinds are
+	// SandboxBrowserHelpReasons, and Name a desktop_type_secret or
+	// type_secret action's typed credential (ADR-20261124075005 amendment
+	// 27, ADR-20261202083459 amendment 2). The desktop_ kinds are
 	// the only actions the API takes on a desktop session.
 	Reason string `json:"reason,omitempty"`
 	Name   string `json:"name,omitempty"`

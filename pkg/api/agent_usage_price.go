@@ -1,0 +1,82 @@
+package api
+
+import (
+	"math"
+	"math/big"
+)
+
+// AgentUsagePrice prices what a hosted agent run used
+// (ADR-20261222164500 §3).
+type AgentUsagePrice struct {
+	AIMarkupBasisPoints        int64
+	ComputeMillicentsPerGBHour int64
+}
+
+// mbMillisPerGBHour is a GB-hour in MB-milliseconds.
+const mbMillisPerGBHour = 1024 * 3_600_000
+
+// Amount is the model cost plus the markup, and the measured memory at the
+// compute price, each rounded half up to a millicent. An amount past int64
+// is MaxInt64: the caller caps it at the run's maximum.
+func (p AgentUsagePrice) Amount(aiCostMillicents, computeMBMillis int64) int64 {
+	ai := roundedShare(aiCostMillicents, 10_000+p.AIMarkupBasisPoints, 10_000)
+	total := ai.Add(ai, roundedShare(computeMBMillis, p.ComputeMillicentsPerGBHour, mbMillisPerGBHour))
+	if !total.IsInt64() {
+		return math.MaxInt64
+	}
+	return total.Int64()
+}
+
+// roundedShare is a * b / of, rounded half up.
+func roundedShare(a, b, of int64) *big.Int {
+	n := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
+	return n.Add(n, big.NewInt(of/2)).Div(n, big.NewInt(of))
+}
+
+// agentRunOutcomes classifies every code a run that did not succeed can end
+// with: true when Gregale ended it. TestAgentRunOutcomesAreClassified fails
+// on a code that is missing here.
+var agentRunOutcomes = map[string]bool{
+	// Gregale lost the run, or could not give it what it was promised.
+	"infra":                 true,
+	"checkout":              true,
+	"context":               true,
+	"workspace":             true,
+	"workspace_unavailable": true,
+	"outputs_unavailable":   true,
+	"transport_failed":      true,
+	"lease_lost":            true,
+	"rejected":              true,
+
+	// The agent, its settings, the seller or the customer.
+	"":                         false, // the harness exited, timed out or ran out of memory
+	"cancelled":                false,
+	"tenant_suspended":         false,
+	"output_limit":             false,
+	"checkout_failed":          false,
+	"checkout_too_large":       false,
+	"context_unavailable":      false,
+	"image_unavailable":        false,
+	"invalid_run":              false,
+	"delivery_failed":          false,
+	"delivery_outcome_unknown": false,
+}
+
+// AgentRunPlatformFault reports whether Gregale ended a run that did not
+// succeed, so nobody pays for it (ADR-20261222164500 §3). reported: the run's
+// VM returned a result. A code that is not classified counts as Gregale's.
+func AgentRunPlatformFault(outcomeCode string, reported bool) bool {
+	if outcomeCode == "invalid_result" {
+		// The harness left an unreadable result.json; without a report, the
+		// VM's own result could not be read.
+		return !reported
+	}
+	platform, known := agentRunOutcomes[outcomeCode]
+	return platform || !known
+}
+
+// AgentRunOutcomeClassified reports whether a code is classified.
+func AgentRunOutcomeClassified(outcomeCode string) bool {
+	_, known := agentRunOutcomes[outcomeCode]
+	return known || outcomeCode == "invalid_result"
+}
