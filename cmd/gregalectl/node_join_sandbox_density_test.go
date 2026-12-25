@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
@@ -45,6 +47,10 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if !strings.Contains(content, wantPrepared) {
 		t.Fatalf("drop-in does not render FAAS_PREPARED_SANDBOX_NETWORKS from vmmd_prepared_sandbox_networks:\n%s", content)
 	}
+	wantPool := "Environment=FAAS_PREPARED_NETWORKS={{ vmmd_prepared_networks | default(4) | int }}"
+	if !strings.Contains(content, wantPool) {
+		t.Fatalf("drop-in does not render FAAS_PREPARED_NETWORKS from vmmd_prepared_networks:\n%s", content)
+	}
 	wantWatermark := "Environment=FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT={{ vmmd_sandbox_reclaim_watermark_percent | default(0) | int }}"
 	if !strings.Contains(content, wantWatermark) {
 		t.Fatalf("drop-in does not render FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT from vmmd_sandbox_reclaim_watermark_percent:\n%s", content)
@@ -72,6 +78,12 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	}
 	if vars["vmmd_sandbox_freeze_reclaim"] != true {
 		t.Fatalf("vmmd_sandbox_freeze_reclaim = %v, want true for every compute node", vars["vmmd_sandbox_freeze_reclaim"])
+	}
+	// Sessions share the pool with apps: one spare for each policy of a plan
+	// (app, registries, web), or sessions evict the apps' (ADR-149).
+	if want := 3 * len([]api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale}); vars["vmmd_prepared_sandbox_networks"] == true &&
+		vars["vmmd_prepared_networks"] != want {
+		t.Errorf("vmmd_prepared_networks = %v, want %d while sessions share the pool", vars["vmmd_prepared_networks"], want)
 	}
 	// Amendment 6: one canary node until the owner adds the next.
 	if nodes, _ := vars["vmmd_sandbox_core_scheduling_nodes"].([]any); len(nodes) != 1 || nodes[0] != "bhs-3.faas" {
