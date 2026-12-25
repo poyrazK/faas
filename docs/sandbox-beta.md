@@ -274,6 +274,8 @@ These are built but switched off. Write to us if you need one.
   `gregale sandbox egress address list` and
   `gregale sandbox session create --static-egress shared`. Allow the
   `shared` (IPv4) and `shared6` (IPv6) addresses.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 
