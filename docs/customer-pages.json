@@ -26,6 +26,7 @@
     {"path": "agent-mcp-actions", "source": "docs/agent-mcp-actions.md", "unpublished": "preview capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},
+    {"path": "agent-plan-upgrade", "source": "docs/agent-plan-upgrade.md", "unpublished": "behind the agent_plan_purchase platform flag; published when agent plan upgrades reach every account"},
     {"path": "agent-guardrails", "source": "docs/agent-guardrails.md"},
     {"path": "agent-activity", "source": "docs/agent-activity.md"},
     {"path": "agent-undo", "source": "docs/agent-undo.md"},

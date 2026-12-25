@@ -74708,6 +74708,126 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/{id}/plan-mandate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionPlanMandate
+      summary: Read which plan a connected agent may upgrade to without asking.
+      description: |
+        The plan mandate of one of the account's agents: the highest plan it
+        may move the account to without a person's approval, that plan's
+        monthly price, and when the mandate ends. `active` is false when the
+        agent has no mandate, or it expired. An agent key may read only its
+        own. Answers 404 on accounts without agent plan purchases.
+      responses:
+        '200':
+          description: The agent's plan mandate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentPlanMandateResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionPlanMandate
+      summary: Let a connected agent upgrade the plan without asking.
+      description: |
+        Lets the agent move the account to a higher plan, up to `max_plan`,
+        without a person's approval, until the mandate expires. It covers
+        upgrades only, and replaces a mandate the agent already has. The
+        account gets an email each time the agent uses it. Lowering or
+        cancelling the plan ends every mandate of the account. Needs an admin
+        credential, a verified email and a recent sign-in check, as a plan
+        change does. Answers 409 for an agent that acts in an organization or
+        for one app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentPlanMandateRequest' }
+            example: {"max_plan":"pro","expires_in_days":30}
+      responses:
+        '200':
+          description: The agent's plan mandate after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentPlanMandateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: clearAgentConnectionPlanMandate
+      summary: Remove a connected agent's plan mandate.
+      description: |
+        Every plan upgrade the agent asks for needs a person's approval again.
+        Needs an admin credential. Removing a mandate the agent does not have
+        also answers 204.
+      responses:
+        '204': { description: No body. The agent has no plan mandate. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/self/plan-upgrade:
+    post:
+      tags: [keys]
+      operationId: agentUpgradePlan
+      summary: Upgrade the account's plan as an agent.
+      description: |
+        Moves the calling agent's account to a higher plan. Only an agent key
+        can call it, and only for a personal account.
+
+        A plan mandate that covers the plan lets the request through.
+        Otherwise it answers 428 `approval_required` with a link a person
+        opens to approve it, whatever kinds of approval the agent asks for;
+        repeat the same request after they approve.
+
+        Payment works as for a plan change: a subscription is charged the
+        prorated difference now and the answer is 202 until the provider
+        confirms it, a declined charge answers 402, and an account without a
+        subscription gets 402 `payment_required` with a `checkout_url` for a
+        person to open. A plan that is not higher answers 409. Answers 404 on
+        accounts without agent plan purchases.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentPlanUpgradeRequest' }
+            example: {"plan":"hobby"}
+      responses:
+        '202':
+          description: The provider accepted the upgrade; the plan changes when it confirms payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: A person must approve this upgrade; `agent_approval` carries the review link.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/self/limits:
     get:
       tags: [keys]
@@ -163424,6 +163544,34 @@ components:
         monthly_cents: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: "A monthly budget in cents." }
         unlimited: { type: boolean, description: "No budget of its own; the organization's ceiling still applies." }
         default: { type: boolean, description: "Return to the plan's default budget." }
+
+    AgentPlanMandateRequest:
+      description: "Lets an agent connection upgrade the plan without asking, up to max_plan."
+      type: object
+      required: [max_plan]
+      additionalProperties: false
+      properties:
+        max_plan: { type: string, enum: [hobby, pro, scale], description: "The highest plan the agent may move the account to." }
+        expires_in_days: { type: integer, minimum: 1, maximum: 365, default: 90, description: "Days until the mandate ends." }
+
+    AgentPlanMandateResponse:
+      description: "The plan an agent connection may upgrade the account to without asking."
+      type: object
+      required: [active]
+      properties:
+        active: { type: boolean, description: "False when the agent has no mandate or it expired: every upgrade asks a person." }
+        max_plan: { type: string, enum: [hobby, pro, scale], description: "The mandate's ceiling; absent when it is not active." }
+        max_monthly_price_cents: { type: integer, format: int64, description: "That plan's monthly list price in cents, before tax." }
+        expires_at: { type: string, format: date-time, description: "When the mandate ends." }
+        created_at: { type: string, format: date-time, description: "When a person last set it." }
+
+    AgentPlanUpgradeRequest:
+      description: "The plan an agent moves its account to."
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: { type: string, enum: [hobby, pro, scale], description: "A plan above the account's current one." }
 
     AgentLimitValue:
       description: One of an agent connection's limits.

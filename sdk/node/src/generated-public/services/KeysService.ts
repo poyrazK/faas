@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AccountResponse } from '../models/AccountResponse.js';
 import type { AgentActivityResponse } from '../models/AgentActivityResponse.js';
 import type { AgentApprovalChannelsRequest } from '../models/AgentApprovalChannelsRequest.js';
 import type { AgentApprovalChannelsResponse } from '../models/AgentApprovalChannelsResponse.js';
@@ -21,6 +22,9 @@ import type { AgentGitHubActionsTrustResponse } from '../models/AgentGitHubActio
 import type { AgentHumanAnswer } from '../models/AgentHumanAnswer.js';
 import type { AgentHumanInput } from '../models/AgentHumanInput.js';
 import type { AgentMCPOAuthBinding } from '../models/AgentMCPOAuthBinding.js';
+import type { AgentPlanMandateRequest } from '../models/AgentPlanMandateRequest.js';
+import type { AgentPlanMandateResponse } from '../models/AgentPlanMandateResponse.js';
+import type { AgentPlanUpgradeRequest } from '../models/AgentPlanUpgradeRequest.js';
 import type { AgentUndoPlan } from '../models/AgentUndoPlan.js';
 import type { AgentUndoRequest } from '../models/AgentUndoRequest.js';
 import type { AgentUndoResult } from '../models/AgentUndoResult.js';
@@ -629,6 +633,188 @@ export class KeysService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read which plan a connected agent may upgrade to without asking.
+   * The plan mandate of one of the account's agents: the highest plan it
+   * may move the account to without a person's approval, that plan's
+   * monthly price, and when the mandate ends. `active` is false when the
+   * agent has no mandate, or it expired. An agent key may read only its
+   * own. Answers 404 on accounts without agent plan purchases.
+   *
+   * @returns AgentPlanMandateResponse The agent's plan mandate.
+   * @throws ApiError
+   */
+  public static agentConnectionPlanMandate({
+    id,
+  }: {
+    /**
+     * API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+     */
+    id: string,
+  }): CancelablePromise<AgentPlanMandateResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-connections/{id}/plan-mandate',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Let a connected agent upgrade the plan without asking.
+   * Lets the agent move the account to a higher plan, up to `max_plan`,
+   * without a person's approval, until the mandate expires. It covers
+   * upgrades only, and replaces a mandate the agent already has. The
+   * account gets an email each time the agent uses it. Lowering or
+   * cancelling the plan ends every mandate of the account. Needs an admin
+   * credential, a verified email and a recent sign-in check, as a plan
+   * change does. Answers 409 for an agent that acts in an organization or
+   * for one app.
+   *
+   * @returns AgentPlanMandateResponse The agent's plan mandate after the change.
+   * @throws ApiError
+   */
+  public static setAgentConnectionPlanMandate({
+    id,
+    requestBody,
+  }: {
+    /**
+     * API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+     */
+    id: string,
+    requestBody: AgentPlanMandateRequest,
+  }): CancelablePromise<AgentPlanMandateResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/agent-connections/{id}/plan-mandate',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Remove a connected agent's plan mandate.
+   * Every plan upgrade the agent asks for needs a person's approval again.
+   * Needs an admin credential. Removing a mandate the agent does not have
+   * also answers 204.
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static clearAgentConnectionPlanMandate({
+    id,
+  }: {
+    /**
+     * API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+     */
+    id: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agent-connections/{id}/plan-mandate',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Upgrade the account's plan as an agent.
+   * Moves the calling agent's account to a higher plan. Only an agent key
+   * can call it, and only for a personal account.
+   *
+   * A plan mandate that covers the plan lets the request through.
+   * Otherwise it answers 428 `approval_required` with a link a person
+   * opens to approve it, whatever kinds of approval the agent asks for;
+   * repeat the same request after they approve.
+   *
+   * Payment works as for a plan change: a subscription is charged the
+   * prorated difference now and the answer is 202 until the provider
+   * confirms it, a declined charge answers 402, and an account without a
+   * subscription gets 402 `payment_required` with a `checkout_url` for a
+   * person to open. A plan that is not higher answers 409. Answers 404 on
+   * accounts without agent plan purchases.
+   *
+   * @returns AccountResponse The provider accepted the upgrade; the plan changes when it confirms payment.
+   * @throws ApiError
+   */
+  public static agentUpgradePlan({
+    requestBody,
+    idempotencyKey,
+  }: {
+    requestBody: AgentPlanUpgradeRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<AccountResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agent-connections/self/plan-upgrade',
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        428: `A person must approve this upgrade; \`agent_approval\` carries the review link.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

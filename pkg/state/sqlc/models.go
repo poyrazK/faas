@@ -1507,6 +1507,14 @@ type AgentPauseNotification struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentPlanMandate struct {
+	KeyID     pgtype.UUID
+	MaxPlan   string
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	CreatedBy pgtype.UUID
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
