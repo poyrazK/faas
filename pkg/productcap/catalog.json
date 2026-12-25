@@ -172,7 +172,8 @@
         "/v1/oauth-clients",
         "/v1/tenant-connections",
         "/oauth/connect",
-        "/oauth/connections"
+        "/oauth/connections",
+        "/v1/sandbox-usage"
       ],
       "cli": [
         "agents",
@@ -190,7 +191,8 @@
         "schedd"
       ],
       "settings": [
-        "manifest.agent"
+        "manifest.agent",
+        "app.sandbox_caller_environments"
       ]
     },
     {
