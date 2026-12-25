@@ -23824,6 +23824,37 @@ func (q *Queries) NextSandboxActions(ctx context.Context, db DBTX, sessionIds []
 	return items, nil
 }
 
+const notifyAgentConversationChanged = `-- name: NotifyAgentConversationChanged :exec
+SELECT pg_notify('agent_conversation_changed', $1::text)
+`
+
+// Amendment 1: wakes the streams open on a conversation at commit.
+func (q *Queries) NotifyAgentConversationChanged(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, notifyAgentConversationChanged, conversationID)
+	return err
+}
+
+const notifyAgentConversationReply = `-- name: NotifyAgentConversationReply :exec
+SELECT pg_notify('agent_conversation_changed', m.conversation_id::text) FROM agent_conversation_messages m
+ WHERE m.run_id=$1::text::uuid AND m.role='assistant'
+`
+
+// The same, for the conversation a run answered.
+func (q *Queries) NotifyAgentConversationReply(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, notifyAgentConversationReply, runID)
+	return err
+}
+
+const notifyAgentRunQueued = `-- name: NotifyAgentRunQueued :exec
+SELECT pg_notify('agent_run_queued', '')
+`
+
+// ADR-20261224213000 amendment 1: wakes agentd to claim a queued run at commit.
+func (q *Queries) NotifyAgentRunQueued(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, notifyAgentRunQueued)
+	return err
+}
+
 const notifySandboxActionCreated = `-- name: NotifySandboxActionCreated :exec
 SELECT pg_notify('sandbox_action_created', $1::text)
 `
