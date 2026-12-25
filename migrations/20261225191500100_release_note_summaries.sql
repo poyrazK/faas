@@ -5,7 +5,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_note_summaries (
+CREATE TABLE IF NOT EXISTS release_note_summaries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
@@ -25,11 +25,11 @@ CREATE TABLE release_note_summaries (
     CHECK ((status = 'failed') = (error_code <> ''))
 );
 
-CREATE UNIQUE INDEX release_note_summaries_writing_idx ON release_note_summaries (deployment_id, baseline_id) WHERE status = 'writing';
-CREATE INDEX release_note_summaries_pair_idx ON release_note_summaries (deployment_id, baseline_id, created_at DESC);
-CREATE INDEX release_note_summaries_baseline_idx ON release_note_summaries (baseline_id);
-CREATE INDEX release_note_summaries_account_idx ON release_note_summaries (account_id, created_at);
-CREATE INDEX release_note_summaries_queue_idx ON release_note_summaries (created_at) WHERE status = 'writing';
+CREATE UNIQUE INDEX IF NOT EXISTS release_note_summaries_writing_idx ON release_note_summaries (deployment_id, baseline_id) WHERE status = 'writing';
+CREATE INDEX IF NOT EXISTS release_note_summaries_pair_idx ON release_note_summaries (deployment_id, baseline_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS release_note_summaries_baseline_idx ON release_note_summaries (baseline_id);
+CREATE INDEX IF NOT EXISTS release_note_summaries_account_idx ON release_note_summaries (account_id, created_at);
+CREATE INDEX IF NOT EXISTS release_note_summaries_queue_idx ON release_note_summaries (created_at) WHERE status = 'writing';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
