@@ -7400,6 +7400,46 @@ gregale sandbox egress address list --json
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
 
+### sandbox preview
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+#### sandbox preview policy
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+`gregale sandbox preview policy <get|set|clear>`
+
+##### sandbox preview policy get
+
+Show the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy get`
+
+##### sandbox preview policy set
+
+Replace the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy set [--allow-ip <RANGE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow-ip <RANGE>` | an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48
+```
+
+The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port&#39;s own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only.
+
+##### sandbox preview policy clear
+
+Remove the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy clear`
+
 ### sandbox sdk
 
 List or download the sandbox SDK packages (E2B clients, adapters)

@@ -194,6 +194,40 @@ The SDKs ask for one the same way:
 - E2B client, Python: `sbx.expose_port(5432, tcp=True)`, then `sbx.get_tcp_address(5432)`. `tcp=False` gives it up.
 - Agents SDK client: `await session.exposeTcpPort(5432)` answers `{ host, publicPort, address }`. `session.releaseTcpPort(5432)` gives it up.
 
+## Limit who reaches a port by IP address
+
+On paid plans, a port can answer only the addresses you list: your office, a VPN, or a webhook provider's published ranges. Send `allowed_ips` when you expose it:
+
+```
+POST /v1/sandboxes/{id}/ports
+{"port": 3000, "allowed_ips": ["203.0.113.0/24", "2001:db8:12::/48"]}
+```
+
+- The list covers the port's preview URL and its public TCP port. `POST /v1/sandboxes/{id}/live` takes `allowed_ips` for a browser's live view.
+- It is an extra check. A private port still needs its preview token, and a public port answers anyone on the list without one.
+- An address that is not on the list gets a 404, as if the port did not exist, and cannot wake a paused session. A TCP connection is closed.
+- Leave `allowed_ips` out to keep the port's list when you expose it again. Send `[]` to remove it. A change takes effect within about 5 seconds; connections that are already open stay open.
+- **List IPv6 too.** A network with IPv6 usually connects over it, so a list with only your IPv4 address blocks you.
+- A list holds up to 8 ranges on Hobby, 16 on Pro and 64 on Scale (`SandboxPreviewAllowedIPsMax`).
+
+To cover every port of every session, set the account's list. Running sessions take it too, and a client must then be on both lists, so a port can narrow the account's list but not widen it:
+
+```
+gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48
+gregale sandbox preview policy get
+gregale sandbox preview policy clear
+```
+
+The API is `GET` and `PUT /v1/sandbox-preview-policy` with `{"allowed_ips": [...]}`.
+
+The SDKs take a port's list the same way:
+
+- E2B client, TypeScript: `await sbx.exposePort(3000, { allowedIps: ['203.0.113.0/24'] })`. Expose the port this way rather than with `ports` at create, which takes no list.
+- E2B client, Python: `sbx.expose_port(3000, allowed_ips=["203.0.113.0/24"])`.
+- Agents SDK client: the `portAllowedIps` option, for every port the session exposes.
+
+`gregale sandbox session port-forward` and the session's own API are authorized by your key, so the lists do not apply to them.
+
 The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
 
 ## Snapshots and checkpoints
