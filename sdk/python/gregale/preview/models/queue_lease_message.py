@@ -24,7 +24,7 @@ class QueueLeaseMessage:
     receipt: str
     """Opaque; acts only while this lease is current."""
     payload: Any
-    """The message as sent; any JSON value, including null."""
+    """The leased message as sent; any JSON value, including null."""
     attempt: int
     enqueued_at: datetime.datetime
     lease_expires_at: datetime.datetime

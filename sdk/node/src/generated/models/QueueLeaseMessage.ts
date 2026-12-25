@@ -12,7 +12,7 @@ export type QueueLeaseMessage = {
    */
   receipt: string;
   /**
-   * The message as sent; any JSON value, including null.
+   * The leased message as sent; any JSON value, including null.
    */
   payload: any;
   headers?: Record<string, string>;

@@ -88592,7 +88592,7 @@ components:
       properties:
         id: {type: string}
         receipt: {type: string, description: "Opaque; acts only while this lease is current."}
-        payload: {description: "The message as sent; any JSON value, including null."}
+        payload: {description: "The leased message as sent; any JSON value, including null."}
         headers: {type: object, additionalProperties: {type: string}}
         attempt: {type: integer, minimum: 1}
         enqueued_at: {type: string, format: date-time}
