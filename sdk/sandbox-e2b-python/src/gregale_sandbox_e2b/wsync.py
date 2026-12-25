@@ -672,6 +672,42 @@ def plan_sync(base: Index, local: Index, remote: Index, direction: str, policy: 
     return plan
 
 
+@dataclass(frozen=True)
+class Selected:
+    """One path a sync may change: a file, or a directory with everything
+    under it. version is the sandbox's version of the file that was reviewed."""
+
+    path: str
+    version: Optional[str] = None
+
+
+def _picks(only: Sequence[Selected], p: str) -> bool:
+    def under(q: str) -> bool:
+        return any(o.path == "." or q == o.path or q.startswith(o.path + "/") for o in only)
+
+    return under(p) or (p.endswith(CONFLICT_COPY_SUFFIX) and under(p[: -len(CONFLICT_COPY_SUFFIX)]))
+
+
+def narrow(only: Optional[Sequence[Selected]], base: Index, local: Index, remote: Index) -> Tuple[Index, Index, List[str]]:
+    """pkg/wsync's Selection.Narrow: every path not picked is as it was after
+    the last sync, on both sides. The third answer is those that changed."""
+    if only is None:
+        return local, remote, []
+    here: Index = {}
+    there: Index = {}
+    left_out: List[str] = []
+    for p in _union(base, local, remote):
+        picked = _picks(only, p)
+        l, r = (local.get(p), remote.get(p)) if picked else (base.get(p), base.get(p))
+        if l is not None:
+            here[p] = l
+        if r is not None:
+            there[p] = r
+        if not picked and version(local.get(p)) != version(remote.get(p)):
+            left_out.append(p)
+    return here, there, left_out
+
+
 #: The most files a sync loses on one side unasked (pkg/wsync's BulkDeleteMax).
 BULK_DELETE_MAX = 50
 #: The most of the agreed tree it loses unasked, once it loses BULK_DELETE_MIN files.

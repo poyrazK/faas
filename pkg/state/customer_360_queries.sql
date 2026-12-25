@@ -180,12 +180,14 @@ GROUP BY r.agent_id, a.name
 ORDER BY ai_cost_millicents DESC, r.agent_id;
 
 -- name: Customer360AccountAgentRuns :many
--- Every tenant's finished hosted agent runs and their model spend over the
--- window, for the ranked list (ADR-20261222164500).
+-- Every tenant's finished hosted agent runs, their model spend and their
+-- measured memory-time over the window, for the ranked list (ADR-20261222164500).
 SELECT r.tenant_id::uuid AS platform_tenant_id, count(*)::bigint AS runs,
-       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents,
+       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
 FROM agent_runs r
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_run_usage u ON u.run_id = r.id
 LEFT JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
 WHERE r.account_id = sqlc.arg(account_id) AND r.tenant_id IS NOT NULL
   AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at < sqlc.arg(until)::timestamptz

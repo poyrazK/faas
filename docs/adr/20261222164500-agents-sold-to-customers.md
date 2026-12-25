@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
-- **Status:** accepted (owner, 2026-12-22); slices 1 to 6 built, see
-  Amendments 1 to 6
+- **Status:** accepted (owner, 2026-12-22); slices 1 to 6 built, slice 7
+  written and not yet run, see Amendments 1 to 7
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -554,3 +554,36 @@ memory.
 - **Page calls** have a budget per session (`AgentCustomerPageCallsPerMinute`)
   and do not use the seller's API request budget.
 - **Offboarding** a customer deletes its model keys.
+
+## Amendment 7 (2026-12-25): commands, memory in margin, guide, slice 7
+
+**Commands.** `gregale agent offer` covers the seller's routes: offers, plan
+agents, limits, page links, charges, waivers and customers' keys. The catalog
+gives them to `agent-offers`, so they stay hidden until it is released. The API
+replaces an offer, a plan's agent and the settings as a whole; `set` reads the
+current terms first and changes only the flags given. Two changes made at the
+same moment can therefore lose one of them. `set` fills in no price term by
+itself, as the API has no default for `charge_failed_runs`. Offers in
+`gregale.yaml` wait for agents as code.
+
+**Memory in margin.** ADR-20261214155209 set `AgentUsedRAMConversion` to 1, so
+Customer 360 now prices a run's measured memory at the overage rate, $0.05 per
+GB-hour, and adds it to a customer's cost when the cost currency is USD (method
+`..._plus_ai_gateway_plus_agent_compute_v4`). This replaces "compute is shown
+as a quantity only" in Amendment 1.
+
+- It is the memory's value, also when the plan's included GB-hours cover it, as
+  a sandbox session's usage value is. A margin is never too good because the
+  allowance was not used up yet.
+- Runs on the customer's own model key count: the seller still pays for memory.
+- Margins of accounts that run agents for tenants fall by this amount, and so
+  negative margin alerts can fire that did not before.
+
+**Guide and starter.** `docs/sell-agents.md` (unpublished while the capability
+is internal) and the unlisted starter `agent-seller-node`: a site with a
+sign-in that opens the customer's page.
+
+**Slice 7.** `TestAgentsSoldToCustomers` sells one agent per pricing model to
+one customer each. It calls no model, so it does not cover model cost, the
+markup or a customer's model key. It needs a release with `agent-offers` on for
+the test account and has not run yet.

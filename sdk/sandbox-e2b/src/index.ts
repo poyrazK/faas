@@ -28,7 +28,7 @@ export { keptSyncs, undoSync } from './synckeep.js';
 export type { RunSyncedOpts, RunSyncedResult } from './syncrun.js';
 export type { SyncWatch, SyncWatchOpts } from './syncwatch.js';
 export type { KeptSync, UndoSyncOpts, UndoSyncResult } from './synckeep.js';
-export type { BulkDelete as SyncBulkDelete } from './wsync.js';
+export type { BulkDelete as SyncBulkDelete, Selected as SyncSelected } from './wsync.js';
 export type { SyncOpts, SyncPlannedOp, SyncResult, SyncSide } from './sync.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
 export { BROWSER_CDP_PORT, STORAGE_STATE_MAX_BYTES } from './browser.js';

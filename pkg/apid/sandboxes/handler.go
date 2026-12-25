@@ -72,6 +72,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobSchedulesAllowed reports whether the account may still use sandbox
+	// jobs when a schedule is due. Nil allows every account.
+	JobSchedulesAllowed func(state.Account) bool
 	// JobPullRequest reads a pull request's current state from GitHub.
 	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
@@ -165,6 +168,9 @@ type Handler struct {
 	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
 	// desktop sessions (ADR-20261215080439 §10).
 	DesktopRuns bool
+	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
+	// sessions (ADR-20261223230500 §9).
+	BrowserRuns bool
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
