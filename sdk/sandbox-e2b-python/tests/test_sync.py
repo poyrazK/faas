@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, kept_syncs, undo_sync
+from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, SyncSelected, kept_syncs, undo_sync
 from gregale_sandbox_e2b import chunks as ch
 from gregale_sandbox_e2b import syncdirs as sd
 from gregale_sandbox_e2b import wsync as w
@@ -651,6 +651,32 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertFalse(r.before.applied)
         self.assertIsNone(r.command)
         self.assertEqual(len(runs), 1)
+
+    def test_only_syncs_the_picked_paths_at_the_reviewed_version(self) -> None:
+        for p in ("src/a", "src/b", "c", "d"):
+            put(self.local, p, "one")
+        sb = Sandbox.connect(ID, **FakeSandbox(self.remote).opts())
+        sb.sync(self.local, state_dir=self.state)
+        for p in ("src/a", "src/b", "c"):
+            put(self.remote, p, "theirs")
+        put(self.local, "d", "mine")
+        plan = sb.sync(self.local, state_dir=self.state, dry_run=True)
+        version = next(o.version for o in plan.planned if o.path == "c")
+        self.assertTrue(version)
+
+        r = sb.sync(self.local, state_dir=self.state, only=["./src/"])
+        self.assertEqual((r.applied, r.left_out, r.in_sync), (True, ["c", "d"], 0))
+        self.assertEqual([read(self.local, "src/a"), read(self.local, "src/b"), read(self.local, "c"), read(self.remote, "d")], ["theirs", "theirs", "one", "one"])
+
+        put(self.remote, "c", "changed since")
+        with self.assertRaisesRegex(Exception, "changed c since"):
+            sb.sync(self.local, state_dir=self.state, only=[SyncSelected("c", version)])
+        with self.assertRaises(ValueError):
+            sb.sync(self.local, state_dir=self.state, only=["../x"])
+        self.assertEqual(read(self.local, "c"), "one")
+
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertEqual((r.applied, r.left_out, read(self.local, "c"), read(self.remote, "d")), (True, [], "changed since", "mine"))
 
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
