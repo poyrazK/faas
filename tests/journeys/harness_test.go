@@ -1278,6 +1278,7 @@ func (tg *target) sweep(hours string) error {
 	}
 	tg.sweepDatabases(cutoff)
 	tg.sweepJobDefinitions(cutoff)
+	tg.sweepAgentContexts(cutoff)
 	return nil
 }
 
@@ -1351,6 +1352,29 @@ func (tg *target) sweepJobDefinitions(cutoff time.Time) {
 				fmt.Fprintf(os.Stderr, "journeys: swept stale sandbox job %s %s\n", kind, name)
 			}
 		}
+	}
+}
+
+// sweepAgentContexts deletes agent context packages of earlier runs. An
+// account without agent contexts has none.
+func (tg *target) sweepAgentContexts(cutoff time.Time) {
+	docs, err := tg.cliJSON("agent", "package", "list")
+	if err != nil {
+		return
+	}
+	var packages []map[string]any
+	for _, doc := range docs {
+		packages = append(packages, map[string]any{"slug": str(doc, "name")})
+	}
+	for _, name := range staleSlugs(packages, cutoff, tg.runID) {
+		rm := exec.Command(tg.cli, "--non-interactive", "agent", "package", "delete", name)
+		rm.Env = tg.cliEnv(tg.token)
+		rm.Dir = tg.home
+		if out, err := rm.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "journeys: sweep agent context %s: %v: %s\n", name, err, tg.redact(tail(string(out), 300)))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "journeys: swept stale agent context %s\n", name)
 	}
 }
 
