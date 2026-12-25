@@ -477,3 +477,44 @@ func TestPullRequestRunInputUntrusted(t *testing.T) {
 		}
 	}
 }
+
+// A conversation counts as one run: its first turn is compared, and a version
+// that refuses it leaves it to the other one.
+func TestRolloutOfConversations(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	start := func(version int, limits agents.AdmitLimits) agents.Conversation {
+		t.Helper()
+		c, _, err := r.s.StartConversation(ctx, agents.NewConversation{AccountID: account, Agent: "triage", Version: version,
+			Message: &agents.NewMessage{Content: "hi"}, Limits: agents.ConversationLimits{Open: 50, Runs: limits}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	d := declared("two")
+	d[0].Spec.Rollout, d[0].Spec.TimeoutSec = fifth, 900
+	if _, err := r.s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10); err != nil {
+		t.Fatal(err)
+	}
+	setDeployment(t, r.pool, r.live, "superseded", "complete", 0)
+	r.live = deployment(t, r.pool, `{"triage":2}`, "live", "complete", 100)
+	short := roomy
+	short.TimeoutMaxSec = 600
+	if c := start(0, short); c.AgentVersion != 1 {
+		t.Fatalf("a conversation version 2 refuses got version %d", c.AgentVersion)
+	}
+	first := start(0, roomy)
+	if named := start(2, roomy); first.AgentVersion != 2 || named.AgentVersion != 2 {
+		t.Fatalf("versions %d, %d", first.AgentVersion, named.AgentVersion)
+	}
+	r.finish(2, agents.StateSucceeded, "", 1000)
+	if _, _, err := r.s.SendMessage(ctx, account, first.ID, agents.NewMessage{Content: "more"}, agents.ConversationLimits{Open: 50, Runs: roomy}); err != nil {
+		t.Fatal(err)
+	}
+	r.finish(2, agents.StateSucceeded, "", 1000)
+	got, err := r.s.Rollout(ctx, account, "triage")
+	if err != nil || got.New.Finished != 1 {
+		t.Fatalf("compared %d runs of version 2, want the first turn only; %v", got.New.Finished, err)
+	}
+}

@@ -2404,7 +2404,8 @@ CREATE TABLE agent_conversations (
  created_at timestamptz NOT NULL DEFAULT now(),
  last_message_at timestamptz,
  expires_at timestamptz NOT NULL,
- deleted_at timestamptz
+ deleted_at timestamptz,
+ version_fixed boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

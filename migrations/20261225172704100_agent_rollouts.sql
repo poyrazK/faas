@@ -2,7 +2,7 @@
 -- migration-compat: expand
 
 -- +goose Up
--- The foreign key and the new columns lock their tables briefly.
+-- The foreign key and the new column lock agents and agent_versions briefly.
 SET LOCAL lock_timeout = '5s';
 
 -- +goose StatementBegin
@@ -51,9 +51,6 @@ COMMENT ON TABLE agent_rollouts IS
     'ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.';
 
 ALTER TABLE agent_versions ADD COLUMN IF NOT EXISTS rollout jsonb;
--- The caller, an offer or another environment chose the run's version, so a
--- rollout does not compare the run.
-ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS version_fixed boolean NOT NULL DEFAULT false;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
@@ -68,6 +65,5 @@ $grants$;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE agent_runs DROP COLUMN IF EXISTS version_fixed;
 ALTER TABLE agent_versions DROP COLUMN IF EXISTS rollout;
 DROP TABLE IF EXISTS agent_rollouts;

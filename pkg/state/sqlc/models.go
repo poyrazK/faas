@@ -907,6 +907,7 @@ type AgentConversation struct {
 	LastMessageAt          pgtype.Timestamptz
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.

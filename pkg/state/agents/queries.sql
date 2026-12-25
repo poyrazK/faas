@@ -8740,10 +8740,10 @@ SELECT id::text AS id FROM agent_conversations
 
 -- name: InsertAgentConversation :one
 INSERT INTO agent_conversations (account_id, agent_id, agent_version, tenant_id, dedupe_key, inputs,
-  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, expires_at)
+  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, expires_at)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(agent_version)::integer, sqlc.narg(tenant_id)::text::uuid,
   sqlc.narg(dedupe_key)::text, sqlc.arg(inputs)::jsonb, sqlc.narg(checkout_repository)::text, sqlc.narg(checkout_commit)::text,
-  sqlc.narg(checkout_installation_id)::bigint, sqlc.arg(input_untrusted)::boolean,
+  sqlc.narg(checkout_installation_id)::bigint, sqlc.arg(input_untrusted)::boolean, sqlc.arg(version_fixed)::boolean,
   now()+make_interval(days=>sqlc.arg(retention_days)::integer))
 RETURNING id::text AS id;
 
@@ -8752,7 +8752,7 @@ RETURNING id::text AS id;
 -- one in progress.
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -8766,7 +8766,7 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
 -- Newest first, keyset-paged on (created_at, id).
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued

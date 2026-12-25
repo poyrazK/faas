@@ -11384,7 +11384,7 @@ func (q *Queries) GetActiveAgent(ctx context.Context, db DBTX, arg GetActiveAgen
 const getAgentConversation = `-- name: GetAgentConversation :one
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -11412,6 +11412,7 @@ type GetAgentConversationRow struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	NextSeq                int64
 	CreatedAt              pgtype.Timestamptz
 	LastMessageAt          pgtype.Timestamptz
@@ -11438,6 +11439,7 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 		&i.CheckoutCommit,
 		&i.CheckoutInstallationID,
 		&i.InputUntrusted,
+		&i.VersionFixed,
 		&i.NextSeq,
 		&i.CreatedAt,
 		&i.LastMessageAt,
@@ -14648,11 +14650,11 @@ func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg Inse
 
 const insertAgentConversation = `-- name: InsertAgentConversation :one
 INSERT INTO agent_conversations (account_id, agent_id, agent_version, tenant_id, dedupe_key, inputs,
-  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, expires_at)
+  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, expires_at)
 VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text::uuid,
   $5::text, $6::jsonb, $7::text, $8::text,
-  $9::bigint, $10::boolean,
-  now()+make_interval(days=>$11::integer))
+  $9::bigint, $10::boolean, $11::boolean,
+  now()+make_interval(days=>$12::integer))
 RETURNING id::text AS id
 `
 
@@ -14667,6 +14669,7 @@ type InsertAgentConversationParams struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	RetentionDays          int32
 }
 
@@ -14682,6 +14685,7 @@ func (q *Queries) InsertAgentConversation(ctx context.Context, db DBTX, arg Inse
 		arg.CheckoutCommit,
 		arg.CheckoutInstallationID,
 		arg.InputUntrusted,
+		arg.VersionFixed,
 		arg.RetentionDays,
 	)
 	var id string
@@ -18064,7 +18068,7 @@ func (q *Queries) ListAgentConversationMessages(ctx context.Context, db DBTX, ar
 const listAgentConversations = `-- name: ListAgentConversations :many
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -18100,6 +18104,7 @@ type ListAgentConversationsRow struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	NextSeq                int64
 	CreatedAt              pgtype.Timestamptz
 	LastMessageAt          pgtype.Timestamptz
@@ -18138,6 +18143,7 @@ func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListA
 			&i.CheckoutCommit,
 			&i.CheckoutInstallationID,
 			&i.InputUntrusted,
+			&i.VersionFixed,
 			&i.NextSeq,
 			&i.CreatedAt,
 			&i.LastMessageAt,

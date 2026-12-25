@@ -192,6 +192,7 @@ type AgentConversation struct {
 	LastMessageAt          pgtype.Timestamptz
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
 }
 
 type AgentConversationDraft struct {

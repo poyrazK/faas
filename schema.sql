@@ -41273,6 +41273,7 @@ CREATE TABLE public.agent_conversations (
     last_message_at timestamp with time zone,
     expires_at timestamp with time zone NOT NULL,
     deleted_at timestamp with time zone,
+    version_fixed boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
     CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),

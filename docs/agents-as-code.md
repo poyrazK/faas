@@ -199,7 +199,7 @@ gregale agent rollout rollback pr-triage   # all runs to the old version
 - Triggers and their inputs are those of the new release from the start.
 - A run that names a version gets that version, and does not count for the
   comparison. Nor does a run that continues another, or one of another
-  environment.
+  environment. Of a conversation, only the first turn counts.
 - If one version cannot take a run, for example because its timeout is over your
   plan's limit, the other version gets it.
 - A run that failed for a reason outside the agent, such as a lost VM, does not

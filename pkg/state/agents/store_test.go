@@ -247,13 +247,13 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
-		// §11: gradual rollouts. Not at the end, where every branch adds its own.
-		"20261225172704100_agent_rollouts.sql", "20261225172704200_agent_runs_version_idx.sql",
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
 		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
 		// ADR-20261224213000: conversations.
 		"20261225155208100_agent_conversations.sql",
+		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
+		"20261225172704100_agent_rollouts.sql", "20261225172704200_agent_runs_version_idx.sql", "20261225172704300_agent_runs_version_fixed.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).

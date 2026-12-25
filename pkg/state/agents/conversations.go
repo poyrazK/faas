@@ -53,6 +53,8 @@ type Conversation struct {
 	ExpiresAt     time.Time
 
 	lastRunID string
+	// versionFixed: neither the app's release nor a rollout chose the version.
+	versionFixed bool
 }
 
 // Message is one user message or saved reply. A user message with neither
@@ -168,18 +170,8 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	if int(open) >= n.Limits.Open {
 		return "", &LimitError{Limit: "AgentConversationsPerAccount", Max: n.Limits.Open, Observed: int(open)}
 	}
-	number := n.Version
-	if number == 0 {
-		if _, number, err = s.admissionOffer(ctx, tx, Admission{AccountID: n.AccountID, TenantID: n.TenantID}, agent); err != nil {
-			return "", err
-		}
-	}
-	version, err := s.version(ctx, tx, n.AccountID, agent.ID, number)
+	version, fixed, err := s.conversationVersion(ctx, tx, n, agent)
 	if err != nil {
-		return "", err
-	}
-	// A conversation names no issue or pull request to comment on.
-	if err := s.resolveDeliveryTargets(ctx, tx, &Admission{AccountID: n.AccountID}, version); err != nil {
 		return "", err
 	}
 	inputs := n.Inputs
@@ -187,7 +179,7 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 		inputs = json.RawMessage(`{}`)
 	}
 	params := sqlc.InsertAgentConversationParams{AccountID: n.AccountID, AgentID: agent.ID, AgentVersion: int32(version.Version),
-		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted,
+		TenantID: optText(n.TenantID), DedupeKey: optText(n.DedupeKey), Inputs: inputs, InputUntrusted: n.Untrusted, VersionFixed: fixed,
 		RetentionDays: api.AgentConversationRetentionDays}
 	if n.Checkout != nil {
 		checkout, err := s.resolveCheckout(ctx, tx, n.AccountID, *n.Checkout)
@@ -202,6 +194,50 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 		return "", fmt.Errorf("insert conversation: %w", err)
 	}
 	return id, nil
+}
+
+// conversationVersion is the version every turn of a new conversation runs,
+// and whether something else than the agent's release chose it. While a
+// version rolls out, a conversation counts as one run of it, and gets the
+// other version when the chosen one refuses it, as a run does (admitChosen).
+func (s *Store) conversationVersion(ctx context.Context, tx pgx.Tx, n NewConversation, agent Agent) (Version, bool, error) {
+	a := Admission{AccountID: n.AccountID, Version: n.Version, TenantID: n.TenantID, Limits: n.Limits.Runs}
+	var offer Offer
+	choice := versionChoice{number: n.Version, fixed: true}
+	if n.Version == 0 {
+		var err error
+		if offer, choice, err = s.admissionOffer(ctx, tx, a, agent); err != nil {
+			return Version{}, false, err
+		}
+	}
+	check := func(number int) (Version, error) {
+		version, err := s.version(ctx, tx, n.AccountID, agent.ID, number)
+		if err != nil {
+			return Version{}, err
+		}
+		// A conversation names no issue or pull request to comment on.
+		if err := s.resolveDeliveryTargets(ctx, tx, &Admission{AccountID: n.AccountID}, version); err != nil || choice.other == 0 {
+			return version, err
+		}
+		// Between two versions, what the first turn would be refused for
+		// matters now: later the conversation keeps the one it has.
+		if err := s.checkAdmission(ctx, tx, a, version); err != nil || offer.Revision == 0 {
+			return version, err
+		}
+		return version, s.checkOffer(ctx, tx, a, offer, version)
+	}
+	version, err := check(choice.number)
+	if err == nil || choice.other == 0 {
+		return version, choice.fixed, err
+	}
+	version, otherErr := check(choice.other)
+	if otherErr != nil {
+		return Version{}, false, err
+	}
+	if err := s.q.MoveAgentRolloutRun(ctx, tx, sqlc.MoveAgentRolloutRunParams{Version: int32(choice.other), AgentID: agent.ID}); err != nil {
+		return Version{}, false, fmt.Errorf("move rollout run: %w", err)
+	}
+	return version, choice.fixed, nil
 }
 
 // SendMessage adds a user message, and starts its turn when none is running
@@ -296,7 +332,9 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return err
 	}
 	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
-		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits}
+		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits,
+		// Only the first turn is a run the rollout gave the version.
+		versionFixed: c.versionFixed || c.lastRunID != ""}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
 	if c.lastRunID != "" {
@@ -422,7 +460,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
-		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID}
+		ExpiresAt: row.ExpiresAt.Time, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID = row.LastRunID
 	}
