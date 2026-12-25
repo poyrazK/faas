@@ -2165,6 +2165,17 @@ type AgentWorkerRoute struct {
 	Worker     pgtype.Text
 }
 
+type AiModelBalanceNotice struct {
+	AccountID           pgtype.UUID
+	AllowanceMonth      pgtype.Date
+	FullMillicents      int64
+	AvailableMillicents int64
+	Level               string
+	FilledAt            pgtype.Timestamptz
+	MailAfter           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
 type AiModelCreditEntry struct {
 	ID               pgtype.UUID
 	AccountID        pgtype.UUID

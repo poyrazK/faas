@@ -43899,6 +43899,25 @@ COMMENT ON TABLE public.agents IS 'ADR-20261027090010 agent definitions; apid is
 
 
 --
+-- Name: ai_model_balance_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ai_model_balance_notices (
+    account_id uuid NOT NULL,
+    allowance_month date NOT NULL,
+    full_millicents bigint NOT NULL,
+    available_millicents bigint NOT NULL,
+    level text NOT NULL,
+    filled_at timestamp with time zone NOT NULL,
+    mail_after timestamp with time zone,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT ai_model_balance_notices_available_millicents_check CHECK ((available_millicents >= 0)),
+    CONSTRAINT ai_model_balance_notices_full_millicents_check CHECK ((full_millicents >= 0)),
+    CONSTRAINT ai_model_balance_notices_level_check CHECK ((level = ANY (ARRAY['ok'::text, 'low'::text, 'out'::text])))
+);
+
+
+--
 -- Name: ai_model_credit_entries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -87141,6 +87160,14 @@ ALTER TABLE ONLY public.agents
 
 ALTER TABLE ONLY public.agents
     ADD CONSTRAINT agents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ai_model_balance_notices ai_model_balance_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_balance_notices
+    ADD CONSTRAINT ai_model_balance_notices_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -133854,6 +133881,14 @@ ALTER TABLE ONLY public.agent_worker_pools
 
 ALTER TABLE ONLY public.agents
     ADD CONSTRAINT agents_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_model_balance_notices ai_model_balance_notices_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ai_model_balance_notices
+    ADD CONSTRAINT ai_model_balance_notices_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
