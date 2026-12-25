@@ -156,6 +156,42 @@ func TestAgentEgressFailsClosed(t *testing.T) {
 	}
 }
 
+// meetingProbe holds each capture until n of them run at once.
+type meetingProbe struct {
+	*agentProbe
+	n       int
+	mu      sync.Mutex
+	running int
+	met     chan struct{}
+}
+
+func (p *meetingProbe) RunCapture(ctx context.Context, argv []string) ([]byte, error) {
+	p.mu.Lock()
+	p.running++
+	if p.running == p.n {
+		close(p.met)
+	}
+	p.mu.Unlock()
+	select {
+	case <-p.met:
+	case <-time.After(5 * time.Second):
+		return nil, fmt.Errorf("%v ran alone", argv)
+	}
+	return p.agentProbe.RunCapture(ctx, argv)
+}
+
+// Every session start waits for the tunnel and routing checks, so they run
+// side by side: the handshake and both families' rules.
+func TestAgentEgressChecksRunTogether(t *testing.T) {
+	m, _, probe, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	m.agentEgress.cfg.IPv6 = true
+	m.WithCaptureRunner(&meetingProbe{agentProbe: probe, n: 3, met: make(chan struct{})})
+	req, lease := agentWake("vm-9")
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentEgressLeavesOtherVMsAlone(t *testing.T) {
 	m, runner, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
 	for name, req := range map[string]WakeRequest{
