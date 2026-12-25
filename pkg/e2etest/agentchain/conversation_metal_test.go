@@ -51,7 +51,7 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 	base := os.Getenv("FAAS_E2E_AGENT_RUN_BASE")
 	if base == "" || os.Getenv("FAAS_TEST_KERNEL") == "" {
 		t.Skip("set FAAS_E2E_AGENT_RUN_BASE (an agent-base ext4 with this checkout's guest-init) and FAAS_TEST_KERNEL; " +
-			"FAAS_E2E_ANTHROPIC_API_KEY also talks to Claude")
+			"FAAS_E2E_ANTHROPIC_API_KEY also talks to Claude, at FAAS_E2E_ANTHROPIC_BASE_URL when set, such as an AI gateway integration")
 	}
 	key := os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY")
 	_ = os.Unsetenv("FAAS_E2E_ANTHROPIC_API_KEY") // the daemons inherit the environment
@@ -78,7 +78,8 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "conversations")}
 
 	var integration api.OutboundIntegrationOffer
-	client.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "anthropic", Origin: "https://api.anthropic.com",
+	client.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "anthropic",
+		Origin:         cmp.Or(os.Getenv("FAAS_E2E_ANTHROPIC_BASE_URL"), "https://api.anthropic.com"),
 		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}, AIProvider: "anthropic"}, &integration)
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/credential",
 		api.PutOutboundCredentialRequest{Authorization: cmp.Or(key, "sk-ant-e2e-placeholder")}, nil)
@@ -112,6 +113,8 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 			switch i {
 			case 1:
 				return "Remember the word heron. Reply with only: ok"
+			case 3: // long enough to see live text before the reply
+				return "Write about 200 words on how rivers form. Use no tools."
 			case turns:
 				return "Which word did I ask you to remember? Reply with only that word."
 			}
