@@ -6469,6 +6469,15 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "transfer", Short: "Bring one session's file changes into another, such as a fork's into its source", Positionals: []string{"<from-id>", "<to-id>"}, Flags: []cliFlag{
+				{Name: "from-dir", Short: "directory to read in the first session (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+				{Name: "to-dir", Short: "directory to change in the second session (default: --from-dir)", Value: "WORKSPACE_DIRECTORY"},
+				{Name: "on-conflict", Short: "a path changed in both sessions: fail (default), from (take the first session's) or to (keep the second's)", Value: "POLICY", ClosedSet: []string{"fail", "from", "to"}},
+				{Name: "only", Short: "take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since", Value: "[VERSION=]PATH"},
+				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
+				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},

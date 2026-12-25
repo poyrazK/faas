@@ -6128,6 +6128,28 @@ Examples:
 gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 ```
 
+#### sandbox session transfer
+
+Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
+
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-dir <WORKSPACE_DIRECTORY>` | directory to read in the first session (default /workspace) |  |
+| `--to-dir <WORKSPACE_DIRECTORY>` | directory to change in the second session (default: --from-dir) |  |
+| `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
+| `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
+| `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--dry-run` | print what would change without changing anything |  |
+
+Examples:
+
+```sh
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
+```
+
 #### sandbox session watch
 
 Print a desktop session&#39;s live view link to watch or take over
