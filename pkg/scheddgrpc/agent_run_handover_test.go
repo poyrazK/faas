@@ -36,7 +36,7 @@ func newStepRunner() *stepRunner {
 
 func (f *stepRunner) Run(ctx context.Context, a sched.AgentRunAdmission, _ agentrunproto.Request, placed func(sched.AgentRunPlacement) error, hooks sched.AgentRunHooks, cancel <-chan struct{}) (agentrunproto.Result, error) {
 	defer close(f.ended)
-	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID), NodeID: "agents-1"}); err != nil {
+	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID, a.Attempt), NodeID: "agents-1"}); err != nil {
 		return agentrunproto.Result{}, err
 	}
 	for {
@@ -290,7 +290,7 @@ func TestAgentRunIgnoresDetach(t *testing.T) {
 type workspaceRunner struct{}
 
 func (f *workspaceRunner) Run(ctx context.Context, a sched.AgentRunAdmission, _ agentrunproto.Request, placed func(sched.AgentRunPlacement) error, hooks sched.AgentRunHooks, _ <-chan struct{}) (agentrunproto.Result, error) {
-	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID), NodeID: "agents-1"}); err != nil {
+	if err := placed(sched.AgentRunPlacement{Instance: sched.AgentRunInstanceID(a.RunID, a.Attempt), NodeID: "agents-1"}); err != nil {
 		return agentrunproto.Result{}, err
 	}
 	_ = hooks.Output(ctx, agentrunproto.StreamWorkspace, []byte("half"))
