@@ -80525,6 +80525,7 @@ CREATE TABLE public.sandbox_job_pull_request_runs (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     event text DEFAULT 'pull_request'::text NOT NULL,
     branch text DEFAULT ''::text NOT NULL,
+    matrix text DEFAULT ''::text NOT NULL,
     CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_check1 CHECK (((state <> 'running'::text) OR (job_id IS NOT NULL))),
@@ -80567,8 +80568,10 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     schedule_next_at timestamp with time zone,
     schedule_try_at timestamp with time zone,
     schedule_error text DEFAULT ''::text NOT NULL,
+    matrix jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_matrix_check CHECK ((jsonb_typeof(matrix) = 'object'::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_push_branches_check CHECK ((cardinality(push_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_check CHECK ((repository <> ''::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0)),
@@ -120715,10 +120718,10 @@ CREATE INDEX sandbox_job_pull_request_runs_due_idx ON public.sandbox_job_pull_re
 
 
 --
--- Name: sandbox_job_pull_request_runs_source_key; Type: INDEX; Schema: public; Owner: -
+-- Name: sandbox_job_pull_request_runs_variant_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX sandbox_job_pull_request_runs_source_key ON public.sandbox_job_pull_request_runs USING btree (account_id, name, repository_id, event, pull_number, branch, head_sha);
+CREATE UNIQUE INDEX sandbox_job_pull_request_runs_variant_key ON public.sandbox_job_pull_request_runs USING btree (account_id, name, repository_id, event, pull_number, branch, head_sha, matrix);
 
 
 --
