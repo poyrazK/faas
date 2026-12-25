@@ -46,7 +46,7 @@ func TestServerWebhookCheckRerun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, publisher := newUnboundService(), &recordingAutomationEvents{err: tc.publish}
 			if !tc.off {
-				svc.SandboxJobReruns = publisher
+				svc.SandboxJobEvents = publisher
 			}
 			server := newServerUnderTest(t, svc)
 			server.WebhookSecret = []byte("secret")
@@ -73,6 +73,44 @@ func TestServerWebhookCheckRerun(t *testing.T) {
 			got := publisher.events[0]
 			if got.DeliveryID != "72d3162e-cc78-11e3-81ab-4c9367dc0958" || got.InstallationID != 7 || got.Type != api.GitHubCheckRerunEventType || string(got.Data) != tc.want {
 				t.Fatalf("published %+v with %s", got, got.Data)
+			}
+		})
+	}
+}
+
+func TestHandleWebhookDeliveryForwardsPushes(t *testing.T) {
+	sha := strings.Repeat("A", 40)
+	push := func(ref, rest string) string {
+		return `{"ref":"` + ref + `","after":"` + sha + `","installation":{"id":7},"repository":{"id":42,"full_name":"acme/api"}` + rest + `}`
+	}
+	want := `{"installation_id":7,"repository":{"id":42,"full_name":"acme/api","private":false},"branch":"release/1.x","head_sha":"` + strings.ToLower(sha) + `"}`
+	for _, tc := range []struct {
+		name, body string
+		publish    error
+		want       string
+		retry      bool
+	}{
+		{name: "branch", body: push("refs/heads/release/1.x", ""), want: want},
+		{name: "tag", body: push("refs/tags/v1", "")},
+		{name: "deleted branch", body: push("refs/heads/main", `,"deleted":true`)},
+		{name: "refused", body: push("refs/heads/release/1.x", ""), publish: ErrAutomationEventRejected, want: want},
+		{name: "apid away", body: push("refs/heads/release/1.x", ""), publish: errors.New("down"), want: want, retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, publisher := newUnboundService(), &recordingAutomationEvents{err: tc.publish}
+			svc.SandboxJobEvents = publisher
+			err := svc.HandleWebhookDelivery(t.Context(), WebhookDelivery{DeliveryID: "72D3162E-CC78-11E3-81AB-4C9367DC0958", EventType: "push", Payload: []byte(tc.body)})
+			if retry := err != nil && strings.Contains(err.Error(), "hand push to sandbox jobs"); retry != tc.retry {
+				t.Fatalf("HandleWebhookDelivery() = %v", err)
+			}
+			if tc.want == "" {
+				if len(publisher.events) != 0 {
+					t.Fatalf("published %+v", publisher.events)
+				}
+				return
+			}
+			if len(publisher.events) != 1 || publisher.events[0].Type != api.GitHubPushEventType || publisher.events[0].InstallationID != 7 || string(publisher.events[0].Data) != tc.want {
+				t.Fatalf("published %+v", publisher.events)
 			}
 		})
 	}
