@@ -6610,6 +6610,36 @@ func (q *Queries) CountAgentMissionParkedCalls(ctx context.Context, db DBTX, mis
 	return column_1, err
 }
 
+const countAgentRunToolCallsAfterStep = `-- name: CountAgentRunToolCallsAfterStep :one
+SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
+  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > at.seq)::bigint AS calls
+ FROM agent_run_timelines t
+ LEFT JOIN LATERAL (SELECT m.seq FROM agent_run_events m
+   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint >= $1::integer
+   ORDER BY m.seq LIMIT 1) at ON true
+ WHERE t.run_id=$2::text::uuid AND t.account_id=$3::text::uuid
+`
+
+type CountAgentRunToolCallsAfterStepParams struct {
+	Step      int32
+	RunID     string
+	AccountID string
+}
+
+type CountAgentRunToolCallsAfterStepRow struct {
+	Known bool
+	Calls int64
+}
+
+// The tool calls a run finished after a step's model call. known is false
+// when its timeline does not have that call, or left events out.
+func (q *Queries) CountAgentRunToolCallsAfterStep(ctx context.Context, db DBTX, arg CountAgentRunToolCallsAfterStepParams) (CountAgentRunToolCallsAfterStepRow, error) {
+	row := db.QueryRow(ctx, countAgentRunToolCallsAfterStep, arg.Step, arg.RunID, arg.AccountID)
+	var i CountAgentRunToolCallsAfterStepRow
+	err := row.Scan(&i.Known, &i.Calls)
+	return i, err
+}
+
 const countAgentRunsToday = `-- name: CountAgentRunsToday :one
 SELECT count(*)::integer FROM agent_runs
  WHERE account_id=$1::text::uuid
@@ -10582,7 +10612,7 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
-  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
@@ -10626,6 +10656,7 @@ type GetAgentRunRow struct {
 	GithubNumber           pgtype.Int8
 	GithubInstallationID   pgtype.Int8
 	ContinuedFrom          string
+	ContinuedFromStep      pgtype.Int4
 	WorkspaceStatus        pgtype.Text
 	WorkspaceReason        pgtype.Text
 	WorkspaceBytes         pgtype.Int8
@@ -10666,6 +10697,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 		&i.GithubNumber,
 		&i.GithubInstallationID,
 		&i.ContinuedFrom,
+		&i.ContinuedFromStep,
 		&i.WorkspaceStatus,
 		&i.WorkspaceReason,
 		&i.WorkspaceBytes,
@@ -10727,6 +10759,23 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.Approver,
 	)
 	return i, err
+}
+
+const getAgentRunCheckpointsStopped = `-- name: GetAgentRunCheckpointsStopped :one
+SELECT coalesce(max(checkpoints_stopped), '')::text AS stopped FROM agent_run_workspaces
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetAgentRunCheckpointsStoppedParams struct {
+	RunID     string
+	AccountID string
+}
+
+func (q *Queries) GetAgentRunCheckpointsStopped(ctx context.Context, db DBTX, arg GetAgentRunCheckpointsStoppedParams) (string, error) {
+	row := db.QueryRow(ctx, getAgentRunCheckpointsStopped, arg.RunID, arg.AccountID)
+	var stopped string
+	err := row.Scan(&stopped)
+	return stopped, err
 }
 
 const getAgentRunClaim = `-- name: GetAgentRunClaim :one
@@ -17419,13 +17468,54 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 	return items, nil
 }
 
+const listAgentRunSteps = `-- name: ListAgentRunSteps :many
+SELECT c.step, c.expires_at FROM agent_run_checkpoints c
+ WHERE c.run_id=$1::text::uuid AND c.account_id=$2::text::uuid
+ AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.step=0)
+ AND NOT EXISTS (SELECT 1 FROM agent_run_checkpoints b
+   WHERE b.run_id=c.run_id AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
+ ORDER BY c.step
+`
+
+type ListAgentRunStepsParams struct {
+	RunID     string
+	AccountID string
+}
+
+type ListAgentRunStepsRow struct {
+	Step      int32
+	ExpiresAt pgtype.Timestamptz
+}
+
+// The steps a run can be taken back to: those before the first checkpoint
+// that is not stored or has expired.
+func (q *Queries) ListAgentRunSteps(ctx context.Context, db DBTX, arg ListAgentRunStepsParams) ([]ListAgentRunStepsRow, error) {
+	rows, err := db.Query(ctx, listAgentRunSteps, arg.RunID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunStepsRow{}
+	for rows.Next() {
+		var i ListAgentRunStepsRow
+		if err := rows.Scan(&i.Step, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentRuns = `-- name: ListAgentRuns :many
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
-  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
   w.expires_at AS workspace_expires_at
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
@@ -17488,6 +17578,7 @@ type ListAgentRunsRow struct {
 	GithubNumber           pgtype.Int8
 	GithubInstallationID   pgtype.Int8
 	ContinuedFrom          string
+	ContinuedFromStep      pgtype.Int4
 	WorkspaceStatus        pgtype.Text
 	WorkspaceReason        pgtype.Text
 	WorkspaceBytes         pgtype.Int8
@@ -17544,6 +17635,7 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.GithubNumber,
 			&i.GithubInstallationID,
 			&i.ContinuedFrom,
+			&i.ContinuedFromStep,
 			&i.WorkspaceStatus,
 			&i.WorkspaceReason,
 			&i.WorkspaceBytes,

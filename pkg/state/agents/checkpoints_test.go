@@ -6,6 +6,7 @@ package agents_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,13 @@ func TestRunCheckpoints(t *testing.T) {
 		t.Errorf("stopped %q, %d expiries: %v", stopped, expiries, err)
 	}
 
+	if got, err := s.RunSteps(ctx, account, first.RunID); err != nil || !slices.Equal(got.Steps, []int{0, 1, 2}) || got.Stopped != "max_steps" || !got.ExpiresAt.After(time.Now()) {
+		t.Errorf("steps %+v %v", got, err)
+	}
+	if got, err := s.RunSteps(ctx, uuid.NewString(), first.RunID); err != nil || len(got.Steps) != 0 || got.Stopped != "" {
+		t.Errorf("another account read the steps: %+v %v", got, err)
+	}
+
 	// No answer had been given at step 1, so there is no conversation yet.
 	for step, session := range map[int]bool{1: false, 2: true} {
 		claim, lease := start(first.RunID, &step)
@@ -159,4 +167,43 @@ func TestRunCheckpoints(t *testing.T) {
 		FROM agent_run_checkpoints WHERE expires_at > now()`, account).Scan(&mine, &theirs); err != nil || mine != 2*limit || theirs != 2*limit {
 		t.Errorf("kept %d and %d rows of %d runs: %v", mine, theirs, limit, err)
 	}
+}
+
+// Going back to a step leaves the tool calls made after its model call done.
+func TestToolCallsAfterStep(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	account, run := timelineRun(t, pool, s, "pro")
+	event := func(kind, data string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, 1000)`, run, account, kind, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want map[int]int64) {
+		t.Helper()
+		for step, calls := range want {
+			got, err := s.ToolCallsAfterStep(ctx, account, run, step)
+			if err != nil || (got == nil) != (calls < 0) || got != nil && *got != calls {
+				t.Errorf("after step %d: %v %v, want %d", step, got, err, calls)
+			}
+		}
+	}
+	event("model_call", `{}`) // a run without checkpoints has no numbers
+	event("tool_finished", `{}`)
+	check(map[int]int64{0: -1, 1: -1})
+	event("model_call", `{"step":1}`)
+	event("tool_started", `{}`)
+	event("tool_finished", `{}`)
+	event("model_call", `{"step":3}`) // call 2 never got an answer
+	event("tool_finished", `{}`)
+	check(map[int]int64{0: 2, 1: 2, 2: 1, 3: 1, 4: -1})
+	if got, err := s.ToolCallsAfterStep(ctx, uuid.NewString(), run, 1); err != nil || got != nil {
+		t.Errorf("another account counted %v %v", got, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_run_timelines SET dropped=1 WHERE run_id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	check(map[int]int64{1: -1})
 }

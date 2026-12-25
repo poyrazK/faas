@@ -34,7 +34,7 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
 			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
-			KeepWorkspace: v.KeepWorkspace,
+			KeepWorkspace: v.KeepWorkspace, Checkpoints: v.Checkpoints,
 		},
 		CreatedAt: v.CreatedAt,
 	}
@@ -79,7 +79,24 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	if g := r.GitHub; g != nil {
 		out.GitHub = &api.AgentGitHubTarget{Repository: g.Repository, Number: g.Number, InstallationID: g.InstallationID}
 	}
+	out.ContinuedFromStep = r.ContinuedFromStep
 	out.ContinuedFrom, out.Workspace = r.ContinuedFrom, workspaceJSON(r.Workspace, time.Now())
+	return out
+}
+
+// checkpointsJSON is nil for a run that took no checkpoints, or whose
+// checkpoints are gone.
+func checkpointsJSON(s agentstore.RunSteps) *api.AgentRunCheckpoints {
+	if len(s.Steps) == 0 && s.Stopped == "" {
+		return nil
+	}
+	out := &api.AgentRunCheckpoints{Steps: s.Steps, Stopped: s.Stopped}
+	if len(s.Steps) == 0 {
+		out.Steps = []int{}
+		return out
+	}
+	expires := s.ExpiresAt
+	out.ExpiresAt = &expires
 	return out
 }
 

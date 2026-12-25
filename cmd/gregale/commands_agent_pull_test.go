@@ -95,6 +95,7 @@ func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 		"harness.build":  func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
 		"record_content": func(a *api.Agent) { a.Version.RecordContent = true },
 		"keep_workspace": func(a *api.Agent) { a.Version.KeepWorkspace = true },
+		"checkpoints":    func(a *api.Agent) { a.Version.Checkpoints = true },
 		"taint_mode":     func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
 		"data":           func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },
 		"int-9":          func(a *api.Agent) { a.Version.Integrations["openai"] = "int-9" },

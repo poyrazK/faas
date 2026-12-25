@@ -16,7 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
-	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
 // steppingClaude stands in for Claude Code, which stops at its first call
@@ -48,14 +48,10 @@ type steppingResult struct {
 func TestMetalAgentRunRewindsThroughStorage(t *testing.T) {
 	ctx := context.Background()
 	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": steppingClaude}, "FAAS_AGENTD_RUN_CHECKPOINTS=1")
+	releasePlatformFlag(t, ctx, c.pool, platformflags.AgentRunCheckpoints)
 	c.client.do("POST", "/v1/agents", api.CreateAgentRequest{Name: "coder", AgentVersionSpec: api.AgentVersionSpec{
 		Harness: api.AgentHarness{Preset: "claude-code"}, PromptTemplate: "{{prompt}}", TimeoutSec: 300,
-		Integrations: map[string]string{"anthropic": c.integration}, AIBudgetMillicents: 200_000, KeepWorkspace: true}}, nil)
-	// The API does not offer checkpoints yet (build order step 3).
-	if _, err := c.pool.Exec(ctx, `UPDATE agent_versions SET checkpoints=true`); err != nil {
-		t.Fatal(err)
-	}
-	store := agentstore.New(c.pool)
+		Integrations: map[string]string{"anthropic": c.integration}, AIBudgetMillicents: 200_000, KeepWorkspace: true, Checkpoints: true}}, nil)
 	ended := func(run api.AgentRun, want steppingResult) {
 		t.Helper()
 		var got steppingResult
@@ -97,15 +93,31 @@ func TestMetalAgentRunRewindsThroughStorage(t *testing.T) {
 	if !slices.Equal(kept, []int{0, 1, 2, 3, 4}) {
 		t.Fatalf("kept steps %v", kept)
 	}
+	if cp := c.client.awaitRun(api.AgentRun{ID: first.ID}).Checkpoints; cp == nil || !slices.Equal(cp.Steps, kept) || cp.Stopped != "" || cp.ExpiresAt == nil {
+		t.Errorf("the API lists checkpoints %+v", cp)
+	}
+	// The timeline numbers every model call as guest-init counted it.
+	var events api.AgentRunEventList
+	c.client.do("GET", "/v1/agent-runs/"+first.ID+"/events", nil, &events)
+	var calls []int
+	for _, e := range events.Items {
+		var data struct{ Step int }
+		if e.Type == api.AgentRunEventModelCall && json.Unmarshal(e.Data, &data) == nil {
+			calls = append(calls, data.Step)
+		}
+	}
+	if !slices.Equal(calls, []int{1, 2, 3, 4}) {
+		t.Errorf("the timeline has steps %v", calls)
+	}
 	rewind := func(from string, step int, prompt string) api.AgentRun {
 		t.Helper()
 		started := time.Now()
-		run, _, err := store.AdmitRun(ctx, agentstore.Admission{AccountID: accountID, Agent: "coder", Trigger: "api", Prompt: &prompt, ContinueFrom: from,
-			FromStep: &step, Limits: agentstore.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}})
-		if err != nil {
-			t.Fatal(err)
+		var run api.AgentRun
+		c.client.do("POST", "/v1/agents/coder/runs", api.CreateAgentRunRequest{Prompt: &prompt, ContinueFrom: from, FromStep: &step}, &run)
+		ended := c.client.awaitRun(run)
+		if ended.ContinuedFromStep == nil || *ended.ContinuedFromStep != step || ended.ToolCallsAfterStep == nil || *ended.ToolCallsAfterStep != 0 {
+			t.Errorf("run %s went back to step %v, %v tool calls after it; want step %d and none", ended.ID, ended.ContinuedFromStep, ended.ToolCallsAfterStep, step)
 		}
-		ended := c.client.awaitRun(api.AgentRun{ID: run.ID})
 		t.Logf("back to step %d of %s: %s after %v", step, from, ended.State, time.Since(started).Round(time.Millisecond))
 		return ended
 	}

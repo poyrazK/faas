@@ -194,6 +194,8 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		return gregalemanifest.AgentConfig{}, errors.New("record_content cannot be written to gregale.yaml")
 	case v.KeepWorkspace:
 		return gregalemanifest.AgentConfig{}, errors.New("keep_workspace cannot be written to gregale.yaml")
+	case v.Checkpoints:
+		return gregalemanifest.AgentConfig{}, errors.New("checkpoints cannot be written to gregale.yaml")
 	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},

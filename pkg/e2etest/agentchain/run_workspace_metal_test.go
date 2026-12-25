@@ -68,7 +68,7 @@ func startWorkspaceChain(t *testing.T, programs map[string]string, env ...string
 			h.DumpLogs(t)
 		}
 	})
-	releaseRunWorkspaces(t, ctx, pool)
+	releasePlatformFlag(t, ctx, pool, platformflags.AgentRunWorkspaces)
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "workspaces")}
 
 	var integration api.OutboundIntegrationOffer
@@ -135,11 +135,11 @@ func TestMetalAgentRunContinues(t *testing.T) {
 	})
 }
 
-// releaseRunWorkspaces turns the platform flag on as an operator does and
+// releasePlatformFlag turns a platform flag on as an operator does and
 // waits until apid has applied it.
-func releaseRunWorkspaces(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+func releasePlatformFlag(t *testing.T, ctx context.Context, pool *pgxpool.Pool, flag string) {
 	t.Helper()
-	store, key := state.NewPgStore(pool), platformflags.ConfigKey(platformflags.AgentRunWorkspaces)
+	store, key := state.NewPgStore(pool), platformflags.ConfigKey(flag)
 	value, err := json.Marshal(platformflags.Definition{Enabled: true, Default: true})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func releaseRunWorkspaces(t *testing.T, ctx context.Context, pool *pgxpool.Pool)
 			}
 		}
 	}
-	t.Fatal("apid did not apply the agent_run_workspaces flag within 30s")
+	t.Fatalf("apid did not apply the %s flag within 30s", flag)
 }
 
 // runAgent starts one run and waits for its end.

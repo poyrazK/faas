@@ -1,6 +1,6 @@
 # ADR-20261224211500 · A run can be rewound to any of its model calls
 
-- **Status:** proposed; build order steps 1 and 2 built, off
+- **Status:** proposed; built, off
 - **Date:** 2026-12-24
 - **Extends:** ADR-20261223080000 (a run can continue a finished one),
   ADR-20261222121500 (timeline)
@@ -148,8 +148,27 @@ Not covered: parallel model calls, and a real model.
    scan, archive format, restore. Metal test through the real request path.
 2. **Built, off.** Frames through vmmd, schedd and agentd; storage, limits,
    pruning, and starting a run from a step (`Admission.FromStep`).
-3. `checkpoints` and `from_step` in the API, the platform flag, `step` in the
-   timeline, CLI and docs.
+3. **Built, off.** `checkpoints` and `from_step` in the API, the platform flag
+   `agent_run_checkpoints`, `step` in the timeline, CLI and docs.
+
+## API and CLI (build order step 3)
+
+- **Reading a run** gives `checkpoints`: the steps it can be taken back to, when they
+  expire, and why it stopped taking more. Only steps whose whole chain is stored
+  are listed, so each of them is accepted.
+- **The new run** has `continued_from_step` and `tool_calls_after_step`. The count is
+  read from the earlier run's timeline: `tool_finished` events after the first
+  `model_call` numbered at or past the step. It is left out, not zero, when that
+  timeline has no such call or dropped events.
+- **`X-Gregale-Agent-Run-Step`** carries the number from guest-init. It replaces one the
+  harness sets, and outboundd removes it on every relay connection.
+- **CLI:** `gregale agent run steps` and `gregale agent run rewind`. The second asks only
+  when there are tool calls to show or the timeline cannot tell; `--yes` skips it.
+- **Refused:** `checkpoints` without `keep_workspace` or with an own command, and either
+  field while the flag is off. `gregale agent pull` refuses a version with checkpoints, as it
+  does one that keeps workspaces: gregale.yaml has neither setting.
+- **Rollout:** outboundd first, then the order of ADR-20261223080000, then the flag. An
+  older outboundd passes the header on to the provider.
 
 ## Open questions
 

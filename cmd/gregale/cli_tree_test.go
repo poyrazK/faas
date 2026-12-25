@@ -55,6 +55,8 @@ var cliTreeVerbs = []string{
 	"undo",
 	// deny: refuse a hosted agent run's call (ADR-20261027090016 amendment 2).
 	"deny",
+	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
+	"rewind",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).

@@ -3,7 +3,22 @@ package api
 import (
 	"context"
 	"net/url"
+	"strconv"
 )
+
+// CreateAgentRun starts a run of an agent. A request with a dedupe key
+// already used returns the run that holds it.
+func (c *Client) CreateAgentRun(ctx context.Context, agent string, req CreateAgentRunRequest) (AgentRun, error) {
+	var out AgentRun
+	return out, c.do(ctx, "POST", "/v1/agents/"+url.PathEscape(agent)+"/runs", req, &out)
+}
+
+// ListAgentRunEvents reads a page of a run's timeline after an event.
+func (c *Client) ListAgentRunEvents(ctx context.Context, id string, after int64) (AgentRunEventList, error) {
+	var out AgentRunEventList
+	path := "/v1/agent-runs/" + url.PathEscape(id) + "/events?limit=" + strconv.Itoa(AgentListPageMax) + "&after=" + strconv.FormatInt(after, 10)
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
 
 // Agent run approvals (ADR-20261027090016 amendment 2): a run's call to a
 // tool in approve mode waits until the seller decides it.

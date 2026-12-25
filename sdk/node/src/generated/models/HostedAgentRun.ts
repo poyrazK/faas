@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+import type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
@@ -46,5 +47,14 @@ export type HostedAgentRun = {
    */
   continued_from?: string;
   workspace?: HostedAgentRunWorkspace;
+  /**
+   * The step of `continued_from` this run went back to. Absent when it continues from that run's end.
+   */
+  continued_from_step?: number;
+  /**
+   * Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell.
+   */
+  tool_calls_after_step?: number;
+  checkpoints?: HostedAgentRunCheckpoints;
 };
 

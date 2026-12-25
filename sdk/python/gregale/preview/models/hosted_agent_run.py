@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.hosted_agent_outcome import HostedAgentOutcome
     from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
+    from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -54,6 +55,14 @@ class HostedAgentRun:
     """The finished run this run continues."""
     workspace: HostedAgentRunWorkspace | Unset = UNSET
     """Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`."""
+    continued_from_step: int | Unset = UNSET
+    """The step of `continued_from` this run went back to. Absent when it continues from that run's end."""
+    tool_calls_after_step: int | Unset = UNSET
+    """Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when
+    that run's timeline cannot tell."""
+    checkpoints: HostedAgentRunCheckpoints | Unset = UNSET
+    """The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its
+    agent version sets `checkpoints`."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -125,6 +134,14 @@ class HostedAgentRun:
         if not isinstance(self.workspace, Unset):
             workspace = self.workspace.to_dict()
 
+        continued_from_step = self.continued_from_step
+
+        tool_calls_after_step = self.tool_calls_after_step
+
+        checkpoints: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.checkpoints, Unset):
+            checkpoints = self.checkpoints.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -168,6 +185,12 @@ class HostedAgentRun:
             field_dict["continued_from"] = continued_from
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if continued_from_step is not UNSET:
+            field_dict["continued_from_step"] = continued_from_step
+        if tool_calls_after_step is not UNSET:
+            field_dict["tool_calls_after_step"] = tool_calls_after_step
+        if checkpoints is not UNSET:
+            field_dict["checkpoints"] = checkpoints
 
         return field_dict
 
@@ -175,6 +198,7 @@ class HostedAgentRun:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.hosted_agent_outcome import HostedAgentOutcome
         from ..models.hosted_agent_run_checkout import HostedAgentRunCheckout
+        from ..models.hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -281,6 +305,17 @@ class HostedAgentRun:
         else:
             workspace = HostedAgentRunWorkspace.from_dict(_workspace)
 
+        continued_from_step = d.pop("continued_from_step", UNSET)
+
+        tool_calls_after_step = d.pop("tool_calls_after_step", UNSET)
+
+        _checkpoints = d.pop("checkpoints", UNSET)
+        checkpoints: HostedAgentRunCheckpoints | Unset
+        if isinstance(_checkpoints, Unset):
+            checkpoints = UNSET
+        else:
+            checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
+
         hosted_agent_run = cls(
             id=id,
             agent=agent,
@@ -305,6 +340,9 @@ class HostedAgentRun:
             usage=usage,
             continued_from=continued_from,
             workspace=workspace,
+            continued_from_step=continued_from_step,
+            tool_calls_after_step=tool_calls_after_step,
+            checkpoints=checkpoints,
         )
 
         hosted_agent_run.additional_properties = d

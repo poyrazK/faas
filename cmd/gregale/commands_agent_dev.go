@@ -326,6 +326,7 @@ type agentRunEventData struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	Step           int    `json:"step"`
 }
 
 func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {

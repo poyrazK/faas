@@ -7368,7 +7368,7 @@ var cliCommands = []cliCommand{
 					},
 					Examples: []string{"gregale agent mission budget 0b6f... --set 25"}},
 			}},
-			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
+			{Name: "runs", Short: "Decide a run's tool calls that need approval, and go back to a step", Subcommands: []cliSub{
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},
 					Notes:    []string{"ARGUMENTS is the agent's own summary of the call, shortened to one line; --json prints it whole with the SHA-256 of the exact arguments."},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
@@ -7386,6 +7386,22 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent run deny run_0123 apr_0456 --note \"wrong repository\""}},
+				{Name: "steps", Short: "List the steps a run can be taken back to", Positionals: []string{"<run-id>"},
+					Notes: []string{"A step is a model call. The agent version must set checkpoints, and steps are kept for up to 7 days.",
+						"TOOLS CALLED AFTER IT are calls through Gregale, before the next step; what the agent ran inside its own machine is not listed."},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent run steps run_0123"}},
+				{Name: "rewind", Short: "Start a new run from a step of a finished one", Positionals: []string{"<run-id>"},
+					Notes: []string{"The new run gets the files and the conversation from just before that model call was answered, and your prompt as the next message. The finished run does not change.",
+						"Tool calls the run made after the step are not undone; they are listed first, and the command asks before it starts."},
+					Flags: []cliFlag{
+						{Name: "step", Short: "step to go back to", Value: "N", Req: true},
+						{Name: "prompt", Short: "what the agent should do from there", Value: "TEXT", Req: true},
+						{Name: "wait", Short: "follow the new run and print its result", Bool: true},
+						{Name: "yes", Short: "do not ask", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent run rewind run_0123 --step 5 --prompt \"Keep the old API and add a new one\""}},
 			}},
 			{Name: "oauth-clients", Short: "Manage the OAuth clients your customers sign in through", Subcommands: []cliSub{
 				{Name: subList, Short: "List your OAuth clients and the redirect URI each provider needs",

@@ -220,7 +220,10 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
+	ContinuedFrom string
+	// ContinuedFromStep is the step of that run it went back to; nil: it
+	// continues from the end (ADR-20261224211500).
+	ContinuedFromStep *int
 	Workspace         *Workspace
 	GitHub            *GitHubTarget
 	State             string
@@ -1115,6 +1118,10 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		run.Prompt = &prompt
 	}
 	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	if row.ContinuedFromStep.Valid {
+		step := int(row.ContinuedFromStep.Int32)
+		run.ContinuedFromStep = &step
+	}
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

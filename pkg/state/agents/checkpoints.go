@@ -2,7 +2,9 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -36,6 +38,46 @@ type ExpiredCheckpoint struct {
 	RunID         string
 	Step          int
 	Key, ImageKey string
+}
+
+// RunSteps are the steps a run can be taken back to, in order. ExpiresAt is
+// when they are deleted, and Stopped why the run took no more checkpoints
+// before it ended.
+type RunSteps struct {
+	Steps     []int
+	ExpiresAt time.Time
+	Stopped   string
+}
+
+// RunSteps reads the steps a run can be taken back to.
+func (s *Store) RunSteps(ctx context.Context, accountID, runID string) (RunSteps, error) {
+	rows, err := s.q.ListAgentRunSteps(ctx, s.pool, sqlc.ListAgentRunStepsParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return RunSteps{}, fmt.Errorf("list the run's steps: %w", err)
+	}
+	stopped, err := s.q.GetAgentRunCheckpointsStopped(ctx, s.pool, sqlc.GetAgentRunCheckpointsStoppedParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return RunSteps{}, fmt.Errorf("read why the run's checkpoints stopped: %w", err)
+	}
+	out := RunSteps{Stopped: stopped}
+	for _, r := range rows {
+		out.Steps, out.ExpiresAt = append(out.Steps, int(r.Step)), r.ExpiresAt.Time
+	}
+	return out, nil
+}
+
+// ToolCallsAfterStep counts the tool calls a run finished after a step:
+// what going back to the step does not undo. It is nil when the run's
+// timeline cannot tell.
+func (s *Store) ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error) {
+	row, err := s.q.CountAgentRunToolCallsAfterStep(ctx, s.pool, sqlc.CountAgentRunToolCallsAfterStepParams{RunID: runID, AccountID: accountID, Step: int32(step)})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Known {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("count the run's tool calls after a step: %w", err)
+	}
+	return &row.Calls, nil
 }
 
 // ReserveCheckpoint records the object a checkpoint is about to be written

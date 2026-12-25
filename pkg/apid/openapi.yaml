@@ -163066,6 +163066,18 @@ components:
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
+        tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
+        checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+
+    HostedAgentRunCheckpoints:
+      description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
+      type: object
+      required: [steps]
+      properties:
+        steps: { type: array, items: { type: integer, minimum: 0 }, description: "Model calls, numbered from 1; 0 is the run's start." }
+        stopped: { type: string, enum: [max_steps, too_large, timeout, failed], description: "Why the run took no more checkpoints before it ended." }
+        expires_at: { type: string, format: date-time, description: "When the steps are deleted." }
 
     HostedAgentRunWorkspace:
       description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.

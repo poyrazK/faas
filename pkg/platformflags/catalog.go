@@ -60,6 +60,10 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
+	// model call and runs go back to one (ADR-20261224211500). Off until every
+	// agentd, schedd, vmmd and agent guest runs a release that takes them.
+	AgentRunCheckpoints = "agent_run_checkpoints"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -336,6 +340,16 @@ var catalog = []Spec{
 			"and agent guest runs a release with run workspaces, and agentd has FAAS_AGENTD_RUN_WORKSPACES=1: otherwise nothing is kept.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261223080000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunCheckpoints,
+		Label: "Rewind agent runs",
+		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with run checkpoints, and agentd has FAAS_AGENTD_RUN_CHECKPOINTS=1: otherwise no checkpoint is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224211500",
+		Parent:    AgentRunWorkspaces,
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

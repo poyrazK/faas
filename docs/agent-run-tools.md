@@ -229,6 +229,55 @@ Kept files are deleted after 7 days, or sooner when your account holds more than
 plan allows: the oldest go first. They are stored as the run left them and are not
 redacted, so leave the option off if your agent writes secrets to disk.
 
+## Go back to a step
+
+A run that took a wrong turn early can be taken back to that point instead of
+being continued from its end. Set `"checkpoints": true` next to
+`"keep_workspace": true` on an agent version. Gregale then keeps the files and
+the conversation as they were before each model call. It works with a preset
+harness and its own command only.
+
+List the steps of a finished run, then start a new run from one of them:
+
+```bash
+gregale agent run steps $RUN_ID
+gregale agent run rewind $RUN_ID --step 5 --prompt "Keep the old API and add a new one"
+```
+
+Through the API, `checkpoints.steps` on `GET /v1/agent-runs/{id}` lists them, and
+`from_step` picks one:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agents/triage/runs \
+  -d '{"continue_from": "'$RUN_ID'", "from_step": 5, "prompt": "Keep the old API and add a new one"}'
+```
+
+A step is a model call, numbered from 1. Going back to step 5 gives the new run
+the files and the conversation from just before call 5 was answered; that answer
+and everything after it is gone, and your prompt is the next message. `model_call`
+events carry the same number as `step`. The earlier run does not change, so you can
+try one step with several prompts. Everything else works as in
+[Continue a run](#continue-a-run).
+
+**Only the run's own files and conversation go back.** Messages it sent, pushes,
+database writes and other tool calls made after the step stay done. The CLI lists
+the tool calls made through Gregale and asks before it starts. The new run has their number as
+`tool_calls_after_step`, or leaves it out when the timeline is incomplete. Neither
+includes what the agent did with commands inside its own machine.
+
+- Steps 0 and 1 have no conversation yet, so the harness starts a new one with
+  your prompt. Step 0 is the run's start.
+- A model call made while another one is open gets no step to go back to; nor does one whose
+  results the harness has not written to its session within a second.
+- Each model call waits while its changes are copied, usually about a tenth of a
+  second.
+- A run stops taking checkpoints when they reach your plan's size, after 500
+  steps, or when a copy takes longer than 2 seconds. The run goes on, the earlier
+  steps stay usable, and `checkpoints.stopped` says why.
+- Steps are deleted together after 7 days, or sooner when newer runs with
+  checkpoints pass your plan's number of kept workspaces.
+
 ## Explain an issue
 
 A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
@@ -266,6 +315,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 | Tool calls per run (`AgentToolCallsPerRunMax`) | 0 | 1,000 | 5,000 | 20,000 |
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
+| All checkpoints of a run, compressed (`AgentRunCheckpointsMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |

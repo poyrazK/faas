@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // checkpointed is a run's checkpoints with a harness that is only a counter
@@ -138,7 +139,12 @@ func TestAgentCheckpointsSkipOverlappingCalls(t *testing.T) {
 	third := c.beforeModelCall(modelCall("{}")) // while the second is open
 	second()
 	third()
-	c.beforeModelCall(modelCall("{}"))()
+	fourth := modelCall("{}")
+	fourth.Header.Set(api.AgentRunStepHeader, "1") // the harness's own is replaced
+	c.beforeModelCall(fourth)()
+	if got := fourth.Header.Values(api.AgentRunStepHeader); !slices.Equal(got, []string{"4"}) {
+		t.Errorf("the call is labelled %v", got)
+	}
 	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 4}) {
 		t.Fatalf("stopped %q, steps %v", reason, steps)
 	}

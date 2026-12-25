@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -88,6 +89,7 @@ func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.step++
+	r.Header.Set(api.AgentRunStepHeader, strconv.Itoa(c.step)) // the timeline names the step
 	if c.stopped == "" && c.session != nil {
 		c.session.expect(r)
 	}
