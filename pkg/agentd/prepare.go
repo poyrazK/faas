@@ -29,14 +29,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	idx := plan.PlanIndex()
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
-	ram := claim.RAMMB
-	if ram == 0 {
-		ram = api.AgentImageDefaultRAMMB
-		if isPreset {
-			ram = preset.DefaultRAMMB
-		}
-	}
-	ram = min(ram, api.AgentRunRAMMBMax[idx])
+	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
