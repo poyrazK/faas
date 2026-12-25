@@ -5702,6 +5702,29 @@ gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idem
 
 A changed file blocks the batch. Check per-file results if rollback is partial.
 
+#### sandbox session token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token <create>`
+
+##### sandbox session token create
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token create [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session create
 
 Queue one or more identical sessions as one all-or-nothing batch
@@ -6031,23 +6054,6 @@ gregale sandbox session list --paused
 Show one session
 
 `gregale sandbox session get <id>`
-
-#### sandbox session preview-token
-
-Mint a private port&#39;s preview token carrying your data about a user
-
-`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
-| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
-
-Examples:
-
-```sh
-gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
-```
 
 #### sandbox session usage
 
@@ -22999,6 +23005,31 @@ The app is public: visitors have no Gregale key. The caps and the starter&#39;s 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
 
 If it stops halfway, run the same command again.
+
+### agent update
+
+Bring an agent&#39;s files up to the newest starter and keep your changes
+
+`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--dry-run` | show what would change and change nothing |  |
+| `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
+
+Examples:
+
+```sh
+gregale agent update --dry-run
+gregale agent update --path ./support
+```
+
+Works on files only. Deploy the agent afterwards.
+
+agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
+
+If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
 
 ### agent run
 
