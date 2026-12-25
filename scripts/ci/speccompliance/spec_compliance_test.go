@@ -3467,6 +3467,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schemaName] = audienceDTOs[goName]
 	}
 
+	// adr: 20261225170000 — a function's image lives with its validation.
+	imageDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "function_image.go")})
+	if err != nil {
+		t.Fatalf("scan function image DTOs: %v", err)
+	}
+	if imageDTOs["FunctionImage"] == nil {
+		t.Fatal("missing function image DTO FunctionImage")
+	}
+	dtos["FunctionImage"] = imageDTOs["FunctionImage"]
+
 	var missingInSpec []string
 	for name := range dtos {
 		if dtoExclude[name] {
