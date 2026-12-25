@@ -505,6 +505,15 @@ def _generate(spec: Path, output: Path, overwrite: bool) -> None:
         sys.stderr.write(result.stdout)
         sys.stderr.write(result.stderr)
         sys.exit(f"gen: openapi-python-client exited {result.returncode}")
+    # The generator only warns when it cannot model a schema, and then drops
+    # it with every operation and response that uses it. The public package
+    # must carry them all (ADR-20261223121730).
+    log = (result.stdout + result.stderr).splitlines()
+    dropped = sorted({line.strip() for line in log if line.startswith("/components/schemas/")})
+    if dropped and spec.resolve() == PUBLIC_SPEC.resolve():
+        sys.exit(
+            "gen: the generator dropped public schemas, name their inline objects as components: " + ", ".join(dropped)
+        )
 
 
 def regen(overwrite: bool = True) -> None:

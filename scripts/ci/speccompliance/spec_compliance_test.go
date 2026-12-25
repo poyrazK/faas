@@ -3419,7 +3419,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			"Metrics": "AITaskMetrics", "Group": "AITaskGroup", "Recommendation": "AITaskRecommendation", "Report": "AITaskReport",
 			"FallbackReview": "AITaskFallbackReview", "FallbackGroup": "AITaskFallbackGroup", "FallbackArm": "AITaskFallbackArm",
 			"QualityArm": "AITaskQualityArm", "QualityProjection": "AITaskQualityProjection", "QualityReview": "AITaskQualityReview",
-			"RolloutConfig": "AITaskRolloutConfig", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
+			"RolloutConfig": "AITaskRolloutConfig", "CIEvidence": "AITaskCIEvidence", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
 			"Decision": "AITaskRolloutDecision", "PlanRequest": "AITaskPlanRequest", "Plan": "AITaskPlan",
 		}},
 		{[]string{"pkg/aidev/store.go"}, map[string]string{

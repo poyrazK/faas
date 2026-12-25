@@ -52,7 +52,7 @@ func TestAIGatewayRolloutAndPlan(t *testing.T) {
 	if list := e.Do(t, http.MethodGet, "/v1/outbound/ai-routes", nil, nil); list.Code != http.StatusOK {
 		t.Fatalf("routes inside the rollout = %d %s", list.Code, list.Body.String())
 	}
-	if capability := aiGatewayCapability(t, e); !capability.Enabled || capability.Maturity != api.CapabilityMaturityPreview {
+	if capability := aiGatewayCapability(t, e); !capability.Enabled || capability.Maturity != api.CapabilityMaturityBeta {
 		t.Fatalf("capability inside the rollout = %+v", capability)
 	}
 	if err := (*e.S()).ConfigureAIGateway(apidserver.Config{AIGatewayAccounts: []string{"acme"}}, env(nil)); err == nil {
