@@ -150,4 +150,5 @@ If any turn read untrusted content, every later turn starts
 | Streams of a token | 3 |
 
 Each turn also counts against your plan's agent runs, at once and per day. At a
-limit a new message is refused, and one that was waiting fails with the reason.
+limit, or at your account's monthly spend cap, a new message is refused, and one
+that was waiting fails with the reason.

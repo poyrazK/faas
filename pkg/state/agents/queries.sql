@@ -1059,6 +1059,39 @@ SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
    OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
  LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: ListSpendCapHeldAccountsWithRunningSandboxSessions :many
+-- ADR-20261214155209 amendment 4: accounts (or organizations) with a spend
+-- cap hold for the current UTC month that still have a session
+-- StopAccountSandboxes would act on. The caller checks the hold against the
+-- account's cap in effect: stored_cap_cents is -1 when the account stores none
+-- and its plan's default applies.
+SELECT DISTINCT sb.account_id::text AS account_id, h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM sandbox_sessions sb
+ JOIN account_spend_cap_holds h ON h.account_id=sb.account_id
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: GetAccountSpendCapHold :one
+-- The account's (or organization's) spend cap hold for the current UTC
+-- month, as meterd wrote it, with the cap the account stores (-1: none, its
+-- plan's default applies) and its plan.
+SELECT h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM account_spend_cap_holds h
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE h.account_id=sqlc.arg(account_id)::text::uuid
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date;
+
 -- name: SandboxAccountBlocked :one
 -- ADR-20261224160500: whether the account (or organization) is suspended,
 -- held for abuse or waiting for deletion. agentd starts none of its sessions.

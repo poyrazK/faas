@@ -661,9 +661,12 @@ func queueFull(err error) bool {
 func refusalCode(err error) string {
 	var limit *LimitError
 	var key *CustomerKeyError
+	var spendCap *SpendCapError
 	switch {
 	case errors.As(err, &limit):
 		return "limit_reached"
+	case errors.As(err, &spendCap):
+		return "spend_cap_reached"
 	case errors.Is(err, ErrNotFound):
 		return "agent_not_found"
 	case errors.Is(err, ErrTenantInactive), errors.Is(err, ErrTenantNotFound):

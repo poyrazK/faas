@@ -503,3 +503,32 @@ func TestConversationTurnsAreCharged(t *testing.T) {
 		t.Fatalf("transcript %s", got)
 	}
 }
+
+// adr: 20261224213000 — an account at its spend cap gets no turn
+// (ADR-20261214155209 amendment 4): a new message is refused, and a waiting
+// one fails with the reason instead of being tried forever.
+func TestConversationTurnsStopAtTheSpendCap(t *testing.T) {
+	c := openConversations(t)
+	conv, _, err := c.s.StartConversation(c.ctx, agents.NewConversation{AccountID: c.account, Agent: "triage",
+		Message: &agents.NewMessage{Content: "one"}, Limits: c.limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.send(conv.ID, "two")
+	c.exec(`UPDATE accounts SET overage_cap_cents=500 WHERE id=$1`, c.account)
+	c.exec(`INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+		VALUES ($1, date_trunc('month', timezone('UTC', now()))::date, 500, 512)`, c.account)
+	c.end(c.claim(), agents.StateSucceeded, "done", false)
+	if err := c.s.AdvanceConversations(c.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.transcript(conv.ID); !strings.Contains(got, "user:two:spend_cap_reached") {
+		t.Fatalf("transcript %s, want the waiting message failed for the spend cap", got)
+	}
+	_, _, err = c.s.StartConversation(c.ctx, agents.NewConversation{AccountID: c.account, Agent: "triage",
+		Message: &agents.NewMessage{Content: "three"}, Limits: c.limits})
+	var refused *agents.SpendCapError
+	if !errors.As(err, &refused) || refused.CapCents != 500 || refused.ObservedCents != 512 {
+		t.Fatalf("a new conversation's message at the cap: %v, want the spend cap refusal", err)
+	}
+}

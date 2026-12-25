@@ -264,6 +264,7 @@ func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 // refusedMessages explain why a waiting message got no turn.
 var refusedMessages = map[string]string{
 	"limit_reached":        "the account reached an agent run limit of its plan before the message's turn came",
+	"spend_cap_reached":    "the account reached its monthly spend cap before the message's turn came",
 	"agent_not_found":      "the agent was deleted before the message's turn came",
 	"offer_unavailable":    "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
 	"tenant_inactive":      "the tenant was suspended before the message's turn came",
