@@ -53,7 +53,7 @@ func (s *Store) StartSandboxJobSchedule(ctx context.Context, due SandboxJobDueSc
 		if err != nil {
 			return err
 		}
-		matched, err := matchedSandboxJobTrigger(due.Definition, trigger.Matrix)
+		matched, err := matchedSandboxJobTrigger(due.Definition, trigger.Workflow, trigger.Matrix)
 		if err != nil {
 			return err
 		}
@@ -67,7 +67,7 @@ func (s *Store) StartSandboxJobSchedule(ctx context.Context, due SandboxJobDueSc
 		for _, combination := range matched.combinations {
 			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
 				AccountID: due.AccountID, Name: due.Definition, Repository: due.Repository, RepositoryID: due.RepositoryID, InstallationID: due.InstallationID,
-				Event: SandboxJobEventSchedule, Branch: due.Schedule.Branch, HeadSha: headSHA, Matrix: combination, Repeatable: repeatablePullRequestReasons,
+				Event: SandboxJobEventSchedule, Branch: due.Schedule.Branch, HeadSha: headSHA, Matrix: combination, Workflow: matched.workflow, Repeatable: repeatablePullRequestReasons,
 			}); err != nil {
 				return err
 			}
