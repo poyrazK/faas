@@ -59776,6 +59776,7 @@ components:
         default_region: {type: string}
         max_upload_bytes: {type: integer, format: int64}
         max_buckets_per_app: {type: integer}
+        default_scope: {type: string, description: Environment of a bucket created without one. It is production for an app in a production release.}
         max_single_put_bytes: {type: integer, format: int64, description: Largest single PUT accepted by the configured upload profile.}
         max_part_bytes: {type: integer, format: int64, description: Largest multipart part accepted by the configured upload profile.}
         transfer_timeout_seconds: {type: integer, format: int64, description: Combined request staging and forwarding deadline in seconds.}

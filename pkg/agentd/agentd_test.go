@@ -1073,3 +1073,25 @@ func TestApprovalCreditOffKeepsTheTimeout(t *testing.T) {
 		t.Errorf("deadline %d, guest timeout %d; want 0 and 60", fake.start.GetDeadlineSec(), fake.run.TimeoutSec)
 	}
 }
+
+// A run queued while the replica waits is claimed at once, not at its next
+// poll (ADR-20261224213000 amendment 1).
+func TestQueuedRunIsClaimedAtOnce(t *testing.T) {
+	_, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := newAgentdWith(t, store, &fakeSchedd{}, func(c *agentd.Config) { c.PollInterval = time.Hour })
+	loop := make(chan error, 1)
+	go func() { loop <- a.Run(ctx) }()
+	time.Sleep(300 * time.Millisecond) // the first claim finds nothing
+	run := queueRun(t, store, "ok")
+	for deadline := time.Now().Add(10 * time.Second); runState(t, store, run).State != agentstore.StateSucceeded; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the run is still %s", runState(t, store, run).State)
+		}
+	}
+	cancel()
+	if err := <-loop; err != nil {
+		t.Fatal(err)
+	}
+}

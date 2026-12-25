@@ -960,6 +960,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretVersionSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextRunSweep(ctx) })
+		// A listener, not a sweep: open streams rely on it from the start.
+		go srv.runConversationWakes(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextGitSync(ctx) })
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {

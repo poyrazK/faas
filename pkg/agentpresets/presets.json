@@ -39,7 +39,7 @@
       "continue": ["claude", "--continue", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "acceptEdits"],
       "session_paths": [".claude/projects"],
       "models": {"anthropic": "ANTHROPIC_BASE_URL"},
-      "env": {"DISABLE_AUTOUPDATER": "1", "USE_BUILTIN_RIPGREP": "0"},
+      "env": {"DISABLE_AUTOUPDATER": "1", "USE_BUILTIN_RIPGREP": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
       "default_ram_mb": 1024
     }
   ]
