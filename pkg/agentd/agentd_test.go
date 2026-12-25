@@ -42,12 +42,15 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, overage_cap_cents bigint);
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
-			status text NOT NULL DEFAULT 'active', suspended_reason text, deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz,
+			overage_cap_cents bigint);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -231,6 +234,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
 		"20261225120000200_agent_mission_task_records.sql",
+		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
+		"20261225100958100_sandbox_profile_expiry_notice.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

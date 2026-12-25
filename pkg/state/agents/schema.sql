@@ -10,7 +10,15 @@ CREATE TABLE accounts (
  status text NOT NULL,
  suspended_reason text,
  abuse_hold_at timestamptz,
- abuse_hold_reason text
+ abuse_hold_reason text,
+ overage_cap_cents bigint
+);
+CREATE TABLE account_spend_cap_holds (
+ account_id uuid NOT NULL PRIMARY KEY,
+ month date NOT NULL,
+ cap_cents bigint NOT NULL,
+ observed_cents bigint NOT NULL,
+ reached_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE account_abuse_strikes (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -30,6 +38,7 @@ CREATE TABLE orgs (
  suspended_reason text,
  abuse_hold_at timestamptz,
  abuse_hold_reason text,
+ overage_cap_cents bigint,
  updated_at timestamptz NOT NULL
 );
 CREATE TABLE org_memberships (
@@ -256,6 +265,16 @@ CREATE TABLE agent_run_usage (
  peak_private_mb bigint NOT NULL,
  cold_boot boolean NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261214155209 amendment 3: apid's cursor over agent_run_usage; a run
+-- is metered once, under the sandbox_running_billing_mode then in effect.
+CREATE TABLE agent_run_billing (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ mode text NOT NULL CHECK (mode IN ('off', 'shadow', 'live')),
+ metered_mb_ms bigint NOT NULL CHECK (metered_mb_ms >= 0),
+ billed_mb_ms bigint NOT NULL CHECK (billed_mb_ms >= 0 AND billed_mb_ms <= metered_mb_ms),
+ metered_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_deliveries (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -897,6 +916,7 @@ CREATE TABLE sandbox_browser_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
  kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
@@ -1127,6 +1147,8 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
     base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    push_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(push_branches) <= 16),
+    skip_pull_requests boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1139,7 +1161,9 @@ CREATE TABLE sandbox_job_pull_request_runs (
     repository text NOT NULL CHECK (repository <> ''),
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
-    pull_number bigint NOT NULL CHECK (pull_number > 0),
+    pull_number bigint NOT NULL,
+    event text NOT NULL DEFAULT 'pull_request' CHECK (event IN ('pull_request','push','schedule')),
+    branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
@@ -1155,7 +1179,8 @@ CREATE TABLE sandbox_job_pull_request_runs (
     next_at timestamptz NOT NULL DEFAULT now(),
     recorded_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (account_id, name, repository_id, pull_number, head_sha),
+    UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha),
+    CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
     CHECK (state <> 'running' OR job_id IS NOT NULL)
 );

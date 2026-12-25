@@ -27,12 +27,15 @@ type fakeSandboxKeys struct {
 	dead      []string
 	suspended []string
 	blocked   []agentstore.BlockedSandboxAccount
+	capped    []agentstore.SpendCap
 	charges   []agentstore.SandboxBudgetCharge
 
 	mu      sync.Mutex
 	closed  []closedByKey
 	stopped []string
 	modes   []api.SandboxRunningBillingMode
+	// runModes are the modes agent runs were metered under.
+	runModes []api.SandboxRunningBillingMode
 }
 
 func (f *fakeSandboxKeys) FreeQuotaSuspendedAccountsWithRunningSandboxes(context.Context, int) ([]string, error) {
@@ -48,6 +51,19 @@ func (f *fakeSandboxKeys) StopAccountSandboxesForAllowance(_ context.Context, ac
 
 func (f *fakeSandboxKeys) BlockedAccountsWithRunningSandboxes(context.Context, int) ([]agentstore.BlockedSandboxAccount, error) {
 	return f.blocked, nil
+}
+
+func (f *fakeSandboxKeys) SpendCapReachedAccountsWithRunningSandboxes(context.Context, int) ([]agentstore.SpendCap, error) {
+	return f.capped, nil
+}
+
+func (f *fakeSandboxKeys) AccountSpendCapReached(_ context.Context, accountID string) (agentstore.SpendCap, bool, error) {
+	for _, c := range f.capped {
+		if c.AccountID == accountID {
+			return c, true, nil
+		}
+	}
+	return agentstore.SpendCap{}, false, nil
 }
 
 func (f *fakeSandboxKeys) StopAccountSandboxes(_ context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error) {
@@ -80,6 +96,13 @@ func (f *fakeSandboxKeys) DeadKeysWithOpenSandboxes(context.Context, int) ([]str
 
 func (f *fakeSandboxKeys) ChargeSandboxBudgets(context.Context, int64, string, string) ([]agentstore.SandboxBudgetCharge, error) {
 	return f.charges, nil
+}
+
+func (f *fakeSandboxKeys) MeterAgentRunUse(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxRunningMetered, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runModes = append(f.runModes, mode)
+	return agentstore.SandboxRunningMetered{}, nil
 }
 
 func (f *fakeSandboxKeys) MeterSandboxRunningUse(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxRunningMetered, error) {
@@ -144,6 +167,11 @@ func TestSandboxKeyGuard(t *testing.T) {
 		if !slices.Equal(fake.modes, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
 			t.Fatalf("metered under %v, want [off]", fake.modes)
 		}
+		// Agent runs are metered in the same pass, under the same mode
+		// (amendment 3).
+		if !slices.Equal(fake.runModes, fake.modes) {
+			t.Fatalf("agent runs metered under %v, want %v", fake.runModes, fake.modes)
+		}
 	})
 
 	// adr: 20261214155209 amendment 1, decision 2 — an account suspended for
@@ -179,6 +207,35 @@ func TestSandboxKeyGuard(t *testing.T) {
 				t.Fatalf("%s: stopped %+v, want %+v", reason, got, want)
 			}
 		}
+	})
+
+	// adr: 20261214155209 — amendment 4: at the account's spend cap the pass
+	// stops its sessions, and a new or resumed one is refused with the 402 a
+	// refused wake answers.
+	t.Run("spend cap stops sessions and refuses new ones", func(t *testing.T) {
+		fake := &fakeSandboxKeys{accountID: e.acct.ID, capped: []agentstore.SpendCap{{AccountID: e.acct.ID, CapCents: 500, ObservedCents: 512}}}
+		e.s.SetSandboxKeyGuardForTest(fake)
+		e.s.GuardSandboxKeysForTest(ctx)
+		if got, want := fake.closes(), []closedByKey{{"account:" + e.acct.ID, agentstore.SandboxOutcomeSpendCapReached}}; !slices.Equal(got, want) {
+			t.Fatalf("stopped %+v, want %+v", got, want)
+		}
+		for name, prob := range map[string]*api.Problem{
+			"new session": e.s.SandboxBudgetExhaustedForTest(ctx, e.acct, &plain),
+			"resume":      e.s.SandboxSpendCapReachedForTest(ctx, e.acct),
+		} {
+			if prob == nil || prob.Status != http.StatusPaymentRequired || prob.Code != api.CodeAdmissionRefused {
+				t.Fatalf("%s: problem = %+v, want 402 admission_refused", name, prob)
+			}
+			if prob.Limit == nil || *prob.Limit != 500 || prob.Observed == nil || *prob.Observed != 512 {
+				t.Fatalf("%s: problem lacks the cap and the observed spend: %+v", name, prob)
+			}
+		}
+		other := e.acct
+		other.ID = "00000000-0000-4000-8000-00000000beef"
+		if prob := e.s.SandboxSpendCapReachedForTest(ctx, other); prob != nil {
+			t.Fatalf("an account under its cap refused: %+v", prob)
+		}
+		e.s.SetSandboxKeyGuardForTest(&fakeSandboxKeys{accountID: e.acct.ID})
 	})
 
 	t.Run("refuses a new session at the budget", func(t *testing.T) {

@@ -1867,6 +1867,16 @@ type AgentRunApprovalDecision struct {
 	DecidedAt  pgtype.Timestamptz
 }
 
+// ADR-20261214155209 amendment 3: agent runs whose measured compute (agent_run_usage) apid has metered into usage_minutes (meter_kind sandbox), once each; apid is the only writer.
+type AgentRunBilling struct {
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Mode        string
+	MeteredMbMs int64
+	BilledMbMs  int64
+	MeteredAt   pgtype.Timestamptz
+}
+
 // ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.
 type AgentRunCallback struct {
 	RunID          pgtype.UUID
@@ -2025,7 +2035,7 @@ type AgentRunTimeline struct {
 	ContentDropped int64
 }
 
-// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
+// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).
 type AgentRunUsage struct {
 	RunID               pgtype.UUID
 	AccountID           pgtype.UUID
@@ -9256,6 +9266,7 @@ type Execution struct {
 	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
 	OutputExpiredAt pgtype.Timestamptz
 	StartPath       pgtype.Text
+	NetworkAllow    []string
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.
@@ -22158,6 +22169,9 @@ type SandboxBrowserProfile struct {
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
 	Kind            string
 	RequiresAppRead bool
+	ExpiryNoticeAt  pgtype.Timestamptz
+	ExpiryMailAfter pgtype.Timestamptz
+	ExpiryMailedAt  pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -22481,17 +22495,21 @@ type SandboxJobPullRequestRun struct {
 	NextAt              pgtype.Timestamptz
 	RecordedAt          pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	Event               string
+	Branch              string
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	PushBranches     []string
+	SkipPullRequests bool
 }
 
 type SandboxJobSecret struct {

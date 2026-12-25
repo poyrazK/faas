@@ -3959,6 +3959,8 @@ var cliCommands = []cliCommand{
 			{Name: "release-notify", Group: "Rollout and health", Short: "Slack or email channels told when a scheduled release starts or cannot start (with --at)", Value: "CHANNEL,..."},
 			{Name: "canary-preset", Group: "Rollout and health", Short: "deprecated: use --rollout. Canary ladder preset", Value: "PRESET", ClosedSet: []string{"none", "slow", "balanced", "aggressive", "1-10-50-100", "adaptive", "custom"}},
 			{Name: "canary-stages", Group: "Rollout and health", Short: "deprecated: use --rollout; custom percent@duration canary stages (requires --canary-preset custom)", Value: "STAGES"},
+			{Name: "canary-audience", Group: "Rollout and health", Short: "preview: release to these customers first, then to everyone in stages: customer:ID, customer:ref:REF, plan:NAME or cohort:KEY", Value: "WHO,..."},
+			{Name: "canary-audience-for", Group: "Rollout and health", Short: "how long only the chosen customers get the release, 5m to 24h (default 1h)", Value: "DURATION"},
 			{Name: "safe", Group: "Rollout and health", Short: "deprecated: use --rollout safe"},
 			{Name: "require-authn", Group: "Access and secrets", Short: "require bearer auth on every request"},
 			{Name: "no-require-authn", Group: "Access and secrets", Short: "drop the token requirement"},
@@ -6061,6 +6063,7 @@ var cliCommands = []cliCommand{
 			{Name: "input-file", Short: "data file below context.input_dir (repeatable)", Value: "PATH=LOCAL_FILE"},
 			{Name: "artifact-storage", Short: "inline or stored output files", Value: "MODE"},
 			{Name: "max-artifact-bytes", Short: "stored output byte budget", Value: "BYTES"},
+			{Name: "allow-host", Short: "public domain the code may reach on ports 80 and 443 (repeatable)", Value: "DOMAIN"},
 			{Name: "input-schema", Short: "input JSON Schema file", Value: "PATH"},
 			{Name: "result-schema", Short: "result JSON Schema file", Value: "PATH"},
 			{Name: "output-file", Short: "output file below context.output_dir to export (repeatable)", Value: "PATH"},
@@ -6201,14 +6204,16 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale sandbox job definition run ci --repo acme/api --ref main"}},
 				{Name: "delete", Short: "Delete a definition and all its revisions", Positionals: []string{"<name>"}},
 			}},
-			{Name: "trigger", Short: "Run a saved definition on pull requests", Subcommands: []cliSub{
-				{Name: subGet, Short: "Show a definition's pull request trigger", Positionals: []string{"<definition>"}},
-				{Name: "set", Short: "Run a definition on a repository's pull requests", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+			{Name: "trigger", Short: "Run a saved definition on pull requests and pushes", Subcommands: []cliSub{
+				{Name: subGet, Short: "Show a definition's trigger", Positionals: []string{"<definition>"}},
+				{Name: "set", Short: "Run a definition on a repository's pull requests and pushes", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO", Req: true},
 					{Name: "base", Short: "run only for pull requests into this branch (default every branch)", Value: "BRANCH", Repeatable: true},
+					{Name: "push", Short: "also run on pushes to this branch", Value: "BRANCH", Repeatable: true},
+					{Name: "no-pull-requests", Short: "run only on pushes", Bool: true},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main"}},
-				{Name: "delete", Short: "Stop running a definition on pull requests", Positionals: []string{"<definition>"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main"}},
+				{Name: "delete", Short: "Stop running a definition on GitHub events", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},
@@ -6482,7 +6487,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
 				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
-			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]"},
+			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]", "[-- <program> [args...]]"},
 				Flags: []cliFlag{
 					{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 					{Name: "direction", Short: "both (default), push (local to sandbox only) or pull (sandbox to local only)", Value: "DIRECTION", ClosedSet: []string{"both", "push", "pull"}},
@@ -6494,9 +6499,10 @@ var cliCommands = []cliCommand{
 					{Name: "show-conflicts", Short: "print the conflicting lines of each path both sides changed, without changing anything", Bool: true},
 					{Name: "resolved", Short: "the local file at PATH takes this sandbox version into account, so send it: VERSION=PATH as --show-conflicts prints it (repeatable); a newer sandbox version is still a conflict", Value: "VERSION=PATH"},
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
+					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it."},
-				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run"}},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
+				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "from", Short: "restore the files this sync replaced or deleted: an ID from the list, or latest", Value: "ID"},

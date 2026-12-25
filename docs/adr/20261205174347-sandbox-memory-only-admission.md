@@ -386,7 +386,7 @@ On the test host the same session froze to 25 MB in place of 129 MB, and its re-
 
 **Context.** Hyper-threading is on, and apps and sessions share compute nodes (amendment 2). Two VMs that run on one core at the same moment can leak data to each other through CPU bugs. Microcode closes the known ones as they are found; not sharing a core also covers part of the next one. Sessions run untrusted agent code, so they come first.
 
-**Decision.** `FAAS_SANDBOX_CORE_SCHEDULING` (vmmd; group_vars `vmmd_sandbox_core_scheduling`, off). With it on, vmmd gives a session's Firecracker process a core scheduling cookie (`prctl(PR_SCHED_CORE)`, `CONFIG_SCHED_CORE`) right after launch, before the guest runs; its vCPU threads inherit it. The kernel runs two tasks on one core only when their cookies match.
+**Decision.** `FAAS_SANDBOX_CORE_SCHEDULING` (vmmd; group_vars `vmmd_sandbox_core_scheduling`, on for the nodes in `vmmd_sandbox_core_scheduling_nodes`). With it on, vmmd gives a session's Firecracker process a core scheduling cookie (`prctl(PR_SCHED_CORE)`, `CONFIG_SCHED_CORE`) right after launch, before the guest runs; its vCPU threads inherit it. The kernel runs two tasks on one core only when their cookies match.
 - Sessions of one account share a cookie, so they can share a core. They never share one with an app, a daemon or another account's session.
 - Apps and builds are not tagged, so apps still share cores with each other.
 - A vmmd restart forgets the groups but not the cookies: adopted sessions keep theirs, and the account's next session starts a new group.
@@ -402,7 +402,18 @@ On the test host the same session froze to 25 MB in place of 129 MB, and its re-
 | 2 busy VMs beside 4 serving requests | 84% | 84% |
 | 6 lightly loaded VMs, request p99 (2.1 ms before) | 3.5 ms | 2.8 ms |
 
-Not measured: bare metal, and host daemons competing with tagged VMs. Turning it on is the owner's call, on one canary node first.
+Turning it on is the owner's call, on one canary node first.
+
+**Canary (2026-12-25).** On for one bare-metal node (8 cores, 16 threads). Same test before and after, two runs each, two 2-vCPU sessions of one account:
+
+| | off | on |
+|---|---|---|
+| both sessions busy, throughput each | 933–1012 | 935–1003 |
+| one busy, timer delay p99 in the other | 63–68 µs | 64–72 µs |
+| both busy, p95 of an app on the node | 1.4–1.5 ms | 1.2–1.3 ms |
+| session VM launch | 10–17 ms | 14–21 ms |
+
+Every session thread carried its account's cookie; app VMs and vmmd carried none. The restart kept every running VM. The launch difference is from three or four launches each, too few to call. Still not measured on bare metal: a node full of busy sessions of different accounts, the case that halves throughput above.
 
 **Rejected (amendment 6).**
 - Hyper-threading off: it costs every busy workload up to half its CPU, apps included.

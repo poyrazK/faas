@@ -59,9 +59,13 @@ vmmd_sandbox_cpu_slice: true
 # session VM shares a CPU core only with sessions of the same account, never
 # with an app, a daemon or another account's session. Costs nothing on an
 # idle node; on a node full of busy one-vCPU sessions of different accounts
-# it halves their CPU throughput. Sessions pick it up when they start. Off
-# until measured on a canary node; turning it on is the owner's call.
-vmmd_sandbox_core_scheduling: false
+# it halves their CPU throughput. Sessions pick it up when they start. On for
+# the nodes listed here, by the name compute_nodes stores. 2026-12-25: bhs-3
+# first (owner), measured at light load with no cost above the noise. Add
+# bhs-2.faas once bhs-3 has run it under real sessions.
+vmmd_sandbox_core_scheduling_nodes:
+  - bhs-3.faas
+vmmd_sandbox_core_scheduling: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
 
 # vmmd_agent_runs (ADR-20261027090010): vmmd serves the RunAgent RPC that
 # starts agent runs and sandbox sessions; off, it refuses them with

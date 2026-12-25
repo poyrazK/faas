@@ -175,6 +175,14 @@ func TestSandboxJobCheckAnswersAQuickRerun(t *testing.T) {
 	}
 }
 
+func TestSandboxJobCheckNamesAPush(t *testing.T) {
+	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
+	store.check.Event = agentstore.SandboxJobEventPush
+	if deliver(); github.runs[0]["name"] != "Gregale / ci (push)" {
+		t.Fatalf("Check %v", github.runs[0])
+	}
+}
+
 func TestSandboxJobCheckGivesUp(t *testing.T) {
 	for _, tc := range []struct{ status, attempts int }{
 		{http.StatusForbidden, api.SandboxJobCheckRefusalsMax},
