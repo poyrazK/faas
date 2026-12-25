@@ -188,7 +188,7 @@ func TestEverySettingHasACapability(t *testing.T) {
 			}
 		}
 	}
-	types, err := os.ReadFile(filepath.Join("..", "..", "state", "types.go"))
+	types, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "state", "types.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestEverySettingHasACapability(t *testing.T) {
 			missing = append(missing, "manifest."+key)
 		}
 	}
-	manifest, err := os.ReadFile(filepath.Join("..", "..", "gregalemanifest", "manifest.go"))
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "gregalemanifest", "manifest.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

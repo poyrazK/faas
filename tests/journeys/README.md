@@ -324,7 +324,8 @@ bound by the safe-rollout journey.
 `COVERAGE.md` maps every GA capability in `docs/ga-capability-inventory.md`
 to the journeys and steps that test it, and lists what is not covered.
 `scripts/e2e-journeys.sh --list` prints the journeys; `--github-repo`
-enables `TestGitHubDeploys` and `TestPreviewDatabases` against a fixture
+enables `TestGitHubDeploys`, `TestPreviewDatabases` and
+`TestAgentContextGitSync` against a fixture
 repository the account's GitHub App installation can see (e.g.
 `poyrazK/gregale-e2e-fixture`).
 `GREGALE_E2E_NATIVE_MASKED_PREVIEWS=1` also enables
