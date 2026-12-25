@@ -346,6 +346,11 @@ CREATE TABLE agent_callback_revocations (
  revoked_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (endpoint_id, thread_id)
 );
+CREATE TABLE sandbox_preview_policies (
+ account_id uuid PRIMARY KEY,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_egress_policies (
  account_id uuid PRIMARY KEY,
  allow_rules text[] NOT NULL DEFAULT '{}',
@@ -414,6 +419,7 @@ CREATE TABLE sandbox_sessions (
  checkpoint_disk_only boolean NOT NULL DEFAULT false,
  checkpoint_disk_only_booted boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
+ pause_disk_only boolean NOT NULL DEFAULT false,
  resume_requested_at timestamptz,
  paused_at timestamptz,
  durability text,
@@ -492,7 +498,8 @@ CREATE TABLE sandbox_session_captures (
  consumed_at timestamptz,
  checked_at timestamptz,
  delta_base uuid,
- delta_depth smallint NOT NULL DEFAULT 0
+ delta_depth smallint NOT NULL DEFAULT 0,
+ disk_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_checkpoints (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1004,6 +1011,7 @@ CREATE TABLE sandbox_ports (
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
  tcp_public_port integer,
+ allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (

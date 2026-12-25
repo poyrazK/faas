@@ -1976,6 +1976,13 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort pgtype.Int4
+	AllowedIps    []string
+}
+
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -2069,6 +2076,7 @@ type SandboxSession struct {
 	CheckpointDiskOnly          bool
 	CheckpointDiskOnlyBooted    bool
 	PauseRequestedAt            pgtype.Timestamptz
+	PauseDiskOnly               bool
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz
 	Durability                  pgtype.Text
@@ -2146,6 +2154,7 @@ type SandboxSessionCapture struct {
 	CheckedAt         pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	DiskOnly          bool
 }
 
 type SandboxSessionDomain struct {

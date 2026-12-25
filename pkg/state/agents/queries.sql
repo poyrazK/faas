@@ -704,6 +704,20 @@ UPDATE agent_runs SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_se
  WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state IN ('starting','running','delivering')
  RETURNING (cancel_requested_at IS NOT NULL)::boolean AS cancel_requested;
 
+-- name: HandOverAgentRun :execrows
+-- ADR-20261225190100: a running run without an owner waits for the next
+-- agentd. Its lease token stays, because its model calls are fenced on it.
+UPDATE agent_runs SET lease_owner=NULL, lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='running';
+
+-- name: AdoptAgentRun :one
+UPDATE agent_runs SET lease_owner=sqlc.arg(lease_owner)::text,
+  lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
+ WHERE id=(SELECT r.id FROM agent_runs r
+   WHERE r.lease_token IS NOT NULL AND r.lease_owner IS NULL AND r.state='running' AND r.lease_expires_at>now()
+   ORDER BY r.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING id::text AS id, account_id::text AS account_id, lease_token::text AS lease_token;
+
 -- name: RequeueAgentRun :execrows
 -- Only a starting run, which reached no VM, goes back to the queue.
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
@@ -1133,7 +1147,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxSessions :many
@@ -1159,7 +1176,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions
  WHERE account_id=sqlc.arg(account_id)::text::uuid
  AND (sqlc.narg(state)::text IS NULL OR state=sqlc.narg(state)::text)
@@ -1419,8 +1439,10 @@ SELECT DISTINCT t.key_id::text AS key_id, t.account_id::text AS account_id FROM 
 
 -- name: RequestSandboxSessionPause :execrows
 -- A running persistent session's pause is agentd's: apid records the
--- request (ADR-20261122132055 §1). A pause cancels a pending resume.
-UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), resume_requested_at=NULL, updated_at=now()
+-- request (ADR-20261122132055 §1), and whether it keeps the disk alone
+-- (ADR-20261224185300; the last request before the pause begins decides). A
+-- pause cancels a pending resume.
+UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), pause_disk_only=sqlc.arg(disk_only)::boolean, resume_requested_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND kind='persistent' AND state IN ('ready','frozen') AND close_requested_at IS NULL;
 
@@ -1571,7 +1593,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
-  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth, coalesce(cap.disk_only, false)::boolean AS capture_disk_only,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(sb.static_egress, '')::text AS static_egress,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
@@ -1636,7 +1658,7 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, pause_disk_only,
   (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
     AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
@@ -1712,11 +1734,11 @@ WITH session AS (
    WHERE b.id=NULLIF(sqlc.arg(delta_base)::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only)
   SELECT sqlc.arg(capture_id)::text::uuid, session.id, session.account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
     sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
     sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid,
-    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint, sqlc.arg(disk_only)::boolean
   FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
@@ -1918,7 +1940,7 @@ SELECT id::text AS id FROM ended;
 -- so does a running session's newest capture: the VM was restored from it,
 -- so its next pause may upload as a delta against it (ADR-20261122132055
 -- memory delta amendment).
-SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
+SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
  AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
@@ -1959,7 +1981,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   (vol.session_id IS NOT NULL)::boolean AS has_volume,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
@@ -2295,7 +2317,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
  ORDER BY cap.created_at, cap.id;
@@ -2324,7 +2346,8 @@ UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_source_ended',
 -- the volume grows when the session resumes, never shrinks. The capture's
 -- memory holds the filesystem at its old size, so a grow uses the capture
 -- up: the session resumes cold onto the grown volume, its files kept and
--- its processes started again. A session with a checkpoint still saving
+-- its processes started again. A filesystem pause's capture holds no memory
+-- (ADR-20261224185300) and stays. A session with a checkpoint still saving
 -- is not grown (ADR-20261209094558 §1.4): that capture is taken at the
 -- size the checkpoint recorded.
 WITH old AS (
@@ -2339,7 +2362,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < sqlc.arg(volume_gb)::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint' AND NOT disk_only
 )
 SELECT id::text AS id FROM grown;
 
@@ -2533,16 +2556,19 @@ SELECT state FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND
 -- name: UpsertSandboxPort :one
 -- Exposing an exposed port again changes its visibility; it keeps its
 -- public TCP port when keep_tcp, and gives it up otherwise
--- (ADR-20261027090013 item 17).
-INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
-VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text)
+-- (ADR-20261027090013 item 17). A NULL allowed_ips keeps the port's list
+-- (ADR-20261224140700 §2).
+INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, allowed_ips)
+VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(port)::integer, sqlc.arg(visibility)::text,
+  coalesce(sqlc.narg(allowed_ips)::text[], '{}'))
 ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
-  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END
-RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
+  tcp_public_port=CASE WHEN sqlc.arg(keep_tcp)::boolean THEN sandbox_ports.tcp_public_port END,
+  allowed_ips=coalesce(sqlc.narg(allowed_ips)::text[], sandbox_ports.allowed_ips)
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port, allowed_ips;
 
 -- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls
@@ -2596,15 +2622,23 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- placement, its plan, and its exposed ports as port:visibility pairs.
 -- tcp_ports pairs each port that holds a public TCP port with it, so
 -- gatewayd-public admits a connection only while the port still owns it.
+-- port_allowed_ips lists each restricted port as port=range range…
+-- (ADR-20261224140700); account_allowed_ips is the account's own list, which
+-- holds on every port besides the port's.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports
+  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports,
+  coalesce(route.port_allowed_ips, '')::text AS port_allowed_ips,
+  coalesce(pol.allowed_ips, '{}')::text[] AS account_allowed_ips
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_preview_policies pol ON pol.account_id=sb.account_id
  CROSS JOIN LATERAL (
    SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
      ',' ORDER BY p.port) AS ports,
      string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port)
-       FILTER (WHERE NOT controls.private) AS tcp_ports
+       FILTER (WHERE NOT controls.private) AS tcp_ports,
+     string_agg(p.port::text || '=' || array_to_string(p.allowed_ips, ' '), ',' ORDER BY p.port)
+       FILTER (WHERE cardinality(p.allowed_ips) > 0) AS port_allowed_ips
    FROM sandbox_ports p
    CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls
@@ -3087,6 +3121,16 @@ UPDATE sandbox_actions SET pdf_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
 -- name: GetSandboxEgressPolicy :one
 -- ADR-20261117091026 §2: the account's default web-mode domain policy.
 SELECT allow_rules, deny_rules, updated_at FROM sandbox_egress_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: GetSandboxPreviewPolicy :one
+-- The account's default IP allowlist of sandbox ports (ADR-20261224140700).
+SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxPreviewPolicy :one
+INSERT INTO sandbox_preview_policies (account_id, allowed_ips)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(allowed_ips)::text[])
+ON CONFLICT (account_id) DO UPDATE SET allowed_ips = EXCLUDED.allowed_ips, updated_at = now()
+RETURNING allowed_ips, updated_at;
 
 -- name: PutSandboxEgressPolicy :one
 INSERT INTO sandbox_egress_policies (account_id, allow_rules, deny_rules)
@@ -8751,6 +8795,19 @@ SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: LastAgentRunToFollowUp :one
+-- The newest finished run about the same GitHub target and commit that a
+-- follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+-- account, so the search starts from them.
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.agent_version=sqlc.arg(agent_version)::integer
+ AND r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid
+ AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
+ AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
 INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)

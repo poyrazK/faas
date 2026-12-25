@@ -22643,6 +22643,15 @@ type SandboxPort struct {
 	CreatedAt  pgtype.Timestamptz
 	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
 	TcpPublicPort pgtype.Int4
+	// ADR-20261224140700: addresses and CIDR ranges that may reach this port over its preview or public TCP port; empty is no restriction.
+	AllowedIps []string
+}
+
+// ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -22816,6 +22825,8 @@ type SandboxSession struct {
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
 	IdentityName             pgtype.Text
+	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
+	PauseDiskOnly bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -22856,6 +22867,8 @@ type SandboxSessionCapture struct {
 	UploadedAt        pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
+	DiskOnly bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.

@@ -87,11 +87,18 @@ type versionChoice struct {
 // back from the other too, and the first is returned.
 func (s *Store) admitChosen(ctx context.Context, tx pgx.Tx, a Admission, agentID string, choice versionChoice, offer Offer) (string, error) {
 	a.versionFixed = choice.fixed
-	id, err := s.admitVersion(ctx, tx, a, agentID, choice.number, offer)
+	admit := func(a Admission, number int) (string, error) {
+		// What a follow-up continues depends on the version.
+		if err := s.followUp(ctx, tx, &a, agentID, number); err != nil {
+			return "", err
+		}
+		return s.admitVersion(ctx, tx, a, agentID, number, offer)
+	}
+	id, err := admit(a, choice.number)
 	if err == nil || choice.other == 0 {
 		return id, err
 	}
-	id, otherErr := s.admitVersion(ctx, tx, a, agentID, choice.other, offer)
+	id, otherErr := admit(a, choice.other)
 	if otherErr != nil {
 		return "", err
 	}
