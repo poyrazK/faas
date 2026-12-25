@@ -502,7 +502,8 @@ the chain, so that turn ran as three actions instead of one.
    second request within 15 minutes waiting for a person nobody had told. A
    run cannot flood them: it parks until the desktop is handed back, and its
    turns are capped. The limit stays for an agent that drives the desktop
-   itself.
+   itself. agentd records the request before it finishes the action, so the
+   run cannot park first and fall under the limit.
 2. **A request can open a turn.** A turn whose only call is `request_help`
    parks with an empty result list. It was stored as JSON `null`, which the
    column refuses, so the run never reached `waiting_for_person`.
