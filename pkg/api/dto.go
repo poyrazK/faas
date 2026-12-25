@@ -3001,6 +3001,9 @@ func (r *CreateDeploymentRequest) NormalizeCompanions() *Problem {
 type CanaryPresetSpec struct {
 	Preset string               `json:"preset"`
 	Stages []canary.CustomStage `json:"stages,omitempty"`
+	// Audience puts a stage for chosen customers before the ladder
+	// (ADR-20261224150000).
+	Audience *canary.AudienceRequest `json:"audience,omitempty"`
 }
 
 // CreateDeploymentOverrides is the optional override object on
@@ -3982,6 +3985,9 @@ type DeploymentResponse struct {
 	CanaryStep          int        `json:"canary_step"`
 	CanaryTotalSteps    int        `json:"canary_total_steps,omitempty"`
 	CanaryStepStartedAt *time.Time `json:"canary_step_started_at,omitempty"`
+	// CanaryAudience is who the customer stage serves
+	// (ADR-20261224150000); absent without one. Its stage is step 0.
+	CanaryAudience *canary.AudienceRequest `json:"canary_audience,omitempty"`
 	// Rollout state machine echo (issue #976 / ADR-122 /
 	// SAFE-RELEASES-F). One of pending/rolling_out/complete/
 	// aborted (closed set at deployments_rollout_state_chk).

@@ -9,7 +9,15 @@ CREATE TABLE accounts (
  status text NOT NULL,
  suspended_reason text,
  abuse_hold_at timestamptz,
- abuse_hold_reason text
+ abuse_hold_reason text,
+ overage_cap_cents bigint
+);
+CREATE TABLE account_spend_cap_holds (
+ account_id uuid NOT NULL PRIMARY KEY,
+ month date NOT NULL,
+ cap_cents bigint NOT NULL,
+ observed_cents bigint NOT NULL,
+ reached_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE account_abuse_strikes (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -29,6 +37,7 @@ CREATE TABLE orgs (
  suspended_reason text,
  abuse_hold_at timestamptz,
  abuse_hold_reason text,
+ overage_cap_cents bigint,
  updated_at timestamptz NOT NULL
 );
 CREATE TABLE api_consumers (
@@ -147,6 +156,7 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ result_schema jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -192,7 +202,8 @@ CREATE TABLE agent_runs (
  workflow_event text,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
- source_bytes bigint
+ source_bytes bigint,
+ requested_ai_budget_millicents bigint
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -807,6 +818,8 @@ CREATE TABLE sandbox_desktop_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz,
+ view text,
+ confirm text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
@@ -899,6 +912,7 @@ CREATE TABLE sandbox_browser_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
  kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
@@ -1129,6 +1143,16 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
     base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    push_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(push_branches) <= 16),
+    skip_pull_requests boolean NOT NULL DEFAULT false,
+    schedule_cron text NOT NULL DEFAULT '',
+    schedule_timezone text NOT NULL DEFAULT '',
+    schedule_branch text NOT NULL DEFAULT '',
+    schedule_next_at timestamptz,
+    schedule_try_at timestamptz,
+    schedule_error text NOT NULL DEFAULT '',
+    matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
+    workflow text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1141,8 +1165,13 @@ CREATE TABLE sandbox_job_pull_request_runs (
     repository text NOT NULL CHECK (repository <> ''),
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
-    pull_number bigint NOT NULL CHECK (pull_number > 0),
+    pull_number bigint NOT NULL,
+    event text NOT NULL DEFAULT 'pull_request' CHECK (event IN ('pull_request','push','schedule')),
+    branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+    matrix text NOT NULL DEFAULT '',
+    workflow text NOT NULL DEFAULT '',
+    workflow_run_id uuid,
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
     reason text NOT NULL DEFAULT '',
@@ -1157,9 +1186,10 @@ CREATE TABLE sandbox_job_pull_request_runs (
     next_at timestamptz NOT NULL DEFAULT now(),
     recorded_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (account_id, name, repository_id, pull_number, head_sha),
+    UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha, matrix),
+    CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
-    CHECK (state <> 'running' OR job_id IS NOT NULL)
+    CONSTRAINT sandbox_job_pull_request_runs_started_check CHECK (state <> 'running' OR job_id IS NOT NULL OR workflow_run_id IS NOT NULL)
 );
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
@@ -2315,7 +2345,8 @@ CREATE TABLE agent_run_ai_spend (
  account_id uuid NOT NULL,
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ refused_at timestamptz
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
@@ -2355,7 +2386,54 @@ CREATE TABLE agent_run_workspaces (
  size_bytes bigint,
  has_session boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ conversation_id uuid
+);
+CREATE TABLE agent_conversations (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ agent_version integer NOT NULL,
+ tenant_id uuid,
+ dedupe_key text,
+ inputs jsonb NOT NULL DEFAULT '{}',
+ checkout_repository text,
+ checkout_commit text,
+ checkout_installation_id bigint,
+ input_untrusted boolean NOT NULL DEFAULT false,
+ next_seq bigint NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ last_message_at timestamptz,
+ expires_at timestamptz NOT NULL,
+ deleted_at timestamptz
+);
+CREATE TABLE agent_conversation_tokens (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ conversation_id uuid NOT NULL,
+ token_hash bytea NOT NULL,
+ allowed_origins text[] NOT NULL,
+ messages_left integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_conversation_drafts (
+ run_id uuid PRIMARY KEY,
+ call_id uuid NOT NULL,
+ content text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_conversation_messages (
+ conversation_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ role text NOT NULL,
+ content text NOT NULL,
+ truncated boolean NOT NULL DEFAULT false,
+ untrusted boolean NOT NULL DEFAULT false,
+ dedupe_key text,
+ run_id uuid,
+ error_code text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
  run_id uuid PRIMARY KEY,

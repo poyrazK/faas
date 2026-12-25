@@ -486,6 +486,11 @@ func notSchedulable(d state.Deployment) string {
 func (s *server) scheduleCanary(ctx context.Context, acct state.Account, app state.App, d state.Deployment, pending state.ScheduledRelease, requested *api.CanaryPresetSpec) (*api.CanaryPresetSpec, *api.Problem) {
 	spec := requested
 	if spec != nil {
+		prepared := &api.CreateDeploymentRequest{Scope: d.Scope, Canary: spec}
+		if p := s.prepareCanaryAudience(ctx, acct, app, prepared); p != nil {
+			return nil, p
+		}
+		spec = prepared.Canary
 		if p := validateDeploymentTrafficOptions(&api.CreateDeploymentRequest{Canary: spec}, acct.Plan); p != nil {
 			return nil, p
 		}

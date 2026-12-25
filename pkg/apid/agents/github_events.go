@@ -53,6 +53,8 @@ type GitHubEvents struct {
 	Observe func(context.Context, state.Account, api.GitHubPullRequestEvent) error
 	// Reruns receives requests to run an account's Checks again.
 	Reruns func(context.Context, state.Account, api.GitHubCheckRerunEvent) error
+	// Pushes receives pushes to branches.
+	Pushes func(context.Context, state.Account, api.GitHubPushEvent) error
 	Now    func() time.Time
 }
 
@@ -131,13 +133,39 @@ func (g *GitHubEvents) account(ctx context.Context, installationID int64) (state
 // publishes nothing: no automation starts from a re-run.
 func (g *GitHubEvents) Rerun(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
 	var event api.GitHubCheckRerunEvent
-	if err := decodeGitHubEventData(deliveryID, data, &event); err != nil {
+	return g.handOver(ctx, deliveryID, installationID, data, &event, func() (int64, error) { return event.InstallationID, event.Validate() },
+		func(acct state.Account) error {
+			if g.Reruns == nil {
+				return nil
+			}
+			return g.Reruns(ctx, acct, event)
+		})
+}
+
+// Push hands a push to a branch to Pushes. It publishes nothing either.
+func (g *GitHubEvents) Push(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
+	var event api.GitHubPushEvent
+	return g.handOver(ctx, deliveryID, installationID, data, &event, func() (int64, error) { return event.InstallationID, event.Validate() },
+		func(acct state.Account) error {
+			if g.Pushes == nil {
+				return nil
+			}
+			return g.Pushes(ctx, acct, event)
+		})
+}
+
+// handOver decodes an unpublished event and gives it to its feature when the
+// installation's account may use agents.
+func (g *GitHubEvents) handOver(ctx context.Context, deliveryID string, installationID int64, data []byte, event any,
+	check func() (int64, error), handle func(state.Account) error) (GitHubEventResult, error) {
+	if err := decodeGitHubEventData(deliveryID, data, event); err != nil {
 		return GitHubEventResult{}, err
 	}
-	if err := event.Validate(); err != nil {
+	named, err := check()
+	if err != nil {
 		return GitHubEventResult{}, err
 	}
-	if event.InstallationID != installationID {
+	if named != installationID {
 		return GitHubEventResult{}, fmt.Errorf("%w: data does not match the installation", api.ErrGitHubEventInvalid)
 	}
 	acct, found, err := g.account(ctx, installationID)
@@ -147,11 +175,11 @@ func (g *GitHubEvents) Rerun(ctx context.Context, deliveryID string, installatio
 	if !found {
 		return GitHubEventResult{Skipped: GitHubEventSkippedNoAccount}, nil
 	}
-	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) || g.Reruns == nil {
+	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) {
 		return GitHubEventResult{AccountID: acct.ID, Skipped: GitHubEventSkippedNotEnabled}, nil
 	}
-	if err := g.Reruns(ctx, acct, event); err != nil {
-		return GitHubEventResult{}, fmt.Errorf("run checks again: %w", err)
+	if err := handle(acct); err != nil {
+		return GitHubEventResult{}, fmt.Errorf("handle github event: %w", err)
 	}
 	return GitHubEventResult{AccountID: acct.ID}, nil
 }

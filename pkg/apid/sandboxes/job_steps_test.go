@@ -28,6 +28,7 @@ type stepFixture struct {
 	client      *api.Client
 	request     api.CreateSandboxJobRequest
 	commands    []string
+	env         map[string]string // Of the last command.
 	timeouts    []int
 	dirs        []string
 	firstOutput string
@@ -76,7 +77,7 @@ func newStepFixture(t *testing.T) *stepFixture {
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/draft", control(f.h.PutJobDefinitionDraft))
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /v1/sandbox-job-definitions/{name}/protection", control(f.h.JobDefinitionProtection))
-		mux.HandleFunc(method+" /v1/sandbox-job-definitions/{name}/pull-request-trigger", control(f.h.JobPullRequestTrigger))
+		mux.HandleFunc(method+" /v1/sandbox-job-definitions/{name}/trigger", control(f.h.JobTrigger))
 	}
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/preview-promotion", control(f.h.PreviewJobDefinitionPromotion))
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/promote", control(f.h.PromoteJobDefinition))
@@ -154,9 +155,10 @@ func newStepFixture(t *testing.T) *stepFixture {
 	})
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Cmd       []string `json:"cmd"`
-			Workdir   string   `json:"workdir"`
-			TimeoutMS int      `json:"timeout_ms"`
+			Cmd       []string          `json:"cmd"`
+			Workdir   string            `json:"workdir"`
+			TimeoutMS int               `json:"timeout_ms"`
+			Env       map[string]string `json:"env"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Cmd) == 0 || req.Workdir != "/workspace" || r.PathValue("id") != f.jobs.job.SandboxID {
 			t.Errorf("dispatch %+v %v", req, err)
@@ -167,7 +169,7 @@ func newStepFixture(t *testing.T) *stepFixture {
 		if f.jobs.job.State != api.SandboxJobStarting || len(receipts) == 0 || receipts[len(receipts)-1].State != api.SandboxJobStarting || receipts[len(receipts)-1].Attempts < 1 {
 			t.Errorf("missing durable dispatch checkpoint for %v", req.Cmd)
 		}
-		f.commands = append(f.commands, req.Cmd[0])
+		f.commands, f.env = append(f.commands, req.Cmd[0]), req.Env
 		f.timeouts = append(f.timeouts, req.TimeoutMS)
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{Handle: fmt.Sprintf("c%016d", len(f.commands))})
 	})

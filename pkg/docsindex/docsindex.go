@@ -81,6 +81,10 @@ type route struct {
 	Source      string `json:"source"`
 	External    bool   `json:"external"`
 	Unpublished string `json:"unpublished"`
+	// Capabilities names what unlocks an unpublished page, when not every
+	// capability that links to it may: api-consumers shares the API
+	// monetization page but is on for accounts that may not sell.
+	Capabilities []string `json:"capabilities"`
 }
 
 // previewReason is the phrase customer-pages.json uses for a page held back
@@ -136,7 +140,15 @@ func Build(docsDir string, catalog productcap.Catalog) ([]byte, error) {
 			return nil, err
 		}
 		if r.Unpublished != "" {
-			caps := append([]string{}, capsByPage[r.Path]...)
+			caps := append([]string{}, r.Capabilities...)
+			for _, id := range caps {
+				if !known[id] {
+					return nil, fmt.Errorf("customer-pages.json: page %s names unknown capability %q", r.Path, id)
+				}
+			}
+			if len(caps) == 0 {
+				caps = append(caps, capsByPage[r.Path]...)
+			}
 			if len(caps) == 0 && known[r.Path] {
 				caps = []string{r.Path}
 			}
