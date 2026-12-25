@@ -16,6 +16,15 @@ Environment=FAAS_SANDBOX_DOCKER=1
 # (group_vars/control_plane/sandbox_docker.yml).
 Environment=FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_private_apps | default(false) | bool) %}
+# ADR-20261223130000 §5: sandboxes call internal apps that allow them
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_PRIVATE_APPS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_private_groups | default(false) | bool) %}
+# ADR-20261223130000 §5: sandboxes of a named group reach each other.
+Environment=FAAS_SANDBOX_PRIVATE_GROUPS=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) %}
 # ADR-20261112121456 §3, §6: admit sandbox network.mode web; egress leaves
 # from the agent-pool node's address.
