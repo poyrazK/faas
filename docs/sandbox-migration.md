@@ -57,9 +57,9 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `files.read/write/list/exists/getInfo/makeDir/rename/remove` | The same inside `/workspace`; relative paths are relative to `/workspace`. Reads and writes elsewhere go through a command and are capped at 256 KB, and `list`, `getInfo` and `rename` work inside `/workspace` only |
 | `getHost(port)` | Gregale exposes a port with an API call: pass `ports: [3000]` to `create`, or `await sandbox.exposePort(3000)` first. A private port needs `sandbox.previewToken(port)` as a bearer token, or once as `?gregale_preview_token=` in a browser. A request to a private port of a paused persistent session resumes it (up to 30 s); a public port does not |
 | `downloadUrl(path)`, `uploadUrl(path)` | The same inside `/workspace`: a short-lived link with no key or token (`useSignatureExpiration` in seconds, default 900, at most 86,400). GET a download link; PUT the bytes or POST them raw or as a form's file to an upload link. A link stops working when the session ends, and a request on it resumes a paused persistent session |
-| `createSnapshot()` | Persists the workspace on Gregale; create with `snapshotId` to start from it |
+| `createSnapshot()` | **Keeps less than E2B's.** It saves the files in `/workspace` only. Packages installed elsewhere, other files, memory and running processes are not in it, and it takes no `mode`. Create with `snapshotId` to start from it. For what E2B's snapshot keeps, use `createCheckpoint(name)` and `Sandbox.create({ checkpoint: name })`; see [Snapshots and checkpoints](#snapshots-and-checkpoints) |
 | `pause`, `betaPause` | On a session created with `kind: 'persistent'`: pauses it with its memory and `/workspace` kept; `Sandbox.connect(id)` resumes it. An ephemeral session cannot pause (it throws `UnsupportedError`): it freezes on its own when idle and resumes on the next call |
-| `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
+| `sandbox.fork()` | `sandbox.fork(n)` starts `n` sessions from this one's memory and `/workspace`. It takes a count, answers a list of sandboxes, and throws if one does not start. Forks are ephemeral unless `kind` says otherwise; see [Pause, resume and fork](#pause-resume-and-fork) |
 | `pty.create({ cols, rows, onData })`, `pty.sendInput`, `pty.resize`, `pty.kill` | The same. The terminal is a background command; `onData` receives its output, polled about every 200 ms rather than pushed. Its timeout defaults to 60 s within the plan's cap, and `timeoutMs: 0` means that default, not no limit |
 | `commands.run(cmd, { background: true, stdin: true })`, `commands.sendStdin(pid, data)`, `commands.closeStdin(pid)` | The same for background commands, which always take input. A foreground command takes none |
 | Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. Python only; each context is a Jupyter kernel. `runCode`'s `envs` is refused: set the session's with `setEnvs`. Results (`text`, `html`, `png`, `json`, …) reach `onResult` as the kernel sends each one, as in E2B; `Execution.results` lists them all once the run ends. A session started before streamed results hands them over when the run ends |
@@ -172,7 +172,7 @@ curl -X POST "$API_BASE/v1/sandboxes/$SANDBOX_ID/ports/3000/tokens" \
   -d '{"user_data": {"user_id": "u_42", "role": "editor"}, "ttl_seconds": 900}'
 ```
 
-The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session preview-token <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
+The answer has the `token` (send it as `Authorization: Bearer`) and an `open_url` to open once in a browser. In the CLI: `gregale sandbox session token create <id> 3000 --user-data '{"user_id":"u_42"}' --ttl 15m`.
 
 Your app reads the object from the `Gregale-Preview-User-Data` request header, as JSON. The preview gateway sets that header from the signed token and removes any copy a caller sends.
 
@@ -184,7 +184,7 @@ Your app reads the object from the `Gregale-Preview-User-Data` request header, a
 
 ## TCP ports
 
-E2B has no raw TCP access. On Gregale, `gregale sandbox session port-forward <id> 5432` forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
+Where you ran `e2b sandbox port-forward`, run `gregale sandbox session port-forward <id> 5432`. It forwards a local port to a TCP port inside the session (Postgres, Redis, a language server, sshd), one tunnel per connection, authorized by the session token. Under it is `GET /v1/sandboxes/{id}/tcp/{port}`, a WebSocket of subprotocol `gregale.sandbox-tcp.v1` with the session token as bearer: binary messages carry the bytes each way, and an empty message half-closes. A paused persistent session resumes on the first connection. A session holds at most 32 tunnels.
 
 A port can also take a public TCP port, for a client that cannot run the CLI: `POST /v1/sandboxes/{id}/ports` with `{"port": 5432, "tcp": true}` answers `tcp_address`, a `host:port` from 50000–59999 anyone can connect to, without a token, whatever the port's preview visibility. Exposing the port again keeps its TCP port when `tcp` is left out (so an SDK helper that exposes the port again does not drop the address); `"tcp": false`, removing the port, or ending the session gives it up. A paused session refuses public TCP connections until it is resumed. Plans hold 0 / 2 / 10 / 50 public TCP ports per account (`SandboxTCPPublicPortsMax`).
 
@@ -195,6 +195,19 @@ The SDKs ask for one the same way:
 - Agents SDK client: `await session.exposeTcpPort(5432)` answers `{ host, publicPort, address }`. `session.releaseTcpPort(5432)` gives it up.
 
 The SDKs do not open the tunnel yet; use the CLI's `port-forward` for it.
+
+## Snapshots and checkpoints
+
+E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that name saves less, and does not fail when your code expects more:
+
+| | Gregale `createSnapshot()` | Gregale `createCheckpoint(name)` | E2B `createSnapshot()` |
+|---|---|---|---|
+| Files in `/workspace` | Kept | Kept | Kept |
+| Packages and files elsewhere | **Not kept** | Kept | Kept |
+| Memory and running processes | **Not kept** | Kept | Kept, or not with `mode: 'filesystem'` |
+| Start from it | `Sandbox.create({ snapshotId })` | `Sandbox.create({ checkpoint: name })` | `Sandbox.create(snapshotId)` |
+
+If your E2B code installs packages, snapshots, and starts sandboxes from the snapshot, move it to checkpoints, or build the packages into a template. A session with session environment variables set cannot be checkpointed. Checkpoints are switched on per account during the beta; until yours has them, the call throws. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 
 ## Pause, resume and fork
 

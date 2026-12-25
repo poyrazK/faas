@@ -212,6 +212,7 @@ WHERE environment_id = $1::uuid
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz AND at < $5::timestamptz
   AND customer_id = ANY($6::uuid[])
+  AND source <> 'browser'
 GROUP BY customer_id
 `
 
@@ -232,6 +233,7 @@ type AnalyticsCustomerTotalsRow struct {
 
 // Each listed customer's matching events in [from, until): how many and
 // the sum of their values (CUPED pre-period, ADR 20261119102741 §2).
+// Browser events never feed experiments, so they are left out.
 func (q *Queries) AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error) {
 	rows, err := db.Query(ctx, analyticsCustomerTotals,
 		arg.EnvironmentID,
@@ -329,6 +331,7 @@ LEFT JOIN analytics_subject_profiles sp ON $1::bool
      AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = $2::uuid
   AND e.subject_hash IS NOT NULL
+  AND ($1::bool OR e.source <> 'browser')
   AND e.name = $3::text
   AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
   AND e.properties @> $6::jsonb
@@ -360,7 +363,7 @@ type AnalyticsEntriesBySubjectRow struct {
 // anonymous identifier's events belong to the user it links to
 // (ADR-20261220100138 §2), and the user's current profile comes back with
 // the entry; profile_filter keeps users whose profile holds every given
-// value (§4).
+// value (§4). Without resolve (experiments) browser events are left out.
 func (q *Queries) AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error) {
 	rows, err := db.Query(ctx, analyticsEntriesBySubject,
 		arg.Resolve,
@@ -1059,16 +1062,18 @@ JOIN analytics_events e ON e.customer_id = u.customer_id AND e.at > u.after_at A
 WHERE e.environment_id = $4::uuid
   AND e.name = $5::text
   AND e.properties @> $6::jsonb
+  AND (NOT $7::bool OR e.source <> 'browser')
 GROUP BY u.customer_id
 `
 
 type AnalyticsNextStepCustomersParams struct {
-	CustomerIds   []pgtype.UUID
-	AfterAts      []pgtype.Timestamptz
-	Deadlines     []pgtype.Timestamptz
-	EnvironmentID pgtype.UUID
-	Name          string
-	Filter        []byte
+	CustomerIds    []pgtype.UUID
+	AfterAts       []pgtype.Timestamptz
+	Deadlines      []pgtype.Timestamptz
+	EnvironmentID  pgtype.UUID
+	Name           string
+	Filter         []byte
+	ExcludeBrowser bool
 }
 
 type AnalyticsNextStepCustomersRow struct {
@@ -1077,7 +1082,8 @@ type AnalyticsNextStepCustomersRow struct {
 }
 
 // Each customer's first matching event after its previous step and by its
-// deadline. The arrays are parallel.
+// deadline. The arrays are parallel. exclude_browser is for experiments,
+// which browser events never feed (ADR-20261205221000 §1).
 func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepCustomers,
 		arg.CustomerIds,
@@ -1086,6 +1092,7 @@ func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg A
 		arg.EnvironmentID,
 		arg.Name,
 		arg.Filter,
+		arg.ExcludeBrowser,
 	)
 	if err != nil {
 		return nil, err
@@ -1107,13 +1114,13 @@ func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg A
 
 const analyticsNextStepSubjects = `-- name: AnalyticsNextStepSubjects :many
 WITH u AS (
-    SELECT unnest($5::bytea[]) AS subject_hash, unnest($6::timestamptz[]) AS after_at,
-           unnest($7::timestamptz[]) AS deadline
+    SELECT unnest($6::bytea[]) AS subject_hash, unnest($7::timestamptz[]) AS after_at,
+           unnest($8::timestamptz[]) AS deadline
 ), members AS (
     SELECT u.subject_hash AS unit, u.subject_hash AS member, u.after_at, u.deadline FROM u
     UNION ALL
     SELECT u.subject_hash, l.anonymous_hash, u.after_at, u.deadline
-    FROM u JOIN analytics_subject_links l ON $8::bool
+    FROM u JOIN analytics_subject_links l ON $3::bool
          AND l.environment_id = $1::uuid AND l.subject_hash = u.subject_hash
 )
 SELECT m.unit::bytea AS subject_hash, min(e.at)::timestamptz AS at
@@ -1121,10 +1128,11 @@ FROM members m
 JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = m.member
      AND e.at > m.after_at AND e.at <= m.deadline
 WHERE e.name = $2::text
-  AND e.properties @> $3::jsonb
-  AND ($4::jsonb = '{}'::jsonb OR EXISTS (
+  AND ($3::bool OR e.source <> 'browser')
+  AND e.properties @> $4::jsonb
+  AND ($5::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
-      WHERE sp.environment_id = $1::uuid AND sp.subject_hash = m.unit AND sp.properties @> $4::jsonb
+      WHERE sp.environment_id = $1::uuid AND sp.subject_hash = m.unit AND sp.properties @> $5::jsonb
   ))
 GROUP BY m.unit
 `
@@ -1132,12 +1140,12 @@ GROUP BY m.unit
 type AnalyticsNextStepSubjectsParams struct {
 	EnvironmentID pgtype.UUID
 	Name          string
+	Resolve       bool
 	Filter        []byte
 	ProfileFilter []byte
 	SubjectHashes [][]byte
 	AfterAts      []pgtype.Timestamptz
 	Deadlines     []pgtype.Timestamptz
-	Resolve       bool
 }
 
 type AnalyticsNextStepSubjectsRow struct {
@@ -1146,17 +1154,18 @@ type AnalyticsNextStepSubjectsRow struct {
 }
 
 // With resolve, a unit's events include those of its linked anonymous
-// identifiers (ADR-20261220100138 §2).
+// identifiers (ADR-20261220100138 §2). Without it (experiments) browser
+// events are left out: anyone on a page can send them.
 func (q *Queries) AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg AnalyticsNextStepSubjectsParams) ([]AnalyticsNextStepSubjectsRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepSubjects,
 		arg.EnvironmentID,
 		arg.Name,
+		arg.Resolve,
 		arg.Filter,
 		arg.ProfileFilter,
 		arg.SubjectHashes,
 		arg.AfterAts,
 		arg.Deadlines,
-		arg.Resolve,
 	)
 	if err != nil {
 		return nil, err
@@ -1359,13 +1368,13 @@ func (q *Queries) AnalyticsReturnsCustomers(ctx context.Context, db DBTX, arg An
 
 const analyticsReturnsSubjects = `-- name: AnalyticsReturnsSubjects :many
 WITH u0 AS (
-    SELECT unnest($7::bytea[]) AS subject_hash, unnest($8::timestamptz[]) AS first_at,
-           unnest($9::timestamptz[]) AS cohort, unnest($10::text[]) AS breakdown
+    SELECT unnest($8::bytea[]) AS subject_hash, unnest($9::timestamptz[]) AS first_at,
+           unnest($10::timestamptz[]) AS cohort, unnest($11::text[]) AS breakdown
 ), u AS (
     SELECT u0.subject_hash, u0.subject_hash AS member, u0.first_at, u0.cohort, u0.breakdown FROM u0
     UNION ALL
     SELECT u0.subject_hash, l.anonymous_hash, u0.first_at, u0.cohort, u0.breakdown
-    FROM u0 JOIN analytics_subject_links l ON $11::bool
+    FROM u0 JOIN analytics_subject_links l ON $5::bool
          AND l.environment_id = $1::uuid AND l.subject_hash = u0.subject_hash
 )
 SELECT u.cohort::timestamptz AS cohort, u.breakdown::text AS breakdown, p.k::int AS period,
@@ -1376,10 +1385,11 @@ JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = u.me
      AND e.at < u.cohort + make_interval(secs => $2::float8 * ($3::int + 1))
 CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / $2::float8)::int AS k) p
 WHERE e.name = $4::text
-  AND e.properties @> $5::jsonb
-  AND ($6::jsonb = '{}'::jsonb OR EXISTS (
+  AND ($5::bool OR e.source <> 'browser')
+  AND e.properties @> $6::jsonb
+  AND ($7::jsonb = '{}'::jsonb OR EXISTS (
       SELECT 1 FROM analytics_subject_profiles sp
-      WHERE sp.environment_id = $1::uuid AND sp.subject_hash = u.subject_hash AND sp.properties @> $6::jsonb
+      WHERE sp.environment_id = $1::uuid AND sp.subject_hash = u.subject_hash AND sp.properties @> $7::jsonb
   ))
   AND p.k BETWEEN 1 AND $3::int
 GROUP BY 1, 2, 3
@@ -1391,13 +1401,13 @@ type AnalyticsReturnsSubjectsParams struct {
 	PeriodSeconds float64
 	Periods       int32
 	Name          string
+	Resolve       bool
 	Filter        []byte
 	ProfileFilter []byte
 	SubjectHashes [][]byte
 	FirstAts      []pgtype.Timestamptz
 	Cohorts       []pgtype.Timestamptz
 	Breakdowns    []string
-	Resolve       bool
 }
 
 type AnalyticsReturnsSubjectsRow struct {
@@ -1415,13 +1425,13 @@ func (q *Queries) AnalyticsReturnsSubjects(ctx context.Context, db DBTX, arg Ana
 		arg.PeriodSeconds,
 		arg.Periods,
 		arg.Name,
+		arg.Resolve,
 		arg.Filter,
 		arg.ProfileFilter,
 		arg.SubjectHashes,
 		arg.FirstAts,
 		arg.Cohorts,
 		arg.Breakdowns,
-		arg.Resolve,
 	)
 	if err != nil {
 		return nil, err
@@ -1499,17 +1509,18 @@ func (q *Queries) AnalyticsUnitFlagCustomers(ctx context.Context, db DBTX, arg A
 
 const analyticsUnitFlagSubjects = `-- name: AnalyticsUnitFlagSubjects :many
 WITH members AS (
-    SELECT h AS unit, h AS member FROM unnest($5::bytea[]) AS h
+    SELECT h AS unit, h AS member FROM unnest($6::bytea[]) AS h
     UNION ALL
     SELECT l.subject_hash, l.anonymous_hash FROM analytics_subject_links l
-    WHERE $6::bool AND l.environment_id = $2::uuid
-      AND l.subject_hash = ANY($5::bytea[])
+    WHERE $5::bool AND l.environment_id = $2::uuid
+      AND l.subject_hash = ANY($6::bytea[])
 )
 SELECT DISTINCT ON (m.unit) m.unit::bytea AS subject_hash, (e.flags->>$1::text)::text AS value
 FROM members m
 JOIN analytics_events e ON e.environment_id = $2::uuid AND e.subject_hash = m.member
 WHERE e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.flags->>$1::text IS NOT NULL
+  AND ($5::bool OR e.source <> 'browser')
 ORDER BY m.unit, e.at
 `
 
@@ -1518,8 +1529,8 @@ type AnalyticsUnitFlagSubjectsParams struct {
 	EnvironmentID pgtype.UUID
 	RangeFrom     pgtype.Timestamptz
 	RangeUntil    pgtype.Timestamptz
-	SubjectHashes [][]byte
 	Resolve       bool
+	SubjectHashes [][]byte
 }
 
 type AnalyticsUnitFlagSubjectsRow struct {
@@ -1535,8 +1546,8 @@ func (q *Queries) AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg An
 		arg.EnvironmentID,
 		arg.RangeFrom,
 		arg.RangeUntil,
-		arg.SubjectHashes,
 		arg.Resolve,
+		arg.SubjectHashes,
 	)
 	if err != nil {
 		return nil, err
