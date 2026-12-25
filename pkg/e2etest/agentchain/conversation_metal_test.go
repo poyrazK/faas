@@ -31,6 +31,21 @@ const echoHarness = `const fs=require("fs");fs.appendFileSync("/work/turns","x")
 	`fs.writeFileSync("/work/output/result.json",JSON.stringify({reply:fs.readFileSync("/input/prompt.txt","utf8").trim().split("\n").pop()+` +
 	`" "+fs.readFileSync("/work/turns","utf8").length}))`
 
+// startupProbe times Claude Code's own start in one VM, with and without its
+// optional startup traffic, and prints the longest waits in its debug log.
+const startupProbe = `const {spawnSync}=require("child_process"),fs=require("fs");
+const run=(name,args,env)=>{const at=Date.now();spawnSync("claude",args,{env:{...process.env,...env},input:"",timeout:60000});console.log("PROBE",name,Date.now()-at,"ms")};
+const quiet={CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"};
+run("version, cold",["--version"]);run("version, warm",["--version"]);
+run("default",["-p","hi","--debug-file","/tmp/default.log"]);
+run("quiet",["-p","hi","--debug-file","/tmp/quiet.log"],quiet);
+run("default again",["-p","hi"]);run("quiet again",["-p","hi"],quiet);
+for(const name of ["default","quiet"]){let last=0,before="";const gaps=[];
+let text="";try{text=fs.readFileSync("/tmp/"+name+".log","utf8")}catch(e){console.log("PROBE no log",e.code)}
+for(const line of text.split("\n")){const at=Date.parse(line.slice(0,24));if(!at)continue;if(last&&at-last>=200)gaps.push([at-last,before.slice(0,160),line.slice(0,160)]);last=at;before=line}
+gaps.sort((a,b)=>b[0]-a[0]);for(const g of gaps.slice(0,5))console.log("PROBE gap",name,g[0],"ms\n  after ",g[1],"\n  before",g[2])}
+fs.mkdirSync("/work/output",{recursive:true});fs.writeFileSync("/work/output/result.json",JSON.stringify({reply:"ok"}))`
+
 // turnTimes is one turn, in milliseconds. Total is what the client waits;
 // queue, start, run and finish are its parts by the run's own clock.
 type turnTimes struct {
@@ -84,7 +99,7 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 		api.PutOutboundCredentialRequest{Authorization: cmp.Or(key, "sk-ant-e2e-placeholder")}, nil)
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/ai-prices", api.PutOutboundAIPricesRequest{Entries: []api.OutboundAIPriceEntry{
 		{ModelPrefix: "claude-", InputMillicentsPerMTok: 300_000, OutputMillicentsPerMTok: 1_500_000}}}, nil)
-	for name, run := range map[string][]string{"echo": {"node", "-e", echoHarness}, "claude": nil} {
+	for name, run := range map[string][]string{"echo": {"node", "-e", echoHarness}, "claude": nil, "startup": {"node", "-e", startupProbe}} {
 		client.do(http.MethodPost, "/v1/agents", api.CreateAgentRequest{Name: name, AgentVersionSpec: api.AgentVersionSpec{
 			Harness: api.AgentHarness{Preset: "claude-code", Run: run}, PromptTemplate: "{{prompt}}", TimeoutSec: 300,
 			Integrations: map[string]string{"anthropic": integration.ID}, AIBudgetMillicents: 50_000}}, nil)
@@ -101,6 +116,12 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 			all = append(all, got)
 		}
 		logTurns(t, all)
+	})
+
+	t.Run("startup", func(t *testing.T) {
+		client := client
+		client.t = t
+		client.converse("startup", 2, func(int) string { return "go" })
 	})
 
 	t.Run("claude", func(t *testing.T) {

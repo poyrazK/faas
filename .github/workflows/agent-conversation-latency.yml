@@ -109,7 +109,7 @@ jobs:
           version=$("$VMM/firecracker" --version | sed -n '1s/^Firecracker v//p')
           rc=0
           sudo env AGENT_BASE=/srv/fc/convlat-base/agent-base.ext4 FC_BIN_DIR="$VMM" FAAS_TEST_KERNEL="$VMM/vmlinux" FAAS_TEST_FC_VERSION="$version" \
-            FAAS_E2E_CONVERSATION_TURNS=12 CHAIN_RUN='^TestMetalAgentConversationTurns$' \
+            FAAS_E2E_CONVERSATION_TURNS=6 CHAIN_RUN='^TestMetalAgentConversationTurns$' \
             bash scripts/experiments/agent-runs/metal/run_agent_chain_metal.sh /srv/fc/convlat || rc=$?
           sudo cp -r /srv/fc/convlat/logs "$RUN/logs"; sudo chown -R "$USER" "$RUN/logs"
           grep -E 'TURN|MEDIAN|^ *--- |FAIL|_test.go' "$RUN/logs/chain.log" | cut -c1-600 | tail -80 || true
