@@ -1958,25 +1958,35 @@ export class OutboundService {
   }
   /**
    * Inspect a comparison or approve a quoted test run.
-   * Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a quote no inference occurs. Prices use USD millicents.
+   * Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD millicents.
    * @returns AIComparison Eligible examples or a cost estimate.
    * @throws ApiError
    */
   public static compareOutboundAiModels({
     route,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * AI route ID.
      */
     route: string,
     requestBody: AIComparisonRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AIComparison> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/outbound/ai-routes/{route}/comparisons',
       path: {
         'route': route,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -1996,8 +2006,45 @@ export class OutboundService {
     });
   }
   /**
+   * Estimate a comparison without running it.
+   * Returns the eligible examples, or the estimate and the quote that approves this exact comparison. Calls no provider and starts nothing. Requires MFA, deploy write and AI content read. Prices use USD millicents.
+   * @returns AIComparison The estimate and its quote, or the calls a comparison can use.
+   * @throws ApiError
+   */
+  public static previewOutboundAiComparison({
+    route,
+    requestBody,
+  }: {
+    /**
+     * AI route ID.
+     */
+    route: string,
+    requestBody: AIComparisonRequest,
+  }): CancelablePromise<AIComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/outbound/ai-routes/{route}/comparisons/preview',
+      path: {
+        'route': route,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * Read a comparison and its redacted pairs.
-   * Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30 minutes.
+   * Requires MFA and AI content read. Runs expire after 30 minutes.
    * @returns AIComparison The comparison.
    * @throws ApiError
    */
@@ -2778,9 +2825,9 @@ export class OutboundService {
     });
   }
   /**
-   * Read this app's scoped usage and the account's pilot totals.
-   * Read this app's scoped usage and the account's pilot totals. Private pilot. Requires MFA and read scope.
-   * @returns AIDevelopmentOverview Success: Read this app's scoped usage and the account's pilot totals.
+   * List this app's development credentials and their usage.
+   * List this app's development credentials and their usage. Requires MFA and read scope.
+   * @returns AIDevelopmentOverview Success: List this app's development credentials and their usage.
    * @throws ApiError
    */
   public static getAiDevelopment({
@@ -2810,7 +2857,7 @@ export class OutboundService {
   }
   /**
    * Issue an expiring credential and return its secret once.
-   * Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-write scope.
+   * Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
    * @returns AIDevelopmentSecret Success: Issue an expiring credential and return its secret once.
    * @throws ApiError
    */
@@ -2846,7 +2893,7 @@ export class OutboundService {
   }
   /**
    * Revoke a scoped credential before its next call.
-   * Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.
+   * Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
    * @returns void
    * @throws ApiError
    */
@@ -2883,7 +2930,7 @@ export class OutboundService {
   }
   /**
    * Pin an immutable version of reviewed synthetic cases.
-   * Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write scope.
+   * Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
    * @returns AIDevelopmentSuite Success: Pin an immutable version of reviewed synthetic cases.
    * @throws ApiError
    */
@@ -2920,7 +2967,7 @@ export class OutboundService {
   }
   /**
    * Verify the exact pinned version before comparing results.
-   * Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read scope.
+   * Verify the exact pinned version before comparing results. Requires MFA and read scope.
    * @returns AIDevelopmentSuite Success: Verify the exact pinned version before comparing results.
    * @throws ApiError
    */
@@ -2957,7 +3004,7 @@ export class OutboundService {
   }
   /**
    * List task canaries for the app.
-   * List task canaries for the app. Private pilot. Requires MFA and read scope.
+   * List task canaries for the app. Requires MFA and read scope.
    * @returns AITaskRolloutList Success: List task canaries for the app.
    * @throws ApiError
    */
@@ -2990,25 +3037,35 @@ export class OutboundService {
   }
   /**
    * Approve enrollment in a pinned task canary.
-   * Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.
+   * Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
    * @returns AITaskRollout Success: Approve enrollment in a pinned task canary.
    * @throws ApiError
    */
   public static launchAiTaskRollout({
     slug,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: AITaskRolloutLaunch,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AITaskRollout> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/ai-rollouts',
       path: {
         'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3064,7 +3121,7 @@ export class OutboundService {
   }
   /**
    * Quote or approve a simulated support agent trial.
-   * Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
+   * Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
    * @returns AIAgentTrialJob Unpaid quote. Review the pins, synthetic inputs and reservation limit.
    * @throws ApiError
    */
@@ -3101,7 +3158,7 @@ export class OutboundService {
   }
   /**
    * Inspect a simulated support agent trial.
-   * Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+   * Requires MFA, read and AI content read. Reports expire after one day.
    * @returns AIAgentTrialJob Trial state and redacted evidence when complete.
    * @throws ApiError
    */
@@ -3175,7 +3232,7 @@ export class OutboundService {
   }
   /**
    * Review a task canary decision and live evidence.
-   * Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.
+   * Review a task canary decision and live evidence. Requires MFA and read scope.
    * @returns AITaskRolloutReview Success: Review a task canary decision and live evidence.
    * @throws ApiError
    */
@@ -3214,7 +3271,7 @@ export class OutboundService {
   }
   /**
    * Promote a reviewed revision or stop new candidate assignments.
-   * Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and deploy-write scope.
+   * Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
    * @returns AITaskRollout Success: Promote a reviewed revision or stop new candidate assignments.
    * @throws ApiError
    */
@@ -3222,6 +3279,7 @@ export class OutboundService {
     slug,
     rollout,
     requestBody,
+    idempotencyKey,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3232,6 +3290,12 @@ export class OutboundService {
      */
     rollout: string,
     requestBody: AITaskRolloutDecision,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
   }): CancelablePromise<AITaskRollout> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -3239,6 +3303,9 @@ export class OutboundService {
       path: {
         'slug': slug,
         'rollout': rollout,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3257,7 +3324,7 @@ export class OutboundService {
   }
   /**
    * List the active studies for this app.
-   * List the active studies for this app. Private pilot. Requires MFA and read scope.
+   * List the active studies for this app. Requires MFA and read scope.
    * @returns AITaskStudyList Success: List the active studies for this app.
    * @throws ApiError
    */
@@ -3290,7 +3357,7 @@ export class OutboundService {
   }
   /**
    * Pin a pair of routes and thresholds for one task type.
-   * Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write scope.
+   * Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
    * @returns AITaskStudy Success: Pin a pair of routes and thresholds for one task type.
    * @throws ApiError
    */
@@ -3327,7 +3394,7 @@ export class OutboundService {
   }
   /**
    * Compare AI spend and task outcomes by assigned route.
-   * Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.
+   * Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
    * @returns AITaskReport Success: Compare AI spend and task outcomes by assigned route.
    * @throws ApiError
    */
@@ -3366,7 +3433,7 @@ export class OutboundService {
   }
   /**
    * Assign one task UUID to a stable route and trace.
-   * Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write scope.
+   * Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
    * @returns AITaskAssignment Success: Assign one task UUID to a stable route and trace.
    * @throws ApiError
    */
@@ -3411,7 +3478,7 @@ export class OutboundService {
   }
   /**
    * Record one immutable terminal event.
-   * Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.
+   * Record one immutable terminal event. Requires MFA and deploy-write scope.
    * @returns void
    * @throws ApiError
    */
