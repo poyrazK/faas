@@ -41,7 +41,7 @@ def run_synced(
     on_stderr: Optional[Callable[[str], Any]] = None,
     **sync: Any,
 ) -> RunSyncedResult:
-    for name in ("direction", "dry_run"):
+    for name in ("direction", "dry_run", "only"):
         if name in sync:
             raise TypeError(f"run_synced takes no {name}: it syncs both ways, before and after the command")
     before = sync_workspace(conn, local_dir, **sync)

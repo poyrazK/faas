@@ -28,7 +28,7 @@ func checkSandboxSyncRun(command []string, timeout time.Duration, direction stri
 	case len(command) == 0:
 		return nil
 	case planOnly:
-		return errors.New("a program cannot be combined with --watch, --dry-run or --show-conflicts; use gregale sandbox dev to keep syncing while it runs")
+		return errors.New("a program cannot be combined with --watch, --dry-run, --diff, --only or --show-conflicts; use gregale sandbox dev to keep syncing while it runs")
 	case direction != wsync.DirectionBoth:
 		return errors.New("a program needs --direction both: its input is sent first and its files are brought back")
 	case timeout < 0 || timeout > time.Duration(sandboxproto.MaxTimeoutMillis)*time.Millisecond:
