@@ -16,7 +16,6 @@ func (s *server) runAgentContextRunSweep(ctx context.Context) {
 		go s.agentAPI.RunDevSourceSweeper(ctx)
 		go s.agentAPI.RunImageSweeper(ctx)
 		go s.agentAPI.RunReleaseTests(ctx)
-		go s.agentAPI.RunConversationWakes(ctx)
 	}
 	if s.agentContexts == nil {
 		return

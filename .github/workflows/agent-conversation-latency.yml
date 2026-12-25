@@ -1,0 +1,125 @@
+name: agent-conversation-latency
+
+# Times a hosted agent conversation's turns through apid, agentd, schedd and
+# real VMs on a hosted runner's KVM (ADR-20261224213000). Lives on this test
+# branch only.
+on:
+  push:
+    branches: [test/agent-conversation-turn-latency]
+
+concurrency:
+  group: agent-conversation-latency
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  turns:
+    name: conversation turns (real VMs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      RUN: ${{ github.workspace }}/.convlat
+      VMM: ${{ github.workspace }}/.isolation/vmm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+      - name: Cache the pinned guest kernel and Firecracker
+        id: vmm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VMM }}
+          key: sandbox-isolation-vmm-${{ hashFiles('deploy/ansible/roles/firecracker/defaults/main.yml', 'scripts/build-firecracker*.sh', 'deploy/firecracker/patches/**') }}
+      - name: Build the pinned guest kernel and Firecracker
+        if: steps.vmm.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            bc bison build-essential cpio flex file kmod libelf-dev libssl-dev xz-utils \
+            musl-tools linux-libc-dev libseccomp-dev
+          mkdir -p "$VMM"
+          scripts/build-firecracker-kernel.sh --output "$VMM/vmlinux"
+          scripts/build-firecracker.sh --output "$VMM/firecracker"
+          # The jailer is upstream's, as on a node.
+          defaults=deploy/ansible/roles/firecracker/defaults/main.yml
+          release=$(sed -n 's/^fc_release: "\(.*\)"$/\1/p' "$defaults")
+          sha=$(sed -n 's/^fc_release_sha256: "\(.*\)"$/\1/p' "$defaults")
+          tgz="$RUNNER_TEMP/firecracker.tgz"
+          curl -fsSL -o "$tgz" "https://github.com/firecracker-microvm/firecracker/releases/download/$release/firecracker-$release-x86_64.tgz"
+          echo "$sha  $tgz" | sha256sum -c -
+          tar -xzOf "$tgz" "release-$release-x86_64/jailer-$release-x86_64" > "$VMM/jailer"
+          chmod 0755 "$VMM/firecracker" "$VMM/jailer"
+      - name: Build this checkout's daemons, guest-init and test
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUN/bin" "$RUN/leakcheck"
+          export CGO_ENABLED=0
+          flags=(-p 3 -trimpath -buildvcs=false "-ldflags=-s -w" -tags metal)
+          go build "${flags[@]}" -o "$RUN/bin/" ./cmd/apid ./cmd/schedd ./cmd/vmmd ./cmd/agentd ./cmd/outboundd ./cmd/githubd \
+            ./cmd/vmmd-jail-helper ./cmd/vmmd-guestdisk ./guest/init
+          mv "$RUN/bin/init" "$RUN/bin/guest-init"
+          go test -c "${flags[@]}" -o "$RUN/agentchain.test" ./pkg/e2etest/agentchain
+          for n in imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge; do
+            printf '#!/bin/sh\necho not built for this test >&2; exit 1\n' > "$RUN/bin/$n"; chmod 755 "$RUN/bin/$n"
+          done
+          cp deploy/scripts/leakcheck* "$RUN/leakcheck/"
+          cp go.mod scripts/experiments/agent-runs/metal/native_journal_finished.py "$RUN/"
+      - name: Prepare the host as a node
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xfsprogs age postgresql-16 >/dev/null
+          sudo systemctl stop postgresql || true
+          sudo groupadd -f faas
+          for u in faas-apid faas-schedd faas-vmmd faas-gatewayd-internal faas-gatewayd-public faas-imaged faas-builderd faas-meterd faas-githubd; do
+            id -u "$u" >/dev/null 2>&1 || sudo useradd -r -M -s /usr/sbin/nologin "$u"; sudo usermod -aG faas "$u"
+          done
+          # Nodes keep artifacts and jails on XFS with reflinks.
+          sudo truncate -s 24G /fc.img && sudo mkfs.xfs -q -m reflink=1 /fc.img
+          sudo mkdir -p /srv/fc && sudo mount -o loop,prjquota /fc.img /srv/fc
+          sudo mkdir -p /srv/fc/base /srv/fc/jail /srv/fc/convlat /run/faas /run/netns /var/lib/faas
+          # Throwaway node keys; vmmd loads both identities at start.
+          sudo install -d -m 0700 /etc/faas/secrets
+          for k in host fleet; do
+            age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-' | tr -d '\n' | sudo install -m 0400 /dev/stdin "/etc/faas/secrets/$k.age"
+          done
+          sudo cp -r "$RUN"/. /srv/fc/convlat/
+          sudo chmod 755 /srv/fc/convlat
+          sudo sysctl -qw net.ipv4.ip_forward=1
+          sudo iptables -P FORWARD ACCEPT
+          digest=$(sed -n 's/^base_digest=.*\(sha256:[0-9a-f]*\)}$/\1/p' scripts/test-sandbox-isolation.sh)
+          w=/srv/fc/convlat-base; sudo mkdir -p "$w"
+          sudo python3 -I scripts/experiments/agent-runs/memory/oci_pull.py ghcr.io poyrazk/agent-base "$digest" "$w/rootfs" | tail -1
+          sudo rm -f "$w/rootfs/sbin/init" "$w/rootfs/etc/resolv.conf"
+          sudo install -m 0755 "$RUN/bin/guest-init" "$w/rootfs/sbin/init"
+          for d in dev overlay proc run sys sys/fs/cgroup tmp etc/faas input work/output; do sudo mkdir -p "$w/rootfs/$d"; done
+          sudo chown -R 1000:1000 "$w/rootfs/work"
+          sudo truncate -s "$(($(sudo du -sm "$w/rootfs" | cut -f1) * 5 / 4 + 256))M" "$w/agent-base.ext4"
+          sudo mkfs.ext4 -q -O '^has_journal' -d "$w/rootfs" -L agent-base -F "$w/agent-base.ext4"
+          sudo rm -rf --one-file-system "$w/rootfs"; sudo chmod 644 "$w/agent-base.ext4"
+          df -h / /srv/fc; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
+      - name: Time the turns
+        id: turns
+        continue-on-error: true # so the caches are kept for the next try
+        run: |
+          set -euo pipefail
+          version=$("$VMM/firecracker" --version | sed -n '1s/^Firecracker v//p')
+          rc=0
+          sudo env AGENT_BASE=/srv/fc/convlat-base/agent-base.ext4 FC_BIN_DIR="$VMM" FAAS_TEST_KERNEL="$VMM/vmlinux" FAAS_TEST_FC_VERSION="$version" \
+            FAAS_E2E_CONVERSATION_TURNS=6 CHAIN_RUN='^TestMetalAgentConversationTurns$' \
+            bash scripts/experiments/agent-runs/metal/run_agent_chain_metal.sh /srv/fc/convlat || rc=$?
+          sudo cp -r /srv/fc/convlat/logs "$RUN/logs"; sudo chown -R "$USER" "$RUN/logs"
+          grep -E 'TURN|MEDIAN|^ *--- |FAIL|_test.go' "$RUN/logs/chain.log" | cut -c1-600 | tail -80 || true
+          exit "$rc"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: convlat-logs
+          path: .convlat/logs
+          retention-days: 7
+          if-no-files-found: ignore
+          include-hidden-files: true
