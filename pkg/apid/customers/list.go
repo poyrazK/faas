@@ -27,15 +27,22 @@ type RankInputs struct {
 	CostCurrency      string
 	// AI is each tenant's AI gateway tokens and USD cost
 	// (ADR-20261212122309).
-	AI      map[string]state.Customer360AITotals
+	AI map[string]state.Customer360AITotals
+	// Agents is each tenant's finished hosted agent runs and their USD
+	// model spend (ADR-20261222164500).
+	Agents  map[string]state.Customer360AgentTotals
 	Revenue []state.Customer360TenantRevenue
 	Issues  map[string]state.Customer360IssueCount
 	// Health is each scored tenant's stored health, read when HealthOn
 	// (ADR-20261220191127 §4).
 	Health   map[string]state.PlatformTenantHealth
 	HealthOn bool
-	Sort     string
-	Limit    int
+	// Upgrades is each refused tenant's summary, read when UpgradeOn
+	// (ADR-20261223121500 §5).
+	Upgrades  map[string]api.CustomerUpgradeSummary
+	UpgradeOn bool
+	Sort      string
+	Limit     int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -54,6 +61,9 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		out[i].Issues, out[i].OpenIssues = c.Issues, c.OpenIssues
 		if h, ok := in.Health[out[i].Customer.ID]; ok && h.Owner.Band != api.CustomerHealthUnknown {
 			out[i].Health = &api.CustomerHealthSummary{Score: h.Owner.Score, Band: h.Owner.Band}
+		}
+		if u, ok := in.Upgrades[out[i].Customer.ID]; ok {
+			out[i].UpgradeSignal = &u
 		}
 	}
 	for _, u := range in.Usage {
@@ -74,6 +84,16 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		e.AITokens, e.AICostMillicents = totals.Tokens, totals.CostMillicents
 		if e.CostCurrency == api.BillingCurrency {
 			e.CostMillicents += totals.CostMillicents
+		}
+	}
+	for id, totals := range in.Agents {
+		e := byTenant[id]
+		if e == nil {
+			continue
+		}
+		e.AgentRuns, e.AgentAICostMillicents = totals.Runs, totals.AICostMillicents
+		if e.CostCurrency == api.BillingCurrency {
+			e.CostMillicents += totals.AICostMillicents
 		}
 	}
 	for _, r := range in.Revenue {
@@ -114,6 +134,8 @@ func compareBy(sort string, a, b api.Customer360ListEntry) int {
 		return cmp.Compare(b.RevenueMillicents, a.RevenueMillicents)
 	case api.Customer360SortRequests:
 		return cmp.Compare(b.Requests, a.Requests)
+	case api.Customer360SortUpgrade:
+		return compareUpgrade(a.UpgradeSignal, b.UpgradeSignal)
 	case api.Customer360SortHealth:
 		switch {
 		case a.Health == nil && b.Health == nil:
@@ -153,7 +175,8 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	in, problem := rankQuery(r.URL.Query())
 	if problem == nil {
 		in.HealthOn = s.Host.HealthEnabled(r, acct)
-		if in.Sort == api.Customer360SortHealth && !in.HealthOn {
+		in.UpgradeOn = s.Host.UpgradeSignalsEnabled(r, acct)
+		if in.Sort == api.Customer360SortHealth && !in.HealthOn || in.Sort == api.Customer360SortUpgrade && !in.UpgradeOn {
 			problem = api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 		}
 	}
@@ -181,9 +204,11 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 	}
 	l.usage()
 	l.ai()
+	l.agents()
 	l.revenue()
 	l.issues()
 	l.health()
+	l.upgrades()
 	out.Customers = Rank(in)
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
 	return out, true
@@ -191,7 +216,7 @@ func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, n
 
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
 	in := RankInputs{Sort: cmp.Or(q.Get("sort"), api.Customer360SortImpact), Limit: api.Customer360ListDefault}
-	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth {
+	if !slices.Contains(sorts, in.Sort) && in.Sort != api.Customer360SortHealth && in.Sort != api.Customer360SortUpgrade {
 		return in, api.ErrValidation("sort must be one of " + strings.Join(sorts, ", "))
 	}
 	if raw := q.Get("limit"); raw != "" {
@@ -287,6 +312,21 @@ func (l *lister) ai() {
 		return
 	}
 	l.in.AI = totals
+}
+
+// agents reads every tenant's finished hosted agent runs; a store without
+// agent reads leaves them out.
+func (l *lister) agents() {
+	store, ok := l.s.Host.Store().(state.Customer360AgentStore)
+	if !ok {
+		return
+	}
+	totals, err := store.Customer360AccountAgentRuns(l.ctx, l.acct.ID, l.start, l.end)
+	if err != nil {
+		l.missing(PartAgents, err)
+		return
+	}
+	l.in.Agents = totals
 }
 
 func (l *lister) revenue() {
