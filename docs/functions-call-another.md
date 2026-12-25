@@ -86,7 +86,7 @@ for await (const result of functions.resize.map(photos)) {
 Every input is its own durable async invocation, so it gets the callee's
 retries. An input that still fails is returned as an error, and the other
 inputs carry on. To try it again alone, run
-`gregale invocation replay <invocation id>`, or map over the failed inputs.
+`gregale invocation get --replay <invocation id>`, or map over the failed inputs.
 
 - Results come in input order. Pass `ordered=False` (Node `{ ordered: false }`)
   to get each one as soon as it finishes.
