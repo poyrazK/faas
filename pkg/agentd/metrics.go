@@ -460,6 +460,10 @@ func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
 // volume's older version.
 const coldOlderVolumeAccepted = "older_volume_accepted"
 
+// coldFilesystemPause is the reason of a resume from a filesystem pause,
+// which boots cold as asked (ADR-20261224185300).
+const coldFilesystemPause = "filesystem_pause"
+
 // resumeRefused counts one resume agentd refused at the claim.
 func (m *Metrics) resumeRefused(code string) {
 	if m == nil {
