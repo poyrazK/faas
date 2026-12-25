@@ -1176,7 +1176,24 @@ A typical loop:
    that would delete more than 50 files on one side, or over a quarter of the
    synced files, changes nothing and answers `sandbox_sync_bulk_delete`; check
    with the user, then call again with `allow_deletes`. A first sync of a Git
-   repository lets the sandbox fetch its commit from origin.
+   repository lets the sandbox fetch its commit from origin, and a fork's
+   first sync starts from its source's last one.
+   To test an edit in one call, add `shell` or `command`: the tool syncs,
+   runs it in the synced directory and syncs again. The answer has `command`
+   (`exit_code` and the last 48 KiB of each stream), `changed` (the local
+   files it brought back) and `after`. `timeout_seconds` is 300 by default.
+   To check the sandbox's work before taking it, call with `diff: true`,
+   which changes nothing, then with
+   `only: [{"path": "src/app.py", "version": ...}]` for what to accept. The
+   sync stops if the sandbox changed that file since; other changes stay for
+   a later sync and are listed in `left_out`.
+   `gregale_transfer_sandbox_files` needs no local directory: it brings the
+   file changes of `from_sandbox_id` into `to_sandbox_id`, such as a fork's
+   work back into its source. A file changed in both answers
+   `applied: false` with the `conflicts` and changes nothing; pick a side
+   with `on_conflict` `from` or `to`. Fork a running session with
+   `gregale_fork_sandbox` or the CLI: a fork of a paused session has no
+   recorded starting point, so every file that differs is a conflict.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,
