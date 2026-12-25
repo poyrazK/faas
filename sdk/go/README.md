@@ -582,6 +582,9 @@ too, with a session started since the sandbox image learned of them. A file of 2
 chunks, so an edit sends only what is around it and a sync cut short resumes
 (`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
 
+`RunSynced` syncs, runs a program in the synced directory and syncs again to
+bring back what it changed; a failing program is a result, not an error.
+
 `Watch` syncs again whenever either side changes, until its context or the
 session ends (`ErrSessionEnded`). It does not keep the session awake; a local
 change resumes a paused one:

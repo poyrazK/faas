@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -37,7 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--merge=false] [--show-conflicts] [--resolved VERSION=PATH]... [--allow-deletes] [--dry-run] [--watch] [--git=false]"
+const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--merge=false] [--show-conflicts] [--resolved VERSION=PATH]... [--allow-deletes] [--dry-run] [--watch] [--git=false] [[--timeout DURATION] -- <program> [args...]]"
 
 // sandboxSyncStateDir is where sync bases are kept; tests move it.
 var sandboxSyncStateDir = func() (string, error) {
@@ -159,6 +160,14 @@ type sandboxSyncPlannedOp struct {
 var errSandboxChangedWhileSyncing = errors.New("the sandbox changed while syncing; run the sync again")
 
 func cmdSandboxSessionSync(args []string) int {
+	var command []string
+	if end := slices.Index(args, "--"); end >= 0 {
+		if command = args[end+1:]; len(command) == 0 {
+			PrintUsage(os.Stderr, sandboxSyncUsage, "sandbox-sessions")
+			return 1
+		}
+		args = args[:end]
+	}
 	fs := newFlagSet("sandbox session sync", flag.ContinueOnError)
 	to := fs.String("to", "/workspace", "directory inside the sandbox workspace to sync with")
 	direction := fs.String("direction", wsync.DirectionBoth, "both (default), push or pull")
@@ -169,6 +178,7 @@ func cmdSandboxSessionSync(args []string) int {
 	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
 	merge := fs.Bool("merge", true, "merge a text file edited on both sides when the edits are on different lines")
 	show := fs.Bool("show-conflicts", false, "print the text of each conflict without changing anything")
+	timeout := fs.Duration("timeout", 0, "with a program: stop it after this long (default: the plan's longest)")
 	var resolved multiFlag
 	fs.Var(&resolved, "resolved", "the local file at PATH takes this sandbox version into account: VERSION=PATH from --show-conflicts (repeatable)")
 	flags, positional := splitArgsForFlags(args, "allow-deletes", "dry-run", "watch", "git", "merge", "show-conflicts")
@@ -184,6 +194,9 @@ func cmdSandboxSessionSync(args []string) int {
 	}
 	if (*show || len(resolved) > 0) && (*watch || *onConflict != wsync.OnConflictFail || *direction == wsync.DirectionPull) {
 		return printErr("Invalid sync options", errSandboxSyncResolve)
+	}
+	if err := checkSandboxSyncRun(command, *timeout, *direction, *watch || *dryRun || *show); err != nil {
+		return printErr("Invalid sync options", err)
 	}
 	resolutions, err := parseSandboxSyncResolved(resolved)
 	if err != nil {
@@ -209,6 +222,9 @@ func cmdSandboxSessionSync(args []string) int {
 	defer stop()
 	opts := sandboxSyncOptions{ID: positional[0], Local: localDir, Rel: rel, Direction: *direction, OnConflict: *onConflict, DryRun: *dryRun || *show, Git: *gitFast, AllowDeletes: *allowDeletes, Merge: *merge,
 		ShowConflicts: *show, Resolved: resolutions}
+	if len(command) > 0 {
+		return runInSyncedSandbox(ctx, client, opts, command, *timeout)
+	}
 	if *watch {
 		if *dryRun {
 			return printErr("Invalid sync options", errors.New("--watch and --dry-run cannot be combined"))
@@ -244,8 +260,11 @@ type sandboxSyncOptions struct {
 	// Brief reports a sync in one line on stderr, and one that changed
 	// nothing not at all (sandbox dev, whose stdout is the command's).
 	Brief bool
-	// Report, when set, receives the sync's report.
-	Report *sandboxSyncReport
+	// Report, when set, receives the sync's report. Quiet leaves a
+	// finished sync's report to whoever set it, and QuietConflicts the
+	// conflicts of one that stopped.
+	Report                *sandboxSyncReport
+	Quiet, QuietConflicts bool
 }
 
 func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) int {
@@ -408,7 +427,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPush, Op: op.Kind, Path: op.Path})
 	}
 	if len(plan.Conflicts) > 0 {
-		return printSandboxSyncConflicts(report)
+		return o.conflicts(report)
 	}
 	if dryRun {
 		return o.print(report)
@@ -437,7 +456,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		}
 		if !pulled.Applied {
 			report.addLocalConflicts(pulled.Conflicts)
-			return printSandboxSyncConflicts(report)
+			return o.conflicts(report)
 		}
 		report.Pulled = sandboxSyncSide{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
 	}
@@ -451,7 +470,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			savePulled(agreed, before)
 			report.addLocalConflicts(wrote.Conflicts)
 			report.Merged = nil
-			return printSandboxSyncConflicts(report)
+			return o.conflicts(report)
 		}
 		report.Pulled.Written += wrote.Written
 	}
@@ -465,7 +484,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			report.Conflicts = apiErr.Problem.SyncConflicts
 			savePulled(base, local)
-			return printSandboxSyncConflicts(report)
+			return o.conflicts(report)
 		}
 		if err != nil {
 			return printErr("Could not sync the directory", err)
@@ -853,7 +872,17 @@ func sandboxSyncConflictKind(c api.SandboxSyncConflict) string {
 	return "changed on both sides"
 }
 
+func (o sandboxSyncOptions) conflicts(report sandboxSyncReport) int {
+	if o.QuietConflicts {
+		return 1
+	}
+	return printSandboxSyncConflicts(report)
+}
+
 func (o sandboxSyncOptions) print(report sandboxSyncReport) int {
+	if o.Quiet {
+		return 0
+	}
 	if !o.Brief || report.DryRun {
 		return printSandboxSyncReport(report)
 	}
