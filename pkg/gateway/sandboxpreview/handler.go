@@ -179,13 +179,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A public port's requests are view: nobody proved they may control
 	// what it serves (ADR-20261128180713 §1).
-	token, mode := "", sandboxtoken.PreviewModeView
+	token, mode, userData := "", sandboxtoken.PreviewModeView, ""
 	if visibility != api.SandboxPortPublic {
 		var claims sandboxtoken.PreviewClaims
 		if token, claims, ok = h.authorize(w, r, id, port, route); !ok {
 			return
 		}
-		mode = claims.EffectiveMode()
+		mode, userData = claims.EffectiveMode(), claims.UserData
 	}
 	// The rate limit comes before any wait for a resume, so a flood of
 	// requests to a paused session is throttled like one to a running one.
@@ -198,6 +198,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stripPlatform(r)
 	r.Header.Set(sandboxtoken.PreviewModeHeader, mode)
+	if userData != "" {
+		r.Header.Set(sandboxtoken.PreviewUserDataHeader, userData)
+	}
 	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -357,8 +360,8 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 
 // stripPlatform removes what is the platform's from a request before the
 // guest sees it: the preview cookie, the token parameter, and the
-// platform's own headers, Gregale-Preview-Mode among them, which the
-// gateway then sets itself.
+// platform's own headers, Gregale-Preview-Mode and Gregale-Preview-User-Data
+// among them, which the gateway then sets itself.
 func stripPlatform(r *http.Request) {
 	if cookies := r.Cookies(); len(cookies) > 0 {
 		r.Header.Del("Cookie")

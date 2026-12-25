@@ -220,7 +220,7 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * value in only on HTTPS requests to the credential's hosts. Implies
    * network 'web' unless network is 'registries'.
    */
-  credentials?: GregaleSandboxCredential[];
+  credentials?: (GregaleSandboxCredential | GregaleTypedCredential)[];
 }
 
 /** One brokered credential (ADR-20261208174206 §1). */
@@ -237,6 +237,25 @@ export type GregaleSandboxCredential = {
   headers?: string[];
   /** Query parameters the placeholder is swapped in. */
   query?: string[];
+};
+
+/**
+ * A credential a browser or desktop session's type_secret action types by
+ * name into a page on one of its hosts (ADR-20261202083459 amendment 2). The
+ * session's agent and code are never given the value.
+ */
+export type GregaleTypedCredential = {
+  use: 'type';
+  /** The name type_secret takes: lower-case letters, digits, - and _. */
+  name: string;
+  /** The sites whose https pages it may be typed into. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** The value is a TOTP seed (base32): its current code is typed. */
+  totp?: boolean;
 };
 
 /** A browser session's viewport (ADR-20261205144118 §1). */

@@ -231,7 +231,7 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !ok {
 		return
 	}
-	sb, ok := h.executionSandbox(w, r, acct, "sandbox.run.session")
+	sb, ok := h.readableSandbox(w, r, acct, "sandbox.run.session")
 	if !ok {
 		return
 	}

@@ -150,8 +150,8 @@ def sync_detailed(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -212,8 +212,8 @@ def sync(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -269,8 +269,8 @@ async def asyncio_detailed(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -329,8 +329,8 @@ async def asyncio(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):

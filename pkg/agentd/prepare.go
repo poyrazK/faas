@@ -29,14 +29,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	idx := plan.PlanIndex()
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
-	ram := claim.RAMMB
-	if ram == 0 {
-		ram = api.AgentImageDefaultRAMMB
-		if isPreset {
-			ram = preset.DefaultRAMMB
-		}
-	}
-	ram = min(ram, api.AgentRunRAMMBMax[idx])
+	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
@@ -84,13 +77,21 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 			notes = append(notes, agentharness.RepositoryNote)
 		}
 	}
+	if presetCommand && claim.GitHub != nil && !resumed {
+		notes = append(notes, agentharness.PullRequestNote)
+	}
+	var budget int64
+	if len(claim.Integrations) > 0 {
+		budget = aiBudget(claim)
+	}
+	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
+	if presetCommand { // a resumed conversation has new limits
+		notes = append(notes, agentharness.LimitsNote(claim.TimeoutSec, budget))
+	}
 	argPrompt := agentharness.PromptArgument(prompt, notes...)
 	args := make([]string, len(command))
 	for i, arg := range command {
 		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
-	}
-	if len(env) == 0 {
-		env = nil
 	}
 	req := agentrunproto.Request{
 		Version: agentrunproto.Version, RunID: claim.RunID, Command: args, Env: env,

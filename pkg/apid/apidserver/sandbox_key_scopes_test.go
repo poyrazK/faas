@@ -31,6 +31,7 @@ func TestSandboxKeyScopes(t *testing.T) {
 	writer := keyWith("sandbox-writer", api.ScopeSandboxesWrite)
 	reader := keyWith("sandbox-reader", api.ScopeSandboxesRead)
 	deployer := keyWith("sandbox-deployer", api.ScopeDeployWrite)
+	identity := keyWith("sandbox-identity", api.ScopeSandboxesIdentity)
 	const daily = "/v1/sandbox-pipelines/apps/00000000-0000-4000-8000-0000000000dd/daily-usage"
 	const sandbox = "/v1/sandboxes/00000000-0000-4000-8000-0000000000bb"
 	for _, tc := range []struct {
@@ -38,6 +39,8 @@ func TestSandboxKeyScopes(t *testing.T) {
 		allowed           bool
 	}{
 		{writer, http.MethodPost, "/v1/sandboxes", true},
+		{identity, http.MethodPost, "/v1/sandboxes", false},
+		{identity, http.MethodGet, sandbox, false},
 		{writer, http.MethodGet, sandbox, true},
 		{writer, http.MethodDelete, sandbox, true},
 		{writer, http.MethodPost, sandbox + "/ports", true},

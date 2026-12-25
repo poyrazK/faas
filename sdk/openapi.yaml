@@ -6619,6 +6619,33 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/docs/feedback:
+    post:
+      tags: [account]
+      operationId: submitDocsFeedback
+      summary: Report a problem with a docs page.
+      description: |
+        Tells Gregale that a page of the customer docs is wrong, unclear or
+        incomplete. Do not send secrets, personal data or private code. An
+        account can send 20 reports in 24 hours; reports are kept 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocsFeedbackRequest'}
+      responses:
+        '201':
+          description: The report was stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocsFeedbackReceipt'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: 'code: docs_feedback_limit — the account sent its 20 reports for the last 24 hours; or the general request rate limit.'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/executions/capabilities:
     get:
       tags: [runs]
@@ -11886,13 +11913,13 @@ paths:
         - name: group_by
           in: query
           required: false
-          schema: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id], default: route}
-          description: "Bounded top-N grouping dimension. Defaults to route."
+          schema: {type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id], default: route}
+          description: "Bounded top-N grouping dimension. Defaults to route. `status_class` groups by the class of the HTTP status (`2xx`, `4xx`, `5xx`)."
         - name: status
           in: query
           required: false
           schema: {type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$'}
-          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default), status or status_class. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
         - name: compare
           in: query
           required: false
@@ -12318,8 +12345,8 @@ paths:
         timestamp. `until` is an optional RFC3339 exclusive upper bound and
         defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
         by `DebugTelemetryEnabled`.
-        Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-        receive zero-filled series for the top 50 groups plus `__other__`.
+        Set `group_by` to country, referrer_host, ua_family, status, status_class
+        (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
       parameters:
         - name: bucket
           in: query
@@ -12348,13 +12375,13 @@ paths:
         - name: group_by
           in: query
           required: false
-          schema: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id]}
+          schema: {type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id]}
           description: "Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission."
         - name: status
           in: query
           required: false
           schema: {type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$'}
-          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
       x-since: 2026-09
       responses:
         '400': {$ref: '#/components/responses/ValidationFailed'}
@@ -52128,8 +52155,8 @@ components:
         runs_enabled: {type: boolean, description: Whether account policy grants use by stateless Runs.}
         credential_source:
           type: string
-          enum: [operator_env, customer_sealed]
-          description: Who supplies the provider Authorization value.
+          enum: [operator_env, customer_sealed, gregale]
+          description: Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies.
         credential_configured:
           type: boolean
           description: Whether the selected source currently has a credential; never reveals its value.
@@ -53190,7 +53217,7 @@ components:
         target: {type: integer, minimum: 2, maximum: 5, description: The 1-based route position evaluated.}
         judge_integration_id: {type: string, format: uuid, description: One of the account's enabled AI integrations.}
         judge_model: {type: string, minLength: 1, maxLength: 128}
-        sample_size: {type: integer, minimum: 1, maximum: 50}
+        sample_size: {type: integer, minimum: 1, maximum: 200}
         max_loss_rate: {type: integer, minimum: 0, maximum: 100}
         canary: {$ref: '#/components/schemas/PutOutboundAIRouteCanaryRequest'}
     OutboundAIEvaluationTargetStats:
@@ -53226,7 +53253,7 @@ components:
         target: {type: integer, minimum: 2, maximum: 5}
         judge_integration_id: {type: string, format: uuid}
         judge_model: {type: string}
-        sample_size: {type: integer, minimum: 1, maximum: 50}
+        sample_size: {type: integer, minimum: 1, maximum: 200}
         max_loss_rate: {type: integer, minimum: 0, maximum: 100}
         canary:
           oneOf:
@@ -56773,6 +56800,24 @@ components:
       properties:
         reason: {type: string, enum: [cpu_sustained, egress_fanout, egress_flood, operator]}
         held_at: {type: string, format: date-time}
+    DocsFeedbackRequest:
+      description: "One report about a customer docs page."
+      type: object
+      additionalProperties: false
+      required: [page, feedback]
+      properties:
+        page: {type: string, minLength: 1, maxLength: 200, description: "Docs page slug, such as rollouts."}
+        section: {type: string, maxLength: 200, description: "The heading or its anchor, when one section is wrong."}
+        feedback: {type: string, minLength: 1, maxLength: 2000, description: "What is wrong and what the page should say."}
+    DocsFeedbackReceipt:
+      description: "Confirms a stored docs report."
+      type: object
+      required: [id, page, received_at]
+      properties:
+        id: {type: string, format: uuid}
+        page: {type: string}
+        section: {type: string}
+        received_at: {type: string, format: date-time}
     AccountLimits:
       description: "Plan-driven quota, resource caps, and trigger capabilities returned by GET /v1/account."
       type: object
@@ -57169,7 +57214,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: {type: string, format: date-time}
@@ -57635,6 +57680,11 @@ components:
           maxItems: 100
           items: {type: string}
           description: "Target-side service allowlist of logical app slugs. Omitted means any same-account caller; an explicit empty array denies all. Compose owns project policies; the app API owns standalone policies."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match."
@@ -58439,6 +58489,11 @@ components:
           maxItems: 100
           items: {type: string}
           description: "Standalone target-side service allowlist. Omit for same-account access; [] denies all. Names are normalized to lowercase, sorted, and deduplicated."
+        sandbox_caller_environments:
+          type: array
+          maxItems: 20
+          items: {type: string}
+          description: "Environments whose deployments accept private calls from sandbox sessions that name this app, such as production or staging. Omit or [] to accept none."
         allowed_service_call_scopes:
           $ref: '#/components/schemas/ServiceCallerScopes'
           description: "Optional target-side per-caller method/path grants. When present, callers absent from this map are denied; if allowed_service_callers is also set, both policies must allow the caller."
@@ -60394,6 +60449,11 @@ components:
           maxItems: 100
           items: {type: string}
           description: "Standalone target policy. Omit to keep unchanged, [] to deny all, an array to replace, or null to restore same-account access. Project-managed and preview apps reject this PATCH."
+        sandbox_caller_environments:
+          type: [array, "null"]
+          maxItems: 20
+          items: {type: string}
+          description: "Replace the environments whose deployments accept private calls from sandbox sessions that name this app. Omit or null to keep unchanged; [] accepts none."
         allowed_service_call_scopes:
           oneOf:
             - $ref: '#/components/schemas/ServiceCallerScopes'
@@ -77522,7 +77582,7 @@ components:
         label: {type: [string, "null"], example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: {type: [string, "null"], format: date-time}
@@ -77605,7 +77665,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
@@ -77637,7 +77697,7 @@ components:
         label: {type: string, maxLength: 100, example: "ci-deploy"}
         scopes:
           type: array
-          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
+          items: {type: string, enum: [admin, 'apps:read', 'deploy:write', 'secrets:read', 'secrets:write', 'usage:read', 'runs:read', 'runs:write', 'sandboxes:read', 'sandboxes:write', 'sandboxes:identity', 'env:read', 'env:write', 'registry_credentials:read', 'registry_credentials:write', 'upstreams:write', 'metrics:write', 'delayed_tasks:read', 'delayed_tasks:write', 'events:publish', 'queues:send', 'queues:consume', 'apps:invoke', 'storage:manage', 'storage:read', 'storage:write', 'postgres:manage', 'postgres:read', 'data:read', 'project_environments:read', 'project_environments:qualify', 'github:manage']}
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project."}
@@ -81482,7 +81542,7 @@ components:
         p50_ms: {type: integer, minimum: 0}
         p95_ms: {type: integer, minimum: 0}
         p99_ms: {type: integer, minimum: 0}
-        group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id]}
+        group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id]}
         status: {type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted."}
         previous: {$ref: '#/components/schemas/RequestAnalyticsPreviousPeriod'}
         groups:
@@ -81816,7 +81876,7 @@ components:
         window_totals:
           description: Included for an ungrouped series filtered to an exact route and method.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
-        group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id]}
+        group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id]}
         status: {type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status."}
         series:
           type: array
