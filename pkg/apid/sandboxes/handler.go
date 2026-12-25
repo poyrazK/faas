@@ -83,10 +83,14 @@ type Handler struct {
 	JobPipelines      bool
 	JobWorkflowEvents SandboxWorkflowEvents
 	JobApp            func(context.Context, string) (state.App, error)
-	PipelineHead      func(context.Context, ci.GitHubBinding, string) (string, bool, error)
-	PipelineChanges   ci.AutomationChangesResolver
-	JobClient         *api.Client
-	JobAccount        func(context.Context, string) (state.Account, error)
+	// JobWorkflows starts and cancels the pipelines of triggers with a workflow.
+	JobWorkflows JobWorkflowRuns
+	// JobWorkflowsEnabled reports whether this control plane executes workflows.
+	JobWorkflowsEnabled func() bool
+	PipelineHead        func(context.Context, ci.GitHubBinding, string) (string, bool, error)
+	PipelineChanges     ci.AutomationChangesResolver
+	JobClient           *api.Client
+	JobAccount          func(context.Context, string) (state.Account, error)
 	// ToolAccounts resolves sandbox tool grantees and owner handles
 	// (ADR-20261218142233 §7); nil turns grants off.
 	ToolAccounts ToolAccountStore

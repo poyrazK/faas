@@ -234,6 +234,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
 		h.JobWorkflowEvents = s.store
+		h.JobWorkflows = s.store
+		h.JobWorkflowsEnabled = func() bool { return s.workflowRuntimeEnabled }
 		h.JobApp = s.store.AppByID
 		// ADR-20261220090000 rollout: static egress is on once schedd and
 		// agentd carry the field; an N-1 one would place the session anywhere.

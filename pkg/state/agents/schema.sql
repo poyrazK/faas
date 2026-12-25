@@ -1158,6 +1158,7 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     schedule_try_at timestamptz,
     schedule_error text NOT NULL DEFAULT '',
     matrix jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(matrix) = 'object'),
+    workflow text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1175,6 +1176,8 @@ CREATE TABLE sandbox_job_pull_request_runs (
     branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     matrix text NOT NULL DEFAULT '',
+    workflow text NOT NULL DEFAULT '',
+    workflow_run_id uuid,
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
     reason text NOT NULL DEFAULT '',
@@ -1192,7 +1195,7 @@ CREATE TABLE sandbox_job_pull_request_runs (
     UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha, matrix),
     CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
-    CHECK (state <> 'running' OR job_id IS NOT NULL)
+    CONSTRAINT sandbox_job_pull_request_runs_started_check CHECK (state <> 'running' OR job_id IS NOT NULL OR workflow_run_id IS NOT NULL)
 );
 CREATE INDEX sandbox_job_pull_request_runs_due_idx ON sandbox_job_pull_request_runs (next_at, id) WHERE state <> 'done';
 CREATE INDEX sandbox_job_pull_request_runs_done_idx ON sandbox_job_pull_request_runs (updated_at) WHERE state = 'done';
