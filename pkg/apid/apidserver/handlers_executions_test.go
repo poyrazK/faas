@@ -644,3 +644,40 @@ func TestExecutionAPIGateEnv(t *testing.T) {
 		t.Fatal("non-canonical execution API value enabled execution API")
 	}
 }
+
+// adr: 20261224120000 — the switch opens plain Runs to Free and nothing else.
+func TestFreePlanExecutionsBehindTheirSwitch(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	enableExecutionAPIForTest(t, &e)
+	e.s.WithExecutionV2Enabled(true)
+	entitled := func() bool {
+		t.Helper()
+		rec := e.do(t, http.MethodGet, "/v1/executions/capabilities", nil, nil)
+		var out api.ExecutionCapabilitiesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ExtendedAdmissions || out.FileLimits != nil || len(out.ExecutionClasses) > 1 {
+			t.Fatalf("Free is offered run extensions: %s", rec.Body.String())
+		}
+		return out.PlanEntitled && out.AdmissionAvailable && out.Limits != nil && out.Limits.MaxConcurrentRuns == 1
+	}
+	if entitled() {
+		t.Fatal("Free is entitled with the switch off")
+	}
+	e.s.WithFreePlanExecutionsEnabled(true)
+	if !entitled() {
+		t.Fatal("Free is not entitled with the switch on")
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("first Free run = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil); rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), api.CodePlanLimitConcur) {
+		t.Fatalf("second Free run = %d %s, want the concurrency limit", rec.Code, rec.Body.String())
+	}
+	stored := executionRequest()
+	stored.ArtifactStorage = api.ExecutionArtifactStored
+	if rec := e.do(t, http.MethodPost, "/v2/executions", stored, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
+		t.Fatalf("Free stored output = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+}

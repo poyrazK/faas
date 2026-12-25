@@ -308,11 +308,11 @@ func TestProductControlCustomerMCP(t *testing.T) {
 	// Discovery has its own, larger limit per address; reaching it does
 	// not stop a caller that then presents a valid key.
 	answered := 0
-	for answered < 2*api.ProductControlMCPDiscoveryPerMinute && from("198.51.100.21:1234", nil) == http.StatusUnauthorized {
+	for answered < 2*api.ProductControlMCPDiscoveryPerMinuteDefault && from("198.51.100.21:1234", nil) == http.StatusUnauthorized {
 		answered++
 	}
-	if answered != api.ProductControlMCPDiscoveryPerMinute {
-		t.Fatalf("%d discovery calls were answered before the limit; want %d", answered, api.ProductControlMCPDiscoveryPerMinute)
+	if answered != api.ProductControlMCPDiscoveryPerMinuteDefault {
+		t.Fatalf("%d discovery calls were answered before the limit; want %d", answered, api.ProductControlMCPDiscoveryPerMinuteDefault)
 	}
 	if code := from("198.51.100.21:1234", map[string]string{"Authorization": "Bearer " + full}); code != http.StatusOK {
 		t.Fatalf("a valid key from an address over the discovery limit = %d; want 200", code)

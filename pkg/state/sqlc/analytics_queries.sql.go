@@ -214,6 +214,7 @@ WHERE environment_id = $1::uuid
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz AND at < $5::timestamptz
   AND customer_id = ANY($6::uuid[])
+  AND source <> 'browser'
 GROUP BY customer_id
 `
 
@@ -234,6 +235,7 @@ type AnalyticsCustomerTotalsRow struct {
 
 // Each listed customer's matching events in [from, until): how many and
 // the sum of their values (CUPED pre-period, ADR 20261119102741 §2).
+// Browser events never feed experiments, so they are left out.
 func (q *Queries) AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error) {
 	rows, err := db.Query(ctx, analyticsCustomerTotals,
 		arg.EnvironmentID,
@@ -1065,16 +1067,18 @@ JOIN analytics_events e ON e.customer_id = u.customer_id AND e.at > u.after_at A
 WHERE e.environment_id = $4::uuid
   AND e.name = $5::text
   AND e.properties @> $6::jsonb
+  AND (NOT $7::bool OR e.source <> 'browser')
 GROUP BY u.customer_id
 `
 
 type AnalyticsNextStepCustomersParams struct {
-	CustomerIds   []pgtype.UUID
-	AfterAts      []pgtype.Timestamptz
-	Deadlines     []pgtype.Timestamptz
-	EnvironmentID pgtype.UUID
-	Name          string
-	Filter        []byte
+	CustomerIds    []pgtype.UUID
+	AfterAts       []pgtype.Timestamptz
+	Deadlines      []pgtype.Timestamptz
+	EnvironmentID  pgtype.UUID
+	Name           string
+	Filter         []byte
+	ExcludeBrowser bool
 }
 
 type AnalyticsNextStepCustomersRow struct {
@@ -1083,7 +1087,8 @@ type AnalyticsNextStepCustomersRow struct {
 }
 
 // Each customer's first matching event after its previous step and by its
-// deadline. The arrays are parallel.
+// deadline. The arrays are parallel. exclude_browser is for experiments,
+// which browser events never feed (ADR-20261205221000 §1).
 func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepCustomers,
 		arg.CustomerIds,
@@ -1092,6 +1097,7 @@ func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg A
 		arg.EnvironmentID,
 		arg.Name,
 		arg.Filter,
+		arg.ExcludeBrowser,
 	)
 	if err != nil {
 		return nil, err

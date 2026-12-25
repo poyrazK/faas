@@ -353,7 +353,8 @@ WHERE c.environment_id = sqlc.arg(environment_id)::uuid AND c.id = sqlc.arg(coho
 
 -- name: AnalyticsNextStepCustomers :many
 -- Each customer's first matching event after its previous step and by its
--- deadline. The arrays are parallel.
+-- deadline. The arrays are parallel. exclude_browser is for experiments,
+-- which browser events never feed (ADR-20261205221000 §1).
 SELECT u.customer_id::uuid AS customer_id, min(e.at)::timestamptz AS at
 FROM (
     SELECT unnest(sqlc.arg(customer_ids)::uuid[]) AS customer_id, unnest(sqlc.arg(after_ats)::timestamptz[]) AS after_at,
@@ -363,6 +364,7 @@ JOIN analytics_events e ON e.customer_id = u.customer_id AND e.at > u.after_at A
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (NOT sqlc.arg(exclude_browser)::bool OR e.source <> 'browser')
 GROUP BY u.customer_id;
 
 -- name: AnalyticsFirstCustomerEventsAfter :many
@@ -492,6 +494,7 @@ ORDER BY 1, 2, 3;
 -- name: AnalyticsCustomerTotals :many
 -- Each listed customer's matching events in [from, until): how many and
 -- the sum of their values (CUPED pre-period, ADR 20261119102741 §2).
+-- Browser events never feed experiments, so they are left out.
 SELECT customer_id::uuid AS customer_id, count(*)::bigint AS events, COALESCE(sum(value), 0)::float8 AS total
 FROM analytics_events
 WHERE environment_id = sqlc.arg(environment_id)::uuid
@@ -499,6 +502,7 @@ WHERE environment_id = sqlc.arg(environment_id)::uuid
   AND properties @> sqlc.arg(filter)::jsonb
   AND at >= sqlc.arg(from_at)::timestamptz AND at < sqlc.arg(until_at)::timestamptz
   AND customer_id = ANY(sqlc.arg(customer_ids)::uuid[])
+  AND source <> 'browser'
 GROUP BY customer_id;
 
 -- name: AnalyticsCohortDid :many

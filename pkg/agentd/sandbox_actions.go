@@ -418,16 +418,21 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 	as.helpReason = ""
 	s.actions.mu.Unlock()
 	if store := s.actionStore(); store != nil {
+		succeeded := code != nil && *code == 0
+		// A help request is recorded before its action reads as finished: a
+		// hosted run parks as soon as it does, and only an acting run asks
+		// past the interval.
+		switch {
+		case succeeded && helpReason != "" && as.ss.claim.Browser:
+			s.recordBrowserHelp(ctx, store, as.ss.claim, helpReason, output)
+		case succeeded && helpReason != "":
+			s.recordDesktopHelp(ctx, store, as.ss.claim, helpReason, output)
+		}
 		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, kept); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
 		s.actions.actionEnded(s.now())
-		switch {
-		case code != nil && *code == 0 && helpReason != "" && as.ss.claim.Browser:
-			s.recordBrowserHelp(ctx, store, as.ss.claim, helpReason, output)
-		case code != nil && *code == 0 && helpReason != "":
-			s.recordDesktopHelp(ctx, store, as.ss.claim, helpReason, output)
-		case code != nil && *code == 0:
+		if succeeded && helpReason == "" {
 			s.recordChallenge(ctx, store, as.ss.claim, output)
 		}
 	}

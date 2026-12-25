@@ -598,7 +598,7 @@ func (s *PgStore) ListExecutionQueueAccountsAfter(ctx context.Context, at time.T
 		after = mustPgUUID(afterAccountID)
 	}
 	rows, err := sqlc.New().ExecutionQueueAccounts(ctx, s.pool, sqlc.ExecutionQueueAccountsParams{
-		At: executionTime(at), PageLimit: int32(limit), AfterAccountID: after,
+		At: executionTime(at), PageLimit: int32(limit), AfterAccountID: after, FreeLiveMax: api.ExecutionFreeLiveMax,
 	})
 	if err != nil {
 		return nil, mapErr(err)

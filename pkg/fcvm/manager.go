@@ -4637,12 +4637,15 @@ type ExecutionWakeRequest struct {
 	// metadata. They are never serialized into the guest request or manifest.
 	LeaseToken             string   `json:"-"`
 	OutboundIntegrationIDs []string `json:"-"`
+	// EgressAllow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000). Empty boots the guest without a network.
+	EgressAllow []string
 }
 
-// WakeExecution restores or cold-boots one dedicated networkless execution
-// guest. It shares the allocator, cgroup, vsock, and teardown machinery with
+// WakeExecution restores or cold-boots one dedicated execution guest,
+// networkless unless the request names hosts it may reach. It shares the allocator, cgroup, vsock, and teardown machinery with
 // ordinary wakes, but cannot reuse an app wake because ExecutionOnly is set at
-// this boundary and the network setup phase is skipped entirely.
+// this boundary; without names the network setup phase is skipped entirely.
 func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (*Instance, error) {
 	if m == nil || m.vmm == nil {
 		return nil, errors.New("fcvm: execution wake is not configured")
@@ -4657,13 +4660,25 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 	if req.Snapshot != nil && !req.Snapshot.Networkless {
 		return nil, errors.New("fcvm: execution restore requires a networkless snapshot")
 	}
-	return m.Wake(ctx, WakeRequest{
+	network := ""
+	if len(req.EgressAllow) > 0 {
+		if err := checkExecutionEgress(req); err != nil {
+			return nil, err
+		}
+		network = api.SandboxNetworkWeb
+	}
+	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
+		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,
 		ExecutionLeaseToken: req.LeaseToken, ExecutionOutboundIntegrationIDs: req.OutboundIntegrationIDs,
 		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount,
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return m.confirmExecutionNetwork(ctx, req, inst)
 }
 
 // AppTaskWakeRequest carries the ordinary app wake envelope resolved for the
