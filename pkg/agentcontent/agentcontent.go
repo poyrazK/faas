@@ -160,11 +160,17 @@ const CutSlackBytes = 4 << 10
 // possibly half a secret, which no rule recognizes: the text then starts at
 // its next line, or its next word when that line is long.
 func Tail(text string, cut bool) Part {
+	clean := CleanTail(text, cut)
+	return Part{Text: safetext.TruncateTail(clean, api.AgentRunContentPartMaxBytes), Truncated: cut || len(clean) > api.AgentRunContentPartMaxBytes}
+}
+
+// CleanTail is Clean for text whose start may be gone, as in Tail, at its
+// full length.
+func CleanTail(text string, cut bool) string {
 	if cut {
 		text = dropCutStart(text)
 	}
-	clean := Clean(text)
-	return Part{Text: safetext.TruncateTail(clean, api.AgentRunContentPartMaxBytes), Truncated: cut || len(clean) > api.AgentRunContentPartMaxBytes}
+	return Clean(text)
 }
 
 func dropCutStart(text string) string {

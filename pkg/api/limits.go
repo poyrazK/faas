@@ -14309,6 +14309,16 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentConversationsPerAccount is how many conversations with hosted
+	// agents an account may have open (ADR-20261224213000), and
+	// AgentConversationWorkspacesKept how many of them keep their files: past
+	// it the longest idle one goes on from its transcript.
+	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
+	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationStreamsPerAccount is how many conversations an account
+	// and its users may follow at once on one apid.
+	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14579,6 +14589,45 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
+	// after its last message and holds AgentConversationMessagesMax messages,
+	// replies included; AgentConversationQueuedMax may wait behind a running
+	// turn. AgentConversationHistoryMaxBytes bounds the earlier messages put
+	// in front of a new one when the harness does not hold them; with
+	// AgentConversationMessageMaxBytes it stays under AgentRunPromptMaxBytes.
+	// AgentConversationBatch is how many conversations one sweep handles.
+	AgentConversationRetentionDays   = 30
+	AgentConversationMessagesMax     = 2000
+	AgentConversationQueuedMax       = 10
+	AgentConversationMessageMaxBytes = 32 << 10
+	AgentConversationHistoryMaxBytes = 24 << 10
+	AgentConversationReplyMaxBytes   = 64 << 10
+	AgentConversationBatch           = 100
+	// AgentConversationDraftMaxBytes bounds the live text of a running turn,
+	// AgentConversationStreamPollMillis is how often a stream looks for more
+	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
+	// does. A stream lasts AgentRunEventStreamMaxSec.
+	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationStreamPollMillis     = 400
+	AgentConversationStreamIdlePollMillis = 2000
+	// A browser token (ADR-20261224213000 §10) lasts AgentConversationTokenTTLSec
+	// unless asked otherwise and at most AgentConversationTokenMaxTTLSec, and
+	// sends AgentConversationTokenMessages messages, at most
+	// AgentConversationTokenMaxMessages: with the run's spend cap that bounds
+	// what a stranger can spend. AgentConversationBrowserPerMinute is how many
+	// messages browsers may send in one conversation, AgentConversationTokensMax
+	// how many live tokens one has, and AgentConversationTokenStreams how many
+	// streams a token holds open on one host.
+	AgentConversationTokenTTLSec            = 3600
+	AgentConversationTokenMaxTTLSec         = 24 * 3600
+	AgentConversationTokenMessages          = 50
+	AgentConversationTokenMaxMessages       = 500
+	AgentConversationTokenOriginsMax        = 10
+	AgentConversationTokensMax              = 20
+	AgentConversationTokenStreams           = 3
+	AgentConversationBrowserPerMinute       = 10
+	AgentConversationTokenRequestsPerSecond = 5
+	AgentConversationTokenRequestBurst      = 20
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10
