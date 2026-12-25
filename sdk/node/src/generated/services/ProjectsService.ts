@@ -1826,6 +1826,7 @@ export class ProjectsService {
   public static getProjectEnvironment({
     slug,
     environment,
+    include,
   }: {
     /**
      * Project slug owning the environment.
@@ -1835,6 +1836,10 @@ export class ProjectsService {
      * Environment slug.
      */
     environment: string,
+    /**
+     * Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+     */
+    include?: 'deletion',
   }): CancelablePromise<ProjectEnvironmentResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1842,6 +1847,9 @@ export class ProjectsService {
       path: {
         'slug': slug,
         'environment': environment,
+      },
+      query: {
+        'include': include,
       },
       errors: {
         401: `code: unauthorized`,
@@ -6206,9 +6214,10 @@ export class ProjectsService {
    * Revalidates the supplied promotion token against current live
    * deployments and environment configuration before promoting immutable
    * source artifacts. Protected targets also require an approval token
-   * issued for that exact promotion. After cutover, every target artifact
-   * is verified against its source release and target environment. A
-   * failed verification automatically rolls back the promotion. Target
+   * issued for that exact promotion. After cutover, the recorded target
+   * deployments are compared with the source release. This sends no
+   * request to the application; set `verify` in the preview for HTTP
+   * health checks. A failed comparison rolls back the promotion. Target
    * configuration remains target-scoped unless the token was created with
    * `sync_config=true`; secrets are never copied from the source environment.
    * A health-gated promotion returns 202 with status=running. A leased worker
@@ -7927,6 +7936,7 @@ export class ProjectsService {
     organization,
     slug,
     environment,
+    include,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -7940,6 +7950,10 @@ export class ProjectsService {
      * Registered environment in the addressed organization project.
      */
     environment: string,
+    /**
+     * Set to `deletion` to also list the databases and buckets that deleting the environment removes.
+     */
+    include?: 'deletion',
   }): CancelablePromise<ProjectEnvironmentResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -7948,6 +7962,9 @@ export class ProjectsService {
         'organization': organization,
         'slug': slug,
         'environment': environment,
+      },
+      query: {
+        'include': include,
       },
       errors: {
         401: `code: unauthorized`,

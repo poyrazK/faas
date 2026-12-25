@@ -1,8 +1,8 @@
 # @gregale/deepagents-sandbox
 
-Gregale sandbox sessions as a [Deep Agents](https://github.com/langchain-ai/deepagentsjs) sandbox backend for TypeScript. Your agent's model calls stay in your process. Its commands and file tools run in a Firecracker microVM on Gregale. The Python twin is [`langchain-gregale`](../langchain-gregale).
+Gregale sandbox sessions as a [Deep Agents](https://github.com/langchain-ai/deepagentsjs) sandbox backend for TypeScript. Your agent's model calls stay in your process. Its commands and file tools run in a Firecracker microVM on Gregale. The Python twin is [`langchain-gregale`](https://github.com/poyrazK/faas/tree/main/sdk/langchain-gregale).
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```ts
 import { createDeepAgent } from 'deepagents';
