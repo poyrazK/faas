@@ -174,6 +174,12 @@ func (t *Targets) ResolveTarget(ctx context.Context, route tcpd.Route) (gateway.
 	if plan := api.Plan(r.Plan); !plan.Valid() || api.SandboxTCPPublicPortsMax[plan.PlanIndex()] == 0 {
 		return gateway.Target{}, fmt.Errorf("%w: the account's plan has no public sandbox TCP ports", ingressroute.ErrRefused)
 	}
+	// The port's allowlist holds for its TCP port as for its preview
+	// (ADR-20261224140700 §4); an unknown peer is not on it.
+	peer, _ := ingressroute.PeerFrom(ctx)
+	if !r.AllowedIPs.Allows(route.GuestPort, peer) {
+		return gateway.Target{}, fmt.Errorf("%w: client is not on sandbox port %d's IP allowlist", ingressroute.ErrRefused, route.GuestPort)
+	}
 	// The route may come from a snapshot older than the port's release, and
 	// a released number can go to another session at once: admit only while
 	// this session's port still holds the public port the client reached.

@@ -14280,6 +14280,10 @@ var (
 	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
 	// address connects; the preview token does not apply to them.
 	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
+	// SandboxPreviewAllowedIPsMax bounds the addresses and ranges in one
+	// sandbox port's allowed_ips (ADR-20261224140700 §3). Free may only
+	// clear a list.
+	SandboxPreviewAllowedIPsMax = [4]int{0, 8, 16, 64}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -14545,6 +14549,13 @@ const (
 	// ADR-382). The input files are the rendered prompt, the event and
 	// earlier steps' small files; a checkout comes on the input drive.
 	AgentRunInputFilesMax = 64
+	// AgentRunAttemptsMax is how many times one run may start on a machine:
+	// a run whose machine is lost before it acts outside its VM starts once
+	// more (ADR-20261224110000).
+	AgentRunAttemptsMax = 2
+	// AgentRunRestartDelaySec is how long a restarted run waits for a machine:
+	// time for a daemon to come back, or for a dead node to be taken out.
+	AgentRunRestartDelaySec = 30
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
@@ -15316,6 +15327,13 @@ const (
 	// such as one no node had room for, waits before agentd claims it again
 	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
 	AgentRunRequeueDelaySec = 2
+	// ADR-20261225190100: a run that agentd hands over when it stops keeps
+	// its VM for AgentRunHandoverSec until another agentd attaches, and
+	// takes at most AgentRunHandoverStateMaxBytes of state along. The agentd
+	// that stops has AgentRunHandoverDrainSec to hand its runs over.
+	AgentRunHandoverSec           = 90
+	AgentRunHandoverDrainSec      = 10
+	AgentRunHandoverStateMaxBytes = 1 << 20
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000
@@ -15367,6 +15385,9 @@ const (
 	// gregale.github event carries; further labels are left out.
 	GitHubEventLabelsMax     = 20
 	GitHubEventLabelMaxBytes = 100
+	// GitHubEventRequestMaxBytes bounds what a comment asks an agent to do
+	// (ADR-20261225190000); githubd cuts a longer comment and says so.
+	GitHubEventRequestMaxBytes = 16 << 10
 )
 
 // An agent step waits for its run (ADR-20261027090010 §9). The default covers the
