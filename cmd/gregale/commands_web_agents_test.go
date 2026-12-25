@@ -32,6 +32,7 @@ type fakeWebAgentAPI struct {
 
 func (f *fakeWebAgentAPI) serve(t *testing.T) {
 	t.Helper()
+	stubWebAgentSite(t, nil)
 	if f.plan == "" {
 		f.plan = "hobby"
 	}

@@ -37,7 +37,7 @@ export function frameAncestors(origins) {
   return ["'self'", "http://localhost:*", ...origins].join(" ");
 }
 
-export function createApp({ client, secret, userSecret, config, system, tools, gateway = false, limiter = new VisitorLimiter(), log = console }) {
+export function createApp({ client, secret, userSecret, config, system, tools, pageOrigins = [], gateway = false, limiter = new VisitorLimiter(), log = console }) {
   if (typeof secret !== "string" || secret.length < 32) throw new Error("AGENT_SECRET must have at least 32 characters");
   if (userSecret && userSecret.length < 32) throw new Error("AGENT_USER_SECRET must have at least 32 characters");
   const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
@@ -154,7 +154,7 @@ export function createApp({ client, secret, userSecret, config, system, tools, g
     }
     if (req.method !== "GET" && req.method !== "HEAD") return problem(res, 404, "not_found", "Not found.");
     if (path === "/healthz") return json(res, 200, { ok: true });
-    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting });
+    if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, links: [...(config.allowed_origins ?? []), ...pageOrigins] });
     const asset = assets[path];
     if (!asset) return problem(res, 404, "not_found", "Not found.");
     res.writeHead(200, { "content-type": asset.type, "cache-control": "public, max-age=300", "content-security-policy": csp,

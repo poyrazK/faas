@@ -17,8 +17,10 @@ import { tools } from "./tools.js";
 const gateway = /\/i\/[^/]+\/?$/.test(process.env.ANTHROPIC_BASE_URL ?? "");
 try {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("no model key; run `gregale add ai --app <slug> --provider anthropic`");
-  const { config, system } = loadAgent();
-  const app = createApp({ client: new Anthropic(), secret: process.env.AGENT_SECRET, userSecret: process.env.AGENT_USER_SECRET, config, system, tools, gateway });
+  const { config, system, pageOrigins, tools: siteTools } = loadAgent();
+  // A tool of yours replaces the starter's tool of the same name.
+  const allTools = [...tools, ...siteTools.filter(({ name }) => !tools.some((tool) => tool.name === name))];
+  const app = createApp({ client: new Anthropic(), secret: process.env.AGENT_SECRET, userSecret: process.env.AGENT_USER_SECRET, config, system, tools: allTools, pageOrigins, gateway });
   const port = process.env.PORT || 8080;
   app.listen(port, () => console.log(`web-agent listening on :${port} (model=${config.model} gateway=${gateway})`));
   process.on("SIGTERM", () => app.close(() => process.exit(0)));

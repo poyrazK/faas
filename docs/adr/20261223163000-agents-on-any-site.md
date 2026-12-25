@@ -1,6 +1,6 @@
 # ADR-20261223163000: Put an agent on any site or app
 
-- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4 built
+- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4 and learning from a site built
 - **Date:** 2026-12-23
 - **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
   decision D2 ("Gregale supplies the platform around the loop, not the loop")
@@ -164,6 +164,28 @@ when asked, and deploying stays a separate step.
 - **Limits moved to `agent.json`,** so changing one does not mean editing code.
 - A test fails when the starter changes and the history does not.
 
+### 8. The agent learns a site from its public pages, on the developer's machine
+
+`gregale agent create --site` reads the site, and `gregale agent knowledge
+import` refreshes it. The pages become text files in `knowledge/site/`.
+
+- **The CLI reads the site, not the platform.** There is no crawler to run or
+  to abuse, no model call and no cost. The developer sees every file before the
+  agent uses it, and Git keeps them.
+- **The agent searches the pages; the prompt lists only their titles.** Sending
+  every page with every message would spend a visitor's daily tokens in a few
+  answers. The search is word matching in the app's memory, enough for the 100
+  pages read by default and 1,000 at most.
+- **A refresh loses nothing.** `pages.json` holds a fingerprint of each file, so
+  a file the developer edited or deleted stays that way. A file goes only when
+  the site says the page is gone, not when it failed to load.
+- **It reads like a polite visitor:** one site, `robots.txt`, `noindex`, four
+  requests at a time, a name of its own, no JavaScript.
+- **Page text is information, not instructions,** and the prompt says so. It may
+  still mislead the agent, so the chat links only to addresses on the
+  developer's own sites.
+- A site that cannot be read is a warning: the agent works without it.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -209,7 +231,8 @@ when asked, and deploying stays a separate step.
    later: a React component and hook, and server tools that the visitor
    approves.
 5. **Gateway in previews,** so an agent in a pull request is capped too.
-6. **More places:** knowledge from a URL, Slack and Discord, native SDKs.
+6. **Learning from a site** (built, decision 8).
+7. **More places:** Slack and Discord, native SDKs.
 
 ## Consequences
 
@@ -224,6 +247,10 @@ when asked, and deploying stays a separate step.
 
 - **The agent's code as an npm package,** updated with `npm update`. It hides
   the loop and the chat page that developers are meant to read and change.
+- **Reading the site on Gregale, on a schedule.** It would keep pages fresh by
+  itself, but needs a crawler that anyone can point at anyone's site.
+- **Embeddings for the search.** They need another model, a key and a store. A
+  model can search again with other words, which covers most of the difference.
 - **Merging the developer's edits with new code.** It needs every old version in
   the CLI, and a merge without conflicts can still be wrong in code that checks
   tokens and signatures.

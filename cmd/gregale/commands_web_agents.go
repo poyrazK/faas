@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,8 +31,8 @@ import (
 )
 
 const (
-	webAgentsUsage      = "usage: gregale agent <create|update> [args]"
-	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--daily-cost USD] " +
+	webAgentsUsage      = "usage: gregale agent <create|update|knowledge> [args]"
+	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--no-learn] [--daily-cost USD] " +
 		"[--visitor-daily-tokens N] [--key-env NAME|--key-stdin|--key-file PATH|--integration ID]"
 	webAgentTemplate = templates.WebAgentTemplate
 	webAgentProvider = api.OutboundAIProviderAnthropic
@@ -52,6 +53,10 @@ type webAgentResult struct {
 	// The integration's caps; null means it has none.
 	DailyCostLimitMillicents *int64 `json:"daily_cost_limit_millicents"`
 	VisitorDailyTokenLimit   *int64 `json:"visitor_daily_token_limit"`
+	// Learned is the site this run read, if any; LearnError says why it could
+	// not be read.
+	Learned    *webAgentImport `json:"learned,omitempty"`
+	LearnError string          `json:"learn_error,omitempty"`
 }
 
 type webAgentPlan struct {
@@ -67,6 +72,10 @@ type webAgentPlan struct {
 	keyExplicit            bool
 	// linked is the app this directory already deploys, on a rerun.
 	linked string
+	// learn reads the first public site into a new agent.
+	learn      bool
+	learned    *webAgentImport
+	learnError string
 }
 
 func cmdWebAgents(args []string) int {
@@ -79,6 +88,8 @@ func cmdWebAgents(args []string) int {
 		return cmdWebAgentCreate(args[1:])
 	case subUpdate:
 		return cmdWebAgentUpdate(args[1:])
+	case "knowledge":
+		return cmdWebAgentKnowledge(args[1:])
 	}
 	parent, _ := lookupCliCommand("web-agents")
 	return printUnknownSubcommand(os.Stderr, "web-agents", parent, args[0])
@@ -92,6 +103,7 @@ func cmdWebAgentCreate(args []string) int {
 	prompt := fs.String("prompt", "", "the agent's instructions, written to agent.md")
 	var sites repeatedFlag
 	fs.Var(&sites, "site", "site that may show the chat, such as https://www.example.com (repeat)")
+	noLearn := fs.Bool("no-learn", false, "do not read the site's pages into the agent")
 	dailyCost := fs.String("daily-cost", webAgentDefaultDailyCost, "what the agent may spend per UTC day, in USD")
 	visitorTokens := fs.String("visitor-daily-tokens", webAgentDefaultVisitorTokens, "tokens one visitor may use per UTC day")
 	integration := fs.String("integration", "", "existing Anthropic AI integration to use; its caps stay as they are")
@@ -101,7 +113,7 @@ func cmdWebAgentCreate(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 {
 		return printErr("Invalid agent create arguments", errors.New(webAgentCreateUsage))
 	}
-	plan := webAgentPlan{name: fs.Arg(0), dir: *path, prompt: strings.TrimSpace(*prompt), integrationID: *integration,
+	plan := webAgentPlan{name: fs.Arg(0), dir: *path, prompt: strings.TrimSpace(*prompt), integrationID: *integration, learn: !*noLearn,
 		keyExplicit: *keyEnv != "" || *keyStdin || *keyFile != ""}
 	fs.Visit(func(f *flag.Flag) {
 		plan.costNamed = plan.costNamed || f.Name == "daily-cost"
@@ -125,6 +137,7 @@ func cmdWebAgentCreate(args []string) int {
 	if err := plan.writeProject(); err != nil {
 		return printErr("Could not write the agent's files", err)
 	}
+	plan.learnFirstSite(ctx)
 	return plan.launch(ctx, client)
 }
 
@@ -408,25 +421,40 @@ func addWebAgentSites(path string, sites []string) error {
 	if len(sites) == 0 {
 		return nil
 	}
+	return editWebAgentConfig(path, func(config map[string]any) bool {
+		origins, _ := config["allowed_origins"].([]any)
+		added := false
+		for _, site := range sites {
+			if !slices.Contains(origins, any(site)) {
+				origins, added = append(origins, site), true
+			}
+		}
+		config["allowed_origins"] = origins
+		return added
+	})
+}
+
+func readWebAgentConfig(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var config map[string]any
 	if err := json.Unmarshal(data, &config); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	origins, _ := config["allowed_origins"].([]any)
-	added := false
-	for _, site := range sites {
-		if !slices.Contains(origins, any(site)) {
-			origins, added = append(origins, site), true
-		}
+	if config == nil {
+		return nil, fmt.Errorf("%s holds no settings", path)
 	}
-	if !added {
-		return nil
+	return config, nil
+}
+
+// editWebAgentConfig writes agent.json back when edit reports a change.
+func editWebAgentConfig(path string, edit func(config map[string]any) bool) error {
+	config, err := readWebAgentConfig(path)
+	if err != nil || !edit(config) {
+		return err
 	}
-	config["allowed_origins"] = origins
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
@@ -445,7 +473,7 @@ func (p *webAgentPlan) launch(ctx context.Context, client *api.Client) int {
 		return p.printStopped("Could not create the app", err)
 	}
 	result := webAgentResult{App: slug, URL: appURL, Path: p.dir,
-		ScriptTag: fmt.Sprintf(`<script src="%s/agent.js" defer></script>`, strings.TrimRight(appURL, "/"))}
+		ScriptTag: p.scriptTag(appURL), Learned: p.learned, LearnError: p.learnError}
 	if err := p.setupGateway(ctx, client, &result); err != nil {
 		return p.printStopped("AI gateway setup failed", err)
 	}
@@ -460,6 +488,20 @@ func (p *webAgentPlan) launch(ctx context.Context, client *api.Client) int {
 	}
 	p.printReady(result)
 	return 0
+}
+
+// webAgentColor is what the page's script tag may hold unquoted.
+var webAgentColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// scriptTag is the line for the developer's pages, in the agent's color.
+func (p *webAgentPlan) scriptTag(appURL string) string {
+	color := ""
+	if config, err := readWebAgentConfig(filepath.Join(p.dir, "agent.json")); err == nil {
+		if value, _ := config["color"].(string); webAgentColor.MatchString(value) {
+			color = ` data-color="` + value + `"`
+		}
+	}
+	return fmt.Sprintf(`<script src="%s/agent.js"%s defer></script>`, strings.TrimRight(appURL, "/"), color)
 }
 
 func (p *webAgentPlan) printStopped(title string, err error) int {
@@ -596,6 +638,9 @@ func webAgentDollars(millicents int64) string {
 func (p *webAgentPlan) printReady(result webAgentResult) {
 	out := osStdout
 	PrintOK(out, "Your agent is live: %s", result.URL)
+	if p.learned != nil {
+		_, _ = fmt.Fprintf(out, "It has read %d pages of %s and answers from them. Refresh them: gregale agent knowledge import\n", p.learned.Pages, p.learned.URL)
+	}
 	_, _ = fmt.Fprintf(out, "\nPut it on your site with one line:\n  %s\n", result.ScriptTag)
 	if len(p.sites) == 0 {
 		_, _ = fmt.Fprintf(out, "  First name the site and deploy again: add it to allowed_origins in %s. localhost works already.\n", filepath.Join(p.dir, "agent.json"))

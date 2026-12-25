@@ -48,10 +48,29 @@ set a spend limit at Anthropic: the app's own limits only slow a visitor down.
 A site that is not in the list shows an empty frame. `http://localhost` always
 works, so you can try it before you publish. If your site sends a
 Content-Security-Policy, allow the app's URL in `script-src` and `frame-src`.
-`data-color` sets the button's color.
+`data-color` sets the button's color; `color` in `agent.json` sets the chat's.
 
 Anywhere else, open the app's URL: it is a full chat page. In Electron, Tauri,
 iOS or Android, load that URL in a webview.
+
+## Let it learn your site
+
+`gregale agent create --site` reads your public pages into `knowledge/site/`,
+and the agent searches them when a visitor asks. After your site changes:
+
+```sh
+gregale agent knowledge import          # reads the same site again
+gregale agent knowledge import https://help.example.com   # adds another one
+gregale deploy --rollout immediate
+```
+
+- It runs on your machine and uses no model. It reads 100 pages at most, unless
+  you pass `--max-pages`, follows `robots.txt`, and cannot read pages that need
+  a sign-in or JavaScript.
+- Edit or delete any page: a refresh keeps your change. You can add your own
+  files there too, for text that is too long for `knowledge/`.
+- Look the pages over before you deploy. The agent can repeat all of them, and
+  treats what they say as true.
 
 ## Let the agent act
 
@@ -131,8 +150,9 @@ without loading a page, call `agent.user(...)` again, with `null` to sign out.
 | File | What it holds |
 |---|---|
 | `agent.md` | The agent's instructions |
-| `knowledge/` | Markdown or text files it answers from, up to 200 KB in all |
-| `agent.json` | Name, greeting, model, limits and the sites that may show the chat |
+| `knowledge/` | Markdown or text files sent with every message, up to 200 KB in all |
+| `knowledge/site/` | Pages it searches when a visitor asks |
+| `agent.json` | Name, greeting, color, model, limits and the sites that may show the chat |
 | `tools.js` | Functions the agent can call on the server |
 | `public/chat.css` | The look of the chat page |
 

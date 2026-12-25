@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createApp, frameAncestors, gatewayHeaders } from "../app.js";
 import { loadAgent } from "../config.js";
+import { createSearch, parsePage, searchTool, sitePrompt } from "../search.js";
 import { limits, setLimits, VisitorLimiter } from "../limits.js";
 import { pageResults, readPageTools } from "../page-tools.js";
 import { networkOf, newConversation, openState, sealState, visitorID } from "../state.js";
@@ -347,4 +348,58 @@ test("agent.json changes a limit, and a wrong one is refused", (t) => {
   assert.throws(() => setLimits({ perMinute: 5 }), /use one of messageChars/);
   for (const bad of [0, 1.5, "20", null]) assert.throws(() => setLimits({ turns: bad }), /limits\.turns must be/);
   assert.equal(limits.turns, before.turns);
+});
+
+const page = (name, title, body) => parsePage(name, `# ${title}\n\nURL: https://acme.example/${name}\n\n${body}\n`);
+
+test("the search finds the passage that answers", () => {
+  const search = createSearch([
+    page("shipping", "Shipping", "## Europe\n\nParcels arrive within three days.\n\n## Overseas\n\nParcels take two weeks."),
+    page("pricing", "Pricing", "Pro costs $20 a month.\nEvery plan includes support."),
+    page("cafe", "Café", "Öffnungszeiten: täglich ab neun"),
+    page("long", "Long", `${"filler words here ".repeat(400)}\nThe unicorn is on this page.`),
+  ]);
+  const top = (query) => search(query)[0];
+  assert.deepEqual(top("how long do you ship overseas"), { title: "Shipping", url: "https://acme.example/shipping", heading: "Overseas", text: "Parcels take two weeks." });
+  assert.equal(top("PRO price?").title, "Pricing");
+  assert.equal(top("offnungszeiten cafe").title, "Café");
+  assert.match(top("unicorn").text, /unicorn/);
+  assert.ok(search("filler unicorn").every(({ text }) => text.length <= 1_201));
+  assert.ok(search("filler").length <= 5);
+  assert.deepEqual(search("zebra"), []);
+  assert.deepEqual(createSearch([])("anything"), []);
+});
+
+test("a page file may lack its title or address", () => {
+  assert.deepEqual(parsePage("a.md", "# A\r\n\r\nURL: https://x.example\r\n\r\nText\r\nmore"), { title: "A", url: "https://x.example", text: "Text\nmore" });
+  assert.deepEqual(parsePage("notes.txt", "Just text"), { title: "notes", url: "", text: "Just text" });
+});
+
+test("the page list in the prompt stays small", () => {
+  const pages = Array.from({ length: 1000 }, (_, i) => page(`p${i}`, `Page ${i}`, "text"));
+  const prompt = sitePrompt(pages);
+  assert.ok(Buffer.byteLength(prompt) < 9_000);
+  const listed = prompt.match(/^- Page /gm).length;
+  assert.match(prompt, new RegExp(`- and ${1000 - listed} more`));
+});
+
+test("pages in knowledge/site are searched, not sent", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "web-agent-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  for (const name of ["agent.json", "agent.md"]) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
+  mkdirSync(join(root, "knowledge/site"), { recursive: true });
+  writeFileSync(join(root, "knowledge/site/pricing.md"), "# Pricing\n\nURL: https://acme.example/pricing\n\nPro costs $20.\n");
+  writeFileSync(join(root, "knowledge/site/pages.json"), "{}");
+  const { system, tools, pageOrigins } = loadAgent(pathToFileURL(`${root}/`));
+  assert.deepEqual(pageOrigins, ["https://acme.example"]);
+  assert.match(system, /- Pricing \(https:\/\/acme\.example\/pricing\)/);
+  assert.doesNotMatch(system, /costs \$20|<knowledge>/);
+
+  const client = fakeClient({ stop_reason: "tool_use", content: [{ type: "tool_use", id: "s", name: "search_site", input: { query: "price of pro" } }] }, text("$20"));
+  const { base, chat } = await serve(t, client, { tools, pageOrigins });
+  assert.deepEqual((await (await fetch(`${base}/config.json`)).json()).links, ["https://acme.com", ...pageOrigins]);
+  assert.equal((await chat({ message: "What does Pro cost?" })).last.name, "done");
+  const [result] = client.calls[1].params.messages.at(-1).content;
+  assert.equal(JSON.parse(result.content).results[0].text, "Pro costs $20.");
+  await assert.rejects(() => searchTool([]).run({ query: " " }), /query must be text/);
 });

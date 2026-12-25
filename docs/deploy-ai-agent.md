@@ -28,8 +28,9 @@ export ANTHROPIC_API_KEY=sk-ant-...
 gregale agent create support --site https://www.example.com
 ```
 
-It writes the agent to `./support`, deploys it as a public app, and prints its
-URL and the line to add to your pages:
+It writes the agent to `./support`, reads the public pages of your site so the
+agent can answer from them, deploys it as a public app, and prints its URL and
+the line to add to your pages:
 
 ```html
 <script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
@@ -43,6 +44,23 @@ know in `knowledge/`, add functions in `tools.js`, and run
 update on a paid plan reaches visitors gradually. `--prompt` sets the
 instructions from the start. To allow another site, add it to
 `allowed_origins` in `agent.json` and deploy.
+
+**Let it learn your site.** The pages are read from your machine, without a
+model, and saved as text in `knowledge/site/`. The agent searches them when a
+visitor asks, so a large site does not make each message cost more. In the
+agent's directory:
+
+```bash
+gregale agent knowledge import                            # refresh the pages
+gregale agent knowledge import https://help.example.com   # add another site
+gregale deploy --rollout immediate
+```
+
+A refresh keeps pages you edited or deleted, and removes pages that are gone from
+the site. It reads up to 100 pages (`--max-pages` raises that to 1,000), obeys
+`robots.txt`, and cannot read pages behind a sign-in or drawn with JavaScript.
+Look the pages over before you deploy: the agent can repeat all of them. To
+start without your site, pass `--no-learn`.
 
 **Let it act on your site.** Give the agent functions of your page. They run in
 the visitor's browser with the visitor's own session, and the chat asks the
