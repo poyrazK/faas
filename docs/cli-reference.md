@@ -23046,6 +23046,31 @@ The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. I
 
 If it stops halfway, run the same command again.
 
+### agent update
+
+Bring an agent&#39;s files up to the newest starter and keep your changes
+
+`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--dry-run` | show what would change and change nothing |  |
+| `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
+
+Examples:
+
+```sh
+gregale agent update --dry-run
+gregale agent update --path ./support
+```
+
+Works on files only. Deploy the agent afterwards.
+
+agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
+
+If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
+
 ### agent run
 
 approval · approve · deny
