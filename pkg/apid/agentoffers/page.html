@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your agents</title>
+<link rel="stylesheet" href="customer-agents.css">
+<script src="customer-agents.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <p id="seller" class="eyebrow">Agents</p>
+    <h1 id="customer">Your agents</h1>
+  </div>
+  <button id="sign-out" type="button" class="quiet" hidden>Sign out</button>
+</header>
+<main>
+  <noscript><p class="card">This page needs JavaScript.</p></noscript>
+  <p id="error" class="card error" role="alert" hidden></p>
+
+  <section id="gate" class="card" hidden>
+    <h2 id="gate-title"></h2>
+    <p id="gate-text"></p>
+    <button id="open" type="button" hidden>Open your agents</button>
+  </section>
+
+  <div id="home" hidden>
+    <section class="card">
+      <h2>This month</h2>
+      <dl id="usage" class="facts"></dl>
+    </section>
+    <section>
+      <h2>Agents</h2>
+      <div id="agents"></div>
+    </section>
+    <section class="card">
+      <h2>Runs</h2>
+      <ul id="runs" class="runs"></ul>
+      <button id="more" type="button" class="quiet" hidden>Show older runs</button>
+    </section>
+    <section id="keys-section" class="card" hidden>
+      <h2>Your model keys</h2>
+      <p class="muted">Some agents run on your own account at a model provider. Your key is stored encrypted and is never shown again, to you or to the seller.</p>
+      <div id="keys"></div>
+    </section>
+  </div>
+
+  <div id="run" hidden>
+    <p><a href="#">Back to all runs</a></p>
+    <section class="card">
+      <div class="row">
+        <h2 id="run-title"></h2>
+        <span id="run-state" class="state" role="status"></span>
+      </div>
+      <dl id="run-facts" class="facts"></dl>
+      <button id="cancel" type="button" class="quiet" hidden>Cancel run</button>
+    </section>
+    <section id="approvals-section" class="card" hidden>
+      <h2>Needs your decision</h2>
+      <p class="muted">The agent wrote these requests. Read what it asks to do before you approve.</p>
+      <div id="approvals"></div>
+    </section>
+    <section id="result-section" class="card" hidden>
+      <h2>Result</h2>
+      <pre id="result"></pre>
+      <ul id="files"></ul>
+    </section>
+    <section id="inputs-section" class="card" hidden>
+      <h2>What you sent</h2>
+      <pre id="inputs"></pre>
+    </section>
+    <section class="card">
+      <h2>Progress</h2>
+      <ol id="events" class="events"></ol>
+    </section>
+  </div>
+</main>
+<footer class="muted">Hosted by Gregale</footer>
+</body>
+</html>

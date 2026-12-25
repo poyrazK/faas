@@ -46,7 +46,9 @@ type fakeSandboxSchedd struct {
 	// pauseBases are the memory delta bases pauses named; the fake vmmd
 	// uses each (its switch on, every Diff small).
 	pauseBases []string
-	lateBy     time.Duration
+	// pauseCuts is whether each pause may end the calls in flight.
+	pauseCuts []bool
+	lateBy    time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.
@@ -130,6 +132,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	if script == "docker-refused" && start.GetResume() != nil {
 		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
+	}
+	if script == "private-refused" && start.GetResume() != nil {
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", "this node's sandbox guest cannot give private access yet"))
 	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
@@ -276,7 +281,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Lock()
 			f.pauses = append(f.pauses, id)
 			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
-			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused"
+			f.pauseCuts = append(f.pauseCuts, frame.GetPause().GetCutCalls())
+			// "pause-calls": a call never ends, so only a cutting pause is taken.
+			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused" ||
+				script == "pause-calls" && !frame.GetPause().GetCutCalls()
 			lateBy := f.lateBy
 			f.mu.Unlock()
 			if script == "pause-late" {
