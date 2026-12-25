@@ -10,7 +10,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.ai_task_rollout_config_ci import AITaskRolloutConfigCi
+    from ..models.ai_task_ci_evidence import AITaskCIEvidence
 
 
 T = TypeVar("T", bound="AITaskRolloutLaunch")
@@ -35,7 +35,8 @@ class AITaskRolloutLaunch:
     max_pass_loss_pp: float | Unset = UNSET
     """Optional maximum drop in passes per 100 assigned tasks. Fixed at launch for observation only."""
     comparison_id: UUID | Unset = UNSET
-    ci: AITaskRolloutConfigCi | Unset = UNSET
+    ci: AITaskCIEvidence | Unset = UNSET
+    """The CI run that passed an approved fixture suite."""
     agent_receipt: str | Unset = UNSET
     """Required instead of ci when agent checks are enabled."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -108,7 +109,7 @@ class AITaskRolloutLaunch:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.ai_task_rollout_config_ci import AITaskRolloutConfigCi
+        from ..models.ai_task_ci_evidence import AITaskCIEvidence
 
         d = dict(src_dict)
         task_type = d.pop("task_type")
@@ -145,11 +146,11 @@ class AITaskRolloutLaunch:
             comparison_id = UUID(_comparison_id)
 
         _ci = d.pop("ci", UNSET)
-        ci: AITaskRolloutConfigCi | Unset
+        ci: AITaskCIEvidence | Unset
         if isinstance(_ci, Unset):
             ci = UNSET
         else:
-            ci = AITaskRolloutConfigCi.from_dict(_ci)
+            ci = AITaskCIEvidence.from_dict(_ci)
 
         agent_receipt = d.pop("agent_receipt", UNSET)
 
