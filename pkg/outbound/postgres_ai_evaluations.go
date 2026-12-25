@@ -116,7 +116,7 @@ func (b *PostgresBackend) ClaimAIEvaluation(ctx context.Context) (AIEvaluationJo
 const aiEvaluationCaptures = `FROM outbound_ai_request_log log
 		  JOIN outbound_ai_request_content content ON content.log_id = log.id
 		 WHERE log.status BETWEEN 200 AND 299
-		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract')
+		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract', 'agent_memory')
 		   AND NOT content.request_truncated AND NOT content.response_truncated
 		   AND (content.request_path LIKE '%/chat/completions' OR content.request_path LIKE '%/responses')`
 

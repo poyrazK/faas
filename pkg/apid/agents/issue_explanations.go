@@ -238,7 +238,9 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 		reflect.DeepEqual(have.Harness.Run, want.Harness.Run) && reflect.DeepEqual(have.Harness.Models, want.Harness.Models) &&
 		have.PromptTemplate == want.PromptTemplate && have.RAMMB == want.RAMMB && have.TimeoutSec == want.TimeoutSec &&
 		reflect.DeepEqual(have.Integrations, want.Integrations) && have.AIBudgetMillicents == want.AIBudgetMillicents &&
-		have.NoModelWaitPause == want.NoModelWaitPause
+		have.NoModelWaitPause == want.NoModelWaitPause &&
+		// Any of these would keep what an explanation read after its run.
+		!have.RecordContent && !have.KeepWorkspace && have.Memory == nil && len(have.ResultSchema) == 0
 }
 
 func explanationAdmission(acct state.Account, issue IssueToExplain, source bool) (agentstore.Admission, error) {

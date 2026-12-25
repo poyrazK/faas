@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -630,6 +631,15 @@ type Agent struct {
 // IssueExplainerAgentPrefix names the agents the platform makes to explain
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
+
+// FailureExplainerAgentPrefix names those that explain failed agent runs.
+const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
+
+// PlatformAgent reports whether the platform made the agent, not the
+// customer.
+func PlatformAgent(name string) bool {
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+}
 
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {

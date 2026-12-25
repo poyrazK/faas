@@ -8841,6 +8841,19 @@ func (q *Queries) DeploymentAgentVersion(ctx context.Context, db DBTX, arg Deplo
 	return version, err
 }
 
+const dropAgentConversationMemoryJobs = `-- name: DropAgentConversationMemoryJobs :exec
+DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND j.run_id=m.run_id
+`
+
+// Only a deleted conversation takes what was learned from it along. After an
+// expired one, facts live as long as any other (ADR-20261224201500 §8).
+func (q *Queries) DropAgentConversationMemoryJobs(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, dropAgentConversationMemoryJobs, conversationID)
+	return err
+}
+
 const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
 UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
   inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
@@ -8862,6 +8875,30 @@ func (q *Queries) DropAgentRunIssueSource(ctx context.Context, db DBTX, arg Drop
 	var inputs []byte
 	err := row.Scan(&inputs)
 	return inputs, err
+}
+
+const dropAgentRunMemoryJobs = `-- name: DropAgentRunMemoryJobs :exec
+DELETE FROM agent_run_memory_jobs j USING agent_runs r WHERE r.id=j.run_id
+ AND r.account_id=$1::text::uuid AND r.agent_id=$2::text::uuid
+ AND (NOT $3::boolean OR r.tenant_id IS NOT DISTINCT FROM $4::text::uuid)
+`
+
+type DropAgentRunMemoryJobsParams struct {
+	AccountID string
+	AgentID   string
+	ByTenant  bool
+	TenantID  pgtype.Text
+}
+
+// Runs whose facts are being forgotten and that no one has read yet.
+func (q *Queries) DropAgentRunMemoryJobs(ctx context.Context, db DBTX, arg DropAgentRunMemoryJobsParams) error {
+	_, err := db.Exec(ctx, dropAgentRunMemoryJobs,
+		arg.AccountID,
+		arg.AgentID,
+		arg.ByTenant,
+		arg.TenantID,
+	)
+	return err
 }
 
 const dropAgentRunUsage = `-- name: DropAgentRunUsage :exec
@@ -9476,6 +9513,17 @@ DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
 
 func (q *Queries) EraseAgentConversationDrafts(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, eraseAgentConversationDrafts, conversationID)
+	return err
+}
+
+const eraseAgentConversationMemories = `-- name: EraseAgentConversationMemories :exec
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=$1::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id
+`
+
+func (q *Queries) EraseAgentConversationMemories(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationMemories, conversationID)
 	return err
 }
 
@@ -16115,9 +16163,9 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 }
 
 const insertFailureExplanation = `-- name: InsertFailureExplanation :exec
-INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, untrusted, had_content)
+INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, version, untrusted, had_content)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text,
-  $5::boolean, $6::boolean)
+  $5::integer, $6::boolean, $7::boolean)
 `
 
 type InsertFailureExplanationParams struct {
@@ -16125,6 +16173,7 @@ type InsertFailureExplanationParams struct {
 	AccountID  string
 	AgentID    string
 	GroupID    string
+	Version    int32
 	Untrusted  bool
 	HadContent bool
 }
@@ -16135,6 +16184,7 @@ func (q *Queries) InsertFailureExplanation(ctx context.Context, db DBTX, arg Ins
 		arg.AccountID,
 		arg.AgentID,
 		arg.GroupID,
+		arg.Version,
 		arg.Untrusted,
 		arg.HadContent,
 	)
@@ -18717,19 +18767,20 @@ SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.b
  WHERE m.account_id=$1::text::uuid AND m.agent_id=$2::text::uuid AND m.expires_at > now()
   AND ($3::text='' OR m.state=$3::text)
   AND (NOT $4::boolean OR m.tenant_id IS NOT DISTINCT FROM $5::text::uuid)
-  AND ($6::text IS NULL OR (m.created_at,m.id) <
-    (SELECT c.created_at,c.id FROM agent_run_memories c WHERE c.id=$6::text::uuid AND c.account_id=m.account_id))
- ORDER BY m.created_at DESC, m.id DESC LIMIT $7::integer
+  AND ($6::timestamptz IS NULL
+      OR (m.created_at,m.id) < ($6::timestamptz,$7::text::uuid))
+ ORDER BY m.created_at DESC, m.id DESC LIMIT $8::integer
 `
 
 type ListAgentRunMemoriesParams struct {
-	AccountID string
-	AgentID   string
-	State     string
-	ByTenant  bool
-	TenantID  pgtype.Text
-	After     pgtype.Text
-	MaxRows   int32
+	AccountID       string
+	AgentID         string
+	State           string
+	ByTenant        bool
+	TenantID        pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	MaxRows         int32
 }
 
 type ListAgentRunMemoriesRow struct {
@@ -18752,7 +18803,8 @@ func (q *Queries) ListAgentRunMemories(ctx context.Context, db DBTX, arg ListAge
 		arg.State,
 		arg.ByTenant,
 		arg.TenantID,
-		arg.After,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
 		arg.MaxRows,
 	)
 	if err != nil {
@@ -19598,6 +19650,7 @@ func (q *Queries) ListExpiredAgentRunWorkspaces(ctx context.Context, db DBTX, ma
 const listFailureExplanations = `-- name: ListFailureExplanations :many
 SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
  FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
  WHERE l.account_id=$1::text::uuid AND l.agent_id=$2::text::uuid AND l.group_id=$3::text
@@ -19623,6 +19676,7 @@ type ListFailureExplanationsRow struct {
 	RunningAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
 	Result          []byte
+	PromptTemplate  string
 	SpendMillicents int64
 }
 
@@ -19652,6 +19706,7 @@ func (q *Queries) ListFailureExplanations(ctx context.Context, db DBTX, arg List
 			&i.RunningAt,
 			&i.FinishedAt,
 			&i.Result,
+			&i.PromptTemplate,
 			&i.SpendMillicents,
 		); err != nil {
 			return nil, err

@@ -49,11 +49,15 @@ values the agent must decide to write under a key. Context packages
 7. **Facts replace, they do not pile up.** The model sees the scope's current facts
    and may name one that a new fact replaces. A pending fact replaces its target
    only when it is accepted. The same text again only renews its date. Past the
-   plan's limit the fact confirmed longest ago is removed. Pending facts are
+   plan's limit the fact confirmed longest ago is removed. At the account's limit new
+   facts are dropped, while known ones are still renewed and replaced. Pending facts are
    counted apart, so a hostile page cannot push out what the agent knows.
 8. **A person can see and undo all of it**: list, accept, reject, edit and delete a
    fact, and delete every fact of a tenant. Each fact names its run. Deleting the
-   agent, tenant or account deletes its facts.
+   agent, tenant or account deletes its facts. Deleting a tenant's facts also drops
+   the runs that wait to be read. Deleting a conversation (ADR-20261224213000)
+   deletes the facts first learned in it; its expiry does not, because facts have
+   their own life.
 
 ### Data
 
@@ -70,6 +74,7 @@ finished run, written with the run's terminal state, so a run is read once.
 | `AgentMemoryFactMaxBytes` | 500 |
 | `AgentMemoryFactsPerRunMax` | 5 |
 | `AgentMemorySummaryMaxBytes` | 2 KiB |
+| `AgentMemoryOutputMaxTokens`, `AgentMemoryReasoningMaxTokens` | 1 500, or 8 000 for OpenAI's reasoning models |
 | `AgentMemoryInputMaxBytes` | 64 KiB of recorded content, newest last |
 | `AgentMemoryPendingDays` | 30, then an undecided fact is deleted |
 | `AgentMemoryUnconfirmedDays` | 180, then an active fact nothing renewed is deleted |

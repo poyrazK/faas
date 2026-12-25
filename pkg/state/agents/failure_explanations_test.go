@@ -65,7 +65,7 @@ func TestFailureExplanations(t *testing.T) {
 	group := found.Groups[0].ID
 	start := func(group string) (agents.Run, bool, error) {
 		return s.AdmitRun(ctx, agents.Admission{AccountID: id, Agent: "explainer", Trigger: "api", Inputs: json.RawMessage(`{"copied":"content"}`), Limits: roomy,
-			Failure: &agents.FailureLink{AgentID: agent.ID, GroupID: group, Untrusted: true, HadContent: true, PerDay: 2}})
+			Failure: &agents.FailureLink{AgentID: agent.ID, GroupID: group, Version: 1, Untrusted: true, HadContent: true, PerDay: 2}})
 	}
 	first, existing, err := start(group)
 	if err != nil || existing {
@@ -82,7 +82,7 @@ func TestFailureExplanations(t *testing.T) {
 		t.Fatalf("over the day's limit: %v", err)
 	}
 	got, err := s.FailureExplanations(ctx, id, "triage", group)
-	if err != nil || len(got) != 1 || got[0].RunID != first.ID || !got[0].Untrusted || !got[0].HadContent || got[0].State != agents.StateQueued {
+	if err != nil || len(got) != 1 || got[0].RunID != first.ID || !got[0].Untrusted || !got[0].HadContent || got[0].State != agents.StateQueued || got[0].PromptTemplate != spec().PromptTemplate {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if got, err := s.FailureExplanations(ctx, uuid.NewString(), "triage", group); err == nil {

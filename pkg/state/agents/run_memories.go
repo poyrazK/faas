@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +37,24 @@ type RunMemory struct {
 	ExpiresAt   time.Time
 }
 
+// Cursor continues a list after m, also once m is deleted: rejecting a fact
+// deletes it.
+func (m RunMemory) Cursor() string {
+	return strconv.FormatInt(m.CreatedAt.UnixMicro(), 10) + "_" + m.ID
+}
+
+func memoryCursor(cursor string) (at pgtype.Timestamptz, id pgtype.Text, ok bool) {
+	if cursor == "" {
+		return at, id, true
+	}
+	micros, rest, _ := strings.Cut(cursor, "_")
+	n, err := strconv.ParseInt(micros, 10, 64)
+	if err != nil || !isUUID(rest) {
+		return at, id, false
+	}
+	return pgtype.Timestamptz{Time: time.UnixMicro(n), Valid: true}, optText(rest), true
+}
+
 // MemoryTenant picks facts by tenant. The zero value is every tenant; ID ""
 // with Set is the account's own runs.
 type MemoryTenant struct {
@@ -44,7 +64,8 @@ type MemoryTenant struct {
 
 func (t MemoryTenant) id() pgtype.Text { return optText(t.ID) }
 
-// RunMemoryFilter pages an agent's facts, newest first.
+// RunMemoryFilter pages an agent's facts, newest first. After is the Cursor
+// of the last fact seen.
 type RunMemoryFilter struct {
 	Tenant MemoryTenant
 	State  string
@@ -62,7 +83,8 @@ type RunMemoryChange struct {
 
 // RunMemories lists what the agent remembers.
 func (s *Store) RunMemories(ctx context.Context, accountID, agent string, f RunMemoryFilter) ([]RunMemory, error) {
-	if (f.After != "" && !isUUID(f.After)) || (f.Tenant.ID != "" && !isUUID(f.Tenant.ID)) {
+	createdAt, id, ok := memoryCursor(f.After)
+	if !ok || (f.Tenant.ID != "" && !isUUID(f.Tenant.ID)) {
 		return nil, ErrNotFound
 	}
 	a, err := s.activeAgent(ctx, s.pool, accountID, agent)
@@ -70,7 +92,7 @@ func (s *Store) RunMemories(ctx context.Context, accountID, agent string, f RunM
 		return nil, err
 	}
 	rows, err := s.q.ListAgentRunMemories(ctx, s.pool, sqlc.ListAgentRunMemoriesParams{AccountID: accountID, AgentID: a.ID, State: f.State,
-		ByTenant: f.Tenant.Set, TenantID: f.Tenant.id(), After: optText(f.After), MaxRows: int32(f.Limit)})
+		ByTenant: f.Tenant.Set, TenantID: f.Tenant.id(), BeforeCreatedAt: createdAt, BeforeID: id, MaxRows: int32(f.Limit)})
 	if err != nil {
 		return nil, fmt.Errorf("list agent memories: %w", err)
 	}
@@ -154,10 +176,22 @@ func (s *Store) DeleteRunMemories(ctx context.Context, accountID, agent string, 
 	if err != nil {
 		return 0, err
 	}
-	return s.forget(ctx, s.pool, accountID, a.ID, tenant)
+	var n int64
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err = s.forget(ctx, tx, accountID, a.ID, tenant)
+		return err
+	})
+	return n, err
 }
 
+// forget drops the waiting jobs first: a worker about to store facts from
+// before finds its job gone, and one already storing them is waited for.
+
 func (s *Store) forget(ctx context.Context, db sqlc.DBTX, accountID, agentID string, tenant MemoryTenant) (int64, error) {
+	if err := s.q.DropAgentRunMemoryJobs(ctx, db, sqlc.DropAgentRunMemoryJobsParams{AccountID: accountID, AgentID: agentID,
+		ByTenant: tenant.Set, TenantID: tenant.id()}); err != nil {
+		return 0, fmt.Errorf("drop agent memory jobs: %w", err)
+	}
 	n, err := s.q.DeleteAgentRunMemories(ctx, db, sqlc.DeleteAgentRunMemoriesParams{AccountID: accountID, AgentID: agentID,
 		ByTenant: tenant.Set, TenantID: tenant.id()})
 	if err != nil {

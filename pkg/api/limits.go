@@ -14671,6 +14671,7 @@ const (
 	AgentMemoryPromptMaxChars     = 8_000
 	AgentMemoryKnownFactsMax      = 100
 	AgentMemoryOutputMaxTokens    = 1_500
+	AgentMemoryReasoningMaxTokens = 8_000 // a reasoning model's thinking counts as output
 	AgentMemoryCallTimeoutSeconds = 90
 	AgentMemoryQueryMaxBytes      = 256
 	AgentMemoryMatchesMax         = 20

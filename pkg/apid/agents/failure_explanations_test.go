@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -59,7 +60,7 @@ func TestExplainFailureAdmitsAToollessUntrustedRun(t *testing.T) {
 		spec.AIBudgetMillicents != api.AgentInsightAIBudgetMillicents || spec.TimeoutSec != api.AgentInsightTimeoutSec {
 		t.Fatalf("agent %s %+v", store.name, spec)
 	}
-	want := agentstore.FailureLink{AgentID: "agent-1", GroupID: "g1", Untrusted: true, HadContent: true, PerDay: 25}
+	want := agentstore.FailureLink{AgentID: "agent-1", GroupID: "g1", Version: 2, Untrusted: true, HadContent: true, PerDay: 25}
 	if !a.InputUntrusted || a.Prompt != nil || a.Checkout != nil || a.Failure == nil || *a.Failure != want {
 		t.Fatalf("admission %+v %+v", a, a.Failure)
 	}
@@ -106,6 +107,46 @@ func TestExplainFailureRefusals(t *testing.T) {
 	running.existing = true
 	if w := explainFailure(running, "g1", ""); w.Code != http.StatusOK {
 		t.Errorf("already running: %d %s", w.Code, w.Body)
+	}
+}
+
+// Any of these would keep what an explanation read after its run.
+func TestEditedExplainerIsNotReused(t *testing.T) {
+	first := newFailureStore()
+	explainFailure(first, "g1", "")
+	made := first.versions[0]
+	for name, tc := range map[string]struct {
+		edit   func(*agentstore.VersionSpec)
+		reused bool
+	}{
+		"unchanged": {func(*agentstore.VersionSpec) {}, true},
+		"memory":    {func(s *agentstore.VersionSpec) { s.Memory = &api.AgentMemory{Model: "m"} }, false},
+		"content":   {func(s *agentstore.VersionSpec) { s.RecordContent = true }, false},
+		"workspace": {func(s *agentstore.VersionSpec) { s.KeepWorkspace = true }, false},
+		"schema":    {func(s *agentstore.VersionSpec) { s.ResultSchema = json.RawMessage(`{}`) }, false},
+	} {
+		have := made
+		tc.edit(&have)
+		if got := agents.SameExplainer(have, made); got != tc.reused {
+			t.Errorf("%s: reused %v", name, got)
+		}
+	}
+}
+
+func TestSuggestedPromptKeepsTheOwnersOwnText(t *testing.T) {
+	const template = "Triage {{event.title}}.\nSend escalations to support@acme.com.\nCall +1 415 555 0100 at night."
+	for name, tc := range map[string]struct {
+		prompt, want string
+		whole        bool
+	}{
+		"same line":      {template + "\nStop after one try.", template + "\nStop after one try.", true},
+		"line reworded":  {"Escalate to support@acme.com, once.", "Escalate to support@acme.com, once.", true},
+		"from a sample":  {template + "\nAsk jo@example.com.", "", false},
+		"nothing at all": {"Triage {{event.title}} once.", "Triage {{event.title}} once.", true},
+	} {
+		if got, whole := agents.CleanSuggestedPrompt(tc.prompt, template); got != tc.want || whole != tc.whole {
+			t.Errorf("%s: %q %v", name, got, whole)
+		}
 	}
 }
 

@@ -2,6 +2,8 @@ package agents
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -46,8 +48,8 @@ type failureInput struct {
 }
 
 // parseFailureAnswer validates a run's result.json, as an issue explanation's
-// is: cleaned, redacted and bounded.
-func parseFailureAnswer(raw json.RawMessage) (api.AgentFailureAnswer, error) {
+// is: cleaned, redacted and bounded. template is the prompt it explains.
+func parseFailureAnswer(raw json.RawMessage, template string) (api.AgentFailureAnswer, error) {
 	common, err := issues.ParseExplanation(raw, nil)
 	if err != nil {
 		return api.AgentFailureAnswer{}, err
@@ -63,7 +65,53 @@ func parseFailureAnswer(raw json.RawMessage) (api.AgentFailureAnswer, error) {
 	var prompt string
 	// A cut prompt would be a wrong one, so a longer one is left out.
 	if json.Unmarshal(raw, &fix) == nil && json.Unmarshal(fix.Prompt, &prompt) == nil && len(prompt) <= api.AgentInsightPromptMaxBytes {
-		out.SuggestedPrompt = issues.CleanExplanationText(strings.ReplaceAll(prompt, "\t", "    "), api.AgentPromptTemplateMaxBytes)
+		var whole bool
+		if out.SuggestedPrompt, whole = cleanSuggestedPrompt(prompt, template); !whole {
+			out.Unknowns = append(out.Unknowns, withheldPrompt)
+		}
 	}
 	return out, nil
+}
+
+const withheldPrompt = "A suggested prompt was left out: it held what looks like a secret or personal data that is not in the agent's own prompt."
+
+// cleanSuggestedPrompt redacts what a sample may have put in the prompt and
+// keeps what the owner's template already says, like a support address. A
+// prompt with anything else redacted would be a broken one: it is left out,
+// and whole is false.
+func cleanSuggestedPrompt(prompt, template string) (cleaned string, whole bool) {
+	const holder = '\uE000' // private use: not in a prompt, and in no pattern
+	untab := func(s string) string { return strings.ReplaceAll(s, "\t", "    ") }
+	prompt = strings.ReplaceAll(untab(prompt), string(holder), "")
+	var own []string
+	for _, line := range strings.Split(untab(template), "\n") {
+		if line = strings.TrimSpace(line); !redacts(line) {
+			continue
+		}
+		own = append(own, line)
+		for _, word := range strings.Fields(line) {
+			if word = strings.Trim(word, ".,;:!?()<>[]\"'`"); redacts(word) {
+				own = append(own, word)
+			}
+		}
+	}
+	slices.SortStableFunc(own, func(a, b string) int { return len(b) - len(a) })
+	held := func(i int) string { return string(holder) + strconv.Itoa(i) + string(holder) }
+	for i, text := range own {
+		prompt = strings.ReplaceAll(prompt, text, held(i))
+	}
+	cleaned = issues.CleanExplanationText(prompt, api.AgentPromptTemplateMaxBytes)
+	if strings.Count(cleaned, redactedMark) > strings.Count(prompt, redactedMark) {
+		return "", false
+	}
+	for i, text := range own {
+		cleaned = strings.ReplaceAll(cleaned, held(i), text)
+	}
+	return cleaned, true
+}
+
+const redactedMark = "[REDACTED"
+
+func redacts(s string) bool {
+	return strings.Contains(issues.CleanExplanationText(s, api.AgentPromptTemplateMaxBytes), redactedMark)
 }

@@ -37,7 +37,7 @@ func (h *Handler) ListMemories(w http.ResponseWriter, r *http.Request, acct stat
 	out := api.AgentRunMemoryList{Items: make([]api.AgentRunMemory, 0, min(len(list), limit))}
 	for i, m := range list {
 		if i == limit {
-			out.NextAfter = list[i-1].ID
+			out.NextAfter = list[i-1].Cursor()
 			break
 		}
 		out.Items = append(out.Items, memoryJSON(m))

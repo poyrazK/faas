@@ -1006,6 +1006,7 @@ type AgentRunFailureExplanation struct {
 	AccountID     pgtype.UUID
 	AgentID       pgtype.UUID
 	GroupID       string
+	Version       int32
 	Untrusted     bool
 	HadContent    bool
 	InputsCleared bool

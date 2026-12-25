@@ -130,7 +130,7 @@ func agentsToPull(ctx context.Context, client *Client, name string) ([]api.Agent
 			return nil, err
 		}
 		for _, listed := range page.Items {
-			if listed.AppID != "" || strings.HasPrefix(listed.Name, api.IssueExplainerAgentPrefix) {
+			if listed.AppID != "" || api.PlatformAgent(listed.Name) {
 				continue
 			}
 			agent, err := client.GetAgent(ctx, listed.Name)

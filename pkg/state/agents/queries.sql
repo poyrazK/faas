@@ -8754,13 +8754,14 @@ SELECT count(*)::integer FROM agent_run_failure_explanations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
 
 -- name: InsertFailureExplanation :exec
-INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, untrusted, had_content)
+INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, version, untrusted, had_content)
 VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(group_id)::text,
-  sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
+  sqlc.arg(version)::integer, sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
 
 -- name: ListFailureExplanations :many
 SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
  FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
  WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
@@ -8823,8 +8824,8 @@ SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.b
  WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid AND m.expires_at > now()
   AND (sqlc.arg(state)::text='' OR m.state=sqlc.arg(state)::text)
   AND (NOT sqlc.arg(by_tenant)::boolean OR m.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid)
-  AND (sqlc.narg(after)::text IS NULL OR (m.created_at,m.id) <
-    (SELECT c.created_at,c.id FROM agent_run_memories c WHERE c.id=sqlc.narg(after)::text::uuid AND c.account_id=m.account_id))
+  AND (sqlc.narg(before_created_at)::timestamptz IS NULL
+      OR (m.created_at,m.id) < (sqlc.narg(before_created_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
  ORDER BY m.created_at DESC, m.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: LockAgentRunMemory :one
@@ -8845,6 +8846,12 @@ RETURNING m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, 
 
 -- name: DeleteAgentRunMemory :execrows
 DELETE FROM agent_run_memories WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: DropAgentRunMemoryJobs :exec
+-- Runs whose facts are being forgotten and that no one has read yet.
+DELETE FROM agent_run_memory_jobs j USING agent_runs r WHERE r.id=j.run_id
+ AND r.account_id=sqlc.arg(account_id)::text::uuid AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
 
 -- name: DeleteAgentRunMemories :execrows
 DELETE FROM agent_run_memories WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
@@ -9097,6 +9104,18 @@ SELECT c.id::text AS id, c.account_id::text AS account_id FROM agent_conversatio
 -- name: AgentConversationOutputFiles :many
 SELECT o.files FROM agent_conversation_messages m JOIN agent_run_outputs o ON o.run_id=m.run_id
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND o.files <> '[]'::jsonb;
+
+-- name: DropAgentConversationMemoryJobs :exec
+-- Only a deleted conversation takes what was learned from it along. After an
+-- expired one, facts live as long as any other (ADR-20261224201500 §8).
+DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND j.run_id=m.run_id;
+
+-- name: EraseAgentConversationMemories :exec
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
 
 -- name: EraseAgentConversationRuns :exec
 -- The runs stay, without what was said in them: bills refer to them.

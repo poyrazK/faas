@@ -2502,6 +2502,7 @@ CREATE TABLE agent_run_failure_explanations (
  account_id uuid NOT NULL,
  agent_id uuid NOT NULL,
  group_id text NOT NULL,
+ version integer NOT NULL,
  untrusted boolean NOT NULL,
  had_content boolean NOT NULL,
  inputs_cleared boolean NOT NULL DEFAULT false,

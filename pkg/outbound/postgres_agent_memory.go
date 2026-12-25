@@ -124,10 +124,12 @@ func (b *PostgresBackend) FinishAgentMemoryJob(ctx context.Context, job AgentMem
 			return fmt.Errorf("lock the agent: %w", err)
 		}
 		room := api.AgentMemoryAccountFactsMax[job.Plan.PlanIndex()] - held
-		for _, fact := range facts[:min(len(facts), max(room, 0))] {
-			if err := insertMemory(ctx, tx, job, fact); err != nil {
+		for _, fact := range facts {
+			added, err := insertMemory(ctx, tx, job, fact, room > 0)
+			if err != nil {
 				return err
 			}
+			room -= added
 		}
 		// Active and pending facts are counted apart, so a run that read a
 		// hostile page cannot push out what the agent already knows.
@@ -142,34 +144,55 @@ func (b *PostgresBackend) FinishAgentMemoryJob(ctx context.Context, job AgentMem
 	})
 }
 
-func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMemory) error {
+// insertMemory keeps one fact and returns how many rows that added. Without
+// room it still renews a fact or replaces one, which adds none.
+func insertMemory(ctx context.Context, tx pgx.Tx, job AgentMemoryJob, fact NewMemory, room bool) (int, error) {
 	state, days := api.AgentMemoryActive, api.AgentMemoryUnconfirmedDays
-	var replaces *string
-	if job.Tainted {
+	var waitsFor, takesOver *string
+	switch {
+	case job.Tainted:
 		state, days = api.AgentMemoryPending, api.AgentMemoryPendingDays
 		if fact.Replaces != "" && slices.ContainsFunc(job.Known, func(k KnownMemory) bool { return k.ID == fact.Replaces }) {
-			replaces = &fact.Replaces
+			waitsFor = &fact.Replaces
 		}
+	case fact.Replaces != "":
+		takesOver = &fact.Replaces
 	}
 	// The replaced fact may have gone since it was read.
-	if _, err := tx.Exec(ctx, `
+	var added bool
+	err := tx.QueryRow(ctx, `
 		INSERT INTO agent_run_memories AS m (account_id, agent_id, tenant_id, body, state, source_run_id, replaces, expires_at)
-		VALUES ($1::uuid, $2::uuid, nullif($3, '')::uuid, $4, $5, $6::uuid,
-		        (SELECT id FROM agent_run_memories WHERE id = $7::uuid AND agent_id = $2::uuid), now() + make_interval(days => $8::int))
+		SELECT $1::uuid, $2::uuid, nullif($3::text, '')::uuid, $4::text, $5::text, $6::uuid,
+		       (SELECT id FROM agent_run_memories WHERE id = $7::uuid AND agent_id = $2::uuid), now() + make_interval(days => $8::int)
+		 WHERE $9::boolean OR EXISTS (
+		       SELECT 1 FROM agent_run_memories k WHERE k.agent_id = $2::uuid AND k.tenant_id IS NOT DISTINCT FROM nullif($3::text, '')::uuid
+		          AND (k.body = $4::text OR k.id = $10::uuid AND k.state = 'active'))
 		ON CONFLICT (agent_id, tenant_id, body) DO UPDATE SET confirmed_at = clock_timestamp(), expires_at = excluded.expires_at
-		 WHERE m.state = 'active' AND excluded.state = 'active'`,
-		job.AccountID, job.AgentID, job.TenantID, fact.Text, state, job.RunID, replaces, days); err != nil {
-		return fmt.Errorf("keep agent memory: %w", err)
+		 WHERE m.state = 'active' AND excluded.state = 'active'
+		RETURNING m.xmax = 0`,
+		job.AccountID, job.AgentID, job.TenantID, fact.Text, state, job.RunID, waitsFor, days, room, takesOver).Scan(&added)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// No room, or the same text waits for a person: the fact it would
+		// replace stays.
+		return 0, nil
 	}
-	if job.Tainted || fact.Replaces == "" {
-		return nil
+	if err != nil {
+		return 0, fmt.Errorf("keep agent memory: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
+	rows := 0
+	if added {
+		rows = 1
+	}
+	if takesOver == nil {
+		return rows, nil
+	}
+	tag, err := tx.Exec(ctx, `
 		DELETE FROM agent_run_memories WHERE id = $1::uuid AND agent_id = $2::uuid AND tenant_id IS NOT DISTINCT FROM nullif($3, '')::uuid
-		   AND state = 'active' AND body <> $4`, fact.Replaces, job.AgentID, job.TenantID, fact.Text); err != nil {
-		return fmt.Errorf("replace agent memory: %w", err)
+		   AND state = 'active' AND body <> $4`, fact.Replaces, job.AgentID, job.TenantID, fact.Text)
+	if err != nil {
+		return 0, fmt.Errorf("replace agent memory: %w", err)
 	}
-	return nil
+	return rows - int(tag.RowsAffected()), nil
 }
 
 // SearchAgentMemory matches any keyword against the active facts of the

@@ -24,7 +24,7 @@ type FailureExplanationStore interface {
 }
 
 const (
-	failureExplainerPrefix = "gregale-failure-explainer-"
+	failureExplainerPrefix = api.FailureExplainerAgentPrefix
 	opFailureExplain       = "agent.failure_explain"
 )
 
@@ -145,7 +145,7 @@ func (h *Handler) failureGroup(ctx context.Context, acct state.Account, agent, i
 
 func (h *Handler) admitFailureExplanation(ctx context.Context, acct state.Account, group agentstore.RunFailureGroup, integration agentstore.ModelIntegration,
 	evidence agentstore.FailureEvidence) (agentstore.Run, bool, error) {
-	link := &agentstore.FailureLink{AgentID: evidence.AgentID, GroupID: group.ID, PerDay: api.AgentInsightExplanationsPerDay[acct.Plan.PlanIndex()]}
+	link := &agentstore.FailureLink{AgentID: evidence.AgentID, GroupID: group.ID, Version: evidence.Version, PerDay: api.AgentInsightExplanationsPerDay[acct.Plan.PlanIndex()]}
 	inputs, err := failureInputs(group, evidence, link)
 	if err != nil {
 		return agentstore.Run{}, false, err
@@ -189,7 +189,7 @@ func failureExplanationJSON(e agentstore.FailureExplanation) api.AgentFailureExp
 		FinishedAt: e.FinishedAt, UntrustedSamples: e.Untrusted, MetadataOnly: !e.HadContent, ModelSpendMillicents: e.ModelSpendMillicents}
 	switch out.State {
 	case api.IssueExplanationSucceeded:
-		answer, err := parseFailureAnswer(e.Result)
+		answer, err := parseFailureAnswer(e.Result, e.PromptTemplate)
 		if err != nil {
 			out.State, out.Failure = api.IssueExplanationFailed, unusableAnswer()
 			return out

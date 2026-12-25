@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -17,12 +18,12 @@ import (
 
 func TestMemoryRoutes(t *testing.T) {
 	path := map[string]string{"agent": "triage", "memory": uuid.NewString()}
-	store := &fakeStore{memories: []agentstore.RunMemory{{ID: "a", Text: "one", State: "pending"}, {ID: "b", Text: "two", State: "active"}}}
+	store := &fakeStore{memories: []agentstore.RunMemory{{ID: "a", Text: "one", State: "pending", CreatedAt: time.UnixMicro(7)}, {ID: "b", Text: "two", State: "active"}}}
 	h := newHandler(store)
 
 	rec := serve(h.ListMemories, api.PlanPro, http.MethodGet, "/?tenant=none&state=pending&limit=1", "", path)
 	var page api.AgentRunMemoryList
-	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || len(page.Items) != 1 || page.NextAfter != "a" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || len(page.Items) != 1 || page.NextAfter != "7_a" {
 		t.Fatalf("list %d %s %v", rec.Code, rec.Body, err)
 	}
 	if f := store.memoryFilter; !f.Tenant.Set || f.Tenant.ID != "" || f.State != "pending" || f.Limit != 2 {

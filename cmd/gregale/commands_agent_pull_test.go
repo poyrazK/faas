@@ -27,7 +27,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/agents":
-			_ = json.NewEncoder(w).Encode(api.AgentList{Items: []api.Agent{{Name: api.IssueExplainerAgentPrefix + "x"}, {Name: "managed", AppID: "app-1"}, {Name: "triage"}}})
+			_ = json.NewEncoder(w).Encode(api.AgentList{Items: []api.Agent{{Name: api.IssueExplainerAgentPrefix + "x"}, {Name: api.FailureExplainerAgentPrefix + "x"}, {Name: "managed", AppID: "app-1"}, {Name: "triage"}}})
 		case "/v1/agents/triage":
 			_ = json.NewEncoder(w).Encode(agent)
 		case "/v1/outbound/integrations":

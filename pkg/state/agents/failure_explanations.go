@@ -21,6 +21,8 @@ import (
 // FailureLink is the failure group a run explains.
 type FailureLink struct {
 	AgentID, GroupID string
+	// Version is the one whose prompt the explanation reads.
+	Version int
 	// Untrusted: a sample read content an outsider may have written.
 	// HadContent: a sample had recorded content.
 	Untrusted, HadContent bool
@@ -64,9 +66,11 @@ type FailureExplanation struct {
 	RunID, GroupID, State, OutcomeCode, OutcomeMessage string
 	Untrusted, HadContent                              bool
 	Result                                             json.RawMessage
-	ModelSpendMillicents                               int64
-	QueuedAt                                           time.Time
-	RunningAt, FinishedAt                              *time.Time
+	// PromptTemplate is the agent's prompt that was explained.
+	PromptTemplate        string
+	ModelSpendMillicents  int64
+	QueuedAt              time.Time
+	RunningAt, FinishedAt *time.Time
 }
 
 // FailureEvidence reads a group's samples and the prompt they ran.
@@ -146,7 +150,7 @@ func (s *Store) linkFailure(ctx context.Context, tx pgx.Tx, a Admission, runID s
 		return nil
 	}
 	if err := s.q.InsertFailureExplanation(ctx, tx, sqlc.InsertFailureExplanationParams{RunID: runID, AccountID: a.AccountID, AgentID: l.AgentID,
-		GroupID: l.GroupID, Untrusted: l.Untrusted, HadContent: l.HadContent}); err != nil {
+		GroupID: l.GroupID, Version: int32(l.Version), Untrusted: l.Untrusted, HadContent: l.HadContent}); err != nil {
 		return fmt.Errorf("link failure explanation: %w", err)
 	}
 	return nil
@@ -166,7 +170,7 @@ func (s *Store) FailureExplanations(ctx context.Context, accountID, agent, group
 	out := make([]FailureExplanation, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, FailureExplanation{RunID: r.RunID, GroupID: r.GroupID, State: r.State, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage,
-			Untrusted: r.Untrusted, HadContent: r.HadContent, Result: r.Result, ModelSpendMillicents: r.SpendMillicents,
+			Untrusted: r.Untrusted, HadContent: r.HadContent, Result: r.Result, PromptTemplate: r.PromptTemplate, ModelSpendMillicents: r.SpendMillicents,
 			QueuedAt: r.QueuedAt.Time, RunningAt: optTime(r.RunningAt), FinishedAt: optTime(r.FinishedAt)})
 	}
 	return out, nil

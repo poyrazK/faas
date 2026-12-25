@@ -271,6 +271,95 @@ func TestAgentMemoryLimits(t *testing.T) {
 	}
 }
 
+// A fact that waits for a person takes no fact away, and one that is being
+// forgotten does not come back.
+func TestAgentMemoryKeepsWhatItCannotReplace(t *testing.T) {
+	m := newMemoryRuns(t)
+	ctx := context.Background()
+	m.learn("", false, NewMemory{Text: "Ships on Mondays."})
+	old := m.list("")[0]
+	m.learn("", true, NewMemory{Text: "Ships on Fridays."})
+	m.learn("", false, NewMemory{Text: "Ships on Fridays.", Replaces: old.ID})
+	if active := m.list(api.AgentMemoryActive); len(active) != 1 || active[0].ID != old.ID {
+		t.Fatalf("active %+v", active)
+	}
+
+	page, err := m.store.RunMemories(ctx, m.account, "triage", agents.RunMemoryFilter{Limit: 1})
+	if err != nil || len(page) != 1 || page[0].State != api.AgentMemoryPending {
+		t.Fatalf("page %+v %v", page, err)
+	}
+	if err := m.store.DeleteRunMemory(ctx, m.account, "triage", page[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := m.store.RunMemories(ctx, m.account, "triage", agents.RunMemoryFilter{Limit: 1, After: page[0].Cursor()})
+	if err != nil || len(rest) != 1 || rest[0].ID != old.ID {
+		t.Fatalf("after a deleted fact: %+v %v", rest, err)
+	}
+	if _, err := m.store.RunMemories(ctx, m.account, "triage", agents.RunMemoryFilter{Limit: 1, After: page[0].ID}); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("a cursor that is not one: %v", err)
+	}
+
+	tenant := m.tenant()
+	m.finish(tenant, false)
+	job, ok, err := m.backend.ClaimAgentMemoryJob(ctx)
+	if err != nil || !ok {
+		t.Fatalf("job %v %v", ok, err)
+	}
+	m.finish("", false)
+	if _, err := m.store.DeleteRunMemories(ctx, m.account, "triage", agents.MemoryTenant{Set: true, ID: tenant}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.backend.FinishAgentMemoryJob(ctx, job, []NewMemory{{Text: "Came back."}}); err != nil {
+		t.Fatal(err)
+	}
+	if list := m.list(""); len(list) != 1 || list[0].ID != old.ID {
+		t.Fatalf("a forgotten fact came back: %+v", list)
+	}
+	m.drain() // another tenant's run still teaches
+}
+
+// A full account learns nothing new, but corrects and renews what it knows.
+func TestAgentMemoryFullAccount(t *testing.T) {
+	m := newMemoryRuns(t)
+	m.exec(`UPDATE accounts SET plan = 'hobby' WHERE id = $1`, m.account)
+	m.learn("", false, NewMemory{Text: "Ships on Mondays."}, NewMemory{Text: "Uses pnpm."})
+	m.exec(`UPDATE agent_run_memories SET confirmed_at = now() - interval '90 days', expires_at = now() + interval '90 days'`)
+	tenant := m.tenant()
+	m.exec(`INSERT INTO agent_run_memories (account_id, agent_id, tenant_id, body, state, source_run_id, expires_at)
+		SELECT $1, $2, $3, 'fact ' || n, 'active', gen_random_uuid(), now() + interval '1 day' FROM generate_series(3, $4) n`,
+		m.account, m.agent, tenant, api.AgentMemoryAccountFactsMax[api.PlanHobby.PlanIndex()])
+	list, err := m.store.RunMemories(context.Background(), m.account, "triage", agents.RunMemoryFilter{Tenant: agents.MemoryTenant{Set: true}, Limit: 10})
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	monday := list[slices.IndexFunc(list, func(f agents.RunMemory) bool { return f.Text == "Ships on Mondays." })]
+	m.learn("", false, NewMemory{Text: "Brand new."}, NewMemory{Text: "Uses pnpm."}, NewMemory{Text: "Ships on Fridays.", Replaces: monday.ID}, NewMemory{Text: "Also new."})
+	list, err = m.store.RunMemories(context.Background(), m.account, "triage", agents.RunMemoryFilter{Tenant: agents.MemoryTenant{Set: true}, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, f := range list {
+		texts = append(texts, f.Text)
+		if time.Until(f.ExpiresAt) < 100*24*time.Hour {
+			t.Errorf("%q was not renewed: %v", f.Text, f.ExpiresAt)
+		}
+	}
+	slices.Sort(texts)
+	if !slices.Equal(texts, []string{"Ships on Fridays.", "Uses pnpm."}) {
+		t.Fatalf("facts %v", texts)
+	}
+}
+
+func TestMemoryOutputTokens(t *testing.T) {
+	for model, want := range map[string]int{"gpt-5-mini": api.AgentMemoryReasoningMaxTokens, "openai/o3": api.AgentMemoryReasoningMaxTokens,
+		"gpt-4o": api.AgentMemoryOutputMaxTokens, "claude-haiku-5-5": api.AgentMemoryOutputMaxTokens} {
+		if got := memoryOutputTokens(model); got != want {
+			t.Errorf("%s: %d, want %d", model, got, want)
+		}
+	}
+}
+
 type fakeMemoryStore struct {
 	jobs     []AgentMemoryJob
 	finished map[string][]NewMemory
@@ -337,7 +426,8 @@ func TestAgentMemoryWorker(t *testing.T) {
 		if ok, err := worker.ProcessOne(context.Background()); !ok || err != nil {
 			t.Fatalf("job %d: %v %v", i, ok, err)
 		}
-		if i == 0 && (!strings.Contains(sent, "Plan the release") || !strings.Contains(sent, "1. Ships on Mondays.") || strings.Count(sent, "END OF RUN") != 2) {
+		if i == 0 && (!strings.Contains(sent, "Plan the release") || !strings.Contains(sent, "1. Ships on Mondays.") || strings.Count(sent, "END OF RUN") != 2 ||
+			!strings.Contains(sent, `"max_completion_tokens"`) || strings.Contains(sent, `"max_tokens"`)) {
 			t.Fatalf("sent %s", sent)
 		}
 	}
