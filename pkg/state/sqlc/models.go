@@ -1771,6 +1771,8 @@ type AgentRun struct {
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
 	RequestedAiBudgetMillicents pgtype.Int8
+	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
+	WorkflowWaitUntil pgtype.Timestamptz
 }
 
 type AgentRunAiReservation struct {
@@ -1862,6 +1864,10 @@ type AgentRunCapabilitySummary struct {
 	TaintedAt    pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
 	TaintSource pgtype.Text
+	// ADR-20261224110000: the tool_calls that could only read, or never ran.
+	SafeToolCalls int32
+	// ADR-20261224110000: when a model call of the run first could have acted at the provider.
+	ActedAt pgtype.Timestamptz
 }
 
 type AgentRunCharge struct {
@@ -22612,6 +22618,15 @@ type SandboxPort struct {
 	CreatedAt  pgtype.Timestamptz
 	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
 	TcpPublicPort pgtype.Int4
+	// ADR-20261224140700: addresses and CIDR ranges that may reach this port over its preview or public TCP port; empty is no restriction.
+	AllowedIps []string
+}
+
+// ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -22833,6 +22848,19 @@ type SandboxSessionDomain struct {
 	Domain    string
 	Refused   string
 	FirstSeen pgtype.Timestamptz
+}
+
+// ADR-20261214155209 amendment 5: bytes a sandbox session VM transmitted, recorded by schedd from vmmd's counters; apid meters the part not sent to Gregale's own addresses into usage_minutes (metered_tx_bytes).
+type SandboxSessionEgress struct {
+	SandboxID              pgtype.UUID
+	AccountID              pgtype.UUID
+	NodeID                 string
+	CounterTxBytes         int64
+	CounterInternalTxBytes int64
+	TxBytes                int64
+	InternalTxBytes        int64
+	MeteredTxBytes         int64
+	ObservedAt             pgtype.Timestamptz
 }
 
 // ADR-20261027090013 step 11 measured private memory of sandbox session VMs, cumulative, written by agentd from vmmd's usage frames; not billed yet.

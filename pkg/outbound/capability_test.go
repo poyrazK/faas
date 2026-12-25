@@ -24,6 +24,7 @@ type fakeCapabilityStore struct {
 	err       error
 	calls     int
 	budgets   []int
+	readOnly  []bool
 	decisions []string
 	taints    []string
 	taintErr  error
@@ -34,10 +35,11 @@ func (f *fakeCapabilityStore) AgentRunCapabilities(context.Context, AgentRunIden
 	return f.caps, f.running, f.err
 }
 
-func (f *fakeCapabilityStore) ReserveToolCall(_ context.Context, _ AgentRunIdentity, budget int) (bool, error) {
+func (f *fakeCapabilityStore) ReserveToolCall(_ context.Context, _ AgentRunIdentity, budget int, readsOnly bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.budgets = append(f.budgets, budget)
+	f.readOnly = append(f.readOnly, readsOnly)
 	if f.calls >= budget {
 		return false, nil
 	}

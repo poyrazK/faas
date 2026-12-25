@@ -6,8 +6,10 @@ package outbound
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +45,9 @@ type agentRunLedgerStub struct {
 	settled  []int64
 	released int
 	err      error
+	acted    int
+	ended    bool
+	actErr   error
 }
 
 func (l *agentRunLedgerStub) ReserveAgentRunSpend(_ context.Context, _, _, leaseID string, budget, reserve int64, _ time.Time) (AgentRunSpendDecision, error) {
@@ -81,6 +86,13 @@ func (l *agentRunLedgerStub) ReleaseAgentRunSpend(_ context.Context, leaseID str
 	delete(l.held, leaseID)
 	l.released++
 	return nil
+}
+
+func (l *agentRunLedgerStub) MarkAgentRunActed(context.Context, AgentRunIdentity) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.acted++
+	return !l.ended, l.actErr
 }
 
 func agentRunClaims() workloadidentity.AgentRunClaims {
@@ -171,9 +183,88 @@ func agentRunHandler(t *testing.T, priced bool) (*Handler, *MemoryBackend, *agen
 }
 
 func agentRunCall(handler *Handler, guestUser string) *httptest.ResponseRecorder {
+	return agentRunCallWith(handler, guestUser, `{}`)
+}
+
+// adr: 20261224110000 — a model call that lets the provider act is marked
+// before it leaves the gateway, and refused when it cannot be marked.
+func TestAgentRunModelCallsThatActAreMarked(t *testing.T) {
+	handler, _, _, ledger := agentRunHandler(t, true)
+	const mcp = `{"tools":[{"type":"function"},{"type":"mcp","server_url":"https://example.com"}]}`
+	for body, acts := range map[string]bool{
+		`{}`: false,
+		`{"tools":[{"type":"function","function":{"name":"shell"}},{"type":"web_search"},{"name":"bash"}]}`: false,
+		`{"prompt":"complete this"}`:                 false,
+		`{"prompt":{"id":"pmpt_1"}}`:                 true,
+		`{"mcp_servers":[]}`:                         false,
+		`{"mcp_servers":[{"url":"https://x.test"}]}`: true,
+		mcp: true,
+		`{"tools":[{"mcp_servers":[{"name":"crm"}]}]}`:     true,
+		`{"tools":[{"mcpServers":[{"name":"crm"}]}]}`:      true,
+		`{"cached_content":"cachedContents/1"}`:            true,
+		`{"cachedContent":"cachedContents/1"}`:             true,
+		`{"conversation":"conv_1"}`:                        true,
+		`{"conversation":null,"previous_response_id":"r"}`: false,
+	} {
+		ledger.acted = 0
+		if resp := agentRunCallWith(handler, "", body); resp.Code != http.StatusOK || (ledger.acted == 1) != acts {
+			t.Errorf("%s: %d, marked %d times, want marked %v", body, resp.Code, ledger.acted, acts)
+		}
+	}
+	settled := len(ledger.settled)
+	ledger.actErr = errors.New("database down")
+	if resp := agentRunCallWith(handler, "", mcp); resp.Code != http.StatusServiceUnavailable {
+		t.Errorf("an unmarked call = %d", resp.Code)
+	}
+	ledger.actErr, ledger.ended = nil, true
+	if resp := agentRunCallWith(handler, "", mcp); resp.Code != http.StatusForbidden {
+		t.Errorf("a lost attempt's call = %d", resp.Code)
+	}
+	if len(ledger.settled) != settled || len(ledger.held) != 0 {
+		t.Errorf("refused calls settled %d, held %v", len(ledger.settled)-settled, ledger.held)
+	}
+}
+
+func TestModelCallActsFailsClosed(t *testing.T) {
+	post := httptest.NewRequest(http.MethodPost, "/", nil)
+	readable := &aiRequest{body: []byte(`{}`)}
+	model := aiEndpoint{generation: true}
+	free := func(path string) *aiCallPlan { return &aiCallPlan{path: path} }
+	for name, tc := range map[string]struct {
+		method   string
+		plan     *aiCallPlan
+		ai       *aiRequest
+		deferred bool
+		want     bool
+	}{
+		"a read":                {method: http.MethodGet},
+		"a delete":              {method: http.MethodDelete, want: true},
+		"a batch or realtime":   {method: http.MethodGet, deferred: true, want: true},
+		"an unmetered endpoint": {method: http.MethodPost, plan: &aiCallPlan{unmetered: true}, ai: readable, want: true},
+		"an unread body":        {method: http.MethodPost, plan: &aiCallPlan{endpoint: model, hasBody: true}, want: true},
+		"no body":               {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}},
+		"not JSON":              {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}, ai: &aiRequest{body: []byte("x")}, want: true},
+		"a plain call":          {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}, ai: readable},
+		"conversation items":    {method: http.MethodPost, plan: free("/v1/conversations/conv_1/items"), ai: readable, want: true},
+		"an upload":             {method: http.MethodPost, plan: free("/v1/files"), ai: readable, want: true},
+		"a cancel":              {method: http.MethodPost, plan: free("/v1/responses/r_1/cancel"), want: true},
+		"a moderation":          {method: http.MethodPost, plan: free("/v1/moderations"), ai: readable},
+		"an input token count":  {method: http.MethodPost, plan: free("/v1/responses/input_tokens"), ai: readable},
+		"a message token count": {method: http.MethodPost, plan: free("/v1/messages/count_tokens"), ai: readable},
+		"a Gemini token count":  {method: http.MethodPost, plan: free("/v1beta/models/gemini-3-pro:countTokens"), ai: readable},
+	} {
+		r := post.Clone(context.Background())
+		r.Method = tc.method
+		if got := modelCallActs(r, tc.plan, tc.ai, tc.deferred); got != tc.want {
+			t.Errorf("%s acts = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func agentRunCallWith(handler *Handler, guestUser, body string) *httptest.ResponseRecorder {
 	run := AgentRunIdentity{AccountID: "account-1", RunID: "run-1", LeaseToken: "lease-1", AgentID: "agent-1", AgentVersion: 1}
 	ctx := withRelayPrincipal(context.Background(), relayPrincipal{agentRun: &run})
-	req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/chat/completions", bytes.NewReader([]byte(`{}`))).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, Prefix+"granted/v1/chat/completions", strings.NewReader(body)).WithContext(ctx)
 	if guestUser != "" {
 		req.Header.Set(api.OutboundAIUserHeader, guestUser)
 	}
