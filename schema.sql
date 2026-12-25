@@ -80437,11 +80437,18 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     push_branches text[] DEFAULT '{}'::text[] NOT NULL,
     skip_pull_requests boolean DEFAULT false NOT NULL,
+    schedule_cron text DEFAULT ''::text NOT NULL,
+    schedule_timezone text DEFAULT ''::text NOT NULL,
+    schedule_branch text DEFAULT ''::text NOT NULL,
+    schedule_next_at timestamp with time zone,
+    schedule_try_at timestamp with time zone,
+    schedule_error text DEFAULT ''::text NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
     CONSTRAINT sandbox_job_pull_request_triggers_push_branches_check CHECK ((cardinality(push_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_repository_check CHECK ((repository <> ''::text)),
-    CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0))
+    CONSTRAINT sandbox_job_pull_request_triggers_repository_id_check CHECK ((repository_id > 0)),
+    CONSTRAINT sandbox_job_pull_request_triggers_schedule_check CHECK ((((schedule_cron <> ''::text) = (schedule_timezone <> ''::text)) AND ((schedule_cron <> ''::text) = (schedule_branch <> ''::text)) AND ((schedule_cron <> ''::text) = (schedule_next_at IS NOT NULL)) AND ((schedule_cron <> ''::text) = (schedule_try_at IS NOT NULL))))
 );
 
 

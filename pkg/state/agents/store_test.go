@@ -233,6 +233,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261224132350032_sandbox_job_pull_request_runs.sql",
 		"20261224143726254_sandbox_job_pull_request_checks.sql",
 		"20261225103616366_sandbox_job_push_triggers.sql",
+		"20261225145148856_sandbox_job_schedules.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -305,7 +306,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-	"20261224201203800_agent_page_sessions.sql", "20261225145109100_agent_run_restarts.sql"}
+	"20261224201203800_agent_page_sessions.sql", "20261225155307100_agent_run_restarts.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

@@ -14276,7 +14276,7 @@ var (
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
 	// SandboxJobTriggersMax caps the saved job definitions an account runs
-	// on pull requests and pushes (ADR-20261223224611). Free runs no jobs.
+	// on pull requests, pushes and schedules (ADR-20261223224611). Free runs no jobs.
 	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
@@ -14433,6 +14433,12 @@ const (
 	SandboxJobDefinitionRevisionsMax   = 256
 	SandboxJobTriggerBranchesMax       = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
+	// Scheduled jobs: the most runs in an hour, how late a due one may still
+	// start, and the wait before it is tried again.
+	SandboxJobScheduleRunsPerHourMax = 1
+	SandboxJobScheduleLateSeconds    = 3600
+	SandboxJobScheduleRetrySeconds   = 60
+	SandboxJobScheduleCronMaxBytes   = 128
 	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
