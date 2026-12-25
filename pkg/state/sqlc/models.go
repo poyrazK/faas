@@ -22068,6 +22068,9 @@ type SandboxBrowserProfile struct {
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
 	Kind            string
 	RequiresAppRead bool
+	ExpiryNoticeAt  pgtype.Timestamptz
+	ExpiryMailAfter pgtype.Timestamptz
+	ExpiryMailedAt  pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.

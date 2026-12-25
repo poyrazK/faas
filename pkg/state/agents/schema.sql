@@ -9,7 +9,15 @@ CREATE TABLE accounts (
  status text NOT NULL,
  suspended_reason text,
  abuse_hold_at timestamptz,
- abuse_hold_reason text
+ abuse_hold_reason text,
+ overage_cap_cents bigint
+);
+CREATE TABLE account_spend_cap_holds (
+ account_id uuid NOT NULL PRIMARY KEY,
+ month date NOT NULL,
+ cap_cents bigint NOT NULL,
+ observed_cents bigint NOT NULL,
+ reached_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE account_abuse_strikes (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -29,6 +37,7 @@ CREATE TABLE orgs (
  suspended_reason text,
  abuse_hold_at timestamptz,
  abuse_hold_reason text,
+ overage_cap_cents bigint,
  updated_at timestamptz NOT NULL
 );
 CREATE TABLE api_consumers (
@@ -901,6 +910,7 @@ CREATE TABLE sandbox_browser_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
  kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
