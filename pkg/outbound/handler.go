@@ -386,6 +386,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
+		if agentRunGrant.CustomerKey {
+			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
+				return
+			}
+			integration = withoutSellerCost(integration)
+			r = r.WithContext(withCustomerKeyCall(r.Context()))
+		}
 	} else if isQualification {
 		appID = qualification.appID
 		principalID = "qualification:" + qualification.requestID
@@ -463,7 +470,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ADR-20261212122309: the platform tenant the call serves.
-	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	// An agent run's customer is the tenant agentd started it for, never a
+	// value the guest sends (ADR-20261222164500 §2).
+	aiCustomer, customerProblem := agentRunGrant.TenantID, (*aiCustomerProblem)(nil)
+	if !isAgentRun {
+		aiCustomer, customerProblem = h.aiCallCustomer(r.Context(), r, integration)
+	}
 	if customerProblem != nil {
 		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
 		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
@@ -587,6 +599,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, rejection.status, rejection.code, rejection.title, "")
 		return
 	}
+	if agentRunGrant.CustomerKey && !h.guardCustomerKeyEndpoint(w, r.Method, path, realtime, aiPlan, metricIntegrationID) {
+		return
+	}
 	if dev != nil {
 		if !h.reserveDevelopment(w, r, dev, integration, aiPlan, aiReq) {
 			return
@@ -613,6 +628,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
 	if aiPlan != nil && aiPlan.endpoint.batch {
+		if agentRunGrant.TenantID != "" {
+			// A run counts a batch at its reservation, which is mostly more
+			// than it costs; a customer's run is charged and reported by what
+			// it used (ADR-20261222164500 §2).
+			h.Metrics.ObserveRejection(metricIntegrationID, "outbound_agent_run_batch_unsupported")
+			writeProblem(w, http.StatusForbidden, "outbound_agent_run_batch_unsupported",
+				"An agent run for a customer cannot create AI batches: their real cost is known only after the run", "")
+			return
+		}
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}
@@ -663,6 +687,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		PolicyRevision:                 integration.PolicyRevision,
 		AgentRun:                       isAgentRun,
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
+		CustomerKey:                    agentRunGrant.CustomerKey,
 	}
 	if integration.Supplied != nil {
 		spec.SupplierID = integration.Supplied.SupplierID
@@ -777,7 +802,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource == CredentialSourceCustomerSealed {
+	if agentRunGrant.CustomerKey {
+		if managedAuthorization, ok = h.customerKeyAuthorization(ctx, w, integration, agentRunGrant.TenantID); !ok {
+			return
+		}
+	} else if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource == CredentialSourceCustomerSealed {
 		if h.CredentialResolver == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
 			return
@@ -948,9 +977,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Metrics.ObserveAISemanticCache(metricIntegrationID, aiSemanticSkipped)
 	}
 	if !cacheHit {
+		// A customer's key has its own provider limits: it neither waits for
+		// the integration's cooldown and breaker nor trips them for others.
+		sharedHealth := !agentRunGrant.CustomerKey
 		cooldown, ok := h.Backend.(ProviderCooldownBackend)
 		if integration.Supplied != nil {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "skipped")
+		} else if !sharedHealth {
+			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "customer_key")
 		} else if !ok {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "unavailable")
 		} else {
@@ -981,7 +1015,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var breaker CircuitBreakerBackend
 		breakerProbe := false
-		if decision.CircuitBreakerFailureThreshold > 0 {
+		if sharedHealth && decision.CircuitBreakerFailureThreshold > 0 {
 			var ok bool
 			breaker, ok = h.Backend.(CircuitBreakerBackend)
 			if !ok {

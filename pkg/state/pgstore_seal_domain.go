@@ -73,8 +73,8 @@ type GithubWebhookSecretRow struct {
 // Outbound credential envelope kinds: the integration's primary credential
 // and the extra keys of its pool (ADR-991), and a seller's OAuth client
 // secrets, its tenants' tokens and their sign-ins in progress
-// (ADR-20261027090017), and the key of a supplier of Gregale's own models
-// (ADR-20261223123851).
+// (ADR-20261027090017), a tenant's own model key (ADR-20261222164500 slice 3),
+// and the key of a supplier of Gregale's own models (ADR-20261223123851).
 const (
 	OutboundSealedCredentialPrimary         = "primary"
 	OutboundSealedCredentialPoolKey         = "pool"
@@ -83,11 +83,13 @@ const (
 	OutboundSealedCredentialTenantExchanges = "tenant_exchange"
 	OutboundSealedCredentialTenantRevoked   = "tenant_revoked"
 	OutboundSealedCredentialSupplier        = "supplier"
+	OutboundSealedCredentialTenantKey       = "tenant"
 )
 
 // OutboundSealedCredential is one sealed outbound provider credential,
 // listed for a seal-domain re-seal. ID is the integration ID for a primary
-// credential, the key ID for a pool key, and otherwise the row's own ID.
+// credential, the key ID for a pool or tenant key, and otherwise the row's
+// own ID.
 type OutboundSealedCredential struct {
 	Kind   string
 	ID     string
@@ -111,6 +113,9 @@ func (s *PgStore) ListOutboundSealedCredentials(ctx context.Context, afterKind, 
 			SELECT 'supplier', id::text, authorization_sealed
 			  FROM ai_model_suppliers
 			 WHERE authorization_sealed IS NOT NULL
+			UNION ALL
+			SELECT 'tenant', id::text, authorization_sealed
+			  FROM platform_tenant_model_keys
 			UNION ALL
 			SELECT 'tenant_client', id::text, client_secret_sealed
 			  FROM tenant_oauth_clients WHERE client_secret_sealed IS NOT NULL
@@ -163,6 +168,9 @@ func (s *PgStore) ResealOutboundCredential(ctx context.Context, c OutboundSealed
 		          WHERE id = $1::uuid AND authorization_sealed = $2`
 	case OutboundSealedCredentialSupplier:
 		query = `UPDATE ai_model_suppliers SET authorization_sealed = $3
+		          WHERE id = $1::uuid AND authorization_sealed = $2`
+	case OutboundSealedCredentialTenantKey:
+		query = `UPDATE platform_tenant_model_keys SET authorization_sealed = $3
 		          WHERE id = $1::uuid AND authorization_sealed = $2`
 	case OutboundSealedCredentialTenantClient:
 		query = `UPDATE tenant_oauth_clients SET client_secret_sealed = $3
