@@ -191,13 +191,15 @@ func (j *gregaleModelsJourney) appLimit(t *testing.T) {
 	if problem != "" {
 		t.Fatal(problem)
 	}
-	if str(doc, "status") != strconv.Itoa(http.StatusTooManyRequests) {
-		t.Fatalf("a call past the app's own token limit should be refused with 429: %s", compact(doc))
+	// A busy supplier and low credit answer 429 too; the reason tells them apart.
+	if str(doc, "status") != strconv.Itoa(http.StatusTooManyRequests) || str(doc, "rejection") != "daily_token_limit_reservation" {
+		t.Fatalf("a call past the app's own token limit should be refused with 429 daily_token_limit_reservation: %s", compact(doc))
 	}
 }
 
-// appUsage is what the caller app's calls to the model used that day.
-func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced int64) {
+// appUsage is what the caller app's calls to the model used that day; calls
+// the supplier failed are not counted as answered.
+func (j *gregaleModelsJourney) appUsage(t *testing.T) (answered, cost, priced int64) {
 	t.Helper()
 	doc := object(t, j.gw.tg.ok(t, time.Minute, "ai", "usage", j.gw.integration, "--date", j.gw.usageDate).stdout)
 	items, _ := field(doc, "items").([]any)
@@ -205,7 +207,7 @@ func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced in
 		if str(item, "caller") != j.appID || str(item, "model") != j.name {
 			continue
 		}
-		requests += intField(t, item, "requests")
+		answered += intField(t, item, "requests") - intField(t, item, "error_requests")
 		cost += intField(t, item, "cost_millicents")
 		// input_tokens counts cached ones too.
 		input, cached := intField(t, item, "input_tokens"), intField(t, item, "cached_input_tokens")
@@ -213,7 +215,7 @@ func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced in
 			cached*intField(t, j.model, "cached_input_millicents_per_mtok") +
 			intField(t, item, "output_tokens")*intField(t, j.model, "output_millicents_per_mtok")
 	}
-	return requests, cost, priced
+	return answered, cost, priced
 }
 
 // usageMatchesBalance compares what the app's calls cost, by the price list
@@ -222,9 +224,9 @@ func (j *gregaleModelsJourney) appUsage(t *testing.T) (requests, cost, priced in
 // remainder carries over the day, so a cheap model needs a few calls to cost
 // anything.
 func (j *gregaleModelsJourney) usageMatchesBalance(t *testing.T) {
-	requests, cost, _ := j.appUsage(t)
-	if requests < 2 {
-		t.Fatalf("ai usage shows %d requests under the public model name, want both answered calls", requests)
+	answered, cost, _ := j.appUsage(t)
+	if answered < 2 {
+		t.Fatalf("ai usage shows %d answered calls under the public model name, want at least 2", answered)
 	}
 	for calls := 0; cost == 0 && calls < 20; calls++ {
 		if doc, problem := j.call("", 32); problem != "" || str(doc, "status") != "200" {

@@ -625,11 +625,33 @@ func (tg *target) app(t *testing.T, name string) string {
 			return
 		}
 		res := tg.run(t, 2*time.Minute, "app", "delete", slug, "--yes")
+		if res.exit != 0 && tg.deletePreviews(t, slug) {
+			res = tg.run(t, 2*time.Minute, "app", "delete", slug, "--yes")
+		}
 		if res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
 			t.Logf("warning: cleanup could not delete %s (%s); the next run's sweeper removes it", slug, res.problem())
 		}
 	})
 	return slug
+}
+
+// deletePreviews deletes an app's previews, which keep it from being
+// deleted, and reports whether it had any. Every pull request in the fixture
+// repository makes one for each app linked to it, so an app also gets the
+// previews of other journeys' pull requests.
+func (tg *target) deletePreviews(t *testing.T, slug string) bool {
+	t.Helper()
+	res := tg.run(t, time.Minute, "preview", "list", "--app", slug)
+	var previews []struct {
+		Slug string `json:"slug"`
+	}
+	if res.exit != 0 || json.Unmarshal(res.stdout, &previews) != nil {
+		return false
+	}
+	for _, preview := range previews {
+		tg.run(t, 2*time.Minute, "preview", "delete", preview.Slug)
+	}
+	return len(previews) > 0
 }
 
 // requirePreflight sizes the app slots once per run and fails t when the
@@ -1278,6 +1300,7 @@ func (tg *target) sweep(hours string) error {
 	}
 	tg.sweepDatabases(cutoff)
 	tg.sweepJobDefinitions(cutoff)
+	tg.sweepAgentContexts(cutoff)
 	return nil
 }
 
@@ -1351,6 +1374,29 @@ func (tg *target) sweepJobDefinitions(cutoff time.Time) {
 				fmt.Fprintf(os.Stderr, "journeys: swept stale sandbox job %s %s\n", kind, name)
 			}
 		}
+	}
+}
+
+// sweepAgentContexts deletes agent context packages of earlier runs. An
+// account without agent contexts has none.
+func (tg *target) sweepAgentContexts(cutoff time.Time) {
+	docs, err := tg.cliJSON("agent", "package", "list")
+	if err != nil {
+		return
+	}
+	var packages []map[string]any
+	for _, doc := range docs {
+		packages = append(packages, map[string]any{"slug": str(doc, "name")})
+	}
+	for _, name := range staleSlugs(packages, cutoff, tg.runID) {
+		rm := exec.Command(tg.cli, "--non-interactive", "agent", "package", "delete", name)
+		rm.Env = tg.cliEnv(tg.token)
+		rm.Dir = tg.home
+		if out, err := rm.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "journeys: sweep agent context %s: %v: %s\n", name, err, tg.redact(tail(string(out), 300)))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "journeys: swept stale agent context %s\n", name)
 	}
 }
 
