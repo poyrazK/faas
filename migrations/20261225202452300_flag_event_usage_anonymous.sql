@@ -1,8 +1,8 @@
--- filename: 20261225193446300_flag_event_usage_anonymous.sql
+-- filename: 20261225202452300_flag_event_usage_anonymous.sql
 -- ADR-20261220100138 §3: counts the anonymous visitors' events inside
 -- accepted, so they can take only part of the month's quota. An older apid
 -- leaves the column alone, and it writes no such events. The CHECK is added
--- NOT VALID; 20261225193446400 validates it.
+-- NOT VALID; 20261225202452400 validates it.
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
