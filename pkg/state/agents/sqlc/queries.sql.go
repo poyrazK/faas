@@ -12967,7 +12967,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -13040,6 +13043,7 @@ type GetSandboxSessionRow struct {
 	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
+	PauseMode                   string
 }
 
 func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandboxSessionParams) (GetSandboxSessionRow, error) {
@@ -13109,6 +13113,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.IdentityName,
 		&i.EgressProxy,
 		&i.StoredBytes,
+		&i.PauseMode,
 	)
 	return i, err
 }
@@ -13147,7 +13152,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
-  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth, coalesce(cap.disk_only, false)::boolean AS capture_disk_only,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(sb.static_egress, '')::text AS static_egress,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
@@ -13226,6 +13231,7 @@ type GetSandboxSessionClaimRow struct {
 	CaptureSessionID            string
 	CaptureUploaded             bool
 	CaptureDeltaDepth           int32
+	CaptureDiskOnly             bool
 	EgressProxyID               string
 	StaticEgress                string
 	EgressProxySealed           []byte
@@ -13306,6 +13312,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureSessionID,
 		&i.CaptureUploaded,
 		&i.CaptureDeltaDepth,
+		&i.CaptureDiskOnly,
 		&i.EgressProxyID,
 		&i.StaticEgress,
 		&i.EgressProxySealed,
@@ -13863,7 +13870,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < $3::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint' AND NOT disk_only
 )
 SELECT id::text AS id FROM grown
 `
@@ -13878,7 +13885,8 @@ type GrowPausedSandboxVolumeParams struct {
 // the volume grows when the session resumes, never shrinks. The capture's
 // memory holds the filesystem at its old size, so a grow uses the capture
 // up: the session resumes cold onto the grown volume, its files kept and
-// its processes started again. A session with a checkpoint still saving
+// its processes started again. A filesystem pause's capture holds no memory
+// (ADR-20261224185300) and stays. A session with a checkpoint still saving
 // is not grown (ADR-20261209094558 §1.4): that capture is taken at the
 // size the checkpoint recorded.
 func (q *Queries) GrowPausedSandboxVolume(ctx context.Context, db DBTX, arg GrowPausedSandboxVolumeParams) (string, error) {
@@ -19220,7 +19228,7 @@ func (q *Queries) ListClaimableSandboxSessions(ctx context.Context, db DBTX, max
 }
 
 const listConsumedSandboxSessionCaptures = `-- name: ListConsumedSandboxSessionCaptures :many
-SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
+SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.disk_only, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
  AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
@@ -19236,6 +19244,7 @@ type ListConsumedSandboxSessionCapturesRow struct {
 	StorageKey        string
 	VmstateStorageKey string
 	HasBacking        bool
+	DiskOnly          bool
 	CreatedAt         pgtype.Timestamptz
 }
 
@@ -19260,6 +19269,7 @@ func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBT
 			&i.StorageKey,
 			&i.VmstateStorageKey,
 			&i.HasBacking,
+			&i.DiskOnly,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -19969,7 +19979,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   (vol.session_id IS NOT NULL)::boolean AS has_volume,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
@@ -19984,6 +19994,7 @@ type ListNodeOnlySandboxCapturesRow struct {
 	StorageKey        string
 	VmstateStorageKey string
 	HasBacking        bool
+	DiskOnly          bool
 	VolumeBackupID    string
 	HasVolume         bool
 	DeltaChainKeys    []string
@@ -20008,6 +20019,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 			&i.StorageKey,
 			&i.VmstateStorageKey,
 			&i.HasBacking,
+			&i.DiskOnly,
 			&i.VolumeBackupID,
 			&i.HasVolume,
 			&i.DeltaChainKeys,
@@ -21057,7 +21069,10 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
     WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), 0)::bigint
   + coalesce((SELECT b.data_chunks::bigint * 4194304 FROM sandbox_volumes v JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id
-    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes
+    WHERE v.session_id=sandbox_sessions.id AND b.state <> 'deleted'), 0)::bigint)::bigint AS stored_bytes,
+  -- ADR-20261224185300: what the session's pause capture holds, '' without one.
+  coalesce((SELECT CASE WHEN c.disk_only THEN 'filesystem' ELSE 'full' END FROM sandbox_session_captures c
+    WHERE c.session_id=sandbox_sessions.id AND c.state='live' AND c.purpose='pause'), '')::text AS pause_mode
  FROM sandbox_sessions
  WHERE account_id=$1::text::uuid
  AND ($2::text IS NULL OR state=$2::text)
@@ -21139,6 +21154,7 @@ type ListSandboxSessionsRow struct {
 	IdentityName                string
 	EgressProxy                 string
 	StoredBytes                 int64
+	PauseMode                   string
 }
 
 // Newest first; a page continues before the (created_at, id) of the last row.
@@ -21222,6 +21238,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.IdentityName,
 			&i.EgressProxy,
 			&i.StoredBytes,
+			&i.PauseMode,
 		); err != nil {
 			return nil, err
 		}
@@ -22606,7 +22623,7 @@ WITH RECURSIVE picked AS (
     FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
 )
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  cap.vmstate_storage_key, cap.has_backing, cap.disk_only, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
   coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
   FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
  ORDER BY cap.created_at, cap.id
@@ -22619,6 +22636,7 @@ type ListUnuploadedSandboxForkCapturesRow struct {
 	StorageKey        string
 	VmstateStorageKey string
 	HasBacking        bool
+	DiskOnly          bool
 	VolumeBackupID    string
 	DeltaChainKeys    []string
 }
@@ -22645,6 +22663,7 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 			&i.StorageKey,
 			&i.VmstateStorageKey,
 			&i.HasBacking,
+			&i.DiskOnly,
 			&i.VolumeBackupID,
 			&i.DeltaChainKeys,
 		); err != nil {
@@ -23877,11 +23896,11 @@ WITH session AS (
    WHERE b.id=NULLIF($5::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth, disk_only)
   SELECT $6::text::uuid, session.id, session.account_id, $7::text, $8::text,
     $9::text, $10::text, $11::bigint, $12::bigint,
     $13::boolean, NULLIF($14::text, '')::uuid,
-    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint, $15::boolean
   FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
@@ -23910,6 +23929,7 @@ type MarkSandboxSessionPausedParams struct {
 	VmstateBytes      int64
 	HasBacking        bool
 	VolumeBackupID    string
+	DiskOnly          bool
 }
 
 // The VM is captured and gone: the session keeps its capture, holds no lease
@@ -23933,6 +23953,7 @@ func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg Mar
 		arg.VmstateBytes,
 		arg.HasBacking,
 		arg.VolumeBackupID,
+		arg.DiskOnly,
 	)
 	if err != nil {
 		return 0, err
@@ -27769,7 +27790,7 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
  WHERE id=$3::text::uuid AND lease_token=$4::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested,
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, pause_disk_only,
   (pause_requested_at IS NOT NULL AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sandbox_sessions.account_id
     AND (a.abuse_hold_at IS NOT NULL OR a.status='deleted_pending' OR (a.status='suspended' AND a.suspended_reason IS DISTINCT FROM 'free_quota')))
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sandbox_sessions.account_id AND NOT o.personal_org
@@ -27796,6 +27817,7 @@ type RenewSandboxSessionLeaseRow struct {
 	IdleTimeoutSec         int32
 	ExpiresAt              pgtype.Timestamptz
 	PauseRequested         bool
+	PauseDiskOnly          bool
 	PauseCutsCalls         bool
 	ForkRequested          bool
 	CheckpointRequested    bool
@@ -27823,6 +27845,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.IdleTimeoutSec,
 		&i.ExpiresAt,
 		&i.PauseRequested,
+		&i.PauseDiskOnly,
 		&i.PauseCutsCalls,
 		&i.ForkRequested,
 		&i.CheckpointRequested,
@@ -28177,20 +28200,23 @@ func (q *Queries) RequestSandboxSessionFork(ctx context.Context, db DBTX, arg Re
 }
 
 const requestSandboxSessionPause = `-- name: RequestSandboxSessionPause :execrows
-UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), resume_requested_at=NULL, updated_at=now()
- WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+UPDATE sandbox_sessions SET pause_requested_at=coalesce(pause_requested_at, now()), pause_disk_only=$1::boolean, resume_requested_at=NULL, updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid
  AND kind='persistent' AND state IN ('ready','frozen') AND close_requested_at IS NULL
 `
 
 type RequestSandboxSessionPauseParams struct {
+	DiskOnly  bool
 	SessionID string
 	AccountID string
 }
 
 // A running persistent session's pause is agentd's: apid records the
-// request (ADR-20261122132055 §1). A pause cancels a pending resume.
+// request (ADR-20261122132055 §1), and whether it keeps the disk alone
+// (ADR-20261224185300; the last request before the pause begins decides). A
+// pause cancels a pending resume.
 func (q *Queries) RequestSandboxSessionPause(ctx context.Context, db DBTX, arg RequestSandboxSessionPauseParams) (int64, error) {
-	result, err := db.Exec(ctx, requestSandboxSessionPause, arg.SessionID, arg.AccountID)
+	result, err := db.Exec(ctx, requestSandboxSessionPause, arg.DiskOnly, arg.SessionID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}

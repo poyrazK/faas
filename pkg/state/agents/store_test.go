@@ -264,7 +264,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225022833100_sandbox_session_identity.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql"} {
+		"20261225144905100_agent_run_results.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
+	} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -312,8 +315,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
-	"20261225202613100_agent_offer_trials_connections.sql", "20261225202613200_agent_offer_trials_connections_validate.sql",
-	"20261225202613400_agent_customer_schedules.sql"}
+	"20261225223117100_agent_offer_trials_connections.sql", "20261225223117200_agent_offer_trials_connections_validate.sql",
+	"20261225223117400_agent_customer_schedules.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

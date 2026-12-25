@@ -417,6 +417,7 @@ CREATE TABLE sandbox_sessions (
  checkpoint_disk_only boolean NOT NULL DEFAULT false,
  checkpoint_disk_only_booted boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
+ pause_disk_only boolean NOT NULL DEFAULT false,
  resume_requested_at timestamptz,
  paused_at timestamptz,
  durability text,
@@ -495,7 +496,8 @@ CREATE TABLE sandbox_session_captures (
  consumed_at timestamptz,
  checked_at timestamptz,
  delta_base uuid,
- delta_depth smallint NOT NULL DEFAULT 0
+ delta_depth smallint NOT NULL DEFAULT 0,
+ disk_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_checkpoints (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2518,7 +2520,7 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
--- ADR-20261222164500 amendment 8 (migration 20261225202613400).
+-- ADR-20261222164500 amendment 8 (migration 20261225223117400).
 CREATE TABLE agent_customer_schedules (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
