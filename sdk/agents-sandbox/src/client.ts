@@ -279,6 +279,8 @@ export type GregaleBrowserProfile = {
   lastUsedAt: string;
   /** The live session holding it read_write. */
   inUseBy?: string;
+  /** When it is deleted if no session uses it before then; absent while a live session holds it. */
+  expiresAt?: string;
 };
 
 type BrowserProfileView = {
@@ -289,6 +291,7 @@ type BrowserProfileView = {
   updated_at: string;
   last_used_at: string;
   in_use_by?: string;
+  expires_at?: string;
 };
 
 const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -608,6 +611,7 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
     updatedAt: p.updated_at,
     lastUsedAt: p.last_used_at,
     ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+    ...(p.expires_at ? { expiresAt: p.expires_at } : {}),
   };
 }
 

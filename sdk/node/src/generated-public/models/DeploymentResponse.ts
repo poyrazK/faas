@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
 import type { BuildPlan } from './BuildPlan.js';
+import type { CanaryAudienceRequest } from './CanaryAudienceRequest.js';
 import type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 import type { DatabaseSwitch } from './DatabaseSwitch.js';
 import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
@@ -269,9 +270,13 @@ export type DeploymentResponse = {
    */
   pr_number?: number;
   /**
-   * Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path.
+   * Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path; `custom` is a ladder given in the request, or one that starts with a customer stage.
    */
-  canary_preset?: 'none' | 'slow' | 'balanced' | 'aggressive' | '1-10-50-100' | 'adaptive';
+  canary_preset?: 'none' | 'slow' | 'balanced' | 'aggressive' | '1-10-50-100' | 'adaptive' | 'custom';
+  /**
+   * The customers this release's canary starts with. Omitted without a customer stage; kept after the stage ended.
+   */
+  canary_audience?: CanaryAudienceRequest;
   /**
    * Current zero-based canary ladder step.
    */

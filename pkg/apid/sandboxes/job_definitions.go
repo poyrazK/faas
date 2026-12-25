@@ -68,7 +68,7 @@ func (h *Handler) definitionError(w http.ResponseWriter, acct state.Account, err
 		api.WriteProblem(w, jobDefinitionConflict())
 	case errors.Is(err, agentstore.ErrSandboxJobDefinitionInUse):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxJobDefinitionInUse, "Sandbox job definition in use",
-			"An unfinished job runs this definition, a stored workflow names it, or it has a pull request trigger. Let the job finish, remove the workflow step, and delete the trigger with DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger first."))
+			"An unfinished job runs this definition, a stored workflow names it, or it has a trigger. Let the job finish, remove the workflow step, and delete the trigger with DELETE /v1/sandbox-job-definitions/{name}/trigger first."))
 	default:
 		api.WriteProblem(w, h.problem(acct, "sandbox.job.definition", err))
 	}

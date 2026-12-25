@@ -593,6 +593,8 @@ from .cache_wake_refill_impact_state import CacheWakeRefillImpactState
 from .cache_wake_refill_pause import CacheWakeRefillPause
 from .cache_wake_refill_window import CacheWakeRefillWindow
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_audience import CanaryAudience
+from .canary_audience_request import CanaryAudienceRequest
 from .canary_cache_preparation import CanaryCachePreparation
 from .canary_cache_preparation_policy import CanaryCachePreparationPolicy
 from .canary_cache_preparation_recovery_action import CanaryCachePreparationRecoveryAction
@@ -5655,6 +5657,8 @@ __all__ = (
     "CacheWakeRefillPause",
     "CacheWakeRefillWindow",
     "CanaryAdvanceResponse",
+    "CanaryAudience",
+    "CanaryAudienceRequest",
     "CanaryCachePreparation",
     "CanaryCachePreparationPolicy",
     "CanaryCachePreparationRecoveryAction",
