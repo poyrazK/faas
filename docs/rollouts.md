@@ -7,6 +7,7 @@ A new revision reaches traffic in stages. Deploy it dark first, optionally mirro
 - [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md)
 - [Choose how a release reaches traffic](rollouts-canary-ladders.md)
 - [How the default canary decides](rollouts-automatic-canary.md)
+- [Start with chosen customers](#start-with-chosen-customers)
 - [Keep one user on one revision during a rollout](rollouts-sticky-revisions.md)
 - [Roll back to an earlier revision](rollback-to-revision.md)
 
@@ -169,6 +170,59 @@ earlier canary (with the default max_concurrency of 1 it cannot), the earlier
 canary is replaced just before the new release's health check instead of when
 it goes live, so the check can wake it. If that check then fails, the app stays
 on the serving release.
+
+### Start with chosen customers
+
+A canary normally picks requests at random. `--canary-audience` releases to
+customers you choose first, and continues to everyone else only after they
+have used the release. It is in preview.
+
+```bash
+gregale deploy --canary-audience customer:ref:acme,plan:design-partner --canary-audience-for 2h
+```
+
+| Entry | Who it covers |
+|---|---|
+| `customer:ID` or `customer:ref:REF` | one customer, by ID or by your own reference |
+| `plan:NAME` | every customer on that [customer plan](platform-tenants.md) |
+| `cohort:KEY` | every customer in that analytics cohort of the project's production environment |
+
+A customer who matches any entry is included. One release takes up to 100
+customers, 10 plans and 10 cohorts.
+
+1. **Customer stage.** The chosen customers get the new release. Everyone
+   else, and every request without a verified customer, stays on the current
+   one. The deployment reports 0% traffic.
+2. **Usual ladder.** The release then moves through `--rollout` (`safe` when
+   you leave it out) for everyone. The chosen customers stay on the new release.
+
+The customer stage ends when `--canary-audience-for` has passed (default 1
+hour, from 5 minutes to 24 hours) and the chosen customers have sent at least
+20 requests. Gregale's own probes do not count. If the requests do not come
+within 24 hours after the set time, the release is aborted. A failed health
+check, a rising error rate or a crash aborts it at any time, as in every other
+stage. With an audience, `--rollout safe` does not wait for 100% traffic; follow
+the release with `gregale release wait ID --rollout`.
+
+Gregale must know who the customer is. A request counts as verified when it
+carries a consumer key, a tenant hostname or a signed customer token; see
+[customers for flags](flags.md). A page that loads before the customer signs in
+is served by the current release, so both releases must work with the same
+sessions and assets.
+
+A deploy with an audience is refused for an app's first production release, a
+preview or another environment, a service, worker or job, and an app served
+through an atomic project release. Async routes and calls between your apps
+ignore the audience. If a customer joins or leaves a plan or cohort during the
+rollout, they change releases within about a minute.
+
+In the API, put `audience` beside `preset`:
+
+```json
+{"canary": {"preset": "adaptive", "audience": {"customers": ["ref:acme"], "plans": ["design-partner"], "duration": "2h"}}}
+```
+
+`canary_audience` on `GET /v1/deployments/{id}` shows it.
 
 ### Safe by default
 

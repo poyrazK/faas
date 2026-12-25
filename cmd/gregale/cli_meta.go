@@ -3959,6 +3959,8 @@ var cliCommands = []cliCommand{
 			{Name: "release-notify", Group: "Rollout and health", Short: "Slack or email channels told when a scheduled release starts or cannot start (with --at)", Value: "CHANNEL,..."},
 			{Name: "canary-preset", Group: "Rollout and health", Short: "deprecated: use --rollout. Canary ladder preset", Value: "PRESET", ClosedSet: []string{"none", "slow", "balanced", "aggressive", "1-10-50-100", "adaptive", "custom"}},
 			{Name: "canary-stages", Group: "Rollout and health", Short: "deprecated: use --rollout; custom percent@duration canary stages (requires --canary-preset custom)", Value: "STAGES"},
+			{Name: "canary-audience", Group: "Rollout and health", Short: "preview: release to these customers first, then to everyone in stages: customer:ID, customer:ref:REF, plan:NAME or cohort:KEY", Value: "WHO,..."},
+			{Name: "canary-audience-for", Group: "Rollout and health", Short: "how long only the chosen customers get the release, 5m to 24h (default 1h)", Value: "DURATION"},
 			{Name: "safe", Group: "Rollout and health", Short: "deprecated: use --rollout safe"},
 			{Name: "require-authn", Group: "Access and secrets", Short: "require bearer auth on every request"},
 			{Name: "no-require-authn", Group: "Access and secrets", Short: "drop the token requirement"},
@@ -6202,14 +6204,16 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale sandbox job definition run ci --repo acme/api --ref main"}},
 				{Name: "delete", Short: "Delete a definition and all its revisions", Positionals: []string{"<name>"}},
 			}},
-			{Name: "trigger", Short: "Run a saved definition on pull requests", Subcommands: []cliSub{
-				{Name: subGet, Short: "Show a definition's pull request trigger", Positionals: []string{"<definition>"}},
-				{Name: "set", Short: "Run a definition on a repository's pull requests", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+			{Name: "trigger", Short: "Run a saved definition on pull requests and pushes", Subcommands: []cliSub{
+				{Name: subGet, Short: "Show a definition's trigger", Positionals: []string{"<definition>"}},
+				{Name: "set", Short: "Run a definition on a repository's pull requests and pushes", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO", Req: true},
 					{Name: "base", Short: "run only for pull requests into this branch (default every branch)", Value: "BRANCH", Repeatable: true},
+					{Name: "push", Short: "also run on pushes to this branch", Value: "BRANCH", Repeatable: true},
+					{Name: "no-pull-requests", Short: "run only on pushes", Bool: true},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main"}},
-				{Name: "delete", Short: "Stop running a definition on pull requests", Positionals: []string{"<definition>"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main"}},
+				{Name: "delete", Short: "Stop running a definition on GitHub events", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},

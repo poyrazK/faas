@@ -16,11 +16,11 @@ import (
 
 func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 	const definition = "/v1/sandbox-job-definitions/ci"
-	const trigger = definition + "/pull-request-trigger"
+	const trigger = definition + "/trigger"
 	const jobID = "0a095ba6-8793-476e-b0b2-9fb3dac80e34"
 	ref := api.SandboxJobDefinitionRef{Name: "ci", Revision: 3}
 	saved := api.SandboxJobDefinition{SandboxJobDefinitionRef: ref, Spec: api.CreateSandboxJobRequest{Command: []string{"make", "test"}}}
-	watch := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release"}}
+	watch := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release"}, PushBranches: []string{"main"}}
 	var calls []string
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
@@ -46,7 +46,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			out = api.SandboxJob{ID: jobID, State: api.SandboxJobQueued, Repository: "acme/api"}
 		case "PUT " + trigger:
-			var got api.SandboxJobPullRequestTrigger
+			var got api.SandboxJobTrigger
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, watch) {
 				t.Errorf("trigger %+v, %v", got, err)
 			}
@@ -77,7 +77,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		{"definition list", "GET /v1/sandbox-job-definitions", "draft"},
 		{"definition get ci --revision 3", "GET " + definition + "?revision=3", `Command: ["make" "test"]`},
 		{"definition run ci --repo acme/api --ref main --revision 2 --detach --key same-run", "POST " + definition + "/run", jobID},
-		{"trigger set ci --repo acme/api --install-id 7 --base main --base release", "PUT " + trigger, "Gregale / ci"},
+		{"trigger set ci --repo acme/api --install-id 7 --base main --base release --push main", "PUT " + trigger, "Gregale / ci (push)"},
 		{"trigger get ci", "GET " + trigger, "in acme/api into main, release"},
 		{"trigger delete ci", "DELETE " + trigger, "no longer runs"},
 		{"definition delete ci", "DELETE " + definition, "Deleted ci"},
@@ -96,7 +96,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		"definition set ci --file " + write("source.json", `{"version":1,"source":".","command":["make"]}`),
 		"definition set ci --file " + write("repo.json", `{"version":1,"repository":"acme/api","command":["make"]}`),
 		"definition set ci", "definition set Bad_Name --file " + file, "definition run ci", "definition run ci --repo acme/api --snapshot x",
-		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
+		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
 	} {
 		if code := main.Run(append([]string{"sandbox", "job"}, strings.Fields(args)...)); code == 0 {
 			t.Errorf("accepted %q", args)

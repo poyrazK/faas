@@ -4425,11 +4425,13 @@ type PublishGitHubEventRequest struct {
 	// delivery_id is GitHub's X-GitHub-Delivery GUID; it becomes the event ID.
 	DeliveryId     string `protobuf:"bytes,1,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
 	InstallationId int64  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
-	// event_type is pull_request.<action>, or check.rerequested for a request
-	// to run Checks again, which is not published.
+	// event_type is pull_request.<action>, or one that is not published:
+	// check.rerequested for a request to run Checks again, or push for a branch's
+	// new head.
 	EventType string `protobuf:"bytes,3,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
 	// data is the JSON of the bounded event githubd built from the delivery
-	// (api.GitHubPullRequestEvent or api.GitHubCheckRerunEvent).
+	// (api.GitHubPullRequestEvent, api.GitHubCheckRerunEvent or
+	// api.GitHubPushEvent).
 	Data          []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
