@@ -1,4 +1,4 @@
--- filename: 20261225074526161_age_key_check_regex_repetition.sql
+-- filename: 20261225100951100_age_key_check_regex_repetition.sql
 -- migration-compat: expand
 -- 20261223130903100 checks age key ids with `pq1[0-9a-z]{1,2041}`. Postgres
 -- allows a repetition count of at most 255 and only notices when the check

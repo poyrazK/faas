@@ -39,7 +39,7 @@ func TestSchemaChecksUseValidRegexRepetitionCounts(t *testing.T) {
 func TestAgeKeyCheckRegexRepetitionMigration(t *testing.T) {
 	pool := pgtest.Open(t)
 	ctx := t.Context()
-	raw, err := migrations.FS.ReadFile("20261225074526161_age_key_check_regex_repetition.sql")
+	raw, err := migrations.FS.ReadFile("20261225100951100_age_key_check_regex_repetition.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

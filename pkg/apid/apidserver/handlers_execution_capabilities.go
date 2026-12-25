@@ -33,6 +33,9 @@ func (s *server) getExecutionCapabilities(w http.ResponseWriter, _ *http.Request
 		},
 		NetworkModes: []api.ExecutionNetworkMode{api.ExecutionNetworkNone},
 	}
+	if extensions && s.executionNetworkAllowlistEnabled {
+		response.NetworkModes = append(response.NetworkModes, api.ExecutionNetworkAllowlist)
+	}
 	if s.executionPythonDataEnabled {
 		response.Profiles = append(response.Profiles, api.ExecutionProfileCapability{
 			Profile: api.ExecutionProfilePythonDataV1, Runtimes: []api.ExecutionRuntime{api.ExecutionRuntimePython313},
