@@ -57,17 +57,19 @@ var agentRunOutcomes = map[string]bool{
 	"rejected":              true,
 
 	// The agent, its settings, the seller or the customer.
-	"":                         false, // the harness exited, timed out or ran out of memory
-	"cancelled":                false,
-	"tenant_suspended":         false,
-	"output_limit":             false,
-	"checkout_failed":          false,
-	"checkout_too_large":       false,
-	"context_unavailable":      false,
-	"image_unavailable":        false,
-	"invalid_run":              false,
-	"delivery_failed":          false,
-	"delivery_outcome_unknown": false,
+	"":                          false, // the harness exited, timed out or ran out of memory
+	"cancelled":                 false,
+	"tenant_suspended":          false,
+	"output_limit":              false,
+	"checkout_failed":           false,
+	"checkout_too_large":        false,
+	"context_unavailable":       false,
+	"image_unavailable":         false,
+	"invalid_run":               false,
+	"delivery_failed":           false,
+	"delivery_outcome_unknown":  false,
+	AgentOutcomeBudgetExhausted: false,
+	AgentOutcomeResultSchema:    false,
 }
 
 // AgentRunPlatformFault reports whether Gregale ended a run that did not

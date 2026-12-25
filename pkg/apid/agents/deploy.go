@@ -65,6 +65,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
 		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a)}
+	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if a.Harness.Build != "" {
 		if !agentimage.ValidDigest(a.Harness.BuildDigest) {
 			return agentstore.DeployedAgent{}, api.ErrValidation("harness.build: the content of the build folder is unknown")
