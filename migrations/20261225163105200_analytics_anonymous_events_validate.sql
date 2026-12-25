@@ -1,7 +1,7 @@
--- filename: 20261225151921200_analytics_anonymous_events_validate.sql
+-- filename: 20261225163105200_analytics_anonymous_events_validate.sql
 -- migration-compat: expand
 -- ADR-20261220100138 §3: validates the customer CHECK added NOT VALID by
--- 20261225151921100 in its own transaction, so the scan runs under a lock
+-- 20261225163105100 in its own transaction, so the scan runs under a lock
 -- that never blocks writes.
 -- +goose NO TRANSACTION
 
@@ -15,5 +15,5 @@ RESET statement_timeout;
 RESET lock_timeout;
 
 -- +goose Down
--- Nothing to undo: 20261225151921100's down drops the constraint.
+-- Nothing to undo: 20261225163105100's down drops the constraint.
 SELECT 1;
