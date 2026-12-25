@@ -84,6 +84,14 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// v9 (ADR-20261223213000) adds sandboxes:identity.
+	constraintFailure(insert(ScopeSandboxesIdentity))
+	upV9, downV9 := read("20261225022833200_api_key_sandboxes_identity_scope.sql")
+	for range 2 {
+		if _, err := pool.Exec(ctx, upV9); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for scope := range validScopes {
 		if err := insert(scope); err != nil {
 			t.Errorf("API accepts %s but migrated DB rejects it: %v", scope, err)
@@ -93,6 +101,16 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO api_keys(scopes) VALUES('{}')`); err == nil {
 		t.Fatal("empty scope set accepted")
 	}
+	if _, err := pool.Exec(ctx, downV9); err == nil {
+		t.Fatal("rollback allowed active sandboxes:identity keys")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE scopes && ARRAY['sandboxes:identity']`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, downV9); err != nil {
+		t.Fatal(err)
+	}
+	constraintFailure(insert(ScopeSandboxesIdentity))
 	if _, err := pool.Exec(ctx, downV8); err == nil {
 		t.Fatal("rollback allowed active sandboxes keys")
 	}

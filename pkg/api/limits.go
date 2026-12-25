@@ -4543,7 +4543,7 @@ const (
 	// stay, the deadline of one candidate or judge call, how long one may
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
-	OutboundAIEvaluationSampleMax               = 50
+	OutboundAIEvaluationSampleMax               = 200
 	AIComparisonMaxCases                        = 10
 	AIComparisonMaxBytes                        = 64 << 10
 	AIComparisonMaxText                         = 8192
@@ -4562,8 +4562,17 @@ const (
 	OutboundAIEvaluationRetentionDays           = 30
 	OutboundAIEvaluationCallTimeoutSeconds      = 120
 	OutboundAIEvaluationInterruptedAfterMinutes = 90
-	OutboundAIEvaluationParallelCalls           = 4
-	OutboundAIEvaluationJudgeErrorMaxPercent    = 50
+	// Evaluations outboundd runs at once, in all and of one account, so long
+	// ones do not hold up every other account's (ADR-20261223220000). Two of
+	// an account: one a restart cut short counts until it is interrupted.
+	OutboundAIEvaluationWorkers           = 4
+	OutboundAIEvaluationWorkersPerAccount = 2
+	// Schedules (ADR-20261223220000): hours between a target's evaluations.
+	OutboundAIEvaluationEveryHoursMin        = 6
+	OutboundAIEvaluationEveryHoursMax        = 168
+	OutboundAIEvaluationEveryHoursDefault    = 24
+	OutboundAIEvaluationParallelCalls        = 4
+	OutboundAIEvaluationJudgeErrorMaxPercent = 50
 )
 
 // Managed realtime resume bounds per node and per connection. Each plan's
@@ -13278,10 +13287,21 @@ const (
 	// SandboxPreviewTokenTTLSec is a private preview token's life, and the
 	// preview cookie's.
 	SandboxPreviewTokenTTLSec = 3600
+	// SandboxPreviewUserDataMaxBytes bounds the JSON a preview token carries
+	// for its user, as compact ASCII (ADR-20261223210000 §1).
+	SandboxPreviewUserDataMaxBytes = 512
+	// SandboxUsageGroupsMax bounds the label values one sandbox usage
+	// report lists (ADR-20261223210000 §3); its totals cover them all.
+	SandboxUsageGroupsMax = 1000
 	// SandboxPreviewConnsPerSession bounds a session's open preview
 	// connections, each of which holds one of guest-init's 64 operations.
 	SandboxPreviewConnsPerSession = 32
 )
+
+// SandboxIdentity is whether a plan's sessions may have an OIDC identity
+// (ADR-20261223213000). Free sessions reach package registries only, so they
+// could not use one.
+var SandboxIdentity = [4]bool{false, true, true, true}
 
 // Sandbox CLI requests are limited per sandbox, with a separate database
 // concurrency budget to leave connections available for control-plane work.
