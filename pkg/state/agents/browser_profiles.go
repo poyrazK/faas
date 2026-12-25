@@ -127,6 +127,9 @@ type BrowserProfile struct {
 	LastUsedAt time.Time
 	// InUseBy is the live session writing it, if any.
 	InUseBy string
+	// ExpiresAt is when it is deleted if nobody uses it; zero while a live
+	// session holds it.
+	ExpiresAt time.Time
 }
 
 // SessionBrowserProfile is what a session boots its profile from. An empty
@@ -280,8 +283,12 @@ func (s *Store) Profiles(ctx context.Context, accountID, kind string, limit int)
 	}
 	out := make([]BrowserProfile, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, BrowserProfile{ID: r.ID, Name: r.Name, Bytes: r.Bytes, Generation: int(r.Generation), CreatedAt: r.CreatedAt.Time.UTC(),
-			UpdatedAt: r.UpdatedAt.Time.UTC(), LastUsedAt: r.LastUsedAt.Time.UTC(), InUseBy: r.InUseBy})
+		p := BrowserProfile{ID: r.ID, Name: r.Name, Bytes: r.Bytes, Generation: int(r.Generation), CreatedAt: r.CreatedAt.Time.UTC(),
+			UpdatedAt: r.UpdatedAt.Time.UTC(), LastUsedAt: r.LastUsedAt.Time.UTC(), InUseBy: r.InUseBy}
+		if !r.Held {
+			p.ExpiresAt = profileExpiresAt(r.OwnerPlan, r.LastUsedAt.Time, r.ExpiryNoticeAt.Time, time.Now())
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -477,16 +484,13 @@ func (s *Store) SweepableBrowserProfileSaves(ctx context.Context, pendingTTL tim
 }
 
 // MarkIdleBrowserProfiles asks for profiles unused past their plan's idle
-// days (Free, Hobby, Pro, Scale) to be deleted, and reports how many. A day
-// count below 1 would delete every profile not held, so it is refused.
-func (s *Store) MarkIdleBrowserProfiles(ctx context.Context, idleDays [4]int) (int64, error) {
-	for _, d := range idleDays {
-		if d < 1 {
-			return 0, fmt.Errorf("mark idle browser profiles: idle days %v must each be at least 1", idleDays)
-		}
-	}
-	n, err := s.q.MarkIdleSandboxBrowserProfiles(ctx, s.pool, sqlc.MarkIdleSandboxBrowserProfilesParams{IdleDaysFree: int32(idleDays[0]),
-		IdleDaysHobby: int32(idleDays[1]), IdleDaysPro: int32(idleDays[2]), IdleDaysScale: int32(idleDays[3])})
+// days, and warned about SandboxBrowserProfileExpiryNoticeDays ago or more,
+// to be deleted, and reports how many.
+func (s *Store) MarkIdleBrowserProfiles(ctx context.Context) (int64, error) {
+	days := api.SandboxBrowserProfileKeepDays()
+	n, err := s.q.MarkIdleSandboxBrowserProfiles(ctx, s.pool, sqlc.MarkIdleSandboxBrowserProfilesParams{IdleDaysFree: int32(days[0]),
+		IdleDaysHobby: int32(days[1]), IdleDaysPro: int32(days[2]), IdleDaysScale: int32(days[3]),
+		NoticeDays: api.SandboxBrowserProfileExpiryNoticeDays})
 	if err != nil {
 		return 0, fmt.Errorf("mark idle browser profiles: %w", err)
 	}
