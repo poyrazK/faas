@@ -88,6 +88,10 @@ type productKeysRun struct {
 	// is off); both are nil for the key journey itself.
 	editCatalog    func(spec map[string]any)
 	refusedCatalog func(t *testing.T, res cliResult)
+	// webhookEvents replaces the key events the owner webhook names, and
+	// keyCreate adds fields to the first key's create request.
+	webhookEvents []string
+	keyCreate     map[string]any
 }
 
 // productKeyUsage is a listed key's month (ADR-20261216185411 amendment 2).
@@ -126,6 +130,14 @@ func keyUsage(t *testing.T, raw []byte) map[string]productKeyUsage {
 func (k *productKeysRun) customerKeyUsage(t *testing.T) map[string]productKeyUsage {
 	t.Helper()
 	r := fetch(http.MethodGet, k.customerURL("/keys"), k.portalHeaders(true))
+	// The session is checked with the product's Auth app on every call. An
+	// Auth app that has gone idle answers its first call 503 (journeys
+	// 2026-12-24); the portal retries, and so does this read.
+	for attempt := 0; r.status == http.StatusServiceUnavailable && attempt < 5; attempt++ {
+		t.Logf("customer key list = %s; retrying", k.tg.redact(r.String()))
+		time.Sleep(3 * time.Second)
+		r = fetch(http.MethodGet, k.customerURL("/keys"), k.portalHeaders(true))
+	}
 	if r.status != http.StatusOK {
 		t.Fatalf("customer key list = %s", k.tg.redact(r.String()))
 	}
@@ -255,9 +267,15 @@ func (k *productKeysRun) publishCatalog(t *testing.T) {
 
 // ownerWebhook names the key events on the product app's webhook.
 func (k *productKeysRun) ownerWebhook(t *testing.T) {
-	doc := object(t, k.tg.ok(t, time.Minute, "webhook", "create", "--app", k.slug,
-		"--target-url", k.tg.appURL(k.slug)+productWebhookPath, "--retry-policy", "none",
-		"--event", "product.key.created", "--event", "product.key.rotated", "--event", "product.key.revoked").stdout)
+	events := k.webhookEvents
+	if events == nil {
+		events = []string{"product.key.created", "product.key.rotated", "product.key.revoked"}
+	}
+	args := []string{"webhook", "create", "--app", k.slug, "--target-url", k.tg.appURL(k.slug) + productWebhookPath, "--retry-policy", "none"}
+	for _, event := range events {
+		args = append(args, "--event", event)
+	}
+	doc := object(t, k.tg.ok(t, time.Minute, args...).stdout)
 	if k.webhookID = str(doc, "id"); k.webhookID == "" {
 		t.Fatalf("webhook create printed no id: %s", compact(doc))
 	}
@@ -338,7 +356,11 @@ func (k *productKeysRun) customerSession(t *testing.T) {
 // createKey makes a key that may read and run work in the customer's
 // workspace.
 func (k *productKeysRun) createKey(t *testing.T) {
-	body, _ := json.Marshal(map[string]any{"name": "journey", "permissions": []string{"work:read", "work:run"}, "expires_in_days": 1})
+	create := map[string]any{"name": "journey", "permissions": []string{"work:read", "work:run"}, "expires_in_days": 1}
+	for field, value := range k.keyCreate {
+		create[field] = value
+	}
+	body, _ := json.Marshal(create)
 	k.keyID, k.secret = k.issued(t, "create key", send(http.MethodPost, k.customerURL("/keys"), k.portalHeaders(true), body))
 }
 
