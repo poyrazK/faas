@@ -10677,6 +10677,20 @@ $$;
 
 
 --
+-- Name: end_agent_page_sessions(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.end_agent_page_sessions() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM agent_page_sessions WHERE account_id = NEW.account_id AND tenant_id = NEW.id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: end_queue_leases_with_instance(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -41162,6 +41176,21 @@ COMMENT ON TABLE public.agent_contexts IS 'ADR-20261027090019 §1 declared agent
 
 
 --
+-- Name: agent_customer_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_settings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid,
+    starts_paused boolean DEFAULT false NOT NULL,
+    monthly_spend_millicents bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_settings_monthly_spend_millicents_check CHECK (((monthly_spend_millicents >= 0) AND (monthly_spend_millicents <= '1000000000000'::bigint)))
+);
+
+
+--
 -- Name: agent_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42696,6 +42725,81 @@ CREATE TABLE public.agent_object_import_batches (
 
 
 --
+-- Name: agent_offer_revisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_offer_revisions (
+    agent_id uuid NOT NULL,
+    revision integer NOT NULL,
+    title text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    agent_version integer,
+    pricing_model text NOT NULL,
+    price_millicents bigint NOT NULL,
+    ai_markup_basis_points integer DEFAULT 0 NOT NULL,
+    compute_millicents_per_gb_hour bigint DEFAULT 0 NOT NULL,
+    charge_failed_runs boolean DEFAULT false NOT NULL,
+    model_key text DEFAULT 'seller'::text NOT NULL,
+    input_schema json,
+    customer_start boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
+    CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
+    CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
+    CONSTRAINT agent_offer_revisions_input_schema_check CHECK (((json_typeof(input_schema) = 'object'::text) AND (octet_length((input_schema)::text) <= 65536))),
+    CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
+    CONSTRAINT agent_offer_revisions_price_millicents_check CHECK (((price_millicents >= 0) AND (price_millicents <= 1000000000))),
+    CONSTRAINT agent_offer_revisions_pricing_check CHECK (
+CASE pricing_model
+    WHEN 'usage'::text THEN (price_millicents = 0)
+    ELSE ((ai_markup_basis_points = 0) AND (compute_millicents_per_gb_hour = 0) AND (NOT charge_failed_runs))
+END),
+    CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
+    CONSTRAINT agent_offer_revisions_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT agent_offer_revisions_start_check CHECK (((NOT customer_start) OR (input_schema IS NOT NULL))),
+    CONSTRAINT agent_offer_revisions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120)))
+);
+
+
+--
+-- Name: agent_offers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_offers (
+    agent_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'active'::text NOT NULL,
+    latest_revision integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_offers_latest_revision_check CHECK ((latest_revision >= 1)),
+    CONSTRAINT agent_offers_state_check CHECK ((state = ANY (ARRAY['active'::text, 'withdrawn'::text])))
+);
+
+
+--
+-- Name: agent_page_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_page_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    seller_name text NOT NULL,
+    scopes text[] NOT NULL,
+    link_sha256 text,
+    session_sha256 text,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_page_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
+    CONSTRAINT agent_page_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_page_sessions_scopes_check CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
+    CONSTRAINT agent_page_sessions_seller_name_check CHECK ((char_length(seller_name) <= 100)),
+    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: agent_pause_notifications; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43069,6 +43173,58 @@ COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-202
 
 
 --
+-- Name: agent_run_charge_queue; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_charge_queue (
+    run_id uuid NOT NULL,
+    max_millicents bigint NOT NULL,
+    CONSTRAINT agent_run_charge_queue_max_millicents_check CHECK ((max_millicents >= 0))
+);
+
+
+--
+-- Name: agent_run_charge_waivers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_charge_waivers (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    reason text NOT NULL,
+    credit_grant_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_charge_waivers_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 500)))
+);
+
+
+--
+-- Name: agent_run_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_charges (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    offer_revision integer NOT NULL,
+    pricing_model text NOT NULL,
+    amount_millicents bigint NOT NULL,
+    ai_cost_millicents bigint DEFAULT 0 NOT NULL,
+    compute_mb_ms bigint DEFAULT 0 NOT NULL,
+    capped boolean DEFAULT false NOT NULL,
+    reason text NOT NULL,
+    finished_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_charges_ai_cost_millicents_check CHECK ((ai_cost_millicents >= 0)),
+    CONSTRAINT agent_run_charges_amount_millicents_check CHECK ((amount_millicents >= 0)),
+    CONSTRAINT agent_run_charges_compute_mb_ms_check CHECK ((compute_mb_ms >= 0)),
+    CONSTRAINT agent_run_charges_free_check CHECK (((reason = ANY (ARRAY['succeeded'::text, 'unsuccessful'::text])) OR (amount_millicents = 0))),
+    CONSTRAINT agent_run_charges_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
+    CONSTRAINT agent_run_charges_reason_check CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
+);
+
+
+--
 -- Name: agent_run_contexts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43400,6 +43556,8 @@ CREATE TABLE public.agent_runs (
     input_untrusted boolean DEFAULT false NOT NULL,
     source_sha256 text,
     source_bytes bigint,
+    offer_revision integer,
+    customer_started boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -69992,7 +70150,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_v3_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v4_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text, 'platform_tenant:agents:keys'::text, 'platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text])))
 );
 
 
@@ -70259,6 +70417,23 @@ COMMENT ON TABLE public.platform_tenant_meter_usage_minutes IS 'Units an app rep
 
 
 --
+-- Name: platform_tenant_model_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_model_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    provider text NOT NULL,
+    authorization_sealed bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_model_keys_authorization_sealed_check CHECK ((octet_length(authorization_sealed) > 0)),
+    CONSTRAINT platform_tenant_model_keys_provider_check CHECK ((provider = ANY (ARRAY['openai'::text, 'anthropic'::text])))
+);
+
+
+--
 -- Name: platform_tenant_offboarding_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70292,6 +70467,24 @@ CREATE TABLE public.platform_tenant_overdue_holds (
 --
 
 COMMENT ON TABLE public.platform_tenant_overdue_holds IS 'Platform tenants the gateway refuses because of an overdue invoice; recomputed by apid (ADR-1324).';
+
+
+--
+-- Name: platform_tenant_plan_agents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_plan_agents (
+    plan_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    included_runs_per_month bigint DEFAULT 0 NOT NULL,
+    max_runs_per_day integer,
+    max_concurrent integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_plan_agents_included_runs_per_month_check CHECK (((included_runs_per_month >= 0) AND (included_runs_per_month <= 1000000))),
+    CONSTRAINT platform_tenant_plan_agents_max_concurrent_check CHECK ((max_concurrent >= 0)),
+    CONSTRAINT platform_tenant_plan_agents_max_runs_per_day_check CHECK ((max_runs_per_day >= 0))
+);
 
 
 --
@@ -70563,6 +70756,16 @@ CREATE TABLE public.platform_tenant_spend_caps (
 --
 
 COMMENT ON TABLE public.platform_tenant_spend_caps IS 'Monthly spend cap per platform tenant; apid checks the month to date and tenant admission denies capped tenants (ADR-20261019100331).';
+
+
+--
+-- Name: platform_tenant_statement_agent_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_statement_agent_runs (
+    statement_id uuid NOT NULL,
+    run_id uuid NOT NULL
+);
 
 
 --
@@ -80304,6 +80507,34 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_private_apps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_apps (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_apps_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
+);
+
+
+--
+-- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_members (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    group_name text NOT NULL,
+    name text NOT NULL,
+    CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
 -- Name: sandbox_registry_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -85778,6 +86009,22 @@ ALTER TABLE ONLY public.agent_contexts
 
 
 --
+-- Name: agent_customer_settings agent_customer_settings_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_key UNIQUE NULLS NOT DISTINCT (account_id, tenant_id);
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_deliveries agent_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86130,6 +86377,46 @@ ALTER TABLE ONLY public.agent_object_import_batches
 
 
 --
+-- Name: agent_offer_revisions agent_offer_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offer_revisions
+    ADD CONSTRAINT agent_offer_revisions_pkey PRIMARY KEY (agent_id, revision);
+
+
+--
+-- Name: agent_offers agent_offers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offers
+    ADD CONSTRAINT agent_offers_pkey PRIMARY KEY (agent_id);
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_link_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_link_sha256_key UNIQUE (link_sha256);
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_session_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_session_sha256_key UNIQUE (session_sha256);
+
+
+--
 -- Name: agent_pause_notifications agent_pause_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86311,6 +86598,30 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE public.agent_run_capability_summaries
     ADD CONSTRAINT agent_run_capability_summaries_taint_source_check CHECK (((char_length(taint_source) >= 1) AND (char_length(taint_source) <= 64))) NOT VALID;
+
+
+--
+-- Name: agent_run_charge_queue agent_run_charge_queue_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_queue
+    ADD CONSTRAINT agent_run_charge_queue_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_charge_waivers agent_run_charge_waivers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_waivers
+    ADD CONSTRAINT agent_run_charge_waivers_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_charges agent_run_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charges
+    ADD CONSTRAINT agent_run_charges_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -98554,6 +98865,22 @@ ALTER TABLE ONLY public.platform_tenant_meter_usage_minutes
 
 
 --
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_tenant_provider_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_tenant_provider_key UNIQUE (tenant_id, provider);
+
+
+--
 -- Name: platform_tenant_offboarding_receipts platform_tenant_offboarding_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98567,6 +98894,14 @@ ALTER TABLE ONLY public.platform_tenant_offboarding_receipts
 
 ALTER TABLE ONLY public.platform_tenant_overdue_holds
     ADD CONSTRAINT platform_tenant_overdue_holds_pkey PRIMARY KEY (platform_tenant_id);
+
+
+--
+-- Name: platform_tenant_plan_agents platform_tenant_plan_agents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_agents
+    ADD CONSTRAINT platform_tenant_plan_agents_pkey PRIMARY KEY (plan_id, agent_id);
 
 
 --
@@ -98655,6 +98990,14 @@ ALTER TABLE ONLY public.platform_tenant_source_route_usage_minutes
 
 ALTER TABLE ONLY public.platform_tenant_spend_caps
     ADD CONSTRAINT platform_tenant_spend_caps_pkey PRIMARY KEY (platform_tenant_id);
+
+
+--
+-- Name: platform_tenant_statement_agent_runs platform_tenant_statement_agent_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_statement_agent_runs
+    ADD CONSTRAINT platform_tenant_statement_agent_runs_pkey PRIMARY KEY (statement_id, run_id);
 
 
 --
@@ -103010,6 +103353,22 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_private_apps sandbox_private_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_pkey PRIMARY KEY (sandbox_id, app_id, environment);
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_registry_credential_seal_audit sandbox_registry_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106046,6 +106405,27 @@ CREATE INDEX agent_object_import_batches_expiry_idx ON public.agent_object_impor
 
 
 --
+-- Name: agent_offers_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_offers_account_idx ON public.agent_offers USING btree (account_id);
+
+
+--
+-- Name: agent_page_sessions_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_page_sessions_expiry_idx ON public.agent_page_sessions USING btree (expires_at);
+
+
+--
+-- Name: agent_page_sessions_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_page_sessions_tenant_idx ON public.agent_page_sessions USING btree (account_id, tenant_id);
+
+
+--
 -- Name: agent_pause_notifications_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106242,6 +106622,13 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 
 
 --
+-- Name: agent_run_charges_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_charges_tenant_idx ON public.agent_run_charges USING btree (tenant_id, finished_at, run_id);
+
+
+--
 -- Name: agent_run_contexts_version_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106368,6 +106755,13 @@ CREATE INDEX agent_runs_account_queued_idx ON public.agent_runs USING btree (acc
 
 
 --
+-- Name: agent_runs_customer_finished_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_customer_finished_idx ON public.agent_runs USING btree (account_id, tenant_id, finished_at) WHERE ((tenant_id IS NOT NULL) AND (finished_at IS NOT NULL));
+
+
+--
 -- Name: agent_runs_dedupe_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106393,6 +106787,13 @@ CREATE INDEX agent_runs_live_idx ON public.agent_runs USING btree (account_id, s
 --
 
 CREATE INDEX agent_runs_queue_idx ON public.agent_runs USING btree (queued_at, id) WHERE (state = 'queued'::text);
+
+
+--
+-- Name: agent_runs_sold_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_sold_idx ON public.agent_runs USING btree (tenant_id, queued_at DESC, id DESC) WHERE (offer_revision IS NOT NULL);
 
 
 --
@@ -116711,6 +117112,13 @@ CREATE INDEX platform_tenant_spend_caps_next_check_idx ON public.platform_tenant
 
 
 --
+-- Name: platform_tenant_statement_agent_runs_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_statement_agent_runs_run_idx ON public.platform_tenant_statement_agent_runs USING btree (run_id);
+
+
+--
 -- Name: platform_tenant_statement_consumers_lookup_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -119788,6 +120196,20 @@ CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON public.sandbox_pipeline_reuse 
 --
 
 CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports USING btree (tcp_public_port) WHERE (tcp_public_port IS NOT NULL);
+
+
+--
+-- Name: sandbox_private_apps_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_private_members_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
 
 
 --
@@ -128639,6 +129061,13 @@ CREATE TRIGGER platform_tenant_surface_deployment_changed_webhooks AFTER UPDATE 
 
 
 --
+-- Name: platform_tenants platform_tenants_end_agent_page_sessions; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_tenants_end_agent_page_sessions AFTER UPDATE OF status ON public.platform_tenants FOR EACH ROW WHEN (((new.status <> 'active'::text) AND (old.status = 'active'::text))) EXECUTE FUNCTION public.end_agent_page_sessions();
+
+
+--
 -- Name: managed_postgres_bindings postgres_capacity_binding_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -131838,6 +132267,22 @@ ALTER TABLE ONLY public.agent_contexts
 
 
 --
+-- Name: agent_customer_settings agent_customer_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_settings agent_customer_settings_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_settings
+    ADD CONSTRAINT agent_customer_settings_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_deliveries agent_deliveries_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -132294,6 +132739,54 @@ ALTER TABLE ONLY public.agent_missions
 
 
 --
+-- Name: agent_offer_revisions agent_offer_revisions_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offer_revisions
+    ADD CONSTRAINT agent_offer_revisions_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agent_offers(agent_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_offer_revisions agent_offer_revisions_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offer_revisions
+    ADD CONSTRAINT agent_offer_revisions_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_offers agent_offers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offers
+    ADD CONSTRAINT agent_offers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_offers agent_offers_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_offers
+    ADD CONSTRAINT agent_offers_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_page_sessions agent_page_sessions_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_page_sessions
+    ADD CONSTRAINT agent_page_sessions_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_pause_notifications agent_pause_notifications_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -132547,6 +133040,70 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE ONLY public.agent_run_capability_summaries
     ADD CONSTRAINT agent_run_capability_summaries_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charge_queue agent_run_charge_queue_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_queue
+    ADD CONSTRAINT agent_run_charge_queue_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charge_waivers agent_run_charge_waivers_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_waivers
+    ADD CONSTRAINT agent_run_charge_waivers_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charge_waivers agent_run_charge_waivers_credit_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_waivers
+    ADD CONSTRAINT agent_run_charge_waivers_credit_grant_id_fkey FOREIGN KEY (credit_grant_id) REFERENCES public.platform_tenant_credit_grants(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_charge_waivers agent_run_charge_waivers_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_waivers
+    ADD CONSTRAINT agent_run_charge_waivers_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_charges(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charges agent_run_charges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charges
+    ADD CONSTRAINT agent_run_charges_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charges agent_run_charges_offer_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charges
+    ADD CONSTRAINT agent_run_charges_offer_fkey FOREIGN KEY (agent_id, offer_revision) REFERENCES public.agent_offer_revisions(agent_id, revision) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charges agent_run_charges_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charges
+    ADD CONSTRAINT agent_run_charges_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charges agent_run_charges_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charges
+    ADD CONSTRAINT agent_run_charges_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --
@@ -146542,6 +147099,22 @@ ALTER TABLE ONLY public.platform_tenant_meter_usage_minutes
 
 
 --
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_model_keys platform_tenant_model_keys_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_model_keys
+    ADD CONSTRAINT platform_tenant_model_keys_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: platform_tenant_offboarding_receipts platform_tenant_offboarding_receipts_account_id_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -146571,6 +147144,22 @@ ALTER TABLE ONLY public.platform_tenant_overdue_holds
 
 ALTER TABLE ONLY public.platform_tenant_overdue_holds
     ADD CONSTRAINT platform_tenant_overdue_holds_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_plan_agents platform_tenant_plan_agents_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_agents
+    ADD CONSTRAINT platform_tenant_plan_agents_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_plan_agents platform_tenant_plan_agents_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_agents
+    ADD CONSTRAINT platform_tenant_plan_agents_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.platform_tenant_plans(id) ON DELETE CASCADE;
 
 
 --
@@ -146699,6 +147288,22 @@ ALTER TABLE ONLY public.platform_tenant_spend_caps
 
 ALTER TABLE ONLY public.platform_tenant_spend_caps
     ADD CONSTRAINT platform_tenant_spend_caps_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_statement_agent_runs platform_tenant_statement_agent_runs_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_statement_agent_runs
+    ADD CONSTRAINT platform_tenant_statement_agent_runs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_charges(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_statement_agent_runs platform_tenant_statement_agent_runs_statement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_statement_agent_runs
+    ADD CONSTRAINT platform_tenant_statement_agent_runs_statement_id_fkey FOREIGN KEY (statement_id) REFERENCES public.platform_tenant_statements(id) ON DELETE CASCADE;
 
 
 --
@@ -152219,6 +152824,38 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_apps sandbox_private_apps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_apps sandbox_private_apps_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

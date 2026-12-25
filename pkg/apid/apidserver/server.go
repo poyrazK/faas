@@ -74,6 +74,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/storedworkflowconsole"
 
 	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
+	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/dashboards"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
@@ -308,6 +309,7 @@ type server struct {
 	consumerCreds        consumercreds.Service     // ADR-20261206150000; Host wired in newServer
 	consumerTeam         consumerteam.Service      // ADR-20261209184216; Host wired in newServer
 	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
+	agentOffers          agentoffers.Service       // ADR-20261222164500 slice 2; Host wired in newServer
 	customers            customers.Service         // ADR-20261209093623; Host wired in newServer
 	authCustomers        authcustomers.Service     // ADR-20261209093623 slice 2; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
@@ -2123,6 +2125,7 @@ func newServerWithDeps(
 	}
 	s.claim.Host = claimHost{s}
 	s.tenantPlans.Host = tenantPlansHost{s}
+	s.agentOffers.Host = agentOffersHost{s}
 	s.customers.Host = customersHost{s}
 	s.authCustomers.Host = authCustomersHost{s}
 	s.serviceMap.Host = serviceMapHost{s}
@@ -3116,6 +3119,52 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/feature-grants/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.RevokeFeature))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/upgrade-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.MintUpgradeLink))))
+	// ADR-20261222164500 slice 2: the internal agent-offers capability.
+	mux.HandleFunc("GET /v1/agent-offers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListOffers))))
+	mux.HandleFunc("GET /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetOffer))))
+	mux.HandleFunc("PUT /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutOffer))))
+	mux.HandleFunc("DELETE /v1/agent-offers/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WithdrawOffer))))
+	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListPlanAgents))))
+	mux.HandleFunc("PUT /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutPlanAgent))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeletePlanAgent))))
+	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-charges", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListCharges))))
+	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WaiveCharge))))
+	// Slice 3: a tenant's own model keys. Only the tenant can store one.
+	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-model-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListModelKeys))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteModelKey))))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-model-keys", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.ListSelfModelKeys)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-model-keys/{provider}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.PutSelfModelKey)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-model-keys/{provider}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentKeysManage)(s.agentOffers.DeleteSelfModelKey)))
+	// Slice 4: what a customer sees and starts, and the seller's limits on it.
+	mux.HandleFunc("GET /v1/account/agent-customer-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetCustomerSettings))))
+	mux.HandleFunc("PUT /v1/account/agent-customer-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutCustomerSettings))))
+	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetTenantSettings))))
+	mux.HandleFunc("PUT /v1/account/platform-tenants/{id}/agent-settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutTenantSettings))))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agents", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfAgents)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-usage", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfUsage)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfRuns)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfRun)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/events", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfRunEvents)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/outputs", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfRunOutputs)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfRunFile)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/runs", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CreateSelfRun)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CancelSelfRun)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/approvals", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.ListSelfApprovals)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.DecideSelfApproval)))
+	// Slice 5: the hosted page. A link the seller mints becomes a browser's
+	// session, the only credential of the /v1/customer-agents routes.
+	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.MintPageLink))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.EndPageSessions))))
+	mux.HandleFunc("GET /v1/customer-agents", s.agentOffers.Page)
+	mux.HandleFunc("GET /v1/customer-agents.js", s.agentOffers.PageScript)
+	mux.HandleFunc("GET /v1/customer-agents.css", s.agentOffers.PageStyle)
+	mux.HandleFunc("POST /v1/customer-agents/session", s.agentOffers.OpenPage)
+	mux.HandleFunc("GET /v1/customer-agents/session", s.agentOffers.GetPageSession)
+	mux.HandleFunc("DELETE /v1/customer-agents/session", s.agentOffers.ClosePage)
+	mux.HandleFunc("GET /v1/customer-agents/self/{path...}", s.agentPageCall())
+	mux.HandleFunc("POST /v1/customer-agents/self/{path...}", s.agentPageCall())
+	mux.HandleFunc("PUT /v1/customer-agents/self/{path...}", s.agentPageCall())
+	mux.HandleFunc("DELETE /v1/customer-agents/self/{path...}", s.agentPageCall())
 	mux.HandleFunc("GET /v1/account/customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.List))))
 	mux.HandleFunc("GET /v1/account/customers/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.Get))))
 	mux.HandleFunc("GET /v1/apps/{slug}/auth-customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.authCustomers.Get))))
@@ -8236,7 +8285,7 @@ func idempotencyResponseReplayable(status int, body []byte) bool {
 	}
 	if status == http.StatusUnprocessableEntity {
 		// These operator gates clear when the feature is enabled.
-		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled
+		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled && problem.Code != api.CodeSandboxPrivateDisabled
 	}
 	switch problem.Code {
 	case "data_connection_check_required", "data_connection_check_busy", api.CodeImageRunCacheFull, "bindings_check_failed", "bindings_check_changed", api.CodeBindingReleaseRequired, api.CodeBindingReleasePolicyChanged, api.CodeRouteRemovalRequired, api.CodeRouteRemovalPolicyChanged,
