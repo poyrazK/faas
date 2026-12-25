@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -61,7 +62,11 @@ func (e *Engine) jobPrefixDispatchEnv(ctx context.Context, runID string, taskInd
 	}
 	base := strings.TrimRight(e.publicAPIURL, "/") + "/v1/runtime/job-runs/" + runID + "/tasks/" + strconv.Itoa(taskIndex)
 	env := map[string]string{
-		"AWS_CONTAINER_CREDENTIALS_FULL_URI": base + "/object-credentials",
+		// AWS SDKs read the credential through guest-init's loopback route,
+		// which forwards to the public URL: botocore refuses a non-loopback
+		// container credentials host (ADR-20261211103408 amendment 3).
+		"AWS_CONTAINER_CREDENTIALS_FULL_URI": api.JobPrefixTaskCredentialsEndpoint,
+		api.JobPrefixTaskCredentialsURLEnv:   base + "/object-credentials",
 		"AWS_CONTAINER_AUTHORIZATION_TOKEN":  state.JobPrefixTaskCapability(runID, taskIndex, instanceID, lease),
 		"AWS_ENDPOINT_URL_S3":                l.Endpoint,
 		"AWS_REGION":                         l.Region,
