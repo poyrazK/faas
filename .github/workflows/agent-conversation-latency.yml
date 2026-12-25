@@ -80,7 +80,8 @@ jobs:
           # Nodes keep artifacts and jails on XFS with reflinks.
           sudo truncate -s 24G /fc.img && sudo mkfs.xfs -q -m reflink=1 /fc.img
           sudo mkdir -p /srv/fc && sudo mount -o loop,prjquota /fc.img /srv/fc
-          sudo mkdir -p /srv/fc/base /srv/fc/jail /srv/fc/convlat /run/faas /run/netns
+          sudo mkdir -p /srv/fc/base /srv/fc/jail /srv/fc/convlat /run/faas /run/netns /var/lib/faas
+          sudo install -d -m 0700 /etc/faas/secrets
           sudo cp -r "$RUN"/. /srv/fc/convlat/
           sudo chmod 755 /srv/fc/convlat
           sudo sysctl -qw net.ipv4.ip_forward=1
@@ -97,6 +98,8 @@ jobs:
           sudo rm -rf --one-file-system "$w/rootfs"; sudo chmod 644 "$w/agent-base.ext4"
           df -h / /srv/fc; nproc; free -m; grep -m1 'model name' /proc/cpuinfo
       - name: Time the turns
+        id: turns
+        continue-on-error: true # so the caches are kept for the next try
         run: |
           set -euo pipefail
           version=$("$VMM/firecracker" --version | sed -n '1s/^Firecracker v//p')
