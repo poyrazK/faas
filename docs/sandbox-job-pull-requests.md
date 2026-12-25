@@ -82,6 +82,37 @@ one did not start:
 | `missed` | The run was more than an hour late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
+## Split tests, or test several versions
+
+`--matrix` runs the job once per value of an environment variable, each in its own
+sandbox. To split a slow test suite into four parts, let the saved job read the
+variable:
+
+```json
+{"version": 1, "steps": [
+  {"name": "install", "command": ["npm", "ci"]},
+  {"name": "test", "command": ["sh", "-c", "npx vitest run --shard=$SHARD/4"]}
+]}
+```
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main --matrix SHARD=1,2,3,4
+```
+
+Or test several versions, for example with `--matrix PYTHON=3.12,3.13` and a step
+that runs `uv run --python $PYTHON pytest`. Repeat `--matrix` with another name to
+run every combination.
+
+- Each job has its own Check, such as `Gregale / ci (SHARD=1)`. To block merges, add
+  each one as a required status check.
+- A matrix may have 3 variables and 16 combinations. Every job counts toward your
+  plan's sessions and GB-hours. Jobs without a free session wait, for up to an hour.
+- One failed job does not stop the others.
+- Each combination has its own dependency cache.
+- Values appear in Check names, which are public on a public repository. Never put a
+  secret in one.
+- The matrix belongs to the trigger, so `definition run` does not set the variables.
+
 ## Read the result
 
 | Check | Meaning |
