@@ -2,8 +2,11 @@ package sandboxes
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,7 +19,7 @@ import (
 // pullRequestRunStore is the durable side of jobs on pull requests
 // (ADR-20261223224611 §3 and §5).
 type pullRequestRunStore interface {
-	SandboxJobPullRequestSource(context.Context, string, string) (api.SandboxJobPullRequestTrigger, int64, error)
+	SandboxJobTriggerSource(context.Context, string, string) (api.SandboxJobTrigger, int64, error)
 	SandboxJobDefinition(context.Context, string, string, int) (api.SandboxJobDefinition, error)
 	RecordSandboxJobPullRequest(context.Context, string, agentstore.SandboxJobPullRequestEvent) error
 	RerunSandboxJobPullRequest(context.Context, string, agentstore.SandboxJobPullRequestRerun) (int, error)
@@ -71,6 +74,18 @@ func (h *Handler) RerunPullRequest(ctx context.Context, acct state.Account, even
 		h.Log.InfoContext(ctx, "sandbox job pull request re-run", "account_id", acct.ID, "run_id", event.RunID, "runs", runs)
 	}
 	return err
+}
+
+// RecordPush queues runs for a verified push to a branch.
+func (h *Handler) RecordPush(ctx context.Context, acct state.Account, event api.GitHubPushEvent) error {
+	store, ok := h.Jobs.(pullRequestRunStore)
+	if !ok || !h.JobPullRequests {
+		return nil
+	}
+	return store.RecordSandboxJobPullRequest(ctx, acct.ID, agentstore.SandboxJobPullRequestEvent{
+		Repository: event.Repository.FullName, RepositoryID: event.Repository.ID, InstallationID: event.InstallationID,
+		HeadSHA: event.HeadSHA, PushBranch: event.Branch, Start: true,
+	})
 }
 
 func (h *Handler) runPullRequestJobs(ctx context.Context) {
@@ -160,7 +175,8 @@ func (h *Handler) watchPullRequestRun(ctx context.Context, store pullRequestRunS
 		}
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
 	}
-	if !run.Recheck {
+	if !run.Recheck || run.Branch != "" { // A newer push lets this one finish.
+		run.Recheck = false
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
 	}
 	pr, err := h.JobPullRequest(ctx, run.AccountID, run.InstallationID, run.Repository, run.Number)
@@ -192,18 +208,18 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 		}
 		return finish(agentstore.SandboxJobPullRequestFailure, reason)
 	}
-	trigger, repositoryID, err := store.SandboxJobPullRequestSource(ctx, run.AccountID, run.Definition)
+	trigger, repositoryID, err := store.SandboxJobTriggerSource(ctx, run.AccountID, run.Definition)
 	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && repositoryID != run.RepositoryID {
 		return finish(agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved)
 	}
 	if err != nil {
 		return err
 	}
-	pr, err := h.JobPullRequest(ctx, run.AccountID, run.InstallationID, run.Repository, run.Number)
+	result, reason, err := h.checkRunSource(ctx, &run, trigger)
 	if err != nil {
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), agentstore.SandboxJobPullRequestGitHubUnavailable)
 	}
-	if result, reason := checkPullRequest(run, trigger, pr); result != "" {
+	if result != "" {
 		if reason == agentstore.SandboxJobPullRequestSuperseded && run.Age < pullRequestHeadGrace {
 			return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestHeadGraceDelay, "")
 		}
@@ -218,13 +234,47 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	if live > 0 {
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
 	}
-	run.BaseBranch = pr.BaseBranch
 	return h.startPullRequestJob(ctx, store, run)
+}
+
+// checkRunSource reads the run's pull request or branch from GitHub. It returns
+// the verdict that keeps the run from starting, or two empty strings.
+func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) (string, string, error) {
+	if run.Branch != "" {
+		return h.checkPushedBranch(ctx, *run, trigger)
+	}
+	pr, err := h.JobPullRequest(ctx, run.AccountID, run.InstallationID, run.Repository, run.Number)
+	if err != nil {
+		return "", "", err
+	}
+	run.BaseBranch = pr.BaseBranch
+	result, reason := checkPullRequest(*run, trigger, pr)
+	return result, reason, nil
+}
+
+func (h *Handler) checkPushedBranch(ctx context.Context, run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) (string, string, error) {
+	cancelled := agentstore.SandboxJobPullRequestCancelled
+	if !slices.Contains(trigger.PushBranches, run.Branch) {
+		return cancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
+	}
+	if h.PipelineHead == nil {
+		return "", "", ci.ErrGitHubUnavailable
+	}
+	head, found, err := h.PipelineHead(ctx, pipelineRepo(run.AccountID, api.SandboxCheckoutRequest{Repository: run.Repository, InstallationID: run.InstallationID}), run.Branch)
+	switch {
+	case err != nil:
+		return "", "", err
+	case !found:
+		return cancelled, agentstore.SandboxJobPullRequestBranchDeleted, nil
+	case head != run.HeadSHA:
+		return cancelled, agentstore.SandboxJobPullRequestSuperseded, nil
+	}
+	return "", "", nil
 }
 
 // checkPullRequest returns the verdict that keeps a pull request from
 // running, or two empty strings.
-func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobPullRequestTrigger, pr ci.PullRequestState) (string, string) {
+func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger, pr ci.PullRequestState) (string, string) {
 	cancelled := agentstore.SandboxJobPullRequestCancelled
 	switch {
 	case pr.BaseRepositoryID != run.RepositoryID || pr.HeadRepositoryID != run.RepositoryID:
@@ -256,7 +306,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	if err != nil {
 		return err
 	}
-	if def.Spec.ValidatePullRequestTrigger() != nil {
+	if def.Spec.ValidateTrigger() != nil {
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets)
 	}
 	source := api.SandboxJobDefinitionRun{SandboxCheckoutRequest: api.SandboxCheckoutRequest{
@@ -265,7 +315,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	if prob != nil {
 		return fail("definition_invalid")
 	}
-	req.Concurrency = pullRequestConcurrency(req.Concurrency, run.Number)
+	req.Concurrency = pullRequestConcurrency(req.Concurrency, run.SandboxJobPullRequestLink)
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/sandbox-jobs", nil)
 	if err != nil {
 		return err
@@ -289,15 +339,20 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), reason)
 }
 
-// pullRequestConcurrency separates pull requests in every group but a queue,
+// pullRequestConcurrency separates pull requests and branches in every group but a queue,
 // which protects a shared resource. The space keeps the group apart from any a
 // customer can name.
-func pullRequestConcurrency(c *api.SandboxJobConcurrency, number int64) *api.SandboxJobConcurrency {
+func pullRequestConcurrency(c *api.SandboxJobConcurrency, link agentstore.SandboxJobPullRequestLink) *api.SandboxJobConcurrency {
 	if c == nil || c.Policy == api.SandboxJobQueueFIFO {
 		return c
 	}
 	scoped := *c
-	scoped.Group += " pull/" + strconv.FormatInt(number, 10)
+	if link.Branch != "" {
+		sum := sha256.Sum256([]byte(link.Branch)) // A branch name can be long.
+		scoped.Group += " push/" + hex.EncodeToString(sum[:8])
+	} else {
+		scoped.Group += " pull/" + strconv.FormatInt(link.Number, 10)
+	}
 	return &scoped
 }
 

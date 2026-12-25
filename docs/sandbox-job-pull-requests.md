@@ -40,6 +40,9 @@ You need the Hobby, Pro or Scale plan, and a
    Repeat `--base` for more branches. Without it, the job runs on every pull
    request.
 
+   To also test the branch itself after each merge, add `--push main`. To run
+   only on pushes, add `--no-pull-requests` too, without `--base`.
+
 Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
 required status check in the repository's branch rules.
@@ -78,6 +81,9 @@ least 7 days after the last run.
 - **The saved plan.** Steps, memory, network and gates come from the saved
   definition. A pull request can change the scripts that the steps call, but
   not the steps. Saving the definition again applies to the next run.
+- **Pushes one at a time.** With `--push`, a new push waits for the branch's
+  running job and then tests the latest commit. Pushes that were still waiting
+  are skipped. Their Check is `Gregale / ci (push)`.
 - **No drafts.** A draft runs once it is ready for review.
 - **No forks.** Gregale does not run a fork's code in your account. Push the
   commits to a branch of the repository to test them.
@@ -86,8 +92,8 @@ least 7 days after the last run.
 
 Each pull request keeps its own dependency cache. Until it has one, it reads
 the cache of its base branch, and it can never change that cache. To fill the
-base branch's cache, run the job on the branch by name, for example after the
-lock file changes:
+base branch's cache, add `--push main` to the trigger, so each push refreshes
+it. Or run the job on the branch by name:
 
 ```sh
 gregale sandbox job definition run ci --repo acme/api --ref main

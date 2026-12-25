@@ -224,10 +224,10 @@ func cmdSandboxJobSavedDelete(args []string) int {
 	return 0
 }
 
-// cmdSandboxJobTrigger manages the pull request trigger of a saved
-// definition (ADR-20261223224611).
+// cmdSandboxJobTrigger manages what starts a saved definition on GitHub
+// events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--no-pull-requests] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -238,21 +238,23 @@ func cmdSandboxJobTrigger(args []string) int {
 		return 1
 	}
 	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
-	var trigger api.SandboxJobPullRequestTrigger
-	var bases stringList
+	var trigger api.SandboxJobTrigger
+	var bases, pushes stringList
 	if action == "set" {
 		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
 		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
+		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
+		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "run only on pushes")
 	}
 	name, code, ok := parseSavedJobArgs(fs, args[1:], usage)
 	if !ok {
 		return code
 	}
-	trigger.BaseBranches = bases
+	trigger.BaseBranches, trigger.PushBranches = bases, pushes
 	if action == "set" {
 		if prob := trigger.Validate(); prob != nil {
-			return printErr("Invalid pull request trigger", prob)
+			return printErr("Invalid trigger", prob)
 		}
 	}
 	client, err := authedClient()
@@ -262,29 +264,34 @@ func cmdSandboxJobTrigger(args []string) int {
 	ctx := context.Background()
 	switch action {
 	case "delete":
-		if err := client.DeleteSandboxJobPullRequestTrigger(ctx, name); err != nil {
-			return printErr("Could not delete the pull request trigger", err)
+		if err := client.DeleteSandboxJobTrigger(ctx, name); err != nil {
+			return printErr("Could not delete the trigger", err)
 		}
 		if jsonOutput {
 			return jsonOut(writeJSON(map[string]string{"name": name, "status": "deleted"}))
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on pull requests\n", name)
+		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on GitHub events\n", name)
 		return 0
 	case "set":
-		trigger, err = client.PutSandboxJobPullRequestTrigger(ctx, name, trigger)
+		trigger, err = client.PutSandboxJobTrigger(ctx, name, trigger)
 	default:
-		trigger, err = client.GetSandboxJobPullRequestTrigger(ctx, name)
+		trigger, err = client.GetSandboxJobTrigger(ctx, name)
 	}
 	if err != nil {
-		return printErr("Could not "+action+" the pull request trigger", err)
+		return printErr("Could not "+action+" the trigger", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(trigger))
 	}
-	into := "any branch"
-	if len(trigger.BaseBranches) > 0 {
-		into = strings.Join(trigger.BaseBranches, ", ")
+	if !trigger.SkipPullRequests {
+		into := "any branch"
+		if len(trigger.BaseBranches) > 0 {
+			into = strings.Join(trigger.BaseBranches, ", ")
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
 	}
-	_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
+	if len(trigger.PushBranches) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
+	}
 	return 0
 }
