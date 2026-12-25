@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/db"
-	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
@@ -146,12 +145,8 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 // forkCaptureKeys are the shared-store objects a fork capture's forks
 // restore: memory, vmstate, private drive, backing and the volume backup.
 func forkCaptureKeys(c agentstore.SandboxCapture) []string {
-	snap := state.Snapshot{StorageKey: c.StorageKey}
 	// A delta capture rebuilds from its bases, so they count too.
-	keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
-	if c.HasBacking {
-		keys = append(keys, state.SnapshotBackingKey(snap))
-	}
+	keys := append(captureObjectKeys(c), c.DeltaChainKeys...)
 	if c.VolumeBackupID != "" {
 		keys = append(keys, volbackup.ManifestKey(c.AccountID, c.SessionID, c.VolumeBackupID))
 	}
