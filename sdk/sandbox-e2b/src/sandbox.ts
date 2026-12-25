@@ -9,6 +9,7 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
@@ -186,6 +187,20 @@ export type SandboxOpts = ConnectionOpts & {
   storageState?: Record<string, unknown> | string | Uint8Array;
 };
 
+/**
+ * How a pause keeps the session. mode 'full' (the default) keeps memory and
+ * files; 'filesystem' keeps the files alone, so processes start again on
+ * resume. keepMemory is E2B's older spelling; passing both is an error.
+ */
+export type PauseOpts = { mode?: 'full' | 'filesystem'; /** @deprecated Use mode. */ keepMemory?: boolean; signal?: AbortSignal };
+
+function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
+  if (opts.mode !== undefined && opts.keepMemory !== undefined) throw new InvalidArgumentError('pass mode or keepMemory, not both');
+  const mode = opts.mode ?? (opts.keepMemory === undefined ? undefined : opts.keepMemory ? 'full' : 'filesystem');
+  if (mode !== undefined && mode !== 'full' && mode !== 'filesystem') throw new InvalidArgumentError('mode must be "full" or "filesystem"');
+  return mode;
+}
+
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
@@ -242,7 +257,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string; allowed_ips?: string[] };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -333,6 +348,16 @@ export class Sandbox {
    */
   async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
     return syncWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir, runs cmd in the synced directory (cwd by
+   * default) as commands.run does, and syncs again to bring back the files it
+   * changed. Nothing runs when the first sync is not applied. A non-zero exit
+   * is returned in command, not thrown.
+   */
+  async runSynced(localDir: string, cmd: string | string[], opts?: RunSyncedOpts): Promise<RunSyncedResult> {
+    return runSynced(this.#conn, this.commands, localDir, cmd, opts);
   }
 
   /**
@@ -442,11 +467,11 @@ export class Sandbox {
   }
 
   /** Pauses a persistent session by ID; false when it was already paused. */
-  static async betaPause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
-    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).betaPause();
+  static async betaPause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
+    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).pause(opts);
   }
 
-  static async pause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
+  static async pause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
     return await Sandbox.betaPause(sandboxId, opts);
   }
 
@@ -557,8 +582,12 @@ export class Sandbox {
    * Sandbox.connect resumes it (ADR-20261122132055). Resolves once it is
    * paused; false when it already was. An ephemeral session cannot pause:
    * it freezes on its own when idle.
+   *
+   * mode: 'filesystem' keeps the files alone: it pauses faster, whatever the
+   * session's memory, and its processes start again on resume.
    */
-  async pause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async pause(opts: PauseOpts = {}): Promise<boolean> {
+    const mode = pauseMode(opts);
     const view = await this.#conn.read({ signal: opts.signal });
     if (view.kind !== 'persistent') {
       throw new UnsupportedError(
@@ -567,7 +596,7 @@ export class Sandbox {
       );
     }
     if (view.state === 'paused') return false;
-    await this.#conn.control('POST', '/pause', { signal: opts.signal });
+    await this.#conn.control('POST', '/pause', { json: mode ? { mode } : {}, signal: opts.signal });
     const deadline = Date.now() + this.#conn.readyTimeoutMs;
     for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
       const now = await this.#conn.read({ signal: opts.signal });
@@ -580,7 +609,7 @@ export class Sandbox {
     }
   }
 
-  async betaPause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async betaPause(opts: PauseOpts = {}): Promise<boolean> {
     return await this.pause(opts);
   }
 
@@ -612,12 +641,22 @@ export class Sandbox {
    * gives it up. Left out, a TCP port the port holds is kept. A public TCP
    * port is open to anyone who knows its address, whatever the visibility;
    * a paused session refuses its connections until it resumes.
+   *
+   * `allowedIps` lets only these client addresses or CIDR ranges reach the
+   * port, over its preview and its TCP port; a private port still needs its
+   * token. Left out, the port keeps its list; `[]` removes it. A network
+   * with IPv6 needs its IPv6 range in the list too.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean; allowedIps?: string[] } = {}): Promise<string> {
     const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
     if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    if (opts.allowedIps !== undefined) json.allowed_ips = opts.allowedIps;
     const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.allowedIps?.length && !view.allowed_ips?.length) {
+      // An apid that ignores allowed_ips leaves the port open.
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${port} to allowedIps; the port stays exposed without the restriction`);
+    }
     if (opts.tcp === true && !view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
     }

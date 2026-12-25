@@ -358,7 +358,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	webhookSvc.AutomationEvents = newApidAutomationEvents(os.Getenv, apidBridge, log)
 	sandboxJobPullRequests := strings.TrimSpace(os.Getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1"
-	webhookSvc.SandboxJobReruns = newApidSandboxJobReruns(sandboxJobPullRequests, apidBridge)
+	webhookSvc.SandboxJobEvents = newApidSandboxJobEvents(sandboxJobPullRequests, apidBridge)
 	// A missing GitHub App credential must stop push dispatch before source
 	// fetch; the branch-head check is a production freshness boundary.
 	webhookSvc.BranchHeads = githubd.NewUnavailableBranchHeads()
@@ -400,6 +400,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				tokens := githubd.NewTokenCache(auth, 5*time.Minute)
 				webhookSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				webhookSvc.PullRequests = githubd.NewHTTPCurrentPullRequests(tokens, deps.httpClient())
+				webhookSvc.AgentComments = githubd.NewHTTPAgentComments(tokens, deps.httpClient())
 				source.WithTokenProvider(tokens)
 				checks, checksErr = githubd.NewChecksAPI(tokens, deps.httpClient(), storeAdapter)
 				if checksErr != nil {
@@ -458,6 +459,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				realSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				realSvc.CIPullRequests = githubd.NewHTTPCIPullRequests(tokens, deps.httpClient())
 				realSvc.IssueComments = githubd.NewHTTPIssueComments(tokens, deps.httpClient(), checks.AppID)
+				realSvc.AgentResults = githubd.NewHTTPAgentResults(tokens, deps.httpClient(), checks.AppID)
 				realSvc.CIChanges = githubd.NewHTTPCIChangedFiles(tokens, deps.httpClient())
 				realSvc.PullRequestDiffs = githubd.NewHTTPPullRequestDiffs(tokens, deps.httpClient())
 				realSvc.ProtectedBranches = githubd.NewHTTPProtectedBranches(tokens, deps.httpClient())

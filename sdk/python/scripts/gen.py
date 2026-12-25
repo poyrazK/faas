@@ -232,6 +232,9 @@ ROOT_WRAPPER_MODULES = (
     # The runtime flags client's stable path (ADR-20261210122852 §3);
     # gregale/preview/flags.py is its deprecated alias.
     "flags.py",
+    # The queue consumer's stable path (ADR-20261224183000);
+    # gregale/preview/queue_consumer.py is its deprecated alias.
+    "queue_consumer.py",
 )
 
 # Hand-written modules of preview and internal capabilities,
@@ -505,6 +508,15 @@ def _generate(spec: Path, output: Path, overwrite: bool) -> None:
         sys.stderr.write(result.stdout)
         sys.stderr.write(result.stderr)
         sys.exit(f"gen: openapi-python-client exited {result.returncode}")
+    # The generator only warns when it cannot model a schema, and then drops
+    # it with every operation and response that uses it. The public package
+    # must carry them all (ADR-20261223121730).
+    log = (result.stdout + result.stderr).splitlines()
+    dropped = sorted({line.strip() for line in log if line.startswith("/components/schemas/")})
+    if dropped and spec.resolve() == PUBLIC_SPEC.resolve():
+        sys.exit(
+            "gen: the generator dropped public schemas, name their inline objects as components: " + ", ".join(dropped)
+        )
 
 
 def regen(overwrite: bool = True) -> None:
@@ -1034,7 +1046,7 @@ This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
 `gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 

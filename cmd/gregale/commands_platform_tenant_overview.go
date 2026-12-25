@@ -82,8 +82,9 @@ func printCustomer360(out api.Customer360Response) {
 		_, _ = fmt.Fprintf(osStdout, "  compute %s, AI gateway %s\n", formatMillicents(out.Cost.Currency, out.Cost.ComputeCostMillicents),
 			formatMillicents(out.AI.Currency, out.Cost.AICostMillicents))
 	}
-	if out.Cost.AgentAICostMillicents > 0 {
-		_, _ = fmt.Fprintf(osStdout, "  agent runs' models %s\n", formatMillicents(api.BillingCurrency, out.Cost.AgentAICostMillicents))
+	if out.Cost.AgentAICostMillicents > 0 || out.Cost.AgentComputeCostMillicents > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  agent runs' models %s, memory %s\n", formatMillicents(api.BillingCurrency, out.Cost.AgentAICostMillicents),
+			formatMillicents(api.BillingCurrency, out.Cost.AgentComputeCostMillicents))
 	}
 	if out.Cost.MarginMillicents != nil {
 		_, _ = fmt.Fprintf(osStdout, "Margin: %s\n", formatMillicents(out.Cost.Currency, *out.Cost.MarginMillicents))
@@ -184,13 +185,14 @@ func printCustomer360Agents(a *api.Customer360Agents) {
 	if a == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(osStdout, "\nAgent runs: %d finished, %d succeeded, %s\n", a.Runs, a.Succeeded, formatMillicents(a.Currency, a.AICostMillicents))
+	_, _ = fmt.Fprintf(osStdout, "\nAgent runs: %d finished, %d succeeded, models %s, memory %s\n", a.Runs, a.Succeeded,
+		formatMillicents(a.Currency, a.AICostMillicents), formatMillicents(a.Currency, a.ComputeCostMillicents))
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED\tCHARGED")
+	_, _ = fmt.Fprintln(tw, "AGENT\tRUNS\tSUCCEEDED\tFAILED\tCANCELLED\tMODEL COST\tNOT SUCCEEDED\tMEMORY COST\tCHARGED")
 	for _, u := range a.Usage {
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n", firstNonEmpty(u.AgentName, u.AgentID), u.Runs, u.Succeeded, u.Failed,
 			u.Cancelled, formatMillicents(a.Currency, u.AICostMillicents), formatMillicents(a.Currency, u.UnsuccessfulAICostMillicents),
-			formatMillicents(a.Currency, u.RevenueMillicents))
+			formatMillicents(a.Currency, u.ComputeCostMillicents), formatMillicents(a.Currency, u.RevenueMillicents))
 	}
 	_ = tw.Flush()
 }

@@ -33,8 +33,9 @@ type sellerStripe struct {
 	sessions  map[string]*sellerStripeSession
 	invoices  map[string]*sellerStripeInvoice
 	replies   map[string]string
-	refunded  int64
-	refused   []string // calls the stand-in does not know or refuses
+	refunded  map[string]int64 // by charge
+	noCharges bool             // the key may not read charges
+	refused   []string         // calls the stand-in does not know or refuses
 }
 
 type sellerStripeCustomer struct{ email, card string }
@@ -53,7 +54,7 @@ type sellerStripeInvoice struct {
 
 func newSellerStripe() *sellerStripe {
 	return &sellerStripe{customers: map[string]*sellerStripeCustomer{}, sessions: map[string]*sellerStripeSession{},
-		invoices: map[string]*sellerStripeInvoice{}, replies: map[string]string{}}
+		invoices: map[string]*sellerStripeInvoice{}, replies: map[string]string{}, refunded: map[string]int64{}}
 }
 
 func (s *sellerStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +116,11 @@ func (s *sellerStripe) answer(r *http.Request) (any, int, string) {
 			return nil, http.StatusBadRequest, "No such customer"
 		}
 		return map[string]any{"id": "bps_1", "url": "https://billing.stripe.com/p/session/test_1"}, 0, ""
+	case path[0] == "charges" && get:
+		if s.noCharges {
+			return nil, http.StatusForbidden, "The provided key does not have the required permissions"
+		}
+		return map[string]any{"id": id, "amount_refunded": s.refunded[id]}, 0, ""
 	case path[0] == "invoiceitems":
 		return s.item(r)
 	case path[0] == "invoices":
@@ -216,6 +222,9 @@ func (s *sellerStripe) invoice(r *http.Request, id, action string) (any, int, st
 	if in.status != "draft" {
 		out["hosted_invoice_url"] = "https://invoice.stripe.com/i/" + id
 	}
+	if in.charges > 0 {
+		out["charge"] = "ch_" + id
+	}
 	return out, 0, ""
 }
 
@@ -244,10 +253,10 @@ func (s *sellerStripe) collect() {
 	}
 }
 
-func (s *sellerStripe) refund(id string) {
+func (s *sellerStripe) refund(id string, amount int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refunded += s.invoices[id].paid
+	s.refunded["ch_"+id] += amount
 }
 
 type paidSellerFlow struct {
@@ -437,11 +446,23 @@ func TestPaidSellerFlow(t *testing.T) {
 		t.Fatalf("portal = %+v", portal)
 	}
 
-	// The seller refunds in Stripe: the refunded usage is not billed again.
-	f.stripe.refund(export.InvoiceID)
+	// The seller refunds in Stripe: the invoice stays paid, the customer sees
+	// the refund, and the refunded usage is not billed again.
+	f.stripe.refund(export.InvoiceID, 200)
 	f.sync()
-	if again := f.draft(buyer.ConsumerID, end, http.StatusOK); f.stripe.refunded != 200 || again.ID != late.ID {
-		t.Fatalf("draft after a refund of %d = %+v, want nothing new", f.stripe.refunded, again)
+	statements := paidCall[api.ConsumerBillingStatementsResponse](f, http.MethodGet, "/v1/consumer-billing/paid/statements", buyer.Key, nil, http.StatusOK)
+	refunds := map[string]int64{}
+	for _, st := range statements.Statements {
+		if st.Invoice == nil || st.Invoice.PaymentStatus != "paid" || st.Invoice.AmountRefundedMinor == nil {
+			t.Fatalf("customer's statement after the refund = %+v, want paid with a known refund", st)
+		}
+		refunds[st.ID] = *st.Invoice.AmountRefundedMinor
+	}
+	if len(refunds) != 2 || refunds[statement.ID] != 200 || refunds[late.ID] != 0 {
+		t.Fatalf("refunds = %v, want 200 on %s only", refunds, statement.ID)
+	}
+	if again := f.draft(buyer.ConsumerID, end, http.StatusOK); again.ID != late.ID {
+		t.Fatalf("draft after the refund = %+v, want nothing new", again)
 	}
 
 	paidCall[api.ConsumerBillingCloseResponse](f, http.MethodPost, "/v1/consumer-billing/paid/close", buyer.Key, struct{}{}, http.StatusOK)
@@ -470,5 +491,51 @@ func TestPaidSellerFlowDeclinedCard(t *testing.T) {
 	f.sync()
 	if got := f.customerInvoice(buyer.Key); got.PaymentStatus != "paid" || *got.AmountRemainingMinor != 0 {
 		t.Fatalf("invoice after a new card = %+v, want paid", got)
+	}
+}
+
+// TestPaidSellerFlowRefundChecks: a partial refund shows after a refresh, a
+// key that cannot read charges keeps the payment and the last known refund,
+// and a disconnected Stripe sends the owner nothing about a paid invoice.
+func TestPaidSellerFlowRefundChecks(t *testing.T) {
+	f := newPaidSellerFlow(t)
+	buyer := f.signUp("pm_visa")
+	at := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+	f.use(buyer.ConsumerID, at, 4)
+	statement := f.draft(buyer.ConsumerID, at.Add(time.Minute), http.StatusCreated)
+	export := f.bill(buyer.ConsumerID, statement.ID)
+	f.stripe.collect()
+	refresh := func() api.StatementInvoiceExportResponse {
+		return paidCall[api.StatementInvoiceExportResponse](f, http.MethodPost, "/v1/account/statement-invoices/"+statement.ID+"/refresh", "", nil, http.StatusOK)
+	}
+	f.stripe.noCharges = true
+	if got := refresh(); got.PaymentStatus != "paid" || got.AmountRefundedMinor != nil {
+		t.Fatalf("refresh without access to charges = %+v, want paid and no known refund", got)
+	}
+	f.stripe.noCharges = false
+	f.stripe.refund(export.InvoiceID, 50)
+	if got := refresh(); got.PaymentStatus != "paid" || got.AmountRefundedMinor == nil || *got.AmountRefundedMinor != 50 || *got.AmountPaidMinor != 200 {
+		t.Fatalf("refresh after a partial refund = %+v, want 50 of 200 refunded", got)
+	}
+	f.stripe.noCharges = true
+	f.stripe.refund(export.InvoiceID, 50)
+	f.sync()
+	if got := f.customerInvoice(buyer.Key); got.AmountRefundedMinor == nil || *got.AmountRefundedMinor != 50 {
+		t.Fatalf("invoice after a refused check = %+v, want the last known refund of 50", got)
+	}
+
+	if res := f.e.Do(t, http.MethodDelete, "/v1/account/billing-connections/stripe", nil, nil); res.Code != http.StatusNoContent {
+		t.Fatalf("disconnect: %d %s", res.Code, res.Body)
+	}
+	calls := len(f.stripe.refused)
+	mailer := &apidserver.RecordingMailer{}
+	*(*f.e.S()).Mailer() = mailer
+	f.sync()
+	f.sync()
+	if sent := mailer.Snapshot(); len(sent) != 0 {
+		t.Fatalf("emails after disconnecting = %+v, want none about a paid invoice", sent)
+	}
+	if got := f.customerInvoice(buyer.Key); got.PaymentStatus != "paid" || *got.AmountRefundedMinor != 50 || len(f.stripe.refused) != calls {
+		t.Fatalf("invoice after disconnecting = %+v, want it unchanged and Stripe left alone", got)
 	}
 }

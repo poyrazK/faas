@@ -960,6 +960,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretVersionSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextRunSweep(ctx) })
+		// A listener, not a sweep: open streams rely on it from the start.
+		go srv.runConversationWakes(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextGitSync(ctx) })
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {
@@ -2910,7 +2912,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed, srv.rerunSandboxJobPullRequest)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed, srv)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -3174,25 +3176,30 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 
 	// The retained service-spans writer is independent from optional customer
-	// app-error reporting. Split-box deployments register it on the shared
-	// AppErrors mTLS listener; only the single-box topology needs a dedicated
-	// Unix socket here.
+	// app-error reporting. Compute nodes reach it on the shared AppErrors mTLS
+	// listener. The daemons beside apid (outboundd, a control-plane gateway)
+	// dial the Unix socket in every topology: without it on split-box hosts,
+	// every outbound call's span was lost (2026-12-24).
 	if deps.getenv("FAAS_OTEL_SPANS_WRITER_ENABLED") != "false" {
-		swTarget := cfg.GetSpansWriterTarget(deps.getenv)
-		if isUnixSocketPath(swTarget) {
-			var swLis net.Listener
-			var listenErr error
-			spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, sideDrain, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
-			if listenErr != nil {
-				_ = l.Close()
-				return fmt.Errorf("apid: otel spans writer server: %w", listenErr)
-			}
+		configured := cfg.GetSpansWriterTarget(deps.getenv)
+		swTarget := localSpansWriterTarget(configured)
+		var swLis net.Listener
+		var listenErr error
+		spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, sideDrain, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
+		switch {
+		case listenErr == nil:
 			go func() {
 				log.Info("apid otel spans writer server listening", "target", swTarget)
 				if err := spansWriterSrv.Serve(swLis); err != nil {
 					log.Error("apid otel spans writer serve", "err", err)
 				}
 			}()
+		case swTarget == configured:
+			_ = l.Close()
+			return fmt.Errorf("apid: otel spans writer server: %w", listenErr)
+		default:
+			// Beside the shared listener it carries only local daemons' spans.
+			log.Error("apid local otel spans writer unavailable", "target", swTarget, "err", listenErr)
 		}
 	}
 
@@ -3667,7 +3674,7 @@ func runAdvisoryServer(ctx context.Context, drain *wire.StreamDrain, target stri
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool, checkReruns func(context.Context, state.Account, api.GitHubCheckRerunEvent) error) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool, sandboxJobs bridgeSandboxJobs) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3693,7 +3700,7 @@ func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target
 	// apid_githubd_bridge_enqueued_total on each landed build.
 	// The accessor is nil-receiver safe so the metric stays zero
 	// when ops is nil (test path).
-	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode, checkReruns)
+	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode, sandboxJobs)
 	return srv, lis, nil
 }
 

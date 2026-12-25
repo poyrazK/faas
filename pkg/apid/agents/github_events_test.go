@@ -258,3 +258,58 @@ func TestGitHubEventsRerun(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubEventsPush(t *testing.T) {
+	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},"branch":"main","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	store := newFakeGitHubEventStore(state.AccountActive)
+	var got []api.GitHubPushEvent
+	events := agents.GitHubEvents{Store: store, Allowed: func(state.Account) bool { return true },
+		Pushes: func(_ context.Context, _ state.Account, e api.GitHubPushEvent) error {
+			got = append(got, e)
+			return nil
+		}}
+	if _, err := events.Push(t.Context(), gitHubEventDelivery, 7, []byte(data)); err != nil || len(got) != 1 || got[0].Branch != "main" || len(store.accepted) != 0 {
+		t.Fatalf("pushes %+v, %d published: %v", got, len(store.accepted), err)
+	}
+	for _, bad := range []string{strings.Replace(data, `"main"`, `""`, 1), strings.Replace(data, `"id":42`, `"id":0`, 1), strings.Replace(data, ":7,", ":8,", 1)} {
+		if _, err := events.Push(t.Context(), gitHubEventDelivery, 7, []byte(bad)); !errors.Is(err, api.ErrGitHubEventInvalid) {
+			t.Fatalf("Push(%s) = %v", bad, err)
+		}
+	}
+}
+
+// adr: 20261225190000 — a request to an agent is published once, and starts
+// neither subscriptions nor what watches pull request activity.
+func TestGitHubEventsComment(t *testing.T) {
+	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},` +
+		`"pull_request":{"number":42,"title":"Fix","state":"open","draft":false,"merged":false,"fork":false,` +
+		`"head":{"ref":"fix","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"ref":"main","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},` +
+		`"comment":{"id":9,"author":"ada","agent":"triage","request":"look"}}`
+	store, woken, allowed := newFakeGitHubEventStore(state.AccountActive), 0, true
+	unexpected := func(context.Context, state.Account, api.GitHubPullRequestEvent) error {
+		return errors.New("a comment is no pull request activity")
+	}
+	events := agents.GitHubEvents{Store: store, Allowed: func(state.Account) bool { return allowed }, Notify: func(context.Context) { woken++ }, Observe: unexpected,
+		Subscriptions: func(context.Context, string, string, api.GitHubPullRequestEvent) error {
+			return errors.New("a comment reaches no subscription")
+		}}
+	for _, duplicate := range []bool{false, true} {
+		result, err := events.Comment(t.Context(), gitHubEventDelivery, 7, []byte(data))
+		if err != nil || !result.Published || result.Duplicate != duplicate || woken != 1 || len(store.accepted) != 1 {
+			t.Fatalf("result %+v, woken %d: %v", result, woken, err)
+		}
+	}
+	var envelope eventcontract.Envelope
+	if err := json.Unmarshal(store.accepted[gitHubEventDelivery], &envelope); err != nil || envelope.Type != api.GitHubPullRequestCommentEventType || envelope.Source != api.GitHubEventSource {
+		t.Fatalf("envelope %+v %v", envelope, err)
+	}
+	for _, bad := range []string{strings.Replace(data, `"look"`, `""`, 1), strings.Replace(data, `:7,`, `:8,`, 1), strings.Replace(data, `"state":"open"`, `"state":"closed"`, 1)} {
+		if _, err := events.Comment(t.Context(), gitHubEventDelivery, 7, []byte(bad)); !errors.Is(err, api.ErrGitHubEventInvalid) {
+			t.Fatalf("Comment(%s) = %v", bad, err)
+		}
+	}
+	allowed = false
+	if result, err := events.Comment(t.Context(), gitHubEventDelivery, 7, []byte(data)); err != nil || result.Published || result.Skipped != agents.GitHubEventSkippedNotEnabled {
+		t.Fatalf("outside the rollout: %+v %v", result, err)
+	}
+}

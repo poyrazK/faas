@@ -15,8 +15,14 @@ export type QueueReceiveResponse = {
    */
   queue_binding_id?: string;
   id: string;
-  payload: Record<string, any>;
-  result?: Record<string, any>;
+  /**
+   * The message as sent; any JSON value, including null.
+   */
+  payload: any;
+  /**
+   * What the handler returned; any JSON value, including null.
+   */
+  result?: any;
   /**
    * How the message settled: completed, failed or cancelled. A failed or cancelled message's result is its error.
    */

@@ -202,6 +202,7 @@ from .ai_supplied_model_output_limit_field import AISuppliedModelOutputLimitFiel
 from .ai_task_agent_pins import AITaskAgentPins
 from .ai_task_assignment import AITaskAssignment
 from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
 from .ai_task_config import AITaskConfig
 from .ai_task_fallback_arm import AITaskFallbackArm
 from .ai_task_fallback_group import AITaskFallbackGroup
@@ -226,7 +227,6 @@ from .ai_task_recommendation_action import AITaskRecommendationAction
 from .ai_task_report import AITaskReport
 from .ai_task_rollout import AITaskRollout
 from .ai_task_rollout_config import AITaskRolloutConfig
-from .ai_task_rollout_config_ci import AITaskRolloutConfigCi
 from .ai_task_rollout_decision import AITaskRolloutDecision
 from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
 from .ai_task_rollout_launch import AITaskRolloutLaunch
@@ -7267,7 +7267,6 @@ from .queue_dead_letter_message import QueueDeadLetterMessage
 from .queue_dead_letter_response import QueueDeadLetterResponse
 from .queue_lease_message import QueueLeaseMessage
 from .queue_lease_message_headers import QueueLeaseMessageHeaders
-from .queue_lease_message_payload import QueueLeaseMessagePayload
 from .queue_lease_receipt_failure import QueueLeaseReceiptFailure
 from .queue_lease_receipt_failure_reason import QueueLeaseReceiptFailureReason
 from .queue_lease_receipts_request import QueueLeaseReceiptsRequest
@@ -7277,8 +7276,6 @@ from .queue_lease_response import QueueLeaseResponse
 from .queue_peek_message import QueuePeekMessage
 from .queue_peek_response import QueuePeekResponse
 from .queue_receive_response import QueueReceiveResponse
-from .queue_receive_response_payload import QueueReceiveResponsePayload
-from .queue_receive_response_result import QueueReceiveResponseResult
 from .queue_release_requirements import QueueReleaseRequirements
 from .queue_release_requirements_additional_property import QueueReleaseRequirementsAdditionalProperty
 from .queue_send_batch_message import QueueSendBatchMessage
@@ -9749,6 +9746,7 @@ __all__ = (
     "AITaskAgentPins",
     "AITaskAssignment",
     "AITaskAssignmentArm",
+    "AITaskCIEvidence",
     "AITaskConfig",
     "AITaskFallbackArm",
     "AITaskFallbackGroup",
@@ -9773,7 +9771,6 @@ __all__ = (
     "AITaskReport",
     "AITaskRollout",
     "AITaskRolloutConfig",
-    "AITaskRolloutConfigCi",
     "AITaskRolloutDecision",
     "AITaskRolloutDecisionAction",
     "AITaskRolloutLaunch",
@@ -16458,7 +16455,6 @@ __all__ = (
     "QueueDeadLetterResponse",
     "QueueLeaseMessage",
     "QueueLeaseMessageHeaders",
-    "QueueLeaseMessagePayload",
     "QueueLeaseReceiptFailure",
     "QueueLeaseReceiptFailureReason",
     "QueueLeaseReceiptsRequest",
@@ -16468,8 +16464,6 @@ __all__ = (
     "QueuePeekMessage",
     "QueuePeekResponse",
     "QueueReceiveResponse",
-    "QueueReceiveResponsePayload",
-    "QueueReceiveResponseResult",
     "QueueReleaseRequirements",
     "QueueReleaseRequirementsAdditionalProperty",
     "QueueSendBatchMessage",
