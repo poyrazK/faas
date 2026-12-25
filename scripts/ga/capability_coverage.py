@@ -218,7 +218,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-context|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -445,7 +445,8 @@ PRIORITY_RULES = [
     # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
     # development credentials and CI, task studies and canaries, agent
     # checks and support trials are AI gateway extensions.
-    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
+    (r"ai-development|ai-model-comparisons|ai-task-(studies|canaries)|ai-rollouts|^ai (dev|studies|task-canaries)|"
+     r"ai-routes/.*/comparisons|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI evaluation"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.

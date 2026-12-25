@@ -118,6 +118,9 @@ func (h *Handler) ProcessPullRequestRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if run.Workflow != "" {
+		return h.processPullRequestPipeline(ctx, store, run)
+	}
 	// The key finds a job whose admission committed before the run recorded it.
 	job, err := h.Jobs.SandboxJobByKey(ctx, run.AccountID, run.Key())
 	switch {
@@ -126,7 +129,13 @@ func (h *Handler) ProcessPullRequestRun(ctx context.Context) error {
 	case err == nil && job.View().Done():
 		return settlePullRequestRun(ctx, store, run, job)
 	case err == nil:
-		return h.watchPullRequestRun(ctx, store, run, job)
+		return h.watchPullRequestRun(ctx, store, run, func() error {
+			if job.CancelRequested {
+				return nil
+			}
+			_, err := h.Jobs.CancelSandboxJob(ctx, run.AccountID, job.ID)
+			return err
+		})
 	case !errors.Is(err, agentstore.ErrNotFound):
 		return err
 	case run.StopReason != "":
@@ -158,20 +167,26 @@ func pullRequestVerdict(job agentstore.SandboxJob) (string, string) {
 		return agentstore.SandboxJobPullRequestSuccess, ""
 	case result.State == api.SandboxJobCancelled:
 		return agentstore.SandboxJobPullRequestCancelled, "job_cancelled"
-	case reason == api.CodeSandboxJobQueueTimeout || reason == api.SandboxJobFailureTimeBudget || reason == api.SandboxJobFailureSessionExpired:
-		return agentstore.SandboxJobPullRequestTimedOut, reason
 	case reason == "" && result.Diagnostic != nil:
 		reason = result.Diagnostic.Category
 	}
-	return agentstore.SandboxJobPullRequestFailure, reason
+	return pullRequestFailure(reason), reason
 }
 
-func (h *Handler) watchPullRequestRun(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, job agentstore.SandboxJob) error {
+// pullRequestFailure is the Check result of a failure reason.
+func pullRequestFailure(reason string) string {
+	switch reason {
+	case api.CodeSandboxJobQueueTimeout, api.SandboxJobFailureTimeBudget, api.SandboxJobFailureSessionExpired:
+		return agentstore.SandboxJobPullRequestTimedOut
+	}
+	return agentstore.SandboxJobPullRequestFailure
+}
+
+// watchPullRequestRun follows a running job or pipeline, which cancel stops.
+func (h *Handler) watchPullRequestRun(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, cancel func() error) error {
 	if run.StopReason != "" {
-		if !job.CancelRequested {
-			if _, err := h.Jobs.CancelSandboxJob(ctx, run.AccountID, job.ID); err != nil {
-				return err
-			}
+		if err := cancel(); err != nil {
+			return err
 		}
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
 	}
@@ -209,7 +224,7 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 		return finish(agentstore.SandboxJobPullRequestFailure, reason)
 	}
 	trigger, repositoryID, err := store.SandboxJobTriggerSource(ctx, run.AccountID, run.Definition)
-	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && repositoryID != run.RepositoryID {
+	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrSandboxJobTriggerNotFound) || err == nil && (repositoryID != run.RepositoryID || trigger.Workflow != run.Workflow || !slices.Contains(trigger.Matrix.Combinations(), run.Matrix)) {
 		return finish(agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved)
 	}
 	if err != nil {
@@ -233,6 +248,9 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	}
 	if live > 0 {
 		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestPollDelay, "")
+	}
+	if run.Workflow != "" {
+		return h.startPullRequestPipeline(ctx, store, run)
 	}
 	return h.startPullRequestJob(ctx, store, run)
 }
@@ -329,7 +347,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 		return err
 	}
 	job, err := h.admitJob(r, acct, run.Key(), agentstore.SandboxJobInput{
-		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink,
+		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink, Matrix: run.Matrix,
 	})
 	if err == nil {
 		return store.StartSandboxJobPullRequestRun(ctx, run, job)
@@ -348,7 +366,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 }
 
 // pullRequestConcurrency separates pull requests, pushed branches and schedules
-// in every group but a queue, which protects a shared resource. The space keeps the group apart from any a
+// in every group but a queue, and the combinations of a matrix from each other. A queue protects a shared resource. The space keeps the group apart from any a
 // customer can name.
 func pullRequestConcurrency(c *api.SandboxJobConcurrency, run agentstore.SandboxJobPullRequestRun) *api.SandboxJobConcurrency {
 	if c == nil || c.Policy == api.SandboxJobQueueFIFO {
@@ -360,6 +378,9 @@ func pullRequestConcurrency(c *api.SandboxJobConcurrency, run agentstore.Sandbox
 		scoped.Group += " " + run.Event + "/" + hex.EncodeToString(sum[:8])
 	} else {
 		scoped.Group += " pull/" + strconv.FormatInt(run.Number, 10)
+	}
+	if run.Matrix != "" {
+		scoped.Group += " " + run.Matrix
 	}
 	return &scoped
 }

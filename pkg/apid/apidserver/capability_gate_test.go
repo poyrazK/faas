@@ -279,9 +279,14 @@ func TestCapabilitySettingsRefuseFieldsTheirFlagHides(t *testing.T) {
 	if prob := srv.CheckManifestSettings(acct, &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindCron}}}); prob != nil {
 		t.Fatalf("a cron trigger (GA crons) must pass: %+v", prob)
 	}
-	prob := srv.CheckManifestSettings(acct, &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindKafka}}})
+	kafka := &gregalemanifest.Manifest{Triggers: []gregalemanifest.Trigger{{Kind: gregalemanifest.TriggerKindKafka}}}
+	if prob := srv.CheckManifestSettings(acct, kafka); prob != nil {
+		t.Fatalf("a Kafka trigger (beta event triggers) must pass: %+v", prob)
+	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "event-triggers"), platformflags.Definition{Enabled: true, Default: false})
+	prob := srv.CheckManifestSettings(acct, kafka)
 	if prob == nil || prob.Code != api.CodeCapabilityNotReleased {
-		t.Fatalf("a Kafka trigger (preview event triggers) must be refused, got %+v", prob)
+		t.Fatalf("a Kafka trigger with its flag off must be refused, got %+v", prob)
 	}
 }
 

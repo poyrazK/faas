@@ -392,6 +392,7 @@ sql:
       - "pkg/state/audit_anchor_queries.sql"
       - "pkg/state/audit_outbox_delivery_queries.sql"
       - "pkg/state/storage_object_deletion_queries.sql"
+      - "pkg/state/shared_image_queries.sql"
       - "pkg/state/stored_workflow_live_queries.sql"
       - "pkg/state/billing_run_product_queries.sql"
       - "pkg/state/binding_verification_run_queries.sql"

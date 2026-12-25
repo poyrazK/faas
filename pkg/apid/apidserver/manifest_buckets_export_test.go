@@ -27,3 +27,8 @@ func (s *server) CheckManifestBucketsForTest(ctx context.Context, acct state.Acc
 func (s *server) ObjectStorageMaxBucketsPerAppForTest() int {
 	return s.object.Host.ObjectStorage().MaxBucketsPerApp
 }
+
+// ReleasedManifestBucketsForTest returns the buckets a deploy resolves for app.
+func (s *server) ReleasedManifestBucketsForTest(ctx context.Context, app state.App, bucket object.ManifestBucket) ([]object.ManifestBucket, error) {
+	return s.releasedManifestBuckets(ctx, app, app.Slug, []resolvedManifestBucket{{appSlug: app.Slug, bucket: bucket}})
+}

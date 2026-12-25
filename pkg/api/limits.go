@@ -14299,6 +14299,16 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentConversationsPerAccount is how many conversations with hosted
+	// agents an account may have open (ADR-20261224213000), and
+	// AgentConversationWorkspacesKept how many of them keep their files: past
+	// it the longest idle one goes on from its transcript.
+	AgentConversationsPerAccount    = [4]int{0, 100, 1000, 10000}
+	AgentConversationWorkspacesKept = [4]int{0, 20, 200, 1000}
+	// AgentConversationStreamsPerAccount is how many conversations an account
+	// and its users may follow at once on one apid.
+	AgentConversationStreamsPerAccount = [4]int{0, 25, 100, 300}
+
 	// AgentResultMaxBytes caps a run's inline output/result.json.
 	AgentResultMaxBytes = [4]int{0, 64 << 10, 256 << 10, 1 << 20}
 
@@ -14439,6 +14449,11 @@ const (
 	SandboxJobScheduleLateSeconds    = 3600
 	SandboxJobScheduleRetrySeconds   = 60
 	SandboxJobScheduleCronMaxBytes   = 128
+	// Matrix runs: the variables, the combinations that each start a job, and
+	// the length of one combination, which is part of its Check's name.
+	SandboxJobMatrixVariablesMax  = 3
+	SandboxJobMatrixRunsMax       = 16
+	SandboxJobMatrixLabelMaxBytes = 100
 	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
@@ -14517,6 +14532,13 @@ const (
 	// ADR-382). The input files are the rendered prompt, the event and
 	// earlier steps' small files; a checkout comes on the input drive.
 	AgentRunInputFilesMax = 64
+	// AgentRunAttemptsMax is how many times one run may start on a machine:
+	// a run whose machine is lost before it acts outside its VM starts once
+	// more (ADR-20261224110000).
+	AgentRunAttemptsMax = 2
+	// AgentRunRestartDelaySec is how long a restarted run waits for a machine:
+	// time for a daemon to come back, or for a dead node to be taken out.
+	AgentRunRestartDelaySec = 30
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
@@ -14569,6 +14591,45 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
+	// after its last message and holds AgentConversationMessagesMax messages,
+	// replies included; AgentConversationQueuedMax may wait behind a running
+	// turn. AgentConversationHistoryMaxBytes bounds the earlier messages put
+	// in front of a new one when the harness does not hold them; with
+	// AgentConversationMessageMaxBytes it stays under AgentRunPromptMaxBytes.
+	// AgentConversationBatch is how many conversations one sweep handles.
+	AgentConversationRetentionDays   = 30
+	AgentConversationMessagesMax     = 2000
+	AgentConversationQueuedMax       = 10
+	AgentConversationMessageMaxBytes = 32 << 10
+	AgentConversationHistoryMaxBytes = 24 << 10
+	AgentConversationReplyMaxBytes   = 64 << 10
+	AgentConversationBatch           = 100
+	// AgentConversationDraftMaxBytes bounds the live text of a running turn,
+	// AgentConversationStreamPollMillis is how often a stream looks for more
+	// while a turn runs, and AgentConversationStreamIdlePollMillis while none
+	// does. A stream lasts AgentRunEventStreamMaxSec.
+	AgentConversationDraftMaxBytes        = 32 << 10
+	AgentConversationStreamPollMillis     = 400
+	AgentConversationStreamIdlePollMillis = 2000
+	// A browser token (ADR-20261224213000 §10) lasts AgentConversationTokenTTLSec
+	// unless asked otherwise and at most AgentConversationTokenMaxTTLSec, and
+	// sends AgentConversationTokenMessages messages, at most
+	// AgentConversationTokenMaxMessages: with the run's spend cap that bounds
+	// what a stranger can spend. AgentConversationBrowserPerMinute is how many
+	// messages browsers may send in one conversation, AgentConversationTokensMax
+	// how many live tokens one has, and AgentConversationTokenStreams how many
+	// streams a token holds open on one host.
+	AgentConversationTokenTTLSec            = 3600
+	AgentConversationTokenMaxTTLSec         = 24 * 3600
+	AgentConversationTokenMessages          = 50
+	AgentConversationTokenMaxMessages       = 500
+	AgentConversationTokenOriginsMax        = 10
+	AgentConversationTokensMax              = 20
+	AgentConversationTokenStreams           = 3
+	AgentConversationBrowserPerMinute       = 10
+	AgentConversationTokenRequestsPerSecond = 5
+	AgentConversationTokenRequestBurst      = 20
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10
