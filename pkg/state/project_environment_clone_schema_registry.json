@@ -27254,6 +27254,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "has_session",
@@ -27273,6 +27274,67 @@
       "created_at",
       "from_run_id",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "agent_version",
+      "checkout_commit",
+      "checkout_installation_id",
+      "checkout_repository",
+      "created_at",
+      "dedupe_key",
+      "deleted_at",
+      "expires_at",
+      "id",
+      "input_untrusted",
+      "inputs",
+      "last_message_at",
+      "next_seq",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_messages",
+    "columns": [
+      "content",
+      "conversation_id",
+      "created_at",
+      "dedupe_key",
+      "error_code",
+      "role",
+      "run_id",
+      "seq",
+      "truncated",
+      "untrusted"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_drafts",
+    "columns": [
+      "call_id",
+      "content",
+      "run_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_tokens",
+    "columns": [
+      "allowed_origins",
+      "conversation_id",
+      "created_at",
+      "expires_at",
+      "id",
+      "messages_left",
+      "token_hash"
     ],
     "kind": "operational"
   },
