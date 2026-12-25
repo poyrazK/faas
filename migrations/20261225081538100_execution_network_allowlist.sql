@@ -1,4 +1,4 @@
--- filename: 20261224210152100_execution_network_allowlist.sql
+-- filename: 20261225081538100_execution_network_allowlist.sql
 -- migration-compat: expand
 -- ADR-20261224160000: a run may reach the domain names it lists. Every existing
 -- row satisfies the wider CHECKs, and no moment is without one.
