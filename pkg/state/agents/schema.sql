@@ -2386,7 +2386,54 @@ CREATE TABLE agent_run_workspaces (
  size_bytes bigint,
  has_session boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL,
+ conversation_id uuid
+);
+CREATE TABLE agent_conversations (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ agent_version integer NOT NULL,
+ tenant_id uuid,
+ dedupe_key text,
+ inputs jsonb NOT NULL DEFAULT '{}',
+ checkout_repository text,
+ checkout_commit text,
+ checkout_installation_id bigint,
+ input_untrusted boolean NOT NULL DEFAULT false,
+ next_seq bigint NOT NULL DEFAULT 1,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ last_message_at timestamptz,
+ expires_at timestamptz NOT NULL,
+ deleted_at timestamptz
+);
+CREATE TABLE agent_conversation_tokens (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ conversation_id uuid NOT NULL,
+ token_hash bytea NOT NULL,
+ allowed_origins text[] NOT NULL,
+ messages_left integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_conversation_drafts (
+ run_id uuid PRIMARY KEY,
+ call_id uuid NOT NULL,
+ content text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_conversation_messages (
+ conversation_id uuid NOT NULL,
+ seq bigint NOT NULL,
+ role text NOT NULL,
+ content text NOT NULL,
+ truncated boolean NOT NULL DEFAULT false,
+ untrusted boolean NOT NULL DEFAULT false,
+ dedupe_key text,
+ run_id uuid,
+ error_code text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (
  run_id uuid PRIMARY KEY,
