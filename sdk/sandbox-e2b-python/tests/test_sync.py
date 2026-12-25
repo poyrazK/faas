@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import gzip
 import hashlib
 import io
@@ -27,6 +28,7 @@ from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException, ke
 from gregale_sandbox_e2b import chunks as ch
 from gregale_sandbox_e2b import syncdirs as sd
 from gregale_sandbox_e2b import wsync as w
+from gregale_sandbox_e2b.api import clock_offset
 from gregale_sandbox_e2b.synckeep import Bases, HashFile
 from gregale_sandbox_e2b.textmerge import merge_text
 
@@ -560,6 +562,62 @@ class SandboxSyncTest(unittest.TestCase):
         fake = FakeSandbox(self.remote)
         fake.dirs = dirs
         return Sandbox.connect(ID, **fake.opts()).sync(self.local, state_dir=self.state, **opts)
+
+    def test_a_fork_compares_with_its_sources_last_sync(self) -> None:
+        for link in ({"forked_from": ID}, {"checkpoint_id": "cp-1"}):
+            with self.subTest(link):
+                self.tearDown()
+                self.setUp()
+                for p, text in {"a.txt": "one\ntwo\nthree\n", "b.txt": "b", "c.txt": "c", "gone.txt": "g"}.items():
+                    put(self.local, p, text)
+                self.assertIsNone(self.sync().inherited_from)
+                taken = datetime.datetime.fromtimestamp(time.time() + 0.001, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+                def start(sandbox_id: str) -> Tuple[Any, str]:
+                    workspace = tempfile.mkdtemp()
+                    self.addCleanup(shutil.rmtree, workspace, ignore_errors=True)
+                    shutil.copytree(self.remote, workspace, dirs_exist_ok=True)
+                    fake = FakeSandbox(workspace)
+
+                    def transport(method: str, url: str, *rest: Any) -> Any:
+                        if url.endswith("/v1/sandbox-checkpoints/cp-1"):
+                            return _json(200, {"source_sandbox_id": ID, "created_at": taken})
+                        res = fake.transport(method, url.replace(sandbox_id, ID), *rest)
+                        if not url.endswith(f"/v1/sandboxes/{sandbox_id}"):
+                            return res
+                        return _json(200, {**json.loads(res.read()), "id": sandbox_id, "created_at": taken, **link})
+
+                    return Sandbox.connect(sandbox_id, **{**fake.opts(), "transport": transport}), workspace
+
+                fork, forked = start("1b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10")
+                stale, _ = start("2b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10")
+                put(self.local, "a.txt", "ONE\ntwo\nthree\n")
+                put(self.local, "c.txt", "mine")
+                put(forked, "a.txt", "one\ntwo\nTHREE\n")
+                put(forked, "b.txt", "fork")
+                os.remove(os.path.join(forked, "gone.txt"))
+                r = fork.sync(self.local, state_dir=self.state)
+                self.assertTrue(r.applied, r.conflicts)
+                self.assertEqual(r.inherited_from, ID)
+                for d in (self.local, forked):
+                    self.assertEqual([read(d, p) for p in ("a.txt", "b.txt", "c.txt")], ["ONE\ntwo\nTHREE\n", "fork", "mine"])
+                    self.assertFalse(os.path.exists(os.path.join(d, "gone.txt")))
+
+                # Synced again since the fork was taken: its older files are
+                # not edits.
+                time.sleep(0.005)
+                self.assertTrue(self.sync(on_conflict="local").applied)
+                r = stale.sync(self.local, state_dir=self.state)
+                self.assertFalse(r.applied)
+                self.assertEqual([c.path for c in r.conflicts], ["a.txt", "b.txt", "c.txt"])
+                self.assertEqual(read(self.local, "b.txt"), "fork")
+
+    def test_clock_offset_trusts_this_clock_within_the_headers_second(self) -> None:
+        date, at = "Fri, 25 Dec 2026 10:00:00 GMT", datetime.datetime(2026, 12, 25, 10, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(clock_offset(at + 0.5, at + 0.7, date), 0)
+        self.assertEqual(clock_offset(at - 60, at - 59, date), 59)
+        self.assertEqual(clock_offset(at + 60, at + 61, date), -59)
+        self.assertEqual(clock_offset(at, at, None), 0)
 
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
