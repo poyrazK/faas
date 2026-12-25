@@ -1782,6 +1782,8 @@ type SandboxJobPullRequestRun struct {
 	Branch              string
 	HeadSha             string
 	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1814,6 +1816,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
 	Matrix           []byte
+	Workflow         string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
@@ -2125,6 +2128,18 @@ type SandboxSessionDomain struct {
 	Domain    string
 	Refused   string
 	FirstSeen pgtype.Timestamptz
+}
+
+type SandboxSessionEgress struct {
+	SandboxID              pgtype.UUID
+	AccountID              pgtype.UUID
+	NodeID                 string
+	CounterTxBytes         int64
+	CounterInternalTxBytes int64
+	TxBytes                int64
+	InternalTxBytes        int64
+	MeteredTxBytes         int64
+	ObservedAt             pgtype.Timestamptz
 }
 
 type SandboxSessionUsage struct {
@@ -2443,6 +2458,7 @@ type UsageMinute struct {
 	InstanceID pgtype.UUID
 	Minute     pgtype.Timestamptz
 	MbSeconds  int64
+	NetTxBytes int64
 	MeterKind  string
 	SandboxID  pgtype.UUID
 }
