@@ -6,11 +6,13 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="AITaskRolloutConfigCi")
+T = TypeVar("T", bound="AITaskCIEvidence")
 
 
 @_attrs_define
-class AITaskRolloutConfigCi:
+class AITaskCIEvidence:
+    """The CI run that passed an approved fixture suite."""
+
     run: str
     suite: str
     version: int
@@ -57,7 +59,7 @@ class AITaskRolloutConfigCi:
 
         passed = d.pop("passed")
 
-        ai_task_rollout_config_ci = cls(
+        ai_task_ci_evidence = cls(
             run=run,
             suite=suite,
             version=version,
@@ -65,8 +67,8 @@ class AITaskRolloutConfigCi:
             passed=passed,
         )
 
-        ai_task_rollout_config_ci.additional_properties = d
-        return ai_task_rollout_config_ci
+        ai_task_ci_evidence.additional_properties = d
+        return ai_task_ci_evidence
 
     @property
     def additional_keys(self) -> list[str]:
