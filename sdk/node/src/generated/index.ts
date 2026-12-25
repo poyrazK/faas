@@ -3708,12 +3708,15 @@ export type { ProjectEnvironmentConfigDiffResponse } from './models/ProjectEnvir
 export type { ProjectEnvironmentConfigResponse } from './models/ProjectEnvironmentConfigResponse.js';
 export type { ProjectEnvironmentConfigVersion } from './models/ProjectEnvironmentConfigVersion.js';
 export type { ProjectEnvironmentConfigVersionsResponse } from './models/ProjectEnvironmentConfigVersionsResponse.js';
+export type { ProjectEnvironmentDeletionPlan } from './models/ProjectEnvironmentDeletionPlan.js';
+export type { ProjectEnvironmentDeletionResource } from './models/ProjectEnvironmentDeletionResource.js';
 export type { ProjectEnvironmentDiffResponse } from './models/ProjectEnvironmentDiffResponse.js';
 export type { ProjectEnvironmentDomainDiffResponse } from './models/ProjectEnvironmentDomainDiffResponse.js';
 export type { ProjectEnvironmentDomainResponse } from './models/ProjectEnvironmentDomainResponse.js';
 export type { ProjectEnvironmentEdgePolicyDiffResponse } from './models/ProjectEnvironmentEdgePolicyDiffResponse.js';
 export type { ProjectEnvironmentEdgePolicyResponse } from './models/ProjectEnvironmentEdgePolicyResponse.js';
 export type { ProjectEnvironmentEdgeRuleResponse } from './models/ProjectEnvironmentEdgeRuleResponse.js';
+export type { ProjectEnvironmentInclude } from './models/ProjectEnvironmentInclude.js';
 export type { ProjectEnvironmentPromotionChange } from './models/ProjectEnvironmentPromotionChange.js';
 export type { ProjectEnvironmentPromotionListResponse } from './models/ProjectEnvironmentPromotionListResponse.js';
 export type { ProjectEnvironmentPromotionPreviewResponse } from './models/ProjectEnvironmentPromotionPreviewResponse.js';
