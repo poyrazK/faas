@@ -90,7 +90,10 @@
   prepared network against 664 ms (640-724) built inline; every prepared
   start claimed a spare and leakcheck stayed clean. Prod's host wake gap
   (84 against 23 ms) suggests a larger saving on the platform nodes; turning
-  the switch on is the owner's decision after measuring there.
+  the switch on is the owner's decision after measuring there. **Turned on in
+  the group_vars (2026-12-25):** on prod the inline build took 34-37 ms p50,
+  overlapping the VM's launch, and all 342 starts in half an hour missed
+  the cache (ADR-20261128180407 amendment 5).
 - **Bridge identity:** Enabling the cache pins the bridge's current MAC address
   without changing its value. Automatic MAC selection from newly attached
   veth ports can invalidate running namespaces' cached gateway MACs. A first

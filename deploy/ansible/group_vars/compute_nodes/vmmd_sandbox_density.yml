@@ -41,9 +41,10 @@ vmmd_sandbox_freeze_drop_caches: true
 
 # vmmd_prepared_sandbox_networks (ADR-149 amendment 2026-12-21): registries-
 # and web-mode sandbox sessions claim prepared networks rendered for their
-# mode instead of building one inline. Off until measured; turning it on is
-# the owner's call.
-vmmd_prepared_sandbox_networks: false
+# mode instead of building one inline. On production 2026-12-25 that build took
+# 34-37 ms p50, overlapping the VM's launch, and every session missed the
+# cache. Sessions share the FAAS_PREPARED_NETWORKS spares with apps.
+vmmd_prepared_sandbox_networks: true
 
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
