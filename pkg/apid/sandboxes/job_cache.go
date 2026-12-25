@@ -59,8 +59,12 @@ func (h *Handler) restoreJobCachePath(ctx context.Context, job *agentstore.Sandb
 		digest := sha256.Sum256(contents)
 		fileHash = hex.EncodeToString(digest[:])
 	}
+	// The job saves only under its own digest.
 	entry.Digest = jobCacheDigest(job, c.Key, entry.Result.Path, fileHash)
 	id, err := store.LookupSandboxJobCache(ctx, job.AccountID, entry.Digest)
+	if base := baseBranchCacheDigest(job, c.Key, entry.Result.Path, fileHash); base != "" && errors.Is(err, agentstore.ErrNotFound) {
+		id, err = store.LookupSandboxJobCache(ctx, job.AccountID, base)
+	}
 	if errors.Is(err, agentstore.ErrNotFound) {
 		entry.Result.Status = api.SandboxJobCacheMiss
 		return
@@ -83,14 +87,28 @@ func (h *Handler) restoreJobCachePath(ctx context.Context, job *agentstore.Sandb
 // cache. A pull request run names its commit, so its number replaces the ref:
 // pushes share a cache that no branch or other pull request can read. Snapshot jobs are isolated by source, even within the same account.
 func jobCacheDigest(job *agentstore.SandboxJob, key, dir, fileHash string) string {
+	ref := any(job.Request.Ref)
+	if pr := job.Request.PullRequest; pr != nil {
+		ref = map[string]int64{"pull": pr.Number} // Never equal to a ref.
+	}
+	return jobCacheRefDigest(job, ref, key, dir, fileHash)
+}
+
+// baseBranchCacheDigest names the cache that a run of the pull request's base
+// branch saved for the same files, or is empty.
+func baseBranchCacheDigest(job *agentstore.SandboxJob, key, dir, fileHash string) string {
+	pr := job.Request.PullRequest
+	if pr == nil || pr.BaseBranch == "" {
+		return ""
+	}
+	return jobCacheRefDigest(job, pr.BaseBranch, key, dir, fileHash)
+}
+
+func jobCacheRefDigest(job *agentstore.SandboxJob, ref any, key, dir, fileHash string) string {
 	req := job.Request
 	build := ""
 	if req.TemplateBuild != nil {
 		build = req.TemplateBuild.BuildID
-	}
-	ref := any(req.Ref)
-	if req.PullRequest != nil {
-		ref = map[string]int64{"pull": req.PullRequest.Number} // Never equal to a ref.
 	}
 	fields, _ := json.Marshal([]any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash})
 	digest := sha256.Sum256(fields)
