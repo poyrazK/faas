@@ -60,7 +60,8 @@ starts for more traffic as it does for any function.
 - A request that is cancelled while it waits leaves the batch. Once the batch
   runs, it is stopped only when all of its requests were cancelled: `signal` in
   the second argument aborts in Node, and an `async` handler's task is
-  cancelled in Python.
+  cancelled in Python. A plain `def` handler in Python cannot be interrupted:
+  its batch still contains a cancelled request and always runs to the end.
 
 In Node the second argument also has `contexts`, each request's own `ctx`.
 Python passes them as the second list.
