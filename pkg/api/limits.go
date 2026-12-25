@@ -14537,7 +14537,8 @@ const (
 	// AgentRunUsageFloorMB is the private memory an unpaused second of an
 	// agent run counts at when it uses less (ADR-20261027090011 floor,
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
-	// billable_mb_ms; nothing bills that yet (rollout step 2).
+	// billable_mb_ms, which apid meters into the sandbox running-time meter
+	// (ADR-20261214155209 amendment 3).
 	AgentRunUsageFloorMB = 256
 	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
 	// per measured GB-hour of billable private memory. 1 for sandbox sessions
