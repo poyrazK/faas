@@ -1,4 +1,4 @@
--- filename: 20261225102433100_agent_conversations.sql
+-- filename: 20261225134608100_agent_conversations.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

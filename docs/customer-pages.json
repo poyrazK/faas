@@ -60,6 +60,7 @@
     {"path": "migrate-docker-volume-uploads-to-s3", "external": true},
     {"path": "postgres-migration-role-vs-app-role", "external": true},
     {"path": "product-control", "source": "docs/product-control.md", "unpublished": "internal capability (product_control platform flag); publish at beta"},
+    {"path": "product-control-customer-mcp", "source": "docs/product-control-customer-mcp.md", "unpublished": "internal capability (product_control platform flag) behind product_control_customer_mcp_enabled; publish with product-control"},
     {"path": "apps", "source": "docs/apps.md"},
     {"path": "route-splits", "source": "docs/route-splits.md"},
     {"path": "app-restart", "source": "docs/app-restart.md"},
