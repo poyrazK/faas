@@ -22533,6 +22533,20 @@ type SandboxPrivateApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxPrivateCaller struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	AddressIndex           int32
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateCallerCursor struct {
+	AppID     pgtype.UUID
+	LastIndex int32
+}
+
 type SandboxPrivateMember struct {
 	SandboxID pgtype.UUID
 	AccountID pgtype.UUID

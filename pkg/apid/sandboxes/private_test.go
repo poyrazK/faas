@@ -4,10 +4,13 @@
 package sandboxes_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,6 +73,64 @@ func TestSandboxPrivateAccessAdmission(t *testing.T) {
 	}
 }
 
+// adr: 20261225075804 §2, §3, §5 — letting apps in, organizations' apps and
+// tenants' sessions each have a switch, and an organization's app needs the
+// person: a browser session or the key of an interactive sign-in.
+func TestSandboxPrivateSharedAccessAdmission(t *testing.T) {
+	const apps = `{"preset":"codex","private":{"apps":[{"app":"acme-api"},{"app":"mine"}]}}`
+	const callers = `{"preset":"codex","private":{"callers":[{"app":"acme-api","environment":"staging"}]}}`
+	const tenant = `{"preset":"codex","tenant":"11111111-2222-3333-4444-555555555555","private":{"callers":[{"app":"acme-api"}]}}`
+	owner := account
+	login := &state.APIKey{ID: sandboxCLIAccountKeyID, OrgID: "personal", Label: api.CLILoginKeyLabel, Scopes: []string{api.ScopeAdmin}}
+	plain := &state.APIKey{ID: sandboxCLIAccountKeyID, OrgID: "personal", Scopes: []string{api.ScopeAdmin}}
+	for _, tc := range []struct {
+		name, body                    string
+		key                           *state.APIKey
+		callersOff, orgsOff, tenantOn bool
+		lookupFails                   bool
+		status                        int
+		orgApps                       []string
+	}{
+		{name: "browser session", body: apps, status: http.StatusCreated, orgApps: []string{"org-app"}},
+		{name: "sign-in key", body: callers, key: login, status: http.StatusCreated, orgApps: []string{"org-app"}},
+		{name: "API key", body: callers, key: plain, status: http.StatusCreated},
+		{name: "organizations off", body: callers, orgsOff: true, status: http.StatusCreated},
+		{name: "callers off", body: callers, callersOff: true, status: http.StatusUnprocessableEntity},
+		{name: "tenants off", body: tenant, status: http.StatusUnprocessableEntity},
+		{name: "tenant", body: tenant, tenantOn: true, status: http.StatusCreated},
+		{name: "a tenant's own key", body: callers, key: &state.APIKey{ID: sandboxCLIAccountKeyID, PlatformTenantID: "t", Scopes: []string{api.ScopeAdmin}}, tenantOn: true, status: http.StatusForbidden},
+		{name: "lookup fails", body: apps, lookupFails: true, status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.h.PrivateApps, f.h.PrivateCallers, f.h.PrivateOrgApps, f.h.PrivateTenants = true, !tc.callersOff, !tc.orgsOff, tc.tenantOn
+			f.h.Orgs = personalOrgs{"personal": {ID: "personal", Personal: true, PersonalOwnerAccountID: &owner}}
+			f.h.ReadableOrgApp = func(_ context.Context, by, name string) (string, error) {
+				if tc.lookupFails {
+					return "", errors.New("database down")
+				}
+				if by == account && name == "acme-api" {
+					return "org-app", nil
+				}
+				return "", nil
+			}
+			status, problem, _ := f.createAs(tc.key, tc.body)
+			if status != tc.status {
+				t.Fatalf("got %d %+v", status, problem)
+			}
+			if status != http.StatusCreated {
+				if len(f.store.sessions) != 0 {
+					t.Fatal("a refused session was stored")
+				}
+				return
+			}
+			if a := f.store.admitted; a.Private == nil || !slices.Equal(a.ReadableOrgApps, tc.orgApps) {
+				t.Fatalf("admitted %+v with %v", a.Private, a.ReadableOrgApps)
+			}
+		})
+	}
+}
+
 func TestSandboxPrivateStoreRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
@@ -91,11 +152,11 @@ func TestSandboxPrivateStoreRefusals(t *testing.T) {
 
 func TestSandboxPrivateView(t *testing.T) {
 	f := newFixture(t)
-	f.h.PrivateApps, f.h.PrivateGroups = true, true
-	_, _, sb := f.createAs(nil, `{"preset":"codex","private":{"apps":[{"app":"billing"},{"app":"billing","environment":"staging"}],"group":"g","name":"n"}}`)
+	f.h.PrivateApps, f.h.PrivateGroups, f.h.PrivateCallers = true, true, true
+	_, _, sb := f.createAs(nil, `{"preset":"codex","private":{"apps":[{"app":"billing"},{"app":"billing","environment":"staging"}],"callers":[{"app":"orders"}],"group":"g","name":"n"}}`)
 	f.store.sessions[0].Private = f.store.admitted.Private
 	f.call(t, f.h.Get, pro(), http.MethodGet, "", "", sb.ID, &sb)
-	want := &api.SandboxPrivate{Group: "g", Name: "n", Apps: []api.SandboxPrivateApp{
+	want := &api.SandboxPrivate{Group: "g", Name: "n", Callers: []api.SandboxPrivateCaller{{App: "orders", Environment: "production"}}, Apps: []api.SandboxPrivateApp{
 		{App: "billing", Environment: "production", Host: "billing.internal"},
 		{App: "billing", Environment: "staging", Host: "billing.staging.internal"},
 	}}

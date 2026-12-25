@@ -12,6 +12,8 @@
 //   GET  /sse         three server-sent events, then closes
 //   GET  /egress      tries a fixed set of outbound connections (never a
 //                     caller-chosen target) and reports which connected
+//   GET  /sandbox?session=ID  connects to a sandbox session that lets this
+//                     app in, at ID.sandbox.internal:8080, and reports it
 //   GET  /entropy     16 fresh random bytes and the guest clock, to prove
 //                     restored instances reseed their RNG and step the clock
 //   GET  /ready       readiness for a gregale.yaml health override
@@ -600,6 +602,18 @@ const server = http.createServer((req, res) => {
         });
         json(res, 200, out);
       });
+      return;
+    }
+    case "/sandbox": {
+      // Only a sandbox session's own private name, on the journey's port.
+      const session = url.searchParams.get("session") || "";
+      if (!uuidPattern.test(session)) return json(res, 400, { error: "session must be a UUID" });
+      const call = http.get({ host: `${session}.sandbox.internal`, port: 8080, path: "/", timeout: 15000 }, (answer) => {
+        let body = "";
+        answer.on("data", (c) => (body += c)).on("end", () => json(res, 200, { connected: true, body: body.slice(0, 200) }));
+      });
+      call.once("timeout", () => call.destroy(new Error("timeout")));
+      call.once("error", (err) => json(res, 200, { connected: false, error: err.code || err.message }));
       return;
     }
     case "/outbound": {

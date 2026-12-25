@@ -7,6 +7,7 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1251,7 +1252,7 @@ BEGIN
     VALUES (p_account_id, 1)
     ON CONFLICT (account_id) DO UPDATE
        SET last_index = c.last_index + 1
-     WHERE c.last_index < 65534
+     WHERE c.last_index < 32767
     RETURNING c.last_index INTO next_index;
     IF next_index IS NOT NULL THEN
         RETURN next_index;
@@ -1262,7 +1263,7 @@ BEGIN
     PERFORM 1 FROM app_service_address_cursors WHERE account_id = p_account_id FOR UPDATE;
     SELECT s.i
       INTO next_index
-      FROM generate_series(1, 65534) AS s(i)
+      FROM generate_series(1, 32767) AS s(i)
      WHERE NOT EXISTS (
             SELECT 1
               FROM apps a
@@ -80666,6 +80667,33 @@ CREATE TABLE public.sandbox_private_apps (
 
 
 --
+-- Name: sandbox_private_caller_cursors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_caller_cursors (
+    app_id uuid NOT NULL,
+    last_index integer NOT NULL,
+    CONSTRAINT sandbox_private_caller_cursors_last_index_check CHECK (((last_index >= 32768) AND (last_index <= 65534)))
+);
+
+
+--
+-- Name: sandbox_private_callers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_callers (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    address_index integer NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_callers_address_index_check CHECK (((address_index >= 32768) AND (address_index <= 65534))),
+    CONSTRAINT sandbox_private_callers_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
+);
+
+
+--
 -- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -103572,6 +103600,22 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 
 --
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_pkey PRIMARY KEY (sandbox_id, app_id, environment);
+
+
+--
 -- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120456,6 +120500,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 --
 
 CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_private_callers_address_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_private_callers_address_uniq ON public.sandbox_private_callers USING btree (app_id, address_index);
 
 
 --
@@ -153141,6 +153192,30 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 ALTER TABLE ONLY public.sandbox_private_apps
     ADD CONSTRAINT sandbox_private_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_caller_cursors sandbox_private_caller_cursors_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_caller_cursors
+    ADD CONSTRAINT sandbox_private_caller_cursors_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_callers sandbox_private_callers_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_callers
+    ADD CONSTRAINT sandbox_private_callers_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

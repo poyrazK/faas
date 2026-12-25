@@ -55,6 +55,39 @@ func TestSandboxCallerEnvironmentsCreateAndPatch(t *testing.T) {
 	}
 }
 
+// adr: 20261225075804 §1, §2 — the lists for tenants' sessions and for sessions
+// the app connects to are set, kept and cleared on their own.
+func TestSandboxTenantCallerAndTargetEnvironments(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanHobby)
+	list := func(names ...string) *[]string { return &names }
+	if rec := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "orders", TenantSandboxCallerEnvironments: list("production")}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct {
+		req                       api.UpdateAppRequest
+		status                    int
+		callers, tenants, targets []string
+	}{
+		{api.UpdateAppRequest{}, http.StatusOK, nil, []string{"production"}, nil},
+		{api.UpdateAppRequest{SandboxTargetEnvironments: list("staging", "production")}, http.StatusOK, nil, []string{"production"}, []string{"production", "staging"}},
+		{api.UpdateAppRequest{SandboxCallerEnvironments: list("staging"), TenantSandboxCallerEnvironments: list()}, http.StatusOK, []string{"staging"}, nil, []string{"production", "staging"}},
+		{api.UpdateAppRequest{SandboxTargetEnvironments: list("Not Valid")}, http.StatusBadRequest, []string{"staging"}, nil, []string{"production", "staging"}},
+		{api.UpdateAppRequest{SandboxTargetEnvironments: list()}, http.StatusOK, []string{"staging"}, nil, nil},
+	} {
+		if rec := e.Do(t, http.MethodPatch, "/v1/apps/orders", tc.req, nil); rec.Code != tc.status {
+			t.Fatalf("patch: %d %s", rec.Code, rec.Body)
+		}
+		rec := e.Do(t, http.MethodGet, "/v1/apps/orders", nil, nil)
+		var got api.AppResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.SandboxCallerEnvironments, tc.callers) || !slices.Equal(got.TenantSandboxCallerEnvironments, tc.tenants) || !slices.Equal(got.SandboxTargetEnvironments, tc.targets) {
+			t.Fatalf("after %+v: %s", tc.req, rec.Body)
+		}
+	}
+}
+
 // The list is the whole app's. A PATCH for one environment refuses it instead
 // of saving a list the gateway never reads, and that environment's own
 // settings keep showing the app's current list.

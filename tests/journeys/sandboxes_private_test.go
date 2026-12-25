@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Private calls from sandbox sessions (ADR-20261223130000). Both checks skip
-// where the installation has them off.
+// Private calls from and to sandbox sessions (ADR-20261223130000,
+// ADR-20261225075804). The checks skip where the installation has them off.
 
 // skipPrivateOff skips where private is refused as off. The label under
 // Gregale's reserved prefix makes a later check refuse the create, so
@@ -52,6 +52,39 @@ func (j *sandboxJourney) privateApp(t *testing.T) {
 		t.Errorf("a call after the app takes access back answered %q, want 403", tail(out, 300))
 	}
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
+}
+
+// privateCaller: a deployed app reaches a port that a session serves on
+// localhost once both name each other, and stops when the app takes it back.
+func (j *sandboxJourney) privateCaller(t *testing.T) {
+	slug := j.tg.app(t, "sbx-caller")
+	private := map[string]any{"callers": []map[string]string{{"app": slug}}}
+	j.skipPrivateOff(t, private)
+	j.tg.deployVersion(t, slug, "v1")
+	id := j.createSession(t, map[string]any{"private": private})
+	token := j.waitReady(t, id)
+	defer j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
+	j.mustRunIn(t, id, token, `nohup node -e 'require("http").createServer((q,s)=>s.end("hello from the session")).listen(8080,"127.0.0.1")' >/dev/null 2>&1 & sleep 1`)
+
+	const hello = "hello from the session"
+	ask := func(want bool) {
+		t.Helper()
+		var last string
+		for range 6 { // a setting reaches the node's DNS within seconds
+			res := get(j.tg.appURL(slug) + "/sandbox?session=" + id)
+			last = string(res.body)
+			if res.status == http.StatusOK && strings.Contains(last, hello) == want && (want || strings.Contains(last, `"connected":false`)) {
+				return
+			}
+			time.Sleep(5 * time.Second)
+		}
+		t.Errorf("the app's connection answered %q, want connected=%t", tail(last, 300), want)
+	}
+	ask(false)
+	j.tg.ok(t, time.Minute, "app", slug, "--sandbox-targets", "production")
+	ask(true)
+	j.tg.ok(t, time.Minute, "app", slug, "--sandbox-targets", "none")
+	ask(false)
 }
 
 // privateGroup: a session reaches a port that another session of its group
