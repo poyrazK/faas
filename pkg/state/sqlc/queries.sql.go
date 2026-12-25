@@ -61915,6 +61915,97 @@ func (q *Queries) ListSandboxStaticEgressAddresses(ctx context.Context, db DBTX,
 	return items, nil
 }
 
+const listSentInvocationResults = `-- name: ListSentInvocationResults :many
+SELECT i.id::text AS id, i.state, coalesce(i.outcome, '')::text AS outcome, i.attempts, i.result,
+ coalesce(i.last_error, '')::text AS last_error, i.completed_at
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY($1::uuid[]) AND s.sender_app_id = $2::uuid
+`
+
+type ListSentInvocationResultsParams struct {
+	InvocationIds []pgtype.UUID
+	SenderAppID   pgtype.UUID
+}
+
+type ListSentInvocationResultsRow struct {
+	ID          string
+	State       string
+	Outcome     string
+	Attempts    int32
+	Result      []byte
+	LastError   string
+	CompletedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListSentInvocationResults(ctx context.Context, db DBTX, arg ListSentInvocationResultsParams) ([]ListSentInvocationResultsRow, error) {
+	rows, err := db.Query(ctx, listSentInvocationResults, arg.InvocationIds, arg.SenderAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSentInvocationResultsRow{}
+	for rows.Next() {
+		var i ListSentInvocationResultsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Outcome,
+			&i.Attempts,
+			&i.Result,
+			&i.LastError,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSentInvocationStates = `-- name: ListSentInvocationStates :many
+SELECT i.id::text AS id, i.state,
+ (CASE WHEN i.state = ANY($1::text[]) THEN coalesce(octet_length(i.result::text), 0) ELSE 0 END)::bigint AS result_bytes
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY($2::uuid[]) AND s.sender_app_id = $3::uuid
+`
+
+type ListSentInvocationStatesParams struct {
+	TerminalStates []string
+	InvocationIds  []pgtype.UUID
+	SenderAppID    pgtype.UUID
+}
+
+type ListSentInvocationStatesRow struct {
+	ID          string
+	State       string
+	ResultBytes int64
+}
+
+// ADR-20261225120000: which of these invocations one app sent, and how large
+// a finished one's result is, so a map's poll reads no result it cannot return.
+func (q *Queries) ListSentInvocationStates(ctx context.Context, db DBTX, arg ListSentInvocationStatesParams) ([]ListSentInvocationStatesRow, error) {
+	rows, err := db.Query(ctx, listSentInvocationStates, arg.TerminalStates, arg.InvocationIds, arg.SenderAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSentInvocationStatesRow{}
+	for rows.Next() {
+		var i ListSentInvocationStatesRow
+		if err := rows.Scan(&i.ID, &i.State, &i.ResultBytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceRecoveryApps = `-- name: ListServiceRecoveryApps :many
 SELECT a.id FROM apps a JOIN app_resource_accounts ac ON ac.app_id = a.id
 LEFT JOIN service_recovery r ON r.app_id = a.id

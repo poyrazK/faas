@@ -9,7 +9,7 @@ import (
 )
 
 // InvocationBatchEnqueuer admits several invocations that differ only in
-// payload in one transaction under one app lock (queue send-batch). Messages
+// payload in one transaction under one app lock (queue send-batch, function map). Messages
 // are admitted in order against the same caps a single enqueue checks; the
 // first refusal stops the batch.
 //
@@ -86,6 +86,10 @@ func (s *PgStore) EnqueueInvocationBatch(ctx context.Context, template Invocatio
 		row, err := enqueueInvocationRow(ctx, tx, inv)
 		if err != nil {
 			return nil, fmt.Errorf("state: invocation batch row %d: %w", len(out), err)
+		}
+		inv.ID = row.ID
+		if err := insertInvocationSendDB(ctx, tx, inv); err != nil {
+			return nil, fmt.Errorf("state: invocation batch send %d: %w", len(out), err)
 		}
 		out = append(out, row)
 	}

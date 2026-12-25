@@ -4704,7 +4704,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			AdmitRuntime:              financialBudgetServiceAdmission(pgStore),
 			APIMonetization:           deps.apiMonetization,
 			APIMonetizationFor:        handler.APIMonetizationEnabledFor,
-			AdmitManagedAsync:         gateway.ChainServiceProxyAsyncAdmitters(gateway.NewRehearsalAsyncAdmitter(pgStore), gateway.NewFunctionSendAdmitter(pgStore)),
+			AdmitManagedAsync:         gateway.ChainServiceProxyAsyncAdmitters(gateway.NewRehearsalAsyncAdmitter(pgStore), gateway.NewFunctionSendAdmitter(pgStore), gateway.NewFunctionMapAdmitter(pgStore)),
 			Provider:                  serviceEndpointProvider,
 			Resolve:                   newServiceProxyResolver(pgStore),
 			Authorize:                 newBudgetedServiceProxyAuthorizer(pgStore),
@@ -4811,6 +4811,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			// ADR-20261112160000: a function reads the invocations it sent at
 			// api.svc.gregale/v1/invocations/{id}, authorized by its own VM.
 			guestServiceProxy = gateway.WithFunctionInvocationAPI(guestServiceProxy, func(ctx context.Context, remote string) (string, error) {
+				appID, _, err := serviceProxyConfig.ResolveCallerIdentity(ctx, remote)
+				return appID, err
+			}, pgStore)
+			// ADR-20261225120000: a function maps over another function and
+			// collects the results at api.svc.gregale/v1/function-maps and
+			// /v1/invocations/results.
+			guestServiceProxy = gateway.WithFunctionMapAPI(guestServiceProxy, func(ctx context.Context, remote string) (string, error) {
 				appID, _, err := serviceProxyConfig.ResolveCallerIdentity(ctx, remote)
 				return appID, err
 			}, pgStore)

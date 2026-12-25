@@ -61,6 +61,61 @@ where `status` is `succeeded` or the failure outcome. The completion is an
 async invocation with its own retries. Gregale removes that header from public
 requests, so a request that has it is a real completion.
 
+## Run a function over many inputs
+
+`map` runs a function once per input, in parallel, and gives you each result:
+
+```python
+async def handler(event, ctx):
+    thumbs, failed = [], []
+    async for result in functions.resize.map(event["photos"]):
+        if result.ok:
+            thumbs.append(result.value)
+        else:
+            failed.append({"index": result.index, "why": str(result.error)})
+    return {"body": {"thumbs": thumbs, "failed": failed}}
+```
+
+```js
+for await (const result of functions.resize.map(photos)) {
+  if (result.ok) thumbs.push(result.value);
+  else failed.push({ index: result.index, why: result.error.message });
+}
+```
+
+Every input is its own durable async invocation, so it gets the callee's
+retries. An input that still fails is returned as an error, and the other
+inputs carry on. To try it again alone, run
+`gregale invocation replay <invocation id>`, or map over the failed inputs.
+
+- Results come in input order. Pass `ordered=False` (Node `{ ordered: false }`)
+  to get each one as soon as it finishes.
+- How many inputs run at once is the callee's own scaling: its plan's instance
+  limit and its [concurrency](functions-concurrency.md).
+- A map can be longer than your plan's async backlog. When the backlog is
+  full, the SDK waits for results and then sends more.
+- Maps need a plan with async invocations (Hobby and up). Each input counts as
+  one invocation, with the plan's payload size.
+- An input can run more than once, as with any async invocation, so make the
+  callee safe to repeat.
+
+`map` waits inside your request, and stops waiting at the request's deadline.
+For longer work, start the map and collect it later:
+
+```python
+sent = await functions.resize.send_map(photos)
+await save(sent.invocation_ids)
+
+# in a later request of the same function
+async for result in functions.resize.attach_map(await load()).results():
+    ...
+```
+
+In Node these are `sendMap`, `invocationIds` and `attachMap(ids).results()`. A
+synchronous Python handler uses `map_sync`, `send_map_sync` and `results_sync`.
+Results are kept as long as any async invocation's, and only the function that
+started the map can read them.
+
 ## Call from Go
 
 ```go
@@ -74,6 +129,22 @@ err = sent.Wait(ctx, &receipt) // ctx's deadline bounds the wait
 ```
 
 A callee's error comes back as `*functions.Error` with its `Code`.
+
+`functions.Map` runs a function over many inputs, and `functions.SendMap` with
+`functions.MapResults` collects them later:
+
+```go
+for r, err := range functions.Map[Photo, Thumb](ctx, "resize", photos) {
+	if err != nil {
+		return err // the map itself could not go on
+	}
+	if r.Err != nil {
+		log.Printf("photo %d: %v", r.Index, r.Err)
+		continue
+	}
+	thumbs = append(thumbs, r.Value)
+}
+```
 
 ## Check input and generate typed clients
 
@@ -114,8 +185,8 @@ file is out of date.
 
 `gregale dev --local` runs the same calls between the functions it serves:
 `call()` reaches the local sibling, `send()` answers at once and runs the call
-in the background, and `wait()`, `status()` and completions work between local
-functions. The callee checks its `input` schema as it does when deployed, and
+in the background, and `wait()`, `status()`, `map()` and completions work between
+local functions. The callee checks its `input` schema as it does when deployed, and
 out-of-date type files are refreshed. `calls:` apps are not served locally.
 
 ## Related

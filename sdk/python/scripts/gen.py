@@ -227,6 +227,7 @@ ROOT_WRAPPER_MODULES = (
     "workflow_desktop.py",
     "functions.py",
     "functions_runtime.py",
+    "_function_map.py",
     "_binding_client_runtime.py",
     "_async_binding_client_runtime.py",
     # The runtime flags client's stable path (ADR-20261210122852 §3);

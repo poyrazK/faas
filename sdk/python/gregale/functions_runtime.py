@@ -22,34 +22,27 @@ import json
 import os
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 import httpx
 
+from ._function_map import (
+    FunctionCallError,
+    FunctionMap,
+    MapResult,
+    MapRun,
+    map_results,
+    map_results_sync,
+    map_send,
+    map_send_sync,
+)
 from .release_context import AsyncGregaleReleaseTransport, GregaleReleaseTransport
 
 GREGALE_INVOKE_HEADER = "X-Gregale-Invoke"
 # Marks a typed-client call; the callee checks only these against its input schema.
 GREGALE_FUNCTION_CALL_HEADER = "X-Gregale-Function-Call"
 GREGALE_FUNCTIONS_ENV = "GREGALE_FUNCTIONS"
-
-
-class FunctionCallError(Exception):
-    """The callee answered with a non-2xx status."""
-
-    def __init__(self, function: str, status: int, problem: dict[str, Any] | None, body: str) -> None:
-        self.function = function
-        self.status = status
-        self.problem = problem
-        self.code = str((problem or {}).get("code") or "")
-        detail = (problem or {}).get("detail") or body[:200]
-        message = f"function {function} answered {status}"
-        if self.code:
-            message += f" ({self.code})"
-        if detail:
-            message += f": {detail}"
-        super().__init__(message)
 
 
 GREGALE_ON_COMPLETE_HEADER = "X-Gregale-On-Complete"
@@ -333,6 +326,43 @@ class FunctionClient:
         _raise_for(self._name, response)
         return _invocation(self._name, response, self._platform_url, self._sync, self._async)
 
+    def _map_run(self, inputs: Iterable[Any] | None, path: str = "/", headers: Mapping[str, str] | None = None,
+                 invocation_ids: Iterable[str | None] | None = None) -> MapRun:
+        return MapRun(self._name, self._platform_url, inputs=inputs, path=path,
+                      headers={**(headers or {}), GREGALE_FUNCTION_CALL_HEADER: "1"}, invocation_ids=invocation_ids)
+
+    def map(self, inputs: Iterable[Any], *, ordered: bool = True, path: str = "/",
+            headers: Mapping[str, str] | None = None) -> AsyncIterator[MapResult[Any]]:
+        """Run the function once per input, in parallel, and yield each result.
+
+        Every input is a durable async invocation with the function's retries.
+        One that finally fails yields a MapResult with ``error`` set; the rest
+        carry on. ``ordered=False`` yields results as they finish. Inputs are
+        read from the iterable as the map sends them.
+        """
+        return map_results(self._map_run(inputs, path, headers), self._async, ordered)
+
+    def map_sync(self, inputs: Iterable[Any], *, ordered: bool = True, path: str = "/",
+                 headers: Mapping[str, str] | None = None) -> Iterator[MapResult[Any]]:
+        """map for synchronous handlers."""
+        return map_results_sync(self._map_run(inputs, path, headers), self._sync, ordered)
+
+    async def send_map(self, inputs: Iterable[Any], *, path: str = "/",
+                       headers: Mapping[str, str] | None = None) -> FunctionMap:
+        """Start a map and return once every input is queued; collect it now or later."""
+        ids, refused = await map_send(self._map_run(inputs, path, headers), self._async)
+        return FunctionMap(self._map_run, ids, self._sync, self._async, refused)
+
+    def send_map_sync(self, inputs: Iterable[Any], *, path: str = "/",
+                      headers: Mapping[str, str] | None = None) -> FunctionMap:
+        """send_map for synchronous handlers."""
+        ids, refused = map_send_sync(self._map_run(inputs, path, headers), self._sync)
+        return FunctionMap(self._map_run, ids, self._sync, self._async, refused)
+
+    def attach_map(self, invocation_ids: Iterable[str | None]) -> FunctionMap:
+        """Collect a map this function started earlier, from its saved invocation_ids."""
+        return FunctionMap(self._map_run, list(invocation_ids), self._sync, self._async, {})
+
     def _start_request(self, input: Any, idempotency_key: str | None) -> dict[str, Any]:
         headers = {"content-type": "application/json", "accept": "application/json"}
         if idempotency_key:
@@ -411,7 +441,9 @@ __all__ = [
     "FunctionCallError",
     "FunctionClient",
     "FunctionInvocation",
+    "FunctionMap",
     "Functions",
+    "MapResult",
     "function_base_url",
     "functions",
     "functions_from_env",

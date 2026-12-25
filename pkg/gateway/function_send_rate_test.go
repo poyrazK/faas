@@ -15,19 +15,19 @@ func TestFunctionSendRateHoldsTargetPlanRate(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	sends := &functionSendRate{now: func() time.Time { return now }}
 	for i := range limits.RateLimitBurst {
-		if _, _, ok := sends.allow("app-a", api.PlanHobby); !ok {
+		if _, _, ok := sends.allow("app-a", api.PlanHobby, 1); !ok {
 			t.Fatalf("send %d within the burst refused", i)
 		}
 	}
-	limit, wait, ok := sends.allow("app-a", api.PlanHobby)
+	limit, wait, ok := sends.allow("app-a", api.PlanHobby, 1)
 	if ok || limit != limits.RateLimitRPS || wait <= 0 {
 		t.Fatalf("send past the burst = ok %t limit %d wait %s; want refused at %d/s", ok, limit, wait, limits.RateLimitRPS)
 	}
-	if _, _, ok := sends.allow("app-b", api.PlanHobby); !ok {
+	if _, _, ok := sends.allow("app-b", api.PlanHobby, 1); !ok {
 		t.Fatal("another app's send shared the full bucket")
 	}
 	now = now.Add(time.Second)
-	if _, _, ok := sends.allow("app-a", api.PlanHobby); !ok {
+	if _, _, ok := sends.allow("app-a", api.PlanHobby, 1); !ok {
 		t.Fatal("bucket did not refill")
 	}
 	problem := api.ErrFunctionSendRateLimited(limit, wait)
