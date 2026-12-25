@@ -741,7 +741,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 		liveDeployments = deps
 	}
 	for _, dep := range liveDeployments {
-		if exact == nil && dep.TrafficPercent <= 0 {
+		if exact == nil && !dep.CanaryServes() {
 			continue
 		}
 		if dep.ParkedReason == string(state.ParkReasonSecurityScanRegressed) {
@@ -942,7 +942,7 @@ func gatewayCompanionRoutes(deployments []state.Deployment) ([]gateway.AppSideca
 		seenLive    bool
 	)
 	for _, deployment := range deployments {
-		if deployment.TrafficPercent <= 0 {
+		if !deployment.CanaryServes() {
 			continue
 		}
 		var specs []deploymentCompanionRoute

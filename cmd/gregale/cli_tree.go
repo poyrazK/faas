@@ -208,6 +208,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session stack start", "sandbox-sessions stack up"},
 	{"sandbox session stack stop", "sandbox-sessions stack down"},
 	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
+	// ADR-20261223210000: a private port's preview token.
+	{"sandbox session token create", "sandbox-sessions preview-token"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
@@ -525,6 +527,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
 	{"agent create", "web-agents create"}, // ADR-20261223163000
+	{"agent update", "web-agents update"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -558,6 +561,21 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent listing pending", "agents listings pending"},
 	{"agent listing accept", "agents listings accept"},
 	{"agent listing reject", "agents listings reject"},
+	{"agent offer list", "agents offers list"}, // ADR-20261222164500
+	{"agent offer get", "agents offers get"},
+	{"agent offer set", "agents offers set"},
+	{"agent offer delete", "agents offers delete"},
+	{"agent offer plan list", "agents offers plans"},
+	{"agent offer plan set", "agents offers plan-set"},
+	{"agent offer plan delete", "agents offers plan-delete"},
+	{"agent offer limits get", "agents offers limits"},
+	{"agent offer limits set", "agents offers limits-set"},
+	{"agent offer link create", "agents offers link-create"},
+	{"agent offer link revoke", "agents offers link-revoke"},
+	{"agent offer charge list", "agents offers charges"},
+	{"agent offer charge waive", "agents offers charge-waive"},
+	{"agent offer key list", "agents offers keys"},
+	{"agent offer key delete", "agents offers key-delete"},
 	{"agent allowance create", "agents allowances create"},
 	{"agent allowance list", "agents allowances list"},
 	{"agent allowance update", "agents allowances update"},
