@@ -24832,6 +24832,13 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
+	// relays files between two sessions, on the MCP server for a remote
+	// connection: it compares at most SandboxTransferEntriesMax files a side
+	// and sends at most SandboxTransferBytesMax. A fork point records as
+	// many files. The CLI's own transfers have the archive's limits.
+	SandboxTransferEntriesMax = 50_000
+	SandboxTransferBytesMax   = 256 << 20
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

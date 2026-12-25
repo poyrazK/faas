@@ -76,6 +76,10 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   Anthropic or OpenAI integration of the account with a real key
   (`GREGALE_E2E_DESKTOP_RUN_MODEL`, default `claude-sonnet-5-5`). The provider
   bills those few calls. The rest of the journey uses a scripted model.
+- **Web agent model** (optional): `TestWebAgent/real_model_uses_a_page_tool`
+  has a real model answer when `GREGALE_E2E_WEB_AGENT_INTEGRATION` names an
+  Anthropic integration of the account with a real key. The provider bills two
+  short calls. The rest of the journey uses a stand-in key.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
