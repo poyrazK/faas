@@ -35,19 +35,23 @@ type AnalyticsReleaseReviewSummary struct {
 	CreatedAt     time.Time `json:"created_at"`
 	Kind          string    `json:"kind,omitempty"`
 	ReleaseID     string    `json:"release_id,omitempty"`
+	// App and ChangeID identify the deploy of a deployment comparison.
+	App      string `json:"app,omitempty"`
+	ChangeID string `json:"change_id,omitempty"`
 }
 
 // AnalyticsReleaseReview holds the captured definition and aggregate evidence. The
 // account drill-down still reads the underlying events within the review window.
 type AnalyticsReleaseReview struct {
 	AnalyticsReleaseReviewSummary
-	ReportKey         string                           `json:"report_key"`
-	RequestedFrom     time.Time                        `json:"requested_from"`
-	Query             *InsightFunnelRequest            `json:"query,omitempty"`
-	Funnel            *InsightFunnel                   `json:"funnel,omitempty"`
-	Requests          *InsightRequests                 `json:"requests,omitempty"`
-	Retention         *RetentionReleaseEvidence        `json:"retention,omitempty"`
-	ReleaseComparison *FunnelReleaseComparisonEvidence `json:"release_comparison,omitempty"`
+	ReportKey            string                              `json:"report_key"`
+	RequestedFrom        time.Time                           `json:"requested_from"`
+	Query                *InsightFunnelRequest               `json:"query,omitempty"`
+	Funnel               *InsightFunnel                      `json:"funnel,omitempty"`
+	Requests             *InsightRequests                    `json:"requests,omitempty"`
+	Retention            *RetentionReleaseEvidence           `json:"retention,omitempty"`
+	ReleaseComparison    *FunnelReleaseComparisonEvidence    `json:"release_comparison,omitempty"`
+	DeploymentComparison *FunnelDeploymentComparisonEvidence `json:"deployment_comparison,omitempty"`
 }
 
 type RetentionReleaseEvidence struct {

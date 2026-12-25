@@ -1770,6 +1770,8 @@ var schemaSpecOnly = map[string]bool{
 	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
 	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
 	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"DeploymentTrafficChange": true, "DeploymentTrafficChangeList": true, "InsightFunnelDeploymentComparison": true,
+	"FunnelDeploymentComparisonEvidence": true, "FunnelDeploymentComparisonPreview": true,
 	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
 	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,

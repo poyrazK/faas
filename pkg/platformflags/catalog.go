@@ -190,6 +190,10 @@ const (
 	// needs ProductAnalytics as well.
 	SavedInsights = "saved_insights"
 
+	// FunnelDeploymentComparison releases before-and-after funnels around an
+	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
+	FunnelDeploymentComparison = "funnel_deployment_comparison"
+
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
 	// from (ADR-20261121170000).
@@ -902,6 +906,17 @@ var catalog = []Spec{
 		RetireBy:     "2027-06-30",
 		// Beta (ADR-20261210122852): on for every account until an operator writes it.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   FunnelDeploymentComparison,
+		Label: "Funnel comparison around a deploy",
+		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
+			"Off, those routes refuse; comparisons that were already saved stay readable.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     "saved_insights",
 	},
 	{
 		Key:        SavedInsights,

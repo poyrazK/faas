@@ -56,7 +56,7 @@ func (s *server) getAnalyticsReleaseReview(w http.ResponseWriter, r *http.Reques
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, review)
 	}
-	if review.Kind == api.AnalyticsReviewFunnelReleaseComparison {
+	if review.ComparesDeployments() {
 		s.requireMFA(send)(w, r, acct)
 		return
 	}

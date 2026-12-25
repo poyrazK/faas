@@ -150,7 +150,8 @@ func (analysis releaseFunnelDropOff) pathSample(ctx context.Context, store Funne
 
 func prepareReleaseFunnelDropOff(environmentID string, review api.AnalyticsReleaseReview, req ReleaseFunnelDropOffRequest, retentionDays int, now time.Time) (releaseFunnelDropOff, error) {
 	var analysis releaseFunnelDropOff
-	if review.ReleaseComparison == nil || review.Query == nil || review.Kind != api.AnalyticsReviewFunnelReleaseComparison {
+	comparison, evaluatedAt, ok := review.FunnelPeriods()
+	if !ok || review.Query == nil {
 		return analysis, invalid("choose a saved funnel release comparison")
 	}
 	query := *review.Query
@@ -158,20 +159,19 @@ func prepareReleaseFunnelDropOff(environmentID string, review api.AnalyticsRelea
 		return analysis, err
 	}
 	query.By = ""
-	evidence := review.ReleaseComparison
-	entryProperty, matcher, err := releaseDropOffSegment(evidence.Comparison.Segments, req.SegmentIndex)
+	entryProperty, matcher, err := releaseDropOffSegment(comparison.Segments, req.SegmentIndex)
 	if err != nil {
 		return analysis, err
 	}
 	analysis.matchSegment = matcher
 	analysis.step = req.Step
-	before, err := releaseDropOffPeriod(environmentID, query, evidence.Comparison.Previous,
-		entryProperty, retentionDays, now, evidence.EvaluatedAt)
+	before, err := releaseDropOffPeriod(environmentID, query, comparison.Previous,
+		entryProperty, retentionDays, now, evaluatedAt)
 	if err != nil {
 		return analysis, err
 	}
-	after, err := releaseDropOffPeriod(environmentID, query, evidence.Comparison.Current,
-		entryProperty, retentionDays, now, evidence.EvaluatedAt)
+	after, err := releaseDropOffPeriod(environmentID, query, comparison.Current,
+		entryProperty, retentionDays, now, evaluatedAt)
 	if err != nil {
 		return analysis, err
 	}

@@ -28847,6 +28847,7 @@
   {
     "table": "funnel_release_comparison_reviews",
     "columns": [
+      "change_id",
       "created_at",
       "environment_id",
       "id",

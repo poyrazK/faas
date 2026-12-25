@@ -46012,6 +46012,94 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: listDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: app, in: query, description: "Only deploys of this app (slug).", schema: {type: string}}
+        - {name: deployment, in: query, description: "Only the entries of this deployment ID.", schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Recent deploys, newest first."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentTrafficChangeList'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: compareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string, format: uuid}}
+        - {name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelDeploymentComparisonPreview'}
+        '202':
+          description: "The first full entry day after the deploy still has time to convert."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelReleaseComparisonPending'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: saveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change})."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest'}
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/event-catalog:
     get:
       tags: [flags]
@@ -47649,6 +47737,97 @@ paths:
               schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
         '201':
           description: "The saved comparison (POST /insights/saved/{key}/release-comparison/{activation} in a company project)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: orgListDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around in a company project."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: app, in: query, description: "Only deploys of this app (slug) in a company project.", schema: {type: string}}
+        - {name: deployment, in: query, description: "Only the entries of this deployment ID in a company project.", schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Recent deploys, newest first in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentTrafficChangeList'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: orgCompareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy in a company project."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string, format: uuid}}
+        - {name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelDeploymentComparisonPreview'}
+        '202':
+          description: "The first full entry day after the deploy still has time to convert in a company project."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FunnelReleaseComparisonPending'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: orgSaveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews in a company project."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string}}
+        - {name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest'}
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AnalyticsReleaseReview'}
@@ -100759,8 +100938,10 @@ components:
         config_version: {type: integer, format: int64}
         report_name: {type: string}
         created_at: {type: string, format: date-time}
-        kind: {type: string, enum: [funnel, retention, funnel_release_comparison], description: Older funnel reviews may omit the kind.}
-        release_id: {type: string, format: uuid, description: Release ID for a saved deployment comparison.}
+        kind: {type: string, enum: [funnel, retention, funnel_release_comparison, funnel_deployment_comparison], description: Older funnel reviews may omit the kind.}
+        release_id: {type: string, format: uuid, description: Release ID for a saved release comparison.}
+        app: {type: string, description: App slug for a saved deploy comparison.}
+        change_id: {type: string, format: uuid, description: Deploy ID from the deployment-changes list for a saved deploy comparison.}
     AnalyticsReleaseReview:
       description: "Analytics release review."
       allOf:
@@ -100775,6 +100956,7 @@ components:
             requests: {$ref: '#/components/schemas/InsightRequests'}
             retention: {$ref: '#/components/schemas/RetentionReleaseEvidence'}
             release_comparison: {$ref: '#/components/schemas/FunnelReleaseComparisonEvidence'}
+            deployment_comparison: {$ref: '#/components/schemas/FunnelDeploymentComparisonEvidence'}
     RetentionReleaseEvidence:
       description: "Retention release evidence."
       type: object
@@ -100844,6 +101026,59 @@ components:
         - type: object
           properties:
             save_token: {type: string, description: Server-signed capture to submit when saving these results.}
+    DeploymentTrafficChange:
+      description: The moment one deployment of an app took all of the environment's traffic from a different deployment.
+      type: object
+      required: [id, app, deployment_id, previous_deployment_id, started_at]
+      properties:
+        id: {type: string, format: uuid}
+        app: {type: string, description: App slug.}
+        deployment_id: {type: string, format: uuid}
+        revision: {type: integer, description: Absent once the deployment is deleted.}
+        previous_deployment_id: {type: string, format: uuid}
+        previous_revision: {type: integer, description: Absent once the previous deployment is deleted.}
+        rollout_started_at: {type: string, format: date-time, description: When a canary began; both versions served from then until started_at.}
+        started_at: {type: string, format: date-time, description: When the deployment got all the traffic.}
+        ended_at: {type: string, format: date-time, description: When it stopped getting all the traffic.}
+    DeploymentTrafficChangeList:
+      description: Recent deploys in a project environment, newest first.
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+    InsightFunnelDeploymentComparison:
+      description: Fully observed funnel entry periods on each side of a deploy.
+      type: object
+      required: [change, comparison, observation_until, overlapping_changes]
+      properties:
+        change: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+        comparison: {$ref: '#/components/schemas/InsightFunnelPeriodComparison'}
+        observation_until: {type: string, format: date-time, description: Latest conversion deadline in the after period (exclusive).}
+        overlapping_changes:
+          type: array
+          maxItems: 10
+          description: The newest other deploys of any app in the project within the observed periods.
+          items: {$ref: '#/components/schemas/DeploymentTrafficChange'}
+        overlapping_release: {$ref: '#/components/schemas/ProjectReleaseActivation', description: The latest project release within the observed periods.}
+    FunnelDeploymentComparisonEvidence:
+      description: A before-and-after funnel around a deploy, observed at a fixed time.
+      allOf:
+        - $ref: '#/components/schemas/InsightFunnelDeploymentComparison'
+        - type: object
+          required: [evaluated_at]
+          properties:
+            evaluated_at: {type: string, format: date-time}
+    FunnelDeploymentComparisonPreview:
+      description: A deploy comparison that can be saved as shown.
+      allOf:
+        - $ref: '#/components/schemas/FunnelDeploymentComparisonEvidence'
+        - type: object
+          required: [funnel]
+          properties:
+            funnel: {$ref: '#/components/schemas/InsightFunnelRequest'}
+            save_token: {type: string, description: Server-signed capture to submit when saving this deploy comparison.}
     FunnelReleaseComparisonPending:
       description: "Funnel release comparison pending."
       type: object

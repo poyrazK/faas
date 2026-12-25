@@ -58074,10 +58074,11 @@ CREATE TABLE public.function_migration_sources (
 CREATE TABLE public.funnel_release_comparison_reviews (
     id uuid NOT NULL,
     environment_id uuid NOT NULL,
-    release_id uuid NOT NULL,
+    release_id uuid,
     report_name text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     snapshot jsonb NOT NULL,
+    change_id uuid,
     CONSTRAINT funnel_release_comparison_reviews_report_name_check CHECK (((octet_length(report_name) >= 1) AND (octet_length(report_name) <= 128))),
     CONSTRAINT funnel_release_comparison_reviews_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
 );
@@ -93802,6 +93803,14 @@ ALTER TABLE ONLY public.function_migration_sources
 
 ALTER TABLE ONLY public.funnel_release_comparison_reviews
     ADD CONSTRAINT funnel_release_comparison_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: funnel_release_comparison_reviews funnel_release_comparison_reviews_subject_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.funnel_release_comparison_reviews
+    ADD CONSTRAINT funnel_release_comparison_reviews_subject_check CHECK ((num_nonnulls(release_id, change_id) = 1)) NOT VALID;
 
 
 --
