@@ -4238,6 +4238,9 @@ export type { ReleaseRecoveryValidationSegmentCounts } from './ReleaseRecoveryVa
 export type { ReleaseRecoveryValidationSegments } from './ReleaseRecoveryValidationSegments.js';
 export type { ReleaseRecoveryValidationSetup } from './ReleaseRecoveryValidationSetup.js';
 export type { ReleaseRecoveryValidationTarget } from './ReleaseRecoveryValidationTarget.js';
+export type { ReleaseReport } from './ReleaseReport.js';
+export type { ReleaseReportApp } from './ReleaseReportApp.js';
+export type { ReleaseReportPeriod } from './ReleaseReportPeriod.js';
 export type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 export type { ReleaseRetentionAssessment } from './ReleaseRetentionAssessment.js';
 export type { ReleaseRetentionCapture } from './ReleaseRetentionCapture.js';

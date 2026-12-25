@@ -7723,6 +7723,9 @@ from .release_recovery_validation_setup import ReleaseRecoveryValidationSetup
 from .release_recovery_validation_setup_window_days import ReleaseRecoveryValidationSetupWindowDays
 from .release_recovery_validation_target import ReleaseRecoveryValidationTarget
 from .release_recovery_validation_window_days import ReleaseRecoveryValidationWindowDays
+from .release_report import ReleaseReport
+from .release_report_app import ReleaseReportApp
+from .release_report_period import ReleaseReportPeriod
 from .release_restore_point import ReleaseRestorePoint
 from .release_retention_assessment import ReleaseRetentionAssessment
 from .release_retention_assessment_status import ReleaseRetentionAssessmentStatus
@@ -16878,6 +16881,9 @@ __all__ = (
     "ReleaseRecoveryValidationSetupWindowDays",
     "ReleaseRecoveryValidationTarget",
     "ReleaseRecoveryValidationWindowDays",
+    "ReleaseReport",
+    "ReleaseReportApp",
+    "ReleaseReportPeriod",
     "ReleaseRestorePoint",
     "ReleaseRetentionAssessment",
     "ReleaseRetentionAssessmentStatus",
