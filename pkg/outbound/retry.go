@@ -172,7 +172,7 @@ func outboundCircuitOutcome(resp *http.Response, err error) CircuitBreakerOutcom
 
 func (h *Handler) doWithRetries(
 	ctx context.Context, client *http.Client, req *http.Request, integrationID, metricIntegrationID string, policyRevision int64,
-	maxRetries, retryBudgetPerMinute int, keys *credentialRing, billableAI bool,
+	maxRetries, retryBudgetPerMinute int, keys *credentialRing, billableAI, recordCooldown bool,
 ) (*http.Response, int, error) {
 	if maxRetries < 0 {
 		maxRetries = 0
@@ -237,7 +237,7 @@ func (h *Handler) doWithRetries(
 					continue
 				}
 			}
-			if resp.StatusCode == http.StatusTooManyRequests && hasRetryAfter && providerDelay > 0 {
+			if recordCooldown && resp.StatusCode == http.StatusTooManyRequests && hasRetryAfter && providerDelay > 0 {
 				h.recordProviderCooldown(ctx, integrationID, metricIntegrationID, policyRevision, providerDelay)
 			}
 			if !canRetry || retries >= maxRetries || !retryableStatus(resp.StatusCode) ||
