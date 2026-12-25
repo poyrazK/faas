@@ -17268,6 +17268,45 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 	return conversation_id, err
 }
 
+const lastAgentRunToFollowUp = `-- name: LastAgentRunToFollowUp :one
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=$2::text::uuid AND r.agent_version=$3::integer
+ AND r.tenant_id IS NOT DISTINCT FROM $4::text::uuid
+ AND lower(r.github_repository)=lower($5::text) AND r.github_number=$6::bigint
+ AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
+`
+
+type LastAgentRunToFollowUpParams struct {
+	AccountID    string
+	AgentID      string
+	AgentVersion int32
+	TenantID     pgtype.Text
+	Repository   string
+	Number       int64
+	Commit       string
+}
+
+// The newest finished run about the same GitHub target and commit that a
+// follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+// account, so the search starts from them.
+func (q *Queries) LastAgentRunToFollowUp(ctx context.Context, db DBTX, arg LastAgentRunToFollowUpParams) (string, error) {
+	row := db.QueryRow(ctx, lastAgentRunToFollowUp,
+		arg.AccountID,
+		arg.AgentID,
+		arg.AgentVersion,
+		arg.TenantID,
+		arg.Repository,
+		arg.Number,
+		arg.Commit,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lastSandboxStorageSweep = `-- name: LastSandboxStorageSweep :one
 SELECT max(hour)::timestamptz AS hour FROM sandbox_storage_sweeps
 `

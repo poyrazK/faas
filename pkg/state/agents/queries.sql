@@ -8640,6 +8640,19 @@ SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.agent_id=sqlc.arg(agent_id)::text::uuid;
 
+-- name: LastAgentRunToFollowUp :one
+-- The newest finished run about the same GitHub target and commit that a
+-- follow-up can continue (ADR-20261225190000). Kept workspaces are few per
+-- account, so the search starts from them.
+SELECT r.id::text AS id
+ FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+ AND r.agent_id=sqlc.arg(agent_id)::text::uuid AND r.agent_version=sqlc.arg(agent_version)::integer
+ AND r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid
+ AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
+ AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
+ ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
+
 -- name: InsertAgentRunContinuation :exec
 INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)
 VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(from_run_id)::text::uuid);

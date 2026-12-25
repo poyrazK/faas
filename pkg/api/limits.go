@@ -15365,6 +15365,9 @@ const (
 	// gregale.github event carries; further labels are left out.
 	GitHubEventLabelsMax     = 20
 	GitHubEventLabelMaxBytes = 100
+	// GitHubEventRequestMaxBytes bounds what a comment asks an agent to do
+	// (ADR-20261225190000); githubd cuts a longer comment and says so.
+	GitHubEventRequestMaxBytes = 16 << 10
 )
 
 // An agent step waits for its run (ADR-20261027090010 §9). The default covers the
