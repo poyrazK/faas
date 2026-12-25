@@ -10407,6 +10407,39 @@ func (q *Queries) ForgetAgentMemory(ctx context.Context, db DBTX, arg ForgetAgen
 	return result.RowsAffected(), nil
 }
 
+const getAccountSpendCapHold = `-- name: GetAccountSpendCapHold :one
+SELECT h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM account_spend_cap_holds h
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE h.account_id=$1::text::uuid
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date
+`
+
+type GetAccountSpendCapHoldRow struct {
+	CapCents       int64
+	ObservedCents  int64
+	StoredCapCents int64
+	Plan           string
+}
+
+// The account's (or organization's) spend cap hold for the current UTC
+// month, as meterd wrote it, with the cap the account stores (-1: none, its
+// plan's default applies) and its plan.
+func (q *Queries) GetAccountSpendCapHold(ctx context.Context, db DBTX, accountID string) (GetAccountSpendCapHoldRow, error) {
+	row := db.QueryRow(ctx, getAccountSpendCapHold, accountID)
+	var i GetAccountSpendCapHoldRow
+	err := row.Scan(
+		&i.CapCents,
+		&i.ObservedCents,
+		&i.StoredCapCents,
+		&i.Plan,
+	)
+	return i, err
+}
+
 const getActiveAgent = `-- name: GetActiveAgent :one
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=$1::text::uuid AND name=$2::text AND state='active'
@@ -20158,6 +20191,61 @@ func (q *Queries) ListSettleableAgentRuns(ctx context.Context, db DBTX, maxRows 
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSpendCapHeldAccountsWithRunningSandboxSessions = `-- name: ListSpendCapHeldAccountsWithRunningSandboxSessions :many
+SELECT DISTINCT sb.account_id::text AS account_id, h.cap_cents, h.observed_cents,
+  coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
+  coalesce(a.plan, o.plan, '')::text AS plan
+ FROM sandbox_sessions sb
+ JOIN account_spend_cap_holds h ON h.account_id=sb.account_id
+  AND h.month=date_trunc('month', timezone('UTC', now()))::date
+ LEFT JOIN accounts a ON a.id=h.account_id
+ LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
+ WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (sb.state='queued'
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
+ LIMIT $1::integer
+`
+
+type ListSpendCapHeldAccountsWithRunningSandboxSessionsRow struct {
+	AccountID      string
+	CapCents       int64
+	ObservedCents  int64
+	StoredCapCents int64
+	Plan           string
+}
+
+// ADR-20261214155209 amendment 4: accounts (or organizations) with a spend
+// cap hold for the current UTC month that still have a session
+// StopAccountSandboxes would act on. The caller checks the hold against the
+// account's cap in effect: stored_cap_cents is -1 when the account stores none
+// and its plan's default applies.
+func (q *Queries) ListSpendCapHeldAccountsWithRunningSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]ListSpendCapHeldAccountsWithRunningSandboxSessionsRow, error) {
+	rows, err := db.Query(ctx, listSpendCapHeldAccountsWithRunningSandboxSessions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpendCapHeldAccountsWithRunningSandboxSessionsRow{}
+	for rows.Next() {
+		var i ListSpendCapHeldAccountsWithRunningSandboxSessionsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.CapCents,
+			&i.ObservedCents,
+			&i.StoredCapCents,
+			&i.Plan,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

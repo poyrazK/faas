@@ -7,11 +7,15 @@ package agents_test
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -349,4 +353,130 @@ func TestBlockedAccountsLeaveTheAllowanceStop(t *testing.T) {
 	if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || found {
 		t.Fatalf("claimed %s of a suspended account: %v", claim.ID, err)
 	}
+}
+
+// adr: 20261214155209 — amendment 4: an account whose month reached its
+// spend cap is listed while a session of it is queued or running, and its
+// sessions stop as a blocked account's do. A hold for another month, or for
+// a cap the customer has changed since, stops nothing.
+func TestStopSandboxesAtTheSpendCap(t *testing.T) {
+	const thisMonth = `date_trunc('month', timezone('UTC', now()))::date`
+	for name, tc := range map[string]struct {
+		setup string
+		want  bool
+	}{
+		"stored cap reached": {`UPDATE accounts SET overage_cap_cents=500;
+			INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents) SELECT id, ` + thisMonth + `, 500, 512 FROM accounts`, true},
+		"plan default cap reached": {`INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+			SELECT id, ` + thisMonth + `, ` + strconv.FormatInt(proDefaultCap(t), 10) + `, ` + strconv.FormatInt(proDefaultCap(t), 10) + ` FROM accounts`, true},
+		"zero cap pauses": {`UPDATE accounts SET overage_cap_cents=0;
+			INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents) SELECT id, ` + thisMonth + `, 0, 0 FROM accounts`, true},
+		"organization at its cap": {`INSERT INTO orgs (id, overage_cap_cents) SELECT id, 700 FROM accounts;
+			INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents) SELECT id, ` + thisMonth + `, 700, 700 FROM orgs`, true},
+		"cap raised since the hold": {`UPDATE accounts SET overage_cap_cents=900;
+			INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents) SELECT id, ` + thisMonth + `, 500, 512 FROM accounts`, false},
+		"last month's hold": {`UPDATE accounts SET overage_cap_cents=500;
+			INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+			SELECT id, (` + thisMonth + ` - interval '1 month')::date, 500, 512 FROM accounts`, false},
+		"no hold": {`UPDATE accounts SET overage_cap_cents=500`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			pool, s := agentdFixture(t)
+			running := map[string]agents.Sandbox{}
+			for _, kind := range []string{"ephemeral", "persistent"} {
+				sb := admitSandbox(t, s, agents.SandboxAdmission{})
+				tok := "tok-" + sb.ID
+				if claim, found, err := s.ClaimSandbox(ctx, "agentd", tok, ttl, maxLive(5)); err != nil || !found || claim.ID != sb.ID {
+					t.Fatalf("claim = %+v, %v, %v", claim, found, err)
+				}
+				if err := s.MarkSandboxReady(ctx, sb.ID, tok, "node-a", "vm"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET kind=$2 WHERE id=$1`, sb.ID, kind); err != nil {
+					t.Fatal(err)
+				}
+				running[kind] = sb
+			}
+			queued := admitSandbox(t, s, agents.SandboxAdmission{})
+			if got, err := s.SpendCapReachedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+				t.Fatalf("account under its cap listed: %v, %v", got, err)
+			}
+			if _, err := pool.Exec(ctx, tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.SpendCapReachedAccountsWithRunningSandboxes(ctx, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reached, ok, err := s.AccountSpendCapReached(ctx, account)
+			if err != nil || ok != tc.want {
+				t.Fatalf("spend cap reached = %+v, %v, %v; want %v", reached, ok, err, tc.want)
+			}
+			if !tc.want {
+				if len(got) != 0 {
+					t.Fatalf("listed %+v, want no account", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0] != reached || reached.AccountID != account || reached.ObservedCents < reached.CapCents {
+				t.Fatalf("listed %+v, read %+v; want the account with its cap and spend", got, reached)
+			}
+			refs, err := s.StopAccountSandboxes(ctx, account, agents.SandboxOutcomeSpendCapReached, "stopped")
+			if err != nil || len(refs) != 3 {
+				t.Fatalf("stopped = %+v, %v; want the queued, running and persistent sessions", refs, err)
+			}
+			if got, _ := s.Sandbox(ctx, account, queued.ID); got.State != agents.SandboxClosed || got.OutcomeCode != agents.SandboxOutcomeSpendCapReached {
+				t.Fatalf("queued session = %s %q, want closed for the spend cap", got.State, got.OutcomeCode)
+			}
+			live := running["ephemeral"].ID
+			if lease, err := s.RenewSandbox(ctx, live, "tok-"+live, ttl, time.Now()); err != nil || !lease.CloseRequested ||
+				lease.CloseCode != agents.SandboxOutcomeSpendCapReached {
+				t.Fatalf("renew = %+v, %v; want the close requested for the spend cap", lease, err)
+			}
+			kept := running["persistent"].ID
+			if lease, err := s.RenewSandbox(ctx, kept, "tok-"+kept, ttl, time.Now()); err != nil || lease.CloseRequested || !lease.PauseRequested || lease.PauseCutsCalls {
+				t.Fatalf("renew = %+v, %v; want the persistent session asked to pause, waiting for its calls", lease, err)
+			}
+			if got, err := s.SpendCapReachedAccountsWithRunningSandboxes(ctx, 10); err != nil || len(got) != 0 {
+				t.Fatalf("after the stop = %v, %v; want nothing left to stop", got, err)
+			}
+		})
+	}
+}
+
+// proDefaultCap is the cap a Pro account without a stored one is held to.
+func proDefaultCap(t *testing.T) int64 {
+	t.Helper()
+	capCents, ok := state.EffectiveOverageCapCents(api.PlanPro, nil)
+	if !ok {
+		t.Fatal("Pro has no default spend cap")
+	}
+	return capCents
+}
+
+// adr: 20261214155209 — amendment 4: an account at its spend cap admits no
+// agent run; a run its dedupe key already holds is still answered.
+func TestAdmitRunRefusedAtTheSpendCap(t *testing.T) {
+	ctx := context.Background()
+	pool, s := agentdFixture(t)
+	first := admit(t, s, agents.Admission{DedupeKey: "before-the-cap", Limits: roomy})
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET overage_cap_cents=500;
+		INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+		SELECT id, date_trunc('month', timezone('UTC', now()))::date, 500, 512 FROM accounts`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: roomy})
+	var refused *agents.SpendCapError
+	if !errors.As(err, &refused) || refused.CapCents != 500 || refused.ObservedCents != 512 {
+		t.Fatalf("admit at the cap = %v, want the spend cap refusal with 500 and 512", err)
+	}
+	again, existing, err := s.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", DedupeKey: "before-the-cap", Limits: roomy})
+	if err != nil || !existing || again.ID != first.ID {
+		t.Fatalf("deduped admit at the cap = %s, %v, %v; want the first run", again.ID, existing, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET overage_cap_cents=5000`); err != nil {
+		t.Fatal(err)
+	}
+	admit(t, s, agents.Admission{Limits: roomy})
 }

@@ -25,10 +25,14 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz, overage_cap_cents bigint);
+		-- ADR-20261214155209 amendment 4: admitting a run reads the owner's spend cap hold.
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
 		-- ADR-20261224160500: claiming a run reads whether its owner is blocked.
 		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, status text NOT NULL DEFAULT 'active',
-			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
+			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz, plan text NOT NULL DEFAULT 'pro',
+			overage_cap_cents bigint);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
