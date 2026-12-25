@@ -8989,6 +8989,21 @@ WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
   AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
 
+-- name: ReadProjectEnvironmentCloneLeftBehind :one
+-- What the source environment holds that a plain clone does not copy. An
+-- environment_id of NULL is production.
+SELECT EXISTS (SELECT 1 FROM crons c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.deployment_scope = sqlc.arg(scope)::text)::boolean AS crons,
+       EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND s.deployment_scope = sqlc.arg(scope)::text)::boolean AS event_subscriptions,
+       EXISTS (SELECT 1 FROM api_consumers c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+           AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL)::boolean AS consumers,
+       EXISTS (SELECT 1 FROM alert_rules r WHERE r.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS alert_rules,
+       EXISTS (SELECT 1 FROM stored_workflows w WHERE w.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND w.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS stored_workflows;
+
 -- name: ReadProjectEnvironmentCloneStoredWorkflows :many
 -- One environment's stored workflows of an app (NULL is production), which a
 -- full clone copies disabled (ADR-20261104120000 amendment 2026-11-29).
@@ -12425,6 +12440,13 @@ INSERT INTO project_environments (account_id,project_id,slug,protected)
 VALUES (sqlc.arg(account_id)::uuid,sqlc.arg(project_id)::uuid,sqlc.arg(slug)::text,sqlc.arg(protected)::boolean)
 RETURNING jsonb_build_object('ID',id,'AccountID',account_id,'ProjectID',project_id,'Slug',slug,
     'Protected',protected,'CreatedAt',created_at,'UpdatedAt',updated_at)::jsonb AS data;
+
+-- name: CountStandingProjectEnvironments :one
+-- A project's environments without its branches, which have their own plan
+-- limit (ProjectEnvironmentsMax).
+SELECT count(*)::bigint FROM project_environments e
+WHERE e.project_id = sqlc.arg(project_id)::uuid
+  AND NOT EXISTS (SELECT 1 FROM project_environment_branches b WHERE b.environment_id = e.id);
 
 -- name: RestoreTrafficPolicyStatementTimeout :one
 SELECT set_config('statement_timeout', sqlc.arg(timeout)::text, true)::text;
