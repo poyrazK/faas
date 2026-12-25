@@ -370,9 +370,10 @@ type sandboxPortArgs struct {
 }
 
 type exposeSandboxPortArgs struct {
-	SandboxID  string `json:"sandbox_id" jsonschema:"Sandbox session ID"`
-	Port       int    `json:"port" jsonschema:"Guest TCP port an HTTP or WebSocket server listens on"`
-	Visibility string `json:"visibility,omitempty" jsonschema:"private (default; the URL needs the returned preview token) or public (anyone with the URL; asks the user first)"`
+	SandboxID  string    `json:"sandbox_id" jsonschema:"Sandbox session ID"`
+	Port       int       `json:"port" jsonschema:"Guest TCP port an HTTP or WebSocket server listens on"`
+	Visibility string    `json:"visibility,omitempty" jsonschema:"private (default; the URL needs the returned preview token) or public (anyone with the URL; asks the user first)"`
+	AllowedIPs *[]string `json:"allowed_ips,omitempty" jsonschema:"Only these client IP addresses or CIDR ranges reach the port; a private port still needs its token. Omit to keep the port's list, send [] to remove it. Include a network's IPv6 range too"`
 }
 
 // sandboxAccess reports whether this connection can use sandbox sessions.
@@ -1509,11 +1510,14 @@ func (m *management) exposeSandboxPort(ctx context.Context, a exposeSandboxPortA
 			return pending, err
 		}
 	}
-	port, err := m.client.ExposeSandboxPort(ctx, a.SandboxID, api.ExposeSandboxPortRequest{Port: a.Port, Visibility: visibility})
+	port, err := m.client.ExposeSandboxPort(ctx, a.SandboxID, api.ExposeSandboxPortRequest{Port: a.Port, Visibility: visibility, AllowedIPs: a.AllowedIPs})
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{"sandbox_id": a.SandboxID, "port": port.Port, "visibility": port.Visibility, "url": port.URL}
+	if len(port.AllowedIPs) > 0 {
+		out["allowed_ips"] = port.AllowedIPs
+	}
 	if port.PreviewToken != "" {
 		out["preview_token"] = port.PreviewToken
 		if port.PreviewTokenExpiresAt != nil {
@@ -1525,10 +1529,17 @@ func (m *management) exposeSandboxPort(ctx context.Context, a exposeSandboxPortA
 }
 
 // confirmPublicPort asks the user before a port answers anyone. The
-// request state names the session and port, so a retry with another port
-// is asked again. It answers nil, nil once the user accepted.
+// request state names the session, the port and its allowlist, so a retry
+// that opens another port, or this one wider, is asked again. It answers nil, nil once the user accepted.
 func (m *management) confirmPublicPort(ctx context.Context, a exposeSandboxPortArgs) (any, error) {
 	state := "public-port:" + a.SandboxID + ":" + strconv.Itoa(a.Port)
+	who := "Anyone with its URL"
+	if a.AllowedIPs != nil {
+		state += ":" + strings.Join(*a.AllowedIPs, ",")
+		if len(*a.AllowedIPs) > 0 {
+			who = "Anyone at " + strings.Join(*a.AllowedIPs, ", ") + " with its URL"
+		}
+	}
 	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
 	if call != nil && call.Params != nil && call.Params.RequestState != "" {
 		if call.Params.RequestState != state {
@@ -1545,7 +1556,7 @@ func (m *management) confirmPublicPort(ctx context.Context, a exposeSandboxPortA
 	}
 	return &needsInput{state: state, requests: mcp.InputRequestMap{sandboxPublicPortInput: &mcp.ElicitParams{
 		Mode:    "form",
-		Message: fmt.Sprintf("Make port %d of sandbox %s public? Anyone with its URL can reach whatever the session serves there, until the port or the session is closed.", a.Port, a.SandboxID),
+		Message: fmt.Sprintf("Make port %d of sandbox %s public? %s can reach whatever the session serves there, until the port or the session is closed.", a.Port, a.SandboxID, who),
 		RequestedSchema: map[string]any{"type": "object", "required": []string{"confirm"}, "properties": map[string]any{
 			"confirm": map[string]any{"type": "boolean", "title": "Make the port public"},
 		}},
