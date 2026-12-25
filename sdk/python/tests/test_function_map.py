@@ -1,11 +1,12 @@
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
 
 from gregale import _function_map
-from gregale.functions_runtime import FunctionCallError, Functions
+from gregale.functions_runtime import FunctionCallError, Functions, FunctionMapSendError
 
 
 class Platform:
@@ -23,8 +24,8 @@ class Platform:
             return self._results(body["invocation_ids"])
         assert request.url.path == "/v1/function-maps/resize"
         assert request.headers["x-gregale-function-call"] == "1"
-        if self.refuse_sends:
-            return self.refuse_sends.pop(0)
+        if self.refuse_sends and (refusal := self.refuse_sends.pop(0)) is not None:
+            return refusal
         assert len(body["inputs"]) <= 100
         ids = []
         for value in body["inputs"]:
@@ -151,3 +152,52 @@ def test_results_reads_survive_a_dropped_connection():
         return platform(request)
 
     assert [r.value for r in client(flaky).map_sync([1, 2])] == [2, 4]
+
+
+def plan_gate():
+    return httpx.Response(402, json={"code": "plan_feature_gated"})
+
+
+def test_send_map_that_stops_partway_reports_what_it_queued():
+    platform = Platform(refuse_sends=[None, plan_gate()])
+    with pytest.raises(FunctionMapSendError) as err:
+        client(platform).send_map_sync(range(150))
+    assert len(err.value.invocation_ids) == 100 and all(err.value.invocation_ids)
+    assert err.value.__cause__.code == "plan_feature_gated"
+    kept = list(client(platform).attach_map(err.value.invocation_ids).results_sync())
+    assert [r.value for r in kept] == [i * 2 for i in range(100)]
+
+    async def nothing_queued():
+        await client(Platform(refuse_sends=[plan_gate()])).send_map(range(3))
+
+    with pytest.raises(FunctionCallError):
+        asyncio.run(nothing_queued())
+
+
+def test_a_stopped_map_first_yields_what_it_has():
+    platform = Platform(too_big=1)
+
+    def gated(request):
+        return plan_gate() if request.url.path.endswith("/results") else platform(request)
+
+    seen = []
+    with pytest.raises(FunctionCallError) as err:
+        for result in client(gated).map_sync(range(2), ordered=False):
+            seen.append(result)
+    assert [r.index for r in seen] == [1] and err.value.code == "plan_feature_gated"
+
+
+def test_a_slow_iterable_does_not_hold_back_results(monkeypatch):
+    monkeypatch.setattr(_function_map, "_BATCH_FILL_SECONDS", 0.02)
+    pulled = []
+
+    def slow():
+        for i in range(30):
+            time.sleep(0.01)
+            pulled.append(i)
+            yield i
+
+    results = client(Platform()).map_sync(slow())
+    assert next(results).value == 0
+    assert len(pulled) < 30
+    assert len(list(results)) == 29

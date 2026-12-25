@@ -19,7 +19,8 @@ type mapPlatform struct {
 	backlog     int
 	tooBig      int
 	fail        int
-	refuseSends []int
+	refuseSends []int // 0 accepts that send
+	stuck       bool  // no invocation finishes
 	dropReads   int
 	values      map[string]int
 	running     map[string]bool
@@ -50,9 +51,11 @@ func (p *mapPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(p.refuseSends) > 0 {
 		status := p.refuseSends[0]
 		p.refuseSends = p.refuseSends[1:]
-		w.WriteHeader(status)
-		_, _ = fmt.Fprint(w, `{"code":"refused_send"}`)
-		return
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, `{"code":"refused_send"}`)
+			return
+		}
 	}
 	answer := map[string]any{}
 	ids := []string{}
@@ -84,7 +87,7 @@ func (p *mapPlatform) results(w http.ResponseWriter, ids []string) {
 		switch {
 		case !ok:
 			missing = append(missing, id)
-		case len(results) == 7:
+		case len(results) == 7 || p.stuck:
 		case v == p.fail:
 			results = append(results, map[string]any{"id": id, "state": "failed", "done": true, "error": "boom"})
 			delete(p.running, id)
@@ -224,5 +227,38 @@ func TestSendMapIsCollectedFromItsIDs(t *testing.T) {
 	}
 	if platform.requests != before {
 		t.Fatal("an empty map sent a request")
+	}
+}
+
+func TestSendMapThatStopsReturnsOnlyQueuedIDs(t *testing.T) {
+	fastMapBackoff(t)
+	_, env := newMapPlatform(t, mapPlatform{refuseSends: []int{0, 402}})
+	ids, err := SendMap(context.Background(), "resize", seq(150), env)
+	if err == nil || len(ids) != mapBatchInputs {
+		t.Fatalf("SendMap = %d ids, %v, want the first %d and an error", len(ids), err, mapBatchInputs)
+	}
+	for i, id := range ids {
+		if id == "" {
+			t.Fatalf("input %d reads as refused", i)
+		}
+	}
+	_, env = newMapPlatform(t, mapPlatform{})
+	ids, err = SendMap(context.Background(), "resize", []any{1, make(chan int)}, env)
+	if err == nil || len(ids) != 0 {
+		t.Fatalf("SendMap of a value JSON cannot hold = %v, %v, want no ids", ids, err)
+	}
+}
+
+func TestMapDoesNotSpinInTheLastSecond(t *testing.T) {
+	platform, env := newMapPlatform(t, mapPlatform{stuck: true})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	for _, err := range Map[int, int](ctx, "resize", seq(3), env) {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("map ended with %v", err)
+		}
+	}
+	if platform.requests > 10 {
+		t.Fatalf("%d requests in half a second", platform.requests)
 	}
 }

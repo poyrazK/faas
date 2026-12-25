@@ -16,6 +16,7 @@
 import { attachFunctionMap, mapFunction, sendFunctionMap, type FunctionMap, type FunctionMapOptions, type MapResult, type MapTarget } from './function-map.js';
 import { createGregaleFetch } from './release-context.js';
 
+export { FunctionMapSendError } from './function-map.js';
 export type { FunctionMap, FunctionMapOptions, MapResult } from './function-map.js';
 
 /** Header asking the service proxy to enqueue an async invocation. */
@@ -105,7 +106,11 @@ export interface FunctionClient<T extends FunctionTypes = FunctionTypes> {
    * one that finally fails yields { ok: false, error } and the rest carry on.
    */
   map(inputs: Iterable<T['input']> | AsyncIterable<T['input']>, options?: FunctionMapOptions): AsyncGenerator<MapResult<T['output']>, void, undefined>;
-  /** Start a map and return once every input is queued; collect it now or later. */
+  /**
+   * Start a map and return once every input is queued; collect it now or
+   * later. Throws FunctionMapSendError, with the ids queued so far, when it
+   * stops partway.
+   */
   sendMap(inputs: Iterable<T['input']> | AsyncIterable<T['input']>, options?: Omit<FunctionMapOptions, 'ordered'>): Promise<FunctionMap<T['output']>>;
   /** Collect a map this function started earlier, from its saved invocationIds. */
   attachMap(invocationIds: Iterable<string | null>): FunctionMap<T['output']>;

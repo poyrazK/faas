@@ -26,6 +26,10 @@ const (
 // mapBackoff is the longest pause before trying again; tests shorten it.
 var mapBackoff = 5 * time.Second
 
+// mapShortPoll spaces the reads of a context's last second, which is too
+// short for the server to hold.
+const mapShortPoll = 100 * time.Millisecond
+
 // MapResult is one input's outcome in a map: Value when it succeeded, Err (an
 // *Error) when it finally failed. InvocationID is empty for an input that was
 // refused.
@@ -71,7 +75,8 @@ func Map[In, Out any](ctx context.Context, name string, inputs []In, opts ...Opt
 // SendMap starts a map and returns once every input is queued. The ids are in
 // input order, empty for an input that was refused; save them to collect the
 // results with MapResults, now or from a later request. On an error the ids
-// queued so far are returned with it.
+// queued so far are returned with it; inputs after them were not sent, except
+// that a request cut off by a network error may still have queued its batch.
 func SendMap[In any](ctx context.Context, name string, inputs []In, opts ...Option) ([]string, error) {
 	o := resolve(opts)
 	if _, err := o.target(name); err != nil {
@@ -176,6 +181,7 @@ func (m *mapRun) nextBatch(room int) ([]mapInput, error) {
 			}
 			raw, err := m.encode(m.next)
 			if err != nil {
+				m.unsent = batch // not sent, so not refused either
 				return nil, fmt.Errorf("function %s: encode input %d: %w", m.name, m.next, err)
 			}
 			m.unsent = append(m.unsent, mapInput{m.next, raw})
@@ -210,6 +216,7 @@ func (m *mapRun) send(ctx context.Context, window int) error {
 	}
 	res, raw, err := m.post(ctx, m.platform+"/v1/function-maps/"+url.PathEscape(m.name)+"?path="+url.QueryEscape(path), body)
 	if err != nil {
+		m.unsent = append(batch, m.unsent...)
 		return fmt.Errorf("function %s: send map: %w", m.name, err)
 	}
 	return m.sent(batch, res, raw)
@@ -329,6 +336,11 @@ func (m *mapRun) collect(ctx context.Context) error {
 	}
 	m.unavailable = 0
 	m.settle(answer.Results, answer.Missing)
+	if wait == 0 && len(answer.Results)+len(answer.Missing) == 0 && (!m.sending() || len(m.running) >= mapWindow) {
+		// Under a second is left and the server was not asked to wait.
+		m.retryAt = time.Now().Add(mapShortPoll)
+		return m.pause(ctx)
+	}
 	return nil
 }
 

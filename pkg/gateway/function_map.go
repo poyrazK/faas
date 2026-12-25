@@ -328,24 +328,34 @@ func serveFunctionResults(w http.ResponseWriter, r *http.Request, store state.Se
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// waitForSentInvocations returns as soon as at least one id is finished or
-// missing, or when wait has passed. The finished ids are cut to what one
-// answer carries; it always carries at least one.
+// functionResultsPoll is how often a wait over count ids reads them again. A
+// long list reads less often, so a waiting map costs about 1,000 rows a second
+// whatever its length.
+func functionResultsPoll(count int) time.Duration {
+	return functionInvocationPoll * time.Duration(min(max(1, count/250), 4))
+}
+
+// waitForSentInvocations returns once at least one id is finished or missing,
+// or when wait has passed. After the first one it reads once more, so inputs
+// that finish together share an answer instead of costing the caller a
+// request each. The finished ids are cut to what one answer carries; it always
+// carries at least one.
 func waitForSentInvocations(ctx context.Context, store state.SentInvocationReader, caller string, ids []string, wait time.Duration) ([]string, []string, error) {
 	deadline := time.Now().Add(wait)
-	for {
+	for found := false; ; {
 		states, err := store.SentInvocationStates(ctx, caller, ids)
 		if err != nil {
 			return nil, nil, err
 		}
 		done, missing := settledInvocations(states, ids)
-		if len(done) > 0 || len(missing) > 0 || !time.Now().Before(deadline) {
+		if found || len(done)+len(missing) == len(ids) || !time.Now().Before(deadline) {
 			return done, missing, nil
 		}
+		found = len(done)+len(missing) > 0
 		select {
 		case <-ctx.Done():
 			return nil, nil, nil
-		case <-time.After(functionInvocationPoll):
+		case <-time.After(functionResultsPoll(len(ids))):
 		}
 	}
 }

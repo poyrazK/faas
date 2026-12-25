@@ -113,6 +113,11 @@ async for result in functions.resize.attach_map(await load()).results():
 
 In Node these are `sendMap`, `invocationIds` and `attachMap(ids).results()`. A
 synchronous Python handler uses `map_sync`, `send_map_sync` and `results_sync`.
+If the map cannot send every input, `send_map` raises `FunctionMapSendError`
+(Node and Python). Its `invocation_ids` (Node `invocationIds`) are the inputs
+that were queued and keep running; pass them to `attach_map` to collect them.
+In Go, `SendMap` returns those ids beside the error.
+
 Results are kept as long as any async invocation's, and only the function that
 started the map can read them.
 

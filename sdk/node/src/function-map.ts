@@ -32,6 +32,21 @@ export interface FunctionMap<Out = unknown> {
   results(options?: { ordered?: boolean; signal?: AbortSignal }): AsyncGenerator<MapResult<Out>, void, undefined>;
 }
 
+/**
+ * sendMap could not queue every input. invocationIds holds the ids of the ones
+ * it did queue, which keep running: collect them with attachMap. cause is what
+ * went wrong. Inputs past the end of invocationIds were not sent, except that a
+ * request cut off by a network error may still have queued its batch.
+ */
+export class FunctionMapSendError extends Error {
+  readonly invocationIds: readonly (string | null)[];
+  constructor(name: string, invocationIds: readonly (string | null)[], cause: unknown) {
+    super(`function ${name}: the map stopped after ${invocationIds.length} inputs: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'FunctionMapSendError';
+    this.invocationIds = invocationIds;
+  }
+}
+
 type Problem = Record<string, unknown>;
 export type MapErrorFactory = (status: number, problem: Problem | undefined, body: string) => FunctionCallError;
 
@@ -47,6 +62,10 @@ const BATCH_BYTES = 7 * 1024 * 1024;
 const WINDOW = 1000;
 const WAIT_SECONDS = 20;
 const MAX_UNAVAILABLE = 5;
+/** How long a batch that has inputs waits for a slow source's next one. */
+const LINGER_MS = 20;
+/** How long results are waited for while a slow source has no input ready. */
+const SOURCE_WAIT_SECONDS = 1;
 /** The longest pause before trying again; tests shorten it. */
 export const mapBackoff = { ms: 5_000 };
 
@@ -55,6 +74,17 @@ type Source<T> = Iterator<T> | AsyncIterator<T>;
 
 function sourceOf<T>(items: Iterable<T> | AsyncIterable<T>): Source<T> {
   return Symbol.asyncIterator in items ? items[Symbol.asyncIterator]() : items[Symbol.iterator]();
+}
+
+/** The promise's value, or undefined when ms pass first. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, ms, undefined); });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const byteLength = (s: string): number => new TextEncoder().encode(s).length;
@@ -67,6 +97,8 @@ class MapRun<Out> {
   private nextInput = 0;
   private attached = 0;
   private drained = false;
+  /** An async source's next input, asked for but not here yet. */
+  private pulling: Promise<IteratorResult<unknown>> | undefined;
   private retryAt = 0;
   private unavailable = 0;
 
@@ -99,10 +131,13 @@ class MapRun<Out> {
     });
   }
 
-  /** Send one batch, unless the map is drained, full or backing off. */
-  async send(window: number): Promise<void> {
+  /**
+   * Send one batch, unless the map is drained, full or backing off. With
+   * results to collect, a source that has no input ready is not waited for.
+   */
+  async send(window: number, collecting = true): Promise<void> {
     if (Date.now() < this.retryAt) return;
-    const batch = await this.nextBatch(Math.min(BATCH_INPUTS, window - this.running.size));
+    const batch = await this.nextBatch(Math.min(BATCH_INPUTS, window - this.running.size), collecting && this.waiting);
     if (!batch.length) return;
     const url = `${this.target.platformURL}/v1/function-maps/${encodeURIComponent(this.target.function)}?path=${encodeURIComponent(this.path())}`;
     const res = await this.post(url, `{"inputs":[${batch.map((item) => item.json).join(',')}]}`);
@@ -138,7 +173,7 @@ class MapRun<Out> {
   /** Read what has finished, holding the request while nothing has. */
   async collect(): Promise<void> {
     let wait = WAIT_SECONDS;
-    if (this.sending && this.running.size < WINDOW) wait = Math.ceil(Math.max(0, this.retryAt - Date.now()) / 1000);
+    if (this.sending && this.running.size < WINDOW) wait = Math.max(this.pulling ? SOURCE_WAIT_SECONDS : 0, Math.ceil((this.retryAt - Date.now()) / 1000));
     const url = `${this.target.platformURL}/v1/invocations/results${wait > 0 ? `?wait=${wait}` : ''}`;
     const request = JSON.stringify({ invocation_ids: [...this.running.keys()] });
     let res: Response | undefined;
@@ -203,12 +238,28 @@ class MapRun<Out> {
     }
   }
 
-  private async nextBatch(room: number): Promise<Unsent[]> {
+  /** The source's next input, or undefined when it has none within ms. */
+  private async pull(ms: number | undefined): Promise<IteratorResult<unknown> | undefined> {
+    if (!this.pulling) {
+      const next = this.inputs.next();
+      if (!(next instanceof Promise)) return next;
+      this.pulling = next;
+      // It may fail while results are being read; the next pull reports it.
+      next.catch(() => {});
+    }
+    const next = await (ms === undefined ? this.pulling : within(this.pulling, ms));
+    if (next) this.pulling = undefined;
+    return next;
+  }
+
+  private async nextBatch(room: number, collecting: boolean): Promise<Unsent[]> {
     const batch: Unsent[] = [];
+    const until = Date.now() + LINGER_MS;
     let size = 0;
     while (batch.length < room) {
       if (!this.unsent.length) {
-        const next = await this.inputs.next();
+        const next = await this.pull(batch.length || collecting ? Math.max(0, until - Date.now()) : undefined);
+        if (!next) break;
         if (next.done) {
           this.drained = true;
           break;
@@ -261,10 +312,15 @@ async function* drive<Out>(run: MapRun<Out>, ordered: boolean): AsyncGenerator<M
   const held = new Map<number, MapResult<Out>>();
   let next = 0;
   for (;;) {
-    run.attach();
-    if (run.sending) await run.send(WINDOW);
-    if (run.waiting) await run.collect();
-    else if (run.sending) await run.pause();
+    let failure: { error: unknown } | undefined;
+    try {
+      run.attach();
+      if (run.sending) await run.send(WINDOW);
+      if (run.waiting) await run.collect();
+      else if (run.sending) await run.pause();
+    } catch (error) {
+      failure = { error }; // Results that already came in go out first.
+    }
     for (const result of run.takeReady()) {
       if (ordered) held.set(result.index, result);
       else yield result;
@@ -273,6 +329,7 @@ async function* drive<Out>(run: MapRun<Out>, ordered: boolean): AsyncGenerator<M
       held.delete(next++);
       yield result;
     }
+    if (failure) throw failure.error;
     if (!run.waiting && !run.sending && !run.attaching) return;
   }
 }
@@ -283,9 +340,14 @@ export function mapFunction<Out>(target: MapTarget, inputs: Iterable<unknown> | 
 
 export async function sendFunctionMap<Out>(target: MapTarget, inputs: Iterable<unknown> | AsyncIterable<unknown>, options: FunctionMapOptions = {}): Promise<FunctionMap<Out>> {
   const run = new MapRun<Out>(target, options, sourceOf(inputs));
-  while (run.sending) {
-    await run.send(Infinity);
-    if (run.sending) await run.pause();
+  try {
+    while (run.sending) {
+      await run.send(Infinity, false);
+      if (run.sending) await run.pause();
+    }
+  } catch (error) {
+    if (!run.ids.some((id) => id)) throw error;
+    throw new FunctionMapSendError(target.function, run.ids, error);
   }
   return attachFunctionMap(target, run.ids, run.takeReady());
 }

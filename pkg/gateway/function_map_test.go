@@ -207,6 +207,37 @@ func TestFunctionResultsReturnOnlyFinishedOwnSends(t *testing.T) {
 	}
 }
 
+// Inputs that finish close together share one answer, so a map over many short
+// calls does not cost a request per result.
+// adr: 20261225120000
+func TestFunctionResultsGatherNearbyFinishes(t *testing.T) {
+	f := newFunctionResultsFixture(t)
+	_, out := f.functionMap(t, functionMapCall{inputs: []string{"0", "1", "2"}})
+	functionInvocationPoll = 300 * time.Millisecond
+	t.Cleanup(func() { functionInvocationPoll = 250 * time.Millisecond })
+	finish := func(id string) {
+		if _, err := f.store.ClaimInvocation(context.Background(), id, "i-1", 30); err == nil {
+			_ = f.store.CompleteInvocation(context.Background(), id, json.RawMessage(`1`))
+		}
+	}
+	finish(out.InvocationIDs[0])
+	if _, got := f.results(t, f.caller.ID, "", out.InvocationIDs...); len(got.Results) != 1 {
+		t.Fatalf("a read without wait = %+v, want the finished one at once", got)
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		finish(out.InvocationIDs[1])
+	}()
+	if _, got := f.results(t, f.caller.ID, "?wait=5", out.InvocationIDs...); len(got.Results) != 2 {
+		t.Fatalf("waited results = %+v, want both in one answer", got)
+	}
+	for count, want := range map[int]time.Duration{1: 1, 499: 1, 500: 2, 1000: 4} {
+		if got := functionResultsPoll(count); got != want*functionInvocationPoll {
+			t.Errorf("poll for %d ids = %s", count, got)
+		}
+	}
+}
+
 // One answer carries at most FunctionMapResultsMaxBytes, but always a result.
 func TestSettledInvocationsCutsLargeAnswers(t *testing.T) {
 	var states []state.SentInvocationState

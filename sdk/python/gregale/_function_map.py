@@ -23,6 +23,8 @@ T = TypeVar("T")
 
 _BATCH_INPUTS = 100
 _BATCH_BYTES = 7 << 20
+# A slow iterable's batch is sent once it has been filling this long.
+_BATCH_FILL_SECONDS = 0.05
 _WINDOW = 1000
 _WAIT_SECONDS = 20
 _BACKOFF_SECONDS = 5.0
@@ -46,6 +48,20 @@ class FunctionCallError(Exception):
         super().__init__(message)
 
 
+class FunctionMapSendError(Exception):
+    """send_map could not queue every input.
+
+    ``invocation_ids`` holds the ids of the ones it did queue, which keep
+    running: collect them with ``attach_map``. ``__cause__`` is what went wrong.
+    Inputs past the end of ``invocation_ids`` were not sent, except that a
+    request cut off by a network error may still have queued its batch.
+    """
+
+    def __init__(self, function: str, invocation_ids: list[str | None], cause: Exception) -> None:
+        self.invocation_ids = invocation_ids
+        super().__init__(f"function {function}: the map stopped after {len(invocation_ids)} inputs: {cause}")
+
+
 @dataclass(frozen=True)
 class MapResult(Generic[T]):
     """One input's outcome: ``value`` when it succeeded, ``error`` when it finally failed."""
@@ -63,7 +79,7 @@ class MapResult(Generic[T]):
 class MapRun:
     def __init__(self, function: str, platform_url: str, *, inputs: Iterable[Any] | None, path: str,
                  headers: Mapping[str, str], invocation_ids: Iterable[str | None] | None = None) -> None:
-        self._function = function
+        self._function = self.function = function
         self._platform = platform_url.rstrip("/")
         self._path = path if path.startswith("/") else "/" + path
         self._headers = {**headers, "content-type": "application/json", "accept": "application/json"}
@@ -86,8 +102,11 @@ class MapRun:
             return []
         batch: list[tuple[int, str]] = []
         size = 0
+        started = time.monotonic()
         while len(batch) < room:
             if not self._unsent:
+                if batch and time.monotonic() - started > _BATCH_FILL_SECONDS:
+                    break
                 try:
                     index, value = next(self._inputs)
                 except StopIteration:
@@ -256,21 +275,27 @@ class _Order:
 async def map_results(run: MapRun, client: httpx.AsyncClient, ordered: bool) -> AsyncIterator[MapResult[Any]]:
     order = _Order(ordered)
     while True:
-        run.attach()
-        batch = run.next_batch()
-        if batch:
-            run.sent(batch, await client.post(**run.send_request(batch)))
-        if run.waiting:
-            try:
-                response = await client.post(**run.results_request())
-            except httpx.TransportError:
-                response = None
-            if not run.collected(response):
+        failure: Exception | None = None
+        try:
+            run.attach()
+            batch = run.next_batch()
+            if batch:
+                run.sent(batch, await client.post(**run.send_request(batch)))
+            if run.waiting:
+                try:
+                    response = await client.post(**run.results_request())
+                except httpx.TransportError:
+                    response = None
+                if not run.collected(response):
+                    await asyncio.sleep(run.pause())
+            elif run.sending and run.pause():
                 await asyncio.sleep(run.pause())
-        elif run.sending and run.pause():
-            await asyncio.sleep(run.pause())
+        except Exception as err:  # noqa: BLE001 - results that already came in go out first
+            failure = err
         for result in order.release(run.take_ready()):
             yield result
+        if failure is not None:
+            raise failure
         if not run.waiting and not run.sending:
             run.attach()
             if not run.waiting:
@@ -282,20 +307,26 @@ async def map_results(run: MapRun, client: httpx.AsyncClient, ordered: bool) -> 
 def map_results_sync(run: MapRun, client: httpx.Client, ordered: bool) -> Iterator[MapResult[Any]]:
     order = _Order(ordered)
     while True:
-        run.attach()
-        batch = run.next_batch()
-        if batch:
-            run.sent(batch, client.post(**run.send_request(batch)))
-        if run.waiting:
-            try:
-                response = client.post(**run.results_request())
-            except httpx.TransportError:
-                response = None
-            if not run.collected(response):
+        failure: Exception | None = None
+        try:
+            run.attach()
+            batch = run.next_batch()
+            if batch:
+                run.sent(batch, client.post(**run.send_request(batch)))
+            if run.waiting:
+                try:
+                    response = client.post(**run.results_request())
+                except httpx.TransportError:
+                    response = None
+                if not run.collected(response):
+                    time.sleep(run.pause())
+            elif run.sending and run.pause():
                 time.sleep(run.pause())
-        elif run.sending and run.pause():
-            time.sleep(run.pause())
+        except Exception as err:  # noqa: BLE001 - results that already came in go out first
+            failure = err
         yield from order.release(run.take_ready())
+        if failure is not None:
+            raise failure
         if not run.waiting and not run.sending:
             run.attach()
             if not run.waiting:
@@ -303,27 +334,42 @@ def map_results_sync(run: MapRun, client: httpx.Client, ordered: bool) -> Iterat
                 return
 
 
+def _stopped(run: MapRun, cause: Exception) -> Exception:
+    ids = [run.ids[i] for i in range(len(run.ids))]
+    if not any(ids):
+        return cause
+    error = FunctionMapSendError(run.function, ids, cause)
+    error.__cause__ = cause
+    return error
+
+
 def _queued(run: MapRun) -> tuple[list[str | None], dict[int, MapResult[Any]]]:
     return [run.ids[i] for i in range(len(run.ids))], {r.index: r for r in run.take_ready()}
 
 
 async def map_send(run: MapRun, client: httpx.AsyncClient) -> tuple[list[str | None], dict[int, MapResult[Any]]]:
-    while run.sending:
-        batch = run.next_batch(None)
-        if batch:
-            run.sent(batch, await client.post(**run.send_request(batch)))
-        if run.sending and run.pause():
-            await asyncio.sleep(run.pause())
+    try:
+        while run.sending:
+            batch = run.next_batch(None)
+            if batch:
+                run.sent(batch, await client.post(**run.send_request(batch)))
+            if run.sending and run.pause():
+                await asyncio.sleep(run.pause())
+    except Exception as err:
+        raise _stopped(run, err)
     return _queued(run)
 
 
 def map_send_sync(run: MapRun, client: httpx.Client) -> tuple[list[str | None], dict[int, MapResult[Any]]]:
-    while run.sending:
-        batch = run.next_batch(None)
-        if batch:
-            run.sent(batch, client.post(**run.send_request(batch)))
-        if run.sending and run.pause():
-            time.sleep(run.pause())
+    try:
+        while run.sending:
+            batch = run.next_batch(None)
+            if batch:
+                run.sent(batch, client.post(**run.send_request(batch)))
+            if run.sending and run.pause():
+                time.sleep(run.pause())
+    except Exception as err:
+        raise _stopped(run, err)
     return _queued(run)
 
 

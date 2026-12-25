@@ -30,6 +30,7 @@ import httpx
 from ._function_map import (
     FunctionCallError,
     FunctionMap,
+    FunctionMapSendError,
     MapResult,
     MapRun,
     map_results,
@@ -349,7 +350,10 @@ class FunctionClient:
 
     async def send_map(self, inputs: Iterable[Any], *, path: str = "/",
                        headers: Mapping[str, str] | None = None) -> FunctionMap:
-        """Start a map and return once every input is queued; collect it now or later."""
+        """Start a map and return once every input is queued; collect it now or later.
+
+        Raises FunctionMapSendError, with the ids queued so far, when it stops partway.
+        """
         ids, refused = await map_send(self._map_run(inputs, path, headers), self._async)
         return FunctionMap(self._map_run, ids, self._sync, self._async, refused)
 
@@ -442,6 +446,7 @@ __all__ = [
     "FunctionClient",
     "FunctionInvocation",
     "FunctionMap",
+    "FunctionMapSendError",
     "Functions",
     "MapResult",
     "function_base_url",

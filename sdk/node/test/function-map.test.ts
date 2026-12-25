@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { mapBackoff } from '../src/function-map.js';
-import { createFunctions, FunctionCallError, type FunctionClient, type MapResult } from '../src/functions-runtime.js';
+import { createFunctions, FunctionCallError, FunctionMapSendError, type FunctionClient, type MapResult } from '../src/functions-runtime.js';
 
 mapBackoff.ms = 10;
 
@@ -11,7 +11,9 @@ interface PlatformOptions {
   fail?: number[];
   tooBig?: number;
   newestFirst?: boolean;
-  refuseSends?: Response[];
+  /** undefined accepts that send. */
+  refuseSends?: (Response | undefined)[];
+  gateResults?: boolean;
   dropReads?: number;
 }
 
@@ -59,6 +61,7 @@ function platform(options: PlatformOptions = {}) {
     const body = JSON.parse(String(init?.body)) as { inputs: number[]; invocation_ids: string[] };
     if (url.pathname === '/v1/invocations/results') {
       if (drops-- > 0) throw new TypeError('fetch failed');
+      if (options.gateResults) return gated();
       return results(body.invocation_ids);
     }
     assert.equal(url.pathname, '/v1/function-maps/resize');
@@ -68,6 +71,8 @@ function platform(options: PlatformOptions = {}) {
   const fns = createFunctions<Fns>({ functions: { resize: 'shop-resize' }, env: {}, fetch });
   return { resize: fns.resize as FunctionClient<{ input: number; output: number }>, requests, values };
 }
+
+const gated = (): Response => Response.json({ code: 'plan_feature_gated' }, { status: 402 });
 
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
@@ -110,8 +115,7 @@ test('a full backlog waits for results and loses no input', async () => {
 test('a rate-limited send is retried; a refused or unavailable one raises', async () => {
   const limited = Response.json({ code: 'function_send_rate_limited' }, { status: 429, headers: { 'retry-after': '1' } });
   assert.equal((await all(platform({ refuseSends: [limited] }).resize.map(range(3)))).length, 3);
-  const gated = Response.json({ code: 'plan_feature_gated' }, { status: 402 });
-  await assert.rejects(all(platform({ refuseSends: [gated] }).resize.map(range(3))), { code: 'plan_feature_gated' });
+  await assert.rejects(all(platform({ refuseSends: [gated()] }).resize.map(range(3))), { code: 'plan_feature_gated' });
   const down = range(9).map(() => Response.json({ code: 'capacity' }, { status: 503 }));
   await assert.rejects(all(platform({ refuseSends: down }).resize.map(range(3))), { status: 503 });
 });
@@ -142,4 +146,43 @@ test('expired results, empty maps, dropped reads and aborts', async () => {
   } finally {
     mapBackoff.ms = 10;
   }
+});
+
+test('sendMap that stops partway reports what it queued', async () => {
+  const p = platform({ refuseSends: [undefined, gated()] });
+  const error = await p.resize.sendMap(range(150)).then(() => undefined, (e: unknown) => e);
+  assert.ok(error instanceof FunctionMapSendError && error.cause instanceof FunctionCallError);
+  assert.equal(error.invocationIds.length, 100);
+  const kept = await all(p.resize.attachMap(error.invocationIds).results());
+  assert.deepEqual(valuesOf(kept), range(100).map((i) => i * 2));
+  await assert.rejects(platform({ refuseSends: [gated()] }).resize.sendMap(range(3)), { code: 'plan_feature_gated' });
+});
+
+test('a stopped map first yields what it has', async () => {
+  const seen: number[] = [];
+  await assert.rejects(async () => {
+    for await (const r of platform({ tooBig: 1, gateResults: true }).resize.map(range(2), { ordered: false })) seen.push(r.index);
+  }, { code: 'plan_feature_gated' });
+  assert.deepEqual(seen, [1]);
+});
+
+test('results do not wait for a slow source', { timeout: 10_000 }, async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  async function* inputs() { yield* range(3); await held; yield 3; }
+  const seen: (number | null)[] = [];
+  for await (const r of platform().resize.map(inputs())) {
+    seen.push(r.ok ? r.value : null);
+    if (seen.length === 3) release(); // The source goes on only after these results.
+  }
+  assert.deepEqual(seen, [0, 2, 4, 6]);
+});
+
+test('a source that fails while results are read ends the map with its error', { timeout: 10_000 }, async () => {
+  async function* inputs() { yield 0; await new Promise((r) => setTimeout(r, 40)); throw new Error('source broke'); }
+  const seen: number[] = [];
+  await assert.rejects(async () => {
+    for await (const r of platform().resize.map(inputs())) seen.push(r.index);
+  }, /source broke/);
+  assert.deepEqual(seen, [0]);
 });
