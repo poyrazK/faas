@@ -1830,6 +1830,7 @@ type SandboxJobPullRequestRun struct {
 	Event               string
 	Branch              string
 	HeadSha             string
+	Matrix              string
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1861,6 +1862,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
+	Matrix           []byte
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

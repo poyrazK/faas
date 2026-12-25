@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -270,6 +271,10 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 	if prob != nil {
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
+	}
+	if values := api.SandboxJobMatrixValues(job.Request.Matrix); len(values) > 0 {
+		maps.Copy(values, env)
+		env = values
 	}
 	guard := pendingRetryBudget(job, timeout)
 	command, timeoutMS, ok := h.nextJobCommand(job, timeout)
