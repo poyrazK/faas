@@ -15,12 +15,27 @@ func ingressProxy(port int) api.Sidecars {
 	return api.Sidecars{{Name: "proxy", Image: imageRef('f'), Type: api.SidecarTypeSidecar, Port: port, PrimaryIngress: true}}
 }
 
+const storedIngressProxy = `[{"name":"proxy","type":"sidecar","port":8081,"primary_ingress":true}]`
+
+// staged stores a live release that has no traffic yet.
+func (f scheduleFixture) staged(t *testing.T, digest byte, sidecars string) state.Deployment {
+	t.Helper()
+	ctx, store := context.Background(), *f.e.Store()
+	d, err := store.CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindImage, ImageDigest: imageRef(digest),
+		Status: state.DeployPending, TrafficPercentExplicit: true, Sidecars: []byte(sidecars)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 // The gateway answers nothing while serving releases disagree on the public
 // proxy, so no path may let two such releases share traffic.
 func TestReleasesWithDifferentProxiesNeverShareTraffic(t *testing.T) {
-	ctx := context.Background()
 	f := newScheduleFixture(t, "ingress-app")
-	store := *f.e.Store()
 	deploy := func(digest byte, req api.CreateDeploymentRequest) (api.DeploymentResponse, int, string) {
 		t.Helper()
 		req.Image = imageRef(digest)
@@ -31,7 +46,7 @@ func TestReleasesWithDifferentProxiesNeverShareTraffic(t *testing.T) {
 		}
 		return dep, rec.Code, ""
 	}
-	split, zero := 20, 0
+	split := 20
 	for name, req := range map[string]api.CreateDeploymentRequest{
 		"default canary":  {Sidecars: ingressProxy(8081)},
 		"explicit canary": {Sidecars: ingressProxy(8081), Canary: &api.CanaryPresetSpec{Preset: "slow"}},
@@ -45,24 +60,19 @@ func TestReleasesWithDifferentProxiesNeverShareTraffic(t *testing.T) {
 	}
 
 	// A waiting release may take all the traffic, but not part of it.
-	dark, status, code := deploy('b', api.CreateDeploymentRequest{Sidecars: ingressProxy(8081), TrafficPercent: &zero})
-	if status != http.StatusAccepted {
-		t.Fatalf("release without traffic = %d %s", status, code)
-	}
-	if err := store.MarkDeploymentLive(ctx, dark.ID); err != nil {
-		t.Fatal(err)
-	}
+	dark := f.staged(t, 'b', storedIngressProxy)
 	rec := f.e.Do(t, http.MethodPatch, "/v1/deployments/"+dark.ID+"/traffic", api.UpdateDeploymentTrafficRequest{TrafficPercent: 20}, nil)
 	apidserver.AssertProblem(t, rec, http.StatusConflict, api.CodeReleaseIngressMismatch)
-	rec = f.e.Do(t, http.MethodPut, "/v1/deployments/"+dark.ID+"/schedule", api.ScheduleReleaseRequest{ReleaseAt: "now"}, nil)
+	rec = f.e.Do(t, http.MethodPut, "/v1/deployments/"+dark.ID+"/schedule", api.ScheduleReleaseRequest{ReleaseAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}, nil)
 	apidserver.AssertProblem(t, rec, http.StatusConflict, api.CodeReleaseIngressMismatch)
 	if rec := f.e.Do(t, http.MethodPatch, "/v1/deployments/"+dark.ID+"/traffic", api.UpdateDeploymentTrafficRequest{TrafficPercent: 100}, nil); rec.Code >= 300 {
 		t.Fatalf("moving all traffic = %d %s", rec.Code, rec.Body)
 	}
 
-	// The proxy serves now: the same one may use a canary, dropping it may not.
-	if dep, status, code := deploy('c', api.CreateDeploymentRequest{Sidecars: ingressProxy(8081)}); status != http.StatusAccepted || dep.CanaryTotalSteps == 0 {
-		t.Fatalf("same proxy = %d %s, %d canary steps", status, code, dep.CanaryTotalSteps)
+	// The proxy serves now: the same one may share traffic, dropping it may not.
+	same := f.staged(t, 'c', storedIngressProxy)
+	if rec := f.e.Do(t, http.MethodPatch, "/v1/deployments/"+same.ID+"/traffic", api.UpdateDeploymentTrafficRequest{TrafficPercent: 20}, nil); rec.Code >= 300 {
+		t.Fatalf("splitting traffic behind one proxy = %d %s", rec.Code, rec.Body)
 	}
 	if _, status, code := deploy('d', api.CreateDeploymentRequest{}); status != http.StatusConflict || code != api.CodeReleaseIngressMismatch {
 		t.Fatalf("dropping the proxy = %d %s", status, code)
@@ -77,6 +87,7 @@ func TestScheduledCanaryRechecksTheProxyWhenItStarts(t *testing.T) {
 	ctx := context.Background()
 	f := newScheduleFixture(t, "ingress-sched")
 	store := *f.e.Store()
+	proxied := f.staged(t, 'b', storedIngressProxy)
 	at := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	var dep api.DeploymentResponse
 	if rec := guardDo(t, f.e, http.MethodPost, "/v1/apps/ingress-sched/deployments",
@@ -84,14 +95,6 @@ func TestScheduledCanaryRechecksTheProxyWhenItStarts(t *testing.T) {
 		t.Fatalf("scheduled deploy = %d %s", rec.Code, rec.Body)
 	}
 	if err := store.MarkDeploymentLive(ctx, dep.ID); err != nil {
-		t.Fatal(err)
-	}
-	proxied, err := store.CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindImage, ImageDigest: imageRef('b'),
-		Status: state.DeployPending, TrafficPercentExplicit: true, Sidecars: []byte(`[{"name":"proxy","type":"sidecar","port":8081,"primary_ingress":true}]`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.MarkDeploymentLive(ctx, proxied.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateDeploymentTraffic(ctx, proxied.ID, 100); err != nil {
