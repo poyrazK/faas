@@ -61,7 +61,7 @@ func DeliverAgentContextCheck(ctx context.Context, store AgentContextCheckStore,
 	if err != nil {
 		return err
 	}
-	id, err := checks.writeCheckRun(ctx, checkRunTarget{InstallationID: d.InstallationID, Repository: d.Check.Repository,
+	id, err := checks.putCheck(ctx, checkRunTarget{InstallationID: d.InstallationID, Repository: d.Check.Repository,
 		HeadSHA: d.Check.Commit, ID: d.CheckRunID}, agentContextCheckPayload(d.Check))
 	if err == nil {
 		d.CheckRunID = id

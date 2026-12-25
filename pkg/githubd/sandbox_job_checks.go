@@ -137,7 +137,7 @@ func retrySandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, check
 }
 
 func (c *ChecksAPI) writeSandboxJobCheck(ctx context.Context, check agentstore.SandboxJobPullRequestCheck, payload checkRunRequest) (int64, error) {
-	return c.writeCheckRun(ctx, checkRunTarget{InstallationID: check.InstallationID, Repository: check.Repository, HeadSHA: check.HeadSHA, ID: check.ID}, payload)
+	return c.putCheck(ctx, checkRunTarget{InstallationID: check.InstallationID, Repository: check.Repository, HeadSHA: check.HeadSHA, ID: check.ID}, payload)
 }
 
 // checkRunTarget is the commit a Check belongs to, and the Check's ID once
@@ -149,9 +149,9 @@ type checkRunTarget struct {
 	ID             int64
 }
 
-// writeCheckRun creates or updates the Check and returns its ID. The
+// putCheck creates or updates the Check and returns its ID. The
 // external ID finds a Check whose create was answered but never recorded.
-func (c *ChecksAPI) writeCheckRun(ctx context.Context, check checkRunTarget, payload checkRunRequest) (int64, error) {
+func (c *ChecksAPI) putCheck(ctx context.Context, check checkRunTarget, payload checkRunRequest) (int64, error) {
 	token, err := c.Tokens.Token(ctx, check.InstallationID)
 	if err != nil {
 		return 0, fmt.Errorf("%w: installation token: %w", ci.ErrGitHubUnavailable, err)
