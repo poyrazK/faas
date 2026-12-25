@@ -21300,6 +21300,7 @@
     "table": "sandbox_ports",
     "columns": [
       "account_id",
+      "allowed_ips",
       "created_at",
       "port",
       "sandbox_id",
@@ -22209,6 +22210,15 @@
       "provider",
       "updated_at",
       "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_policies",
+    "columns": [
+      "account_id",
+      "allowed_ips",
+      "updated_at"
     ],
     "kind": "operational"
   },

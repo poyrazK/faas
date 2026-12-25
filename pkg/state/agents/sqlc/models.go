@@ -1952,6 +1952,13 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort pgtype.Int4
+	AllowedIps    []string
+}
+
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {

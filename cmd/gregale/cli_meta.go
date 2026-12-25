@@ -6977,6 +6977,20 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261224140700 §2.
+		Name:    "sandbox-preview-policy",
+		DocSlug: "sandbox-preview-policy",
+		Short:   "Read or change which IP addresses may reach the account's sandbox ports",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's sandbox IP allowlist"},
+			{Name: "set", Short: "Replace the account's sandbox IP allowlist", Flags: []cliFlag{
+				{Name: "allow-ip", Short: "an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable)", Value: "RANGE"},
+			}, Notes: []string{"The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port's own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only."},
+				Examples: []string{"gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48"}},
+			{Name: "clear", Short: "Remove the account's sandbox IP allowlist"},
+		},
+	},
+	{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
