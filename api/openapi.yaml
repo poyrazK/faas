@@ -29849,6 +29849,34 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/release-report:
+    get:
+      tags: [deployments]
+      operationId: getReleaseReport
+      summary: Count production releases, failed releases and the time to recover.
+      description: "Counts releases by when they first took production traffic, and compares the period with the same number of days before it. A failed release was rolled back, or aborted after it took traffic."
+      parameters:
+        - name: app
+          in: query
+          required: false
+          description: Report on one app. The default covers every app of the account.
+          schema: { type: string }
+        - name: days
+          in: query
+          required: false
+          description: Days in the period.
+          schema: { type: integer, minimum: 1, maximum: 90, default: 30 }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseReport' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/unfinished:
     get:
       tags: [deployments]
@@ -166126,6 +166154,40 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    ReleaseReport:
+      description: "How often production releases go out, how many failed and how fast they were taken back."
+      type: object
+      required: [days, from, until, current, previous, apps]
+      properties:
+        app: { type: string, description: "Set when the report covers one app." }
+        days: { type: integer, minimum: 1, maximum: 90 }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        current: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        previous: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        apps:
+          type: array
+          description: "Apps that released in either period, busiest first."
+          items: { $ref: '#/components/schemas/ReleaseReportApp' }
+        truncated: { type: boolean, description: "The oldest releases are missing because the account released more than one report reads." }
+    ReleaseReportPeriod:
+      description: "Releases that first took production traffic in a period."
+      type: object
+      required: [releases, failed, releases_per_week]
+      properties:
+        releases: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0, description: "Releases rolled back, or aborted after they took traffic." }
+        releases_per_week: { type: number, minimum: 0 }
+        failure_percent: { type: number, minimum: 0, maximum: 100, description: "Absent without releases." }
+        recovery_seconds: { type: integer, format: int64, minimum: 0, description: "Median time from a failed release's first traffic until it was taken back." }
+    ReleaseReportApp:
+      description: "One app's share of a release report."
+      type: object
+      required: [app, current, previous]
+      properties:
+        app: { type: string }
+        current: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        previous: { $ref: '#/components/schemas/ReleaseReportPeriod' }
     ReleaseDiffCode:
       description: "How the releases' source and image differ."
       type: object
