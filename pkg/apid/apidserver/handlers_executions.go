@@ -39,11 +39,26 @@ func (s *server) requireExecutionAPI(w http.ResponseWriter) bool {
 	return false
 }
 
-func requireExecutionEntitlement(w http.ResponseWriter, acct state.Account) bool {
-	if acct.Plan.ExecutionsAllowed() {
+// executionsEntitled reports whether the plan may use Runs on this control
+// plane: Free only once FAAS_EXECUTION_FREE_PLAN_ENABLED opens it.
+func (s *server) executionsEntitled(plan api.Plan) bool {
+	return plan.ExecutionsAllowed() && (plan.IsPaid() || s.executionFreePlanEnabled)
+}
+
+func (s *server) requireExecutionEntitlement(w http.ResponseWriter, acct state.Account) bool {
+	if s.executionsEntitled(acct.Plan) {
 		return true
 	}
 	api.WriteProblem(w, api.ErrExecutionsNotAllowed(acct.Plan))
+	return false
+}
+
+// requireExecutionExtensions gates the Run features no Free account has.
+func requireExecutionExtensions(w http.ResponseWriter, acct state.Account) bool {
+	if acct.Plan.ExecutionExtensionsAllowed() {
+		return true
+	}
+	api.WriteProblem(w, api.ErrExecutionExtensionsNotAllowed(acct.Plan))
 	return false
 }
 
@@ -115,7 +130,7 @@ func executionResponse(row state.Execution) api.ExecutionResponse {
 // createExecution handles POST /v1/executions. Keyed admissions replay before
 // preparation and commit their identity with the Run (ADR-20261113010000).
 func (s *server) createExecution(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) || !s.requireExecutionAPI(w) {
+	if !s.requireExecutionEntitlement(w, acct) || !s.requireExecutionAPI(w) {
 		return
 	}
 	access, problem := executionAccessForRequest(r)
@@ -358,7 +373,7 @@ func (s *server) writeExecutionCreateError(w http.ResponseWriter, acct state.Acc
 // getExecution handles GET /v1/executions/{id}. Store lookups are account-
 // scoped, so a cross-account id is indistinguishable from a missing id.
 func (s *server) getExecution(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) {
+	if !s.requireExecutionEntitlement(w, acct) {
 		return
 	}
 	if !s.requireExecutionAPI(w) {
@@ -394,7 +409,7 @@ func (s *server) getExecution(w http.ResponseWriter, r *http.Request, acct state
 // claimed rows carry a cancellation fence that schedd observes during
 // teardown.
 func (s *server) cancelExecution(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) {
+	if !s.requireExecutionEntitlement(w, acct) {
 		return
 	}
 	if !s.requireExecutionAPI(w) {

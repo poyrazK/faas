@@ -746,6 +746,128 @@ jobs:
         with:
           packages-dir: dist-pypi/
 
+  # The sandbox SDKs (E2B-compatible clients and framework adapters) publish
+  # only while PUBLISH_SANDBOX_SDKS is 'true'. All ten share
+  # sdk/SANDBOX_SDK_VERSION; a version already on a registry is left alone.
+  # See sdk/README-publishing.md.
+  pack-sandbox-sdks:
+    name: Pack and check the sandbox SDKs
+    if: vars.PUBLISH_SANDBOX_SDKS == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      # verify installs the packed files in a clean project and virtualenv
+      # and imports every package.
+      - name: Pack and verify
+        run: |
+          set -euo pipefail
+          python3 scripts/sandbox_sdk_pack.py check
+          python3 scripts/sandbox_sdk_pack.py pack --out "$RUNNER_TEMP/sandbox-sdk"
+          python3 scripts/sandbox_sdk_pack.py verify --out "$RUNNER_TEMP/sandbox-sdk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sandbox-sdk-packages
+          path: ${{ runner.temp }}/sandbox-sdk
+          if-no-files-found: error
+
+  publish-sandbox-npm:
+    name: Publish the sandbox SDKs to npm
+    needs: pack-sandbox-sdks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-sandbox-sdks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sandbox-sdk-packages
+          path: sandbox-sdk
+      # The E2B client goes first: the adapters depend on that version. A
+      # beta is `latest` too, so a plain npm install finds it.
+      - name: Publish what npm does not have
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish the sandbox SDKs."
+            exit 1
+          fi
+          files="$(python3 scripts/sandbox_sdk_pack.py unpublished --out sandbox-sdk --kind npm)"
+          for file in $files; do
+            npm publish "./$file" --access public --tag latest
+          done
+
+  # One job and one GitHub environment per project: a PyPI pending publisher
+  # creates the one project it names, and PyPI tells five publishers of one
+  # workflow apart only by environment.
+  publish-sandbox-pypi:
+    name: Publish ${{ matrix.project }}
+    needs: pack-sandbox-sdks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: pypi-${{ matrix.project }}
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and PyPI attestations
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [gregale-sandbox-e2b, openai-agents-gregale, langchain-gregale, acp-gregale, harbor-gregale]
+    concurrency:
+      group: gregale-pypi-publish-${{ matrix.project }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sandbox-sdk-packages
+          path: sandbox-sdk
+      - name: Stage the wheel PyPI does not have
+        id: stage
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          mkdir dist-pypi
+          files="$(python3 scripts/sandbox_sdk_pack.py unpublished --out sandbox-sdk --kind python)"
+          for file in $files; do
+            case "$(basename "$file")" in
+              "${PROJECT//-/_}"-*) cp "$file" dist-pypi/; echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            esac
+          done
+      - name: Publish to PyPI
+        if: steps.stage.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-pypi/
+
   daemon-bundle:
     name: Build and sign canonical daemon bundle
     runs-on: ubuntu-22.04

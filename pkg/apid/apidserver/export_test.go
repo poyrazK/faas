@@ -1398,6 +1398,12 @@ func (r *server) ResumeEnvironmentAutomation(p0 http.ResponseWriter, p1 *http.Re
 func (r *server) CreateImageRun(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createImageRun(p0, p1, p2)
 }
+func (r *server) GetProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.getProjectEnvironment(p0, p1, p2)
+}
+func (r *server) UpdateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.updateProjectEnvironment(p0, p1, p2)
+}
 func (r *server) CreateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createProjectEnvironment(p0, p1, p2)
 }

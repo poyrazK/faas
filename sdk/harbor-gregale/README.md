@@ -2,7 +2,7 @@
 
 Run [Harbor](https://www.harborframework.com) evals (Terminal-Bench and other Harbor datasets) on Gregale. Each trial gets its own Firecracker microVM, closed when the trial ends.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```sh
 export GREGALE_API_KEY=…
