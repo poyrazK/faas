@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // The delivery worker (ADR-20261027090010 §8, ADR-20261027090014 §1). It claims due deliveries
@@ -71,6 +72,8 @@ type Deliverer struct {
 	store   DeliveryStore
 	github  Commenter
 	buckets *Buckets
+	results ResultWriter
+	files   storage.StorageBackend
 	cfg     DeliveryConfig
 	log     *slog.Logger
 	metrics *Metrics
@@ -171,6 +174,8 @@ func (d *Deliverer) deliver(ctx context.Context, c agentstore.DeliveryClaim) age
 				ExternalID: strconv.FormatInt(comment.ID, 10), URL: comment.URL}
 		}
 		return classifyGitHub(err)
+	case api.AgentDeliveryGitHubReview, api.AgentDeliveryGitHubCheck, api.AgentDeliveryGitHubPullRequest:
+		return d.deliverResult(ctx, c)
 	case api.AgentDeliveryBucket:
 		if d.buckets == nil {
 			return rejected("buckets_unavailable", "this agentd replica cannot write buckets")
