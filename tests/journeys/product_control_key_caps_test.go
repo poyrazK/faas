@@ -74,6 +74,16 @@ func (c *productKeyCapsRun) start(t *testing.T, idempotencyKey string) httpResul
 	return send(http.MethodPost, c.customerURL("/start"), bearer, body)
 }
 
+// sameMonth skips a check once the UTC month of the first start has passed:
+// a key's cap counts its own month only, so a later start would be accepted
+// and charged, not refused.
+func (c *productKeyCapsRun) sameMonth(t *testing.T) {
+	t.Helper()
+	if now := time.Now().UTC().Format("2006-01"); c.runPeriod != now {
+		t.Skipf("the UTC month turned after the first start (started in %q, now %s)", c.runPeriod, now)
+	}
+}
+
 // keyListShowsCap reads the cap back from the customer's key list.
 func (c *productKeyCapsRun) keyListShowsCap(t *testing.T) {
 	r := fetch(http.MethodGet, c.customerURL("/keys"), c.portalHeaders(true))
@@ -93,6 +103,7 @@ func (c *productKeyCapsRun) keyListShowsCap(t *testing.T) {
 // refused at the key's cap, naming it.
 func (c *productKeyCapsRun) secondStartRefused(t *testing.T) {
 	for _, attempt := range []string{"second", "third"} {
+		c.sameMonth(t)
 		r := c.start(t, "journey-"+c.tg.runID+"-cap-"+attempt)
 		if r.status != http.StatusTooManyRequests || !strings.Contains(string(r.body), "product_key_monthly_starts") {
 			t.Fatalf("%s start with a key capped at one = %s; want 429 naming product_key_monthly_starts", attempt, c.tg.redact(r.String()))
@@ -112,6 +123,7 @@ func (c *productKeyCapsRun) retryReturnsFirst(t *testing.T) {
 // webhookCapReached waits for the one product.cap_reached the refusals
 // publish: it names the key and its cap.
 func (c *productKeyCapsRun) webhookCapReached(t *testing.T) {
+	c.sameMonth(t)
 	eventually(t, "the owner webhook got product.cap_reached", 3*time.Minute, 5*time.Second, func() (bool, string) {
 		reached := productWebhookEvents(t, c.tg, c.slug, c.webhookID)["product.cap_reached"]
 		if len(reached) > 1 {
