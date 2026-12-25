@@ -1583,6 +1583,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		command = "snapshot"
 	}
+	if command == api.SandboxBrowserActionHelpStatus {
+		// ADR-20261223230500 §4: a run's wait for a person; an older guest
+		// refuses the kind.
+		if problem := api.ValidateSandboxBrowserHelpStatus(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = []string{sandboxBrowserCmd, "act", "help_status"}
+		if a.GetText() == api.SandboxBrowserHelpArm {
+			argv = append(argv, "--arm")
+		}
+		return argv, timeout, a.GetMaxOutputBytes(), ""
+	}
 	argv = []string{sandboxBrowserCmd, "act", command, "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {

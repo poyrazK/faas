@@ -63,6 +63,9 @@ const (
 	Githubd_RetryCheckUpdate_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
 	Githubd_RetryAppActivity_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
 	Githubd_UpsertIssueComment_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
+	Githubd_CreateAgentReview_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/CreateAgentReview"
+	Githubd_WriteAgentCheck_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/WriteAgentCheck"
+	Githubd_OpenAgentPullRequest_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/OpenAgentPullRequest"
 	Githubd_PublishGitHubEvent_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
 	Githubd_EnsurePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
 	Githubd_ClosePullRequestBranch_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
@@ -280,6 +283,19 @@ type GithubdClient interface {
 	//   - UNAVAILABLE when nothing was written and a retry may succeed.
 	//   - UNKNOWN when a write may have landed and could not be confirmed.
 	UpsertIssueComment(ctx context.Context, in *UpsertIssueCommentRequest, opts ...grpc.CallOption) (*UpsertIssueCommentResponse, error)
+	// CreateAgentReview, WriteAgentCheck and OpenAgentPullRequest write an
+	// agent run's result to GitHub (ADR-20261224190100), with the errors of
+	// UpsertIssueComment. Each looks for what an earlier attempt wrote first,
+	// so repeating one after a lost answer adds nothing. Local socket only.
+	//
+	// CreateAgentReview posts one review with inline comments. A comment on a
+	// line that is not in the diff goes in the review's body.
+	CreateAgentReview(ctx context.Context, in *CreateAgentReviewRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
+	// WriteAgentCheck keeps one completed check run per marker on a commit.
+	WriteAgentCheck(ctx context.Context, in *WriteAgentCheckRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
+	// OpenAgentPullRequest commits the files on a new branch and opens a pull
+	// request. It never writes to an existing branch.
+	OpenAgentPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -645,6 +661,36 @@ func (c *githubdClient) UpsertIssueComment(ctx context.Context, in *UpsertIssueC
 	return out, nil
 }
 
+func (c *githubdClient) CreateAgentReview(ctx context.Context, in *CreateAgentReviewRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_CreateAgentReview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) WriteAgentCheck(ctx context.Context, in *WriteAgentCheckRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_WriteAgentCheck_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) OpenAgentPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_OpenAgentPullRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) PublishGitHubEvent(ctx context.Context, in *PublishGitHubEventRequest, opts ...grpc.CallOption) (*PublishGitHubEventResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PublishGitHubEventResponse)
@@ -887,6 +933,19 @@ type GithubdServer interface {
 	//   - UNAVAILABLE when nothing was written and a retry may succeed.
 	//   - UNKNOWN when a write may have landed and could not be confirmed.
 	UpsertIssueComment(context.Context, *UpsertIssueCommentRequest) (*UpsertIssueCommentResponse, error)
+	// CreateAgentReview, WriteAgentCheck and OpenAgentPullRequest write an
+	// agent run's result to GitHub (ADR-20261224190100), with the errors of
+	// UpsertIssueComment. Each looks for what an earlier attempt wrote first,
+	// so repeating one after a lost answer adds nothing. Local socket only.
+	//
+	// CreateAgentReview posts one review with inline comments. A comment on a
+	// line that is not in the diff goes in the review's body.
+	CreateAgentReview(context.Context, *CreateAgentReviewRequest) (*AgentGitHubResultResponse, error)
+	// WriteAgentCheck keeps one completed check run per marker on a commit.
+	WriteAgentCheck(context.Context, *WriteAgentCheckRequest) (*AgentGitHubResultResponse, error)
+	// OpenAgentPullRequest commits the files on a new branch and opens a pull
+	// request. It never writes to an existing branch.
+	OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -1016,6 +1075,15 @@ func (UnimplementedGithubdServer) RetryAppActivity(context.Context, *RetryAppAct
 }
 func (UnimplementedGithubdServer) UpsertIssueComment(context.Context, *UpsertIssueCommentRequest) (*UpsertIssueCommentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpsertIssueComment not implemented")
+}
+func (UnimplementedGithubdServer) CreateAgentReview(context.Context, *CreateAgentReviewRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAgentReview not implemented")
+}
+func (UnimplementedGithubdServer) WriteAgentCheck(context.Context, *WriteAgentCheckRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteAgentCheck not implemented")
+}
+func (UnimplementedGithubdServer) OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenAgentPullRequest not implemented")
 }
 func (UnimplementedGithubdServer) PublishGitHubEvent(context.Context, *PublishGitHubEventRequest) (*PublishGitHubEventResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishGitHubEvent not implemented")
@@ -1591,6 +1659,60 @@ func _Githubd_UpsertIssueComment_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_CreateAgentReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAgentReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).CreateAgentReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_CreateAgentReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).CreateAgentReview(ctx, req.(*CreateAgentReviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_WriteAgentCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteAgentCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).WriteAgentCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_WriteAgentCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).WriteAgentCheck(ctx, req.(*WriteAgentCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_OpenAgentPullRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenAgentPullRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).OpenAgentPullRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_OpenAgentPullRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).OpenAgentPullRequest(ctx, req.(*OpenAgentPullRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_PublishGitHubEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PublishGitHubEventRequest)
 	if err := dec(in); err != nil {
@@ -1767,6 +1889,18 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpsertIssueComment",
 			Handler:    _Githubd_UpsertIssueComment_Handler,
+		},
+		{
+			MethodName: "CreateAgentReview",
+			Handler:    _Githubd_CreateAgentReview_Handler,
+		},
+		{
+			MethodName: "WriteAgentCheck",
+			Handler:    _Githubd_WriteAgentCheck_Handler,
+		},
+		{
+			MethodName: "OpenAgentPullRequest",
+			Handler:    _Githubd_OpenAgentPullRequest_Handler,
 		},
 		{
 			MethodName: "PublishGitHubEvent",

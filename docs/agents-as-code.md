@@ -118,6 +118,50 @@ gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
 
+## Check the result
+
+```yaml
+    result_schema:
+      type: object
+      required: [verdict]
+      properties:
+        verdict: { enum: [ok, needs_work] }
+```
+
+The agent gets this JSON Schema as `/input/result_schema.json`. If its
+`result.json` does not match, a preset agent is told why and gets one chance to
+fix it, in the time and budget the run has left. A result that still does not
+match fails the run with `result_schema_mismatch`.
+
+## Send the result to GitHub
+
+| `deliver` type | `result.json` | What you get |
+|---|---|---|
+| `github_comment` | `comment`: text | One comment, updated by later runs |
+| `github_review` | `review`: `{body, comments: [{path, line, body}]}` | A review with comments on the changed lines |
+| `github_check` | `check`: `{conclusion, title, summary}` | A check: `success`, `failure` or `neutral` |
+| `github_pull_request` | `pull_request`: `{title, body}` | A pull request with the files the agent changed |
+
+Use `field` to read another key. Preset agents are told what to write.
+
+- A review never approves or blocks. Use the check for that, and make it
+  required in your branch protection. A run that fails writes no check, so a
+  required one stays missing.
+- A pull request goes to the branch of the pull request the run is about, or to
+  the default branch. If the agent changed nothing, none is opened. Files that
+  `.gitignore` names are left out.
+- An agent cannot change `.github/workflows`, add to a pull request from a fork,
+  or add to one that an agent opened. One run can change up to 300 files, 60 of
+  them not text, and
+  2 MiB.
+- The Gregale GitHub App needs write access to pull requests, and to contents
+  for `github_pull_request`. If it is missing, the delivery fails and says so.
+
+**A pull request from an agent starts your CI on its branch, with your
+repository's secrets, before anyone has read the change.** If people you do not
+trust can start the agent, for example through an issue or a webhook, require
+approval for CI or use `github_review` instead.
+
 ## What an agent can do in a repository
 
 A run with a repository starts in it. The harness reads the project's own
@@ -127,7 +171,8 @@ tests that install packages or call a service fail.
 
 In the prompt, name result files by their full path, such as
 `/work/output/result.json`. Edits to the repository stay in the run's machine
-and are deleted with it, unless the agent keeps its workspace.
+and are deleted with it, unless the agent keeps its workspace or delivers a
+`github_pull_request`.
 
 A run about a pull request also gets:
 
@@ -157,6 +202,12 @@ Every run can read its limits from the environment:
 With a preset harness and its own command, the prompt also ends with these
 limits. If your prompt asks for a result early and updates to it, a run that is
 stopped has something to show.
+
+A run whose last model call did not fit its budget ends with
+`budget_exhausted` and says what it spent. Start it again with a larger
+`ai_budget_millicents`, which counts for that run only. If the agent keeps its
+workspace, add `continue_from` and it
+[goes on from where it stopped](agent-run-tools.md#continue-a-run).
 
 ## Run your own image
 

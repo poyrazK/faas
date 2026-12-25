@@ -407,6 +407,8 @@ func TestMissionCountsFanoutSpend(t *testing.T) {
 	bindAgentTestQueue(t, f)
 	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 100, "title": "Fans out"}), "open")
 	const parent, member, agent = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000003"
+	f.sql(t, `INSERT INTO agents (id, account_id, name, latest_version) VALUES ($1, $2, 'fans', 1)`, agent, callbackAccount)
+	f.sql(t, `INSERT INTO agent_versions (agent_id, version, account_id, harness_preset, prompt_template, timeout_sec) VALUES ($1, 1, $2, 'codex', 'go', 60)`, agent, callbackAccount)
 	for _, id := range []string{parent, member} {
 		f.sql(t, `INSERT INTO agent_runs (id, account_id, agent_id, agent_version, trigger, timeout_sec) VALUES ($1, $2, $3, 1, 'api', 60)`, id, callbackAccount, agent)
 	}

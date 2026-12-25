@@ -207,6 +207,11 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		}
 		out.Fanout = fanout
 	}
+	if len(v.ResultSchema) > 0 {
+		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
+			return out, fmt.Errorf("its result_schema: %w", err)
+		}
+	}
 	for provider, id := range v.Integrations {
 		name, ok := names.integrations[id]
 		if !ok {

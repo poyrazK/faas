@@ -71,6 +71,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	if in.Fanout, err = a.AgentFanout(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
+	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if a.Harness.Build != "" {
 		if !agentimage.ValidDigest(a.Harness.BuildDigest) {
 			return agentstore.DeployedAgent{}, api.ErrValidation("harness.build: the content of the build folder is unknown")

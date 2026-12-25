@@ -50,7 +50,8 @@ func overridden(claim agentstore.Claim) agentstore.Claim {
 		claim.Harness = agentstore.Harness{Preset: preset.Name, Run: preset.Run, Models: preset.Models}
 	}
 	if o.ModelsOnly || o.TestCommand != "" {
-		claim.CapabilityPolicy = nil
+		// Neither the judge nor a test writes the result its version declares.
+		claim.CapabilityPolicy, claim.ResultSchema, claim.Deliveries = nil, nil, nil
 	}
 	if o.TestCommand != "" {
 		claim.Harness.Run, claim.Integrations = []string{"/bin/sh", "-c", testCommandScript}, nil

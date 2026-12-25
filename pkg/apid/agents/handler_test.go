@@ -192,6 +192,14 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"bucket with field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"bucket","bucket":"b0c4e700-0000-4000-8000-000000000001","field":"x"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"comment with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_comment","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"email delivery", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"email","field":"digest"}]}`, http.StatusCreated, ""},
+		// adr: 20261224190100
+		{"result schema", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","required":["verdict"],"properties":{"verdict":{"type":"string"}}}}`, http.StatusCreated, ""},
+		{"schema not an object", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":["x"]}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema does not compile", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"nonsense"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema with a NUL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","title":"\u0000"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"schema too large", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","result_schema":{"type":"object","title":"` + strings.Repeat("x", api.AgentResultSchemaMaxBytes) + `"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"GitHub results", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_review"},{"type":"github_check","field":"gate"},{"type":"github_pull_request"}]}`, http.StatusCreated, ""},
+		{"review with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"github_review","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 		{"email with bucket", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","deliveries":[{"type":"email","bucket":"b0c4e700-0000-4000-8000-000000000001"}]}`, http.StatusBadRequest, api.CodeValidation},
 	} {
 		store := &fakeStore{}
@@ -377,6 +385,12 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("github run: %d %+v", rec.Code, store.admission.GitHub)
 	}
 
+	store = &fakeStore{}
+	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"ai_budget_millicents":250000}`, path); rec.Code != http.StatusAccepted ||
+		store.admission.AIBudgetMillicents != 250_000 {
+		t.Fatalf("run with a budget: %d %+v", rec.Code, store.admission)
+	}
+
 	store = &fakeStore{existing: true}
 	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"dedupe_key":"pr-7"}`, path); rec.Code != http.StatusOK || len(store.audits) != 0 {
 		t.Fatalf("deduped run: %d, audits %v", rec.Code, store.audits)
@@ -388,6 +402,8 @@ func TestCreateRun(t *testing.T) {
 		"context version":  `{"context":"shop@0"}`,
 		"context checkout": `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
 		"negative version": `{"version":-1}`,
+		"negative budget":  `{"ai_budget_millicents":-1}`,
+		"huge budget":      `{"ai_budget_millicents":1000000000001}`,
 		"spaced key":       `{"dedupe_key":"pr 7"}`,
 		"long key":         `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,
 		"array inputs":     `{"inputs":[1]}`,

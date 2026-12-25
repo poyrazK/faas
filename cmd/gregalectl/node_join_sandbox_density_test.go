@@ -73,8 +73,13 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if vars["vmmd_sandbox_freeze_reclaim"] != true {
 		t.Fatalf("vmmd_sandbox_freeze_reclaim = %v, want true for every compute node", vars["vmmd_sandbox_freeze_reclaim"])
 	}
-	if vars["vmmd_sandbox_core_scheduling"] != false {
-		t.Errorf("vmmd_sandbox_core_scheduling = %v, want false until the owner turns it on", vars["vmmd_sandbox_core_scheduling"])
+	// Amendment 6: one canary node until the owner adds the next.
+	if nodes, _ := vars["vmmd_sandbox_core_scheduling_nodes"].([]any); len(nodes) != 1 || nodes[0] != "bhs-3.faas" {
+		t.Errorf("vmmd_sandbox_core_scheduling_nodes = %v, want only bhs-3.faas", vars["vmmd_sandbox_core_scheduling_nodes"])
+	}
+	wantCanary := "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
+	if vars["vmmd_sandbox_core_scheduling"] != wantCanary {
+		t.Errorf("vmmd_sandbox_core_scheduling = %v, want %s", vars["vmmd_sandbox_core_scheduling"], wantCanary)
 	}
 	// rc.400 is the first release every compute node ran with a vmmd that
 	// reads the sandbox slice (ADR-20261205174347 amendment 2), so the

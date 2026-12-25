@@ -53,6 +53,9 @@ func cmdAccountInvoices(args []string) int {
 		if invoice.Overdue {
 			payment += " (overdue)"
 		}
+		if refunded := invoice.AmountRefundedMinor; refunded != nil && *refunded > 0 {
+			payment += " (" + formatMillicents(invoice.Currency, api.MinorToMillicents(invoice.Currency, *refunded)) + " refunded)"
+		}
 		remaining := "-"
 		if invoice.AmountRemainingMinor != nil {
 			remaining = formatMillicents(invoice.Currency, api.MinorToMillicents(invoice.Currency, *invoice.AmountRemainingMinor))

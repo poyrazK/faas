@@ -70,8 +70,8 @@ func TestPgCustomer360AgentRuns(t *testing.T) {
 		t.Fatalf("tenant agent runs = %+v, %v", runs, err)
 	}
 	totals, err := s.Customer360AccountAgentRuns(ctx, account.ID, start, end)
-	if err != nil || len(totals) != 2 || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 1040}) ||
-		totals[other] != (state.Customer360AgentTotals{Runs: 1, AICostMillicents: 7}) {
+	if err != nil || len(totals) != 2 || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 1040, BillableMBMS: 150}) ||
+		totals[other] != (state.Customer360AgentTotals{Runs: 1, AICostMillicents: 7, BillableMBMS: 50}) {
 		t.Fatalf("account agent runs = %+v, %v", totals, err)
 	}
 	// adr: 20261222164500 — a run on the customer's own key costs the
@@ -84,7 +84,7 @@ func TestPgCustomer360AgentRuns(t *testing.T) {
 		t.Fatalf("customer key runs = %+v, %v", runs, err)
 	}
 	totals, err = s.Customer360AccountAgentRuns(ctx, account.ID, start, end)
-	if err != nil || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 140}) {
+	if err != nil || totals[tenant] != (state.Customer360AgentTotals{Runs: 4, AICostMillicents: 140, BillableMBMS: 150}) {
 		t.Fatalf("account totals with customer keys = %+v, %v", totals, err)
 	}
 	// adr: 20261224162000 — a fan-out is one run at its members' cost.

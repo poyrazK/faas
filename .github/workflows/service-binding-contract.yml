@@ -9,6 +9,7 @@ name: service-binding SDK contract
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     paths:
       # Binding files only. sdk-mirror.yml builds every SDK a pull request
       # changes and compiles the Node SDK's tests; ci-light checks the schema
@@ -55,6 +56,7 @@ env:
 
 jobs:
   service-binding-contract:
+    if: github.event.pull_request.draft != true
     name: service-binding SDK contract
     runs-on: ubuntu-latest
     timeout-minutes: 15

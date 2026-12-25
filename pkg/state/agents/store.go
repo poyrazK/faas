@@ -61,6 +61,9 @@ var (
 	// ErrDeliveryTargetMissing means the version declares a delivery the run
 	// gives no destination for.
 	ErrDeliveryTargetMissing = errors.New("agents: the run has no destination for a declared delivery")
+	// ErrDeliveryCheckoutMissing means the version opens a pull request with
+	// the run's changes, and the run has no checkout to change.
+	ErrDeliveryCheckoutMissing = errors.New("agents: the run has no checkout for a declared pull request")
 	// ErrBucketNotFound means a version declares a bucket delivery to a
 	// bucket the account does not have.
 	ErrBucketNotFound = errors.New("agents: no such bucket for the delivery")
@@ -183,6 +186,9 @@ type VersionSpec struct {
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *api.AgentFanout `json:",omitempty"`
+	// ResultSchema is the JSON Schema a run's result must match
+	// (ADR-20261224190100); nil: any object, or none.
+	ResultSchema json.RawMessage `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -293,6 +299,9 @@ type Admission struct {
 	ContinueFrom string
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
+	// AIBudgetMillicents caps the run's model spend in place of its
+	// version's cap; 0 keeps that.
+	AIBudgetMillicents int64
 	// Workflow links a run an automation's agent step admitted to its step.
 	Workflow *WorkflowLink
 	// Callback links a run gregale_run admitted to the thread and tool call
@@ -500,7 +509,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, Fanout: fanout,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Fanout: fanout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -839,8 +848,11 @@ func (s *Store) resolveCheckout(ctx context.Context, tx pgx.Tx, accountID string
 // comments at admission, as for checkouts.
 func (s *Store) resolveDeliveryTargets(ctx context.Context, tx pgx.Tx, a *Admission, v Version) error {
 	for _, d := range v.Deliveries {
-		if d.Type == api.AgentDeliveryGitHubComment && a.GitHub == nil {
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) && a.GitHub == nil {
 			return ErrDeliveryTargetMissing
+		}
+		if d.Type == api.AgentDeliveryGitHubPullRequest && a.Checkout == nil {
+			return ErrDeliveryCheckoutMissing
 		}
 	}
 	if a.GitHub == nil {
@@ -883,7 +895,8 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
-		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil,
+		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -922,6 +935,13 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version, fanout *api.AgentFanout) error {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return err
+	}
+	// ADR-20261214155209 amendment 4: a run's VM is billed, so an account at
+	// its spend cap starts none, whichever path asked for it.
+	if reached, ok, err := s.spendCapReachedIn(ctx, tx, a.AccountID); err != nil {
+		return err
+	} else if ok {
+		return &SpendCapError{CapCents: reached.CapCents, ObservedCents: reached.ObservedCents}
 	}
 	if v.TimeoutSec > a.Limits.TimeoutMaxSec {
 		return &LimitError{Limit: "AgentRunTimeoutMaxSec", Max: a.Limits.TimeoutMaxSec, Observed: v.TimeoutSec}
@@ -1121,7 +1141,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Fanout: fanout,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ResultSchema: row.ResultSchema, Fanout: fanout,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
