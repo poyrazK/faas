@@ -215,7 +215,14 @@ func TestSandboxSessionCreate(t *testing.T) {
 	if code != 0 || f.batch.Count != 3 || f.batch.Template != "evals" || f.batch.Preset != "" || strings.Count(out, `"id"`) != 3 || strings.Contains(out, "sbx-new") {
 		t.Fatalf("create --count 3 = %d %q (request %+v)", code, out, f.batch)
 	}
+	code, _ = runSessionCLI(t, srv, "sandbox", "session", "create", "--private-app", "billing", "--private-app", "billing@staging", "--private-group", "eval-7", "--private-name", "db")
+	if p := f.created.Private; code != 0 || p == nil || len(p.Apps) != 2 || p.Apps[1].App != "billing" || p.Apps[1].Environment != "staging" || p.Group != "eval-7" || p.Name != "db" {
+		t.Fatalf("create with private access = %d (request %+v)", code, p)
+	}
 	for _, args := range [][]string{
+		{"--private-group", "eval-7"},
+		{"--private-app", "billing@sandbox"},
+		{"--private-group", "g", "--private-name", "n", "--count", "2"},
 		{"--count", "0"},
 		{"--preset", "codex", "--template", "evals"},
 		{"--label", "novalue"},
