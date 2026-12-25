@@ -1,9 +1,12 @@
 {
   "name": "@gregale/acp-sandbox",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
-  "description": "Run Agent Client Protocol (ACP) agents in Gregale sandbox sessions (ADR-20261027090013 §12). Not published until sandbox sessions launch.",
+  "description": "Run Agent Client Protocol (ACP) agents in Gregale sandbox sessions.",
   "license": "Apache-2.0",
+  "homepage": "https://gregale.dev/docs/sandbox-beta",
+  "repository": {"type": "git", "url": "git+https://github.com/poyrazK/faas.git", "directory": "sdk/acp-sandbox"},
+  "publishConfig": {"access": "public"},
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,7 +16,7 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": ["dist", "README.md", "LICENSE"],
   "engines": {
     "node": ">=22.13.0"
   },

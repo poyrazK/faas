@@ -107,7 +107,7 @@ gregale sandbox session undo . --from latest   # bring back
 | Option | What it does |
 |---|---|
 | `--port N` | Forwards the same port on your computer to the sandbox. Repeat it for more ports. If the local port is taken, a free one is used and printed. |
-| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python. |
+| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python, or the standard agent image where Ubuntu is not offered (as in the beta). |
 | `--ram-mb N` | The session's memory, within your plan. |
 | `--network MODE` | `registries` (default) reaches package registries and GitHub, `web` reaches the internet, `none` reaches nothing. |
 | `--docker` | Starts Docker Engine in the session. See [Run Docker in a sandbox](sandbox-docker.md). |

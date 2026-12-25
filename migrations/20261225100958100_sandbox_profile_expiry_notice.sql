@@ -1,4 +1,4 @@
--- filename: 20261225074326777_sandbox_profile_expiry_notice.sql
+-- filename: 20261225100958100_sandbox_profile_expiry_notice.sql
 -- migration-compat: expand
 
 -- +goose Up
