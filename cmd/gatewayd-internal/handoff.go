@@ -211,12 +211,7 @@ func drainOldGeneration(ctx context.Context, log *slog.Logger, servers []drained
 		_ = deps.egressGRPC.stop(stopCtx)
 		stopCancel()
 	}
-	var sessions sync.WaitGroup
-	for _, drainSessions := range sessionDrains {
-		sessions.Go(func() { _ = drainSessions(drainCtx) })
-	}
-	shutdownListeners(drainCtx, servers, dnsServers, deps.synth)
-	sessions.Wait()
+	shutdownListenersAndSessions(drainCtx, servers, dnsServers, sessionDrains, deps.synth)
 	var drainErr error
 	if deps.drain != nil {
 		outcome, err := deps.drain.Drain(drainCtx, maxDrain)

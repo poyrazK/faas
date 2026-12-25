@@ -80280,6 +80280,34 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_private_apps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_apps (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_apps_environment_check CHECK (((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text) AND (environment <> 'sandbox'::text)))
+);
+
+
+--
+-- Name: sandbox_private_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_members (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    group_name text NOT NULL,
+    name text NOT NULL,
+    CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
 -- Name: sandbox_registry_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -102995,6 +103023,22 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_private_apps sandbox_private_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_pkey PRIMARY KEY (sandbox_id, app_id, environment);
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_registry_credential_seal_audit sandbox_registry_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119766,6 +119810,20 @@ CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON public.sandbox_pipeline_reuse 
 --
 
 CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports USING btree (tcp_public_port) WHERE (tcp_public_port IS NOT NULL);
+
+
+--
+-- Name: sandbox_private_apps_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_private_members_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
 
 
 --
@@ -152189,6 +152247,38 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_apps sandbox_private_apps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_apps sandbox_private_apps_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_apps
+    ADD CONSTRAINT sandbox_private_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_members sandbox_private_members_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_members
+    ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

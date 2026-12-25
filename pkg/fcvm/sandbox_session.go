@@ -189,6 +189,9 @@ type SandboxWakeRequest struct {
 	// Docker starts the session's Docker Engine (docker_start) after the
 	// boot or restore, before it is ready (ADR-20261207161113 §3).
 	Docker bool
+	// PrivateDomains are the private names the guest resolves, set with
+	// private_start before any command (ADR-20261223130000 §2).
+	PrivateDomains []string
 }
 
 // sandboxColdLayerKey is the drive a session capture restore cold boots on
@@ -310,6 +313,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
 	}
+	privateBoot, err := sandboxPrivateBoot(req.PrivateDomains, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox private boot: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -324,7 +331,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, sandboxPrivateBoot: privateBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
@@ -364,6 +371,14 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// finds them installed.
 	if creds != nil {
 		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
+			return destroy(err)
+		}
+	}
+	// Before Docker, whose containers take the session's resolver, and before
+	// any command. A restored pause capture still runs its relay, and takes
+	// the names again.
+	if len(req.PrivateDomains) > 0 {
+		if err := startSandboxPrivate(ctx, dialer, req.Instance, req.PrivateDomains); err != nil {
 			return destroy(err)
 		}
 	}

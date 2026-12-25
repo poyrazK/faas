@@ -131,6 +131,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
 	}
+	if script == "private-refused" && start.GetResume() != nil {
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", "this node's sandbox guest cannot give private access yet"))
+	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
 	}
