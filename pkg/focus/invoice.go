@@ -92,6 +92,11 @@ func invoiceRows(accountID string, month time.Time, invoices []state.Invoice) ([
 			excluded[inv.Status]++
 			continue
 		}
+		if inv.Details != nil && inv.Details.AICreditPack && inv.PeriodEnd.Equal(inv.PeriodStart) {
+			// A one-time purchase covers no period, but a FOCUS period needs
+			// a length: use the second of the purchase.
+			inv.PeriodEnd = inv.PeriodStart.Add(time.Second)
+		}
 		_, code, err := validateInvoice(inv)
 		if err != nil {
 			return nil, nil, nil, err

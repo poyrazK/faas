@@ -273,7 +273,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		h.settleAICacheHit(ctx, integration, appID, settlement, observer, span, metricIntegrationID)
 		return
 	}
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
 	status, upstreamStarted := settlement.status, settlement.started
 	outcome := aiUsageOutcome(status, usage)
 	if outcome == AIUsageOutcomeError {
@@ -358,6 +358,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
 	h.noteModelCall(ctx, integration, usage, outcome, cost, settled.runCapture)
+	promptCacheSaved := promptCacheSavedMillicents(integration, usage, cost)
+	if isCustomerKeyCall(ctx) {
+		// The customer pays its provider: the run's own ledger above has the
+		// cost, and the seller's records count tokens only.
+		exact, cost, settledCost, promptCacheSaved = aiExactCost{}, 0, 0, 0
+		settled.cost = exact
+	}
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
@@ -390,15 +397,20 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	if caller == appID {
 		instanceID = settlement.instanceID
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PlatformTenantID:           settlement.customer,
-		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
+		AgentRun:                   isAgentRun,
+		PromptCacheSavedMillicents: promptCacheSaved,
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
 		settledCost: &settledCost,
+	}
+	if integration.Supplied != nil {
+		record.SupplierID = integration.Supplied.SupplierID
 	}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
@@ -451,8 +463,11 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 // usage. Nothing was spent, so caps, end users and tags are not touched.
 func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
 	saved := aiCallCostMillicents(integration, usage)
+	if isCustomerKeyCall(ctx) {
+		saved = 0
+	}
 	span.SetAttributes(attribute.Int64("gregale.ai.cache_saved_millicents", saved))
 	h.Metrics.ObserveAIResponseCacheSaved(metricIntegrationID, saved)
 	recorder, ok := h.Backend.(AIUsageBackend)
@@ -464,9 +479,10 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 	if caller == "" {
 		caller = AIUsageCallerRuns
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
 		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
-		PlatformTenantID: settlement.customer}
+		PlatformTenantID: settlement.customer, AgentRun: isAgentRun}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }

@@ -231,6 +231,20 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 	}
 	lines := map[invoiceLineKey]*StatementInvoiceLine{}
 	for _, line := range statement.Lines {
+		if line.AgentLine() {
+			// Hosted agent runs, one item per price (ADR-20261222164500), and
+			// one for all usage-priced ones.
+			if line.PriceMillicentsPerUnit == 0 {
+				if err := addUsageRunsInvoiceLine(line, lines); err != nil {
+					return inv, err
+				}
+				continue
+			}
+			if err := inv.add(invoiceLineKey{price: line.PriceMillicentsPerUnit, label: "agent runs"}, line.BillableUnits, lines); err != nil {
+				return inv, err
+			}
+			continue
+		}
 		if line.RateCardID == "" && line.PlatformTenantRateCardID == "" {
 			return inv, fmt.Errorf("%w: unpriced units", ErrStatementNotInvoiceable)
 		}
@@ -256,6 +270,26 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 	// Prepaid credit the statement drew (ADR-20261019100331).
 	return withCreditLine(inv, statement.CreditAppliedMillicents, statement.AmountDueMillicents())
 }
+
+// addUsageRunsInvoiceLine adds usage-priced agent runs to their one item.
+func addUsageRunsInvoiceLine(line state.PlatformTenantStatementLine, lines map[invoiceLineKey]*StatementInvoiceLine) error {
+	key := invoiceLineKey{label: AgentUsageRunsLabel}
+	item := lines[key]
+	if item == nil {
+		item = &StatementInvoiceLine{Label: AgentUsageRunsLabel}
+		lines[key] = item
+	}
+	if !addsWithinInt64(item.Units, line.BillableUnits) || !addsWithinInt64(item.AmountMillicents, line.AmountMillicents) {
+		return fmt.Errorf("billing: statement invoice line overflow")
+	}
+	item.Units += line.BillableUnits
+	item.AmountMillicents += line.AmountMillicents
+	return nil
+}
+
+// AgentUsageRunsLabel names the invoice item of usage-priced agent runs,
+// which has no unit price.
+const AgentUsageRunsLabel = "agent runs, billed by usage"
 
 // ProductControlStatementInvoice groups a finalized Product Control
 // statement's charged successes by feature, plan and admitted unit price

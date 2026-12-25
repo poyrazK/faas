@@ -170,7 +170,7 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 	}
 	number := n.Version
 	if number == 0 {
-		if number, err = s.defaultVersion(ctx, tx, agent, n.AccountID, ""); err != nil {
+		if _, number, err = s.admissionOffer(ctx, tx, Admission{AccountID: n.AccountID, TenantID: n.TenantID}, agent); err != nil {
 			return "", err
 		}
 	}
@@ -295,7 +295,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
-	a := Admission{AccountID: accountID, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
+	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
 		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
@@ -315,7 +315,12 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return err
 	}
 	a.Prompt = &prompt
-	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version)
+	// A tenant's turn is charged like any run for it (ADR-20261222164500).
+	offer, _, err := s.admissionOffer(ctx, tx, a, Agent{ID: c.AgentID})
+	if err != nil {
+		return err
+	}
+	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version, offer)
 	if err != nil {
 		return err
 	}
@@ -655,6 +660,7 @@ func queueFull(err error) bool {
 // that may pass.
 func refusalCode(err error) string {
 	var limit *LimitError
+	var key *CustomerKeyError
 	switch {
 	case errors.As(err, &limit):
 		return "limit_reached"
@@ -664,6 +670,8 @@ func refusalCode(err error) string {
 		return "tenant_inactive"
 	case errors.Is(err, ErrCheckoutUnavailable):
 		return "checkout_unavailable"
+	case errors.Is(err, ErrPresetNotOfferable), errors.Is(err, ErrTenantCurrency), errors.As(err, &key):
+		return "offer_unavailable"
 	}
 	return ""
 }

@@ -467,3 +467,39 @@ func TestConversationTokens(t *testing.T) {
 		t.Errorf("the token of a deleted conversation works: %v", err)
 	}
 }
+
+// adr: 20261222164500 — a tenant's turn is charged under the agent's offer,
+// and one that can no longer be billed does not start.
+func TestConversationTurnsAreCharged(t *testing.T) {
+	c := openConversations(t)
+	tenant := uuid.NewString()
+	c.exec(`INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, tenant, c.account)
+	pinned := offer(500)
+	pinned.Version = 1
+	if _, _, err := c.s.PutOffer(c.ctx, c.account, "triage", pinned, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.s.AddVersion(c.ctx, c.account, "triage", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	conv, _, err := c.s.StartConversation(c.ctx, agents.NewConversation{AccountID: c.account, Agent: "triage", TenantID: tenant,
+		Message: &agents.NewMessage{Content: "one"}, Limits: c.limits})
+	if err != nil || conv.AgentVersion != 1 {
+		t.Fatalf("a tenant's conversation runs version %d, want the offered one: %v", conv.AgentVersion, err)
+	}
+	c.start("the seller's own")
+	if n := c.count(`SELECT count(*) FROM agent_run_charge_queue q JOIN agent_runs r ON r.id=q.run_id WHERE r.offer_revision=1`); n != 1 {
+		t.Fatalf("%d turns queued for a charge, want the tenant's", n)
+	}
+	c.send(conv.ID, "two")
+	c.exec(`UPDATE platform_tenants SET status='suspended' WHERE id=$1`, tenant)
+	if n, err := c.s.CancelSuspendedTenantRuns(c.ctx); err != nil || n != 1 {
+		t.Fatalf("cancelled %d: %v", n, err)
+	}
+	if err := c.s.AdvanceConversations(c.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.transcript(conv.ID), "user:one:cancelled user:two:tenant_inactive assistant::cancelled"; got != want {
+		t.Fatalf("transcript %s", got)
+	}
+}

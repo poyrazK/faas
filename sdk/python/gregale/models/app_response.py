@@ -169,6 +169,9 @@ class AppResponse:
     allowed_service_callers: list[str] | Unset = UNSET
     """Target-side service allowlist of logical app slugs. Omitted means any same-account caller; an explicit empty
     array denies all. Compose owns project policies; the app API owns standalone policies."""
+    sandbox_caller_environments: list[str] | Unset = UNSET
+    """Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when
+    none do."""
     allowed_service_call_scopes: ServiceCallerScopes | Unset = UNSET
     """Target-owned service authorization map from logical caller app name to allowed HTTP methods and path
     prefixes. When present, callers missing from the map are denied."""
@@ -429,6 +432,10 @@ class AppResponse:
         if not isinstance(self.allowed_service_callers, Unset):
             allowed_service_callers = self.allowed_service_callers
 
+        sandbox_caller_environments: list[str] | Unset = UNSET
+        if not isinstance(self.sandbox_caller_environments, Unset):
+            sandbox_caller_environments = self.sandbox_caller_environments
+
         allowed_service_call_scopes: dict[str, Any] | Unset = UNSET
         if not isinstance(self.allowed_service_call_scopes, Unset):
             allowed_service_call_scopes = self.allowed_service_call_scopes.to_dict()
@@ -651,6 +658,8 @@ class AppResponse:
             field_dict["preview_service_calls_policy"] = preview_service_calls_policy
         if allowed_service_callers is not UNSET:
             field_dict["allowed_service_callers"] = allowed_service_callers
+        if sandbox_caller_environments is not UNSET:
+            field_dict["sandbox_caller_environments"] = sandbox_caller_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if egress_allowlist is not UNSET:
@@ -960,6 +969,8 @@ class AppResponse:
 
         allowed_service_callers = cast(list[str], d.pop("allowed_service_callers", UNSET))
 
+        sandbox_caller_environments = cast(list[str], d.pop("sandbox_caller_environments", UNSET))
+
         _allowed_service_call_scopes = d.pop("allowed_service_call_scopes", UNSET)
         allowed_service_call_scopes: ServiceCallerScopes | Unset
         if isinstance(_allowed_service_call_scopes, Unset):
@@ -1231,6 +1242,7 @@ class AppResponse:
             service_binding_transport=service_binding_transport,
             preview_service_calls_policy=preview_service_calls_policy,
             allowed_service_callers=allowed_service_callers,
+            sandbox_caller_environments=sandbox_caller_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             egress_allowlist=egress_allowlist,
             egress_ports=egress_ports,

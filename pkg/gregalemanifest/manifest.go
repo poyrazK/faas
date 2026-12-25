@@ -28,6 +28,7 @@ package gregalemanifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2613,6 +2614,7 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		}
 	}
 	seen := make(map[triggerKey]struct{}, len(m.Triggers))
+	realtimeApps := map[string]string{}
 	for i, t := range m.Triggers {
 		switch t.Kind {
 		case TriggerKindCron,
@@ -2734,6 +2736,15 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 				i, t.App, t.Kind, t.Slug)
 		}
 		seen[k] = struct{}{}
+		// A realtime trigger without an app belongs to the deployed app, so
+		// it cannot share its slug with one that names an app.
+		if t.Kind == TriggerKindRealtime {
+			if app, dup := realtimeApps[t.Slug]; dup && (app == "" || t.App == "") {
+				return fmt.Errorf("trigger[%d]: duplicate realtime trigger %q: one names app %q and one names none, so both belong to the deployed app",
+					i, t.Slug, cmp.Or(app, t.App))
+			}
+			realtimeApps[t.Slug] = t.App
+		}
 	}
 	if m.EventLossPolicy != nil {
 		if len(m.Functions) != 0 || m.EventTriggers == nil {
