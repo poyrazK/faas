@@ -201,10 +201,10 @@ func TestRunOpensAPullRequest(t *testing.T) {
 	}
 }
 
-// jsonb writes 1e5000 out in full. A schema that grew over the limit costs the
+// jsonb writes 1e4000 out in full. A schema that grew over the limit costs the
 // repair turn, not the run; and a reason that quotes a long value still ends it.
 func TestRunsEndWithLargeSchemasAndReasons(t *testing.T) {
-	big := `{"type":"object","properties":{"n":{"enum":[` + strings.TrimSuffix(strings.Repeat("1e5000,", 7), ",") + `]}}}`
+	big := `{"type":"object","properties":{"n":{"enum":[` + strings.TrimSuffix(strings.Repeat("1e4000,", 9), ",") + `]}}}`
 	pattern := `{"type":"object","properties":{"s":{"type":"string","pattern":"^OK"}}}`
 	for name, tc := range map[string]struct{ schema, result, state, code string }{
 		"a schema that grows": {big, `{"verdict":"ok"}`, agentstore.StateSucceeded, ""},
@@ -214,8 +214,8 @@ func TestRunsEndWithLargeSchemasAndReasons(t *testing.T) {
 		fake := &fakeSchedd{result: json.RawMessage(tc.result)}
 		a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RunResults = true })
 		id := drive(t, store, a, agentstore.VersionSpec{Harness: agentstore.Harness{Preset: agentpresets.All()[0].Name}, ResultSchema: json.RawMessage(tc.schema)}, agentstore.Admission{})
-		if run := runState(t, store, id); run.State != tc.state || run.OutcomeCode != tc.code {
-			t.Errorf("%s: %s %s %.200s", name, run.State, run.OutcomeCode, run.OutcomeMessage)
+		if run := runState(t, store, id); run.State != tc.state || run.OutcomeCode != tc.code || (fake.run.Repair == nil) != (tc.schema == big) {
+			t.Errorf("%s: %s %s %.200s, repair %v", name, run.State, run.OutcomeCode, run.OutcomeMessage, fake.run.Repair != nil)
 		}
 	}
 }
