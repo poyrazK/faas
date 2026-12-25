@@ -24981,6 +24981,16 @@ func SandboxToolTimeoutMaxSec(planMaxSec, examples int) int {
 	return min(planMaxSec, (SandboxToolPublishSec-SandboxToolPublishSetupSec)/examples-SandboxToolExampleStartSec)
 }
 
+// Gregale-supplied AI models: the largest monthly allowance a plan can
+// include and the largest single operator credit grant (USD 1,000 and
+// USD 10,000 in millicents), credit entries listed, and the request body.
+const (
+	AIModelAllowanceMaxMillicents   int64 = 100_000_000
+	AIModelCreditGrantMaxMillicents int64 = 1_000_000_000
+	AIModelCreditEntriesListed            = 50
+	AIModelRequestMaxBytes                = 16 << 10
+)
+
 // Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
 // recipient is 1,959 characters where a classic one is 62, and its stanza
 // makes a sealed value 1,459 bytes longer. Columns and validators that store

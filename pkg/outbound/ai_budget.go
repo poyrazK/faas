@@ -82,6 +82,9 @@ type aiBudgetLimits struct {
 	// customerTokens and customerCost apply only to a call that names a
 	// customer (ADR-20261212122309).
 	customerTokens, customerCost *int64
+	// suppliedCredit is what the account's allowance and credit leave for
+	// Gregale-supplied models; settled use is already taken off it.
+	suppliedCredit *int64
 	// customerTokensFromPlan and customerCostFromPlan report that the
 	// customer's tenant plan set that limit (ADR-20261219084814 §5): a
 	// bigger plan would lift it, so its refusal carries an upgrade link.
@@ -162,6 +165,7 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 		{limits.customerTokens, state.customerTokens, state.inflightCustomerTokens, reserve.tokens, ReasonCustomerDailyTokenLimit, nextDay},
 		{limits.customerCost, state.customerCost, state.inflightCustomerCost, reserve.cost, ReasonCustomerDailyCostLimit, nextDay},
 	}
+	checks = append(checks, budgetCheck{limits.suppliedCredit, 0, state.inflightCost, reserve.cost, ReasonSuppliedCredit, nextMonth})
 	for _, tag := range state.tags {
 		checks = append(checks, budgetCheck{&tag.limit, tag.used, tag.held, reserve.cost, ReasonTagDailyCostLimit, nextDay})
 	}
@@ -185,8 +189,9 @@ func aiBudgetFit(utcNow time.Time, state aiBudgetState, limits aiBudgetLimits, r
 		case check.used+check.held+check.call > *check.limit:
 			// Calls in flight hold the rest; it frees as they settle. A
 			// customer's limit is not reached by held calls, so its refusal
-			// names them (code review of #8792) and publishes no event.
-			if check.reason == ReasonCustomerDailyTokenLimit || check.reason == ReasonCustomerDailyCostLimit {
+			// names them (code review of #8792) and publishes no event. Held
+			// credit is not used up, which would answer 402 without a retry.
+			if check.reason == ReasonSuppliedCredit || check.reason == ReasonCustomerDailyTokenLimit || check.reason == ReasonCustomerDailyCostLimit {
 				return check.reason + ReasonHeldSuffix, aiBudgetHeldRetry, nil, true
 			}
 			return check.reason, aiBudgetHeldRetry, nil, true
@@ -220,6 +225,7 @@ func aiBudgetRoom(state aiBudgetState, limits aiBudgetLimits) AIBudgetLeft {
 	room(&left.CostMillicents, limits.monthlyCost, state.monthlyCost)
 	room(&left.CostMillicents, limits.userCost, state.userCost)
 	room(&left.CostMillicents, limits.customerCost, state.customerCost)
+	room(&left.CostMillicents, limits.suppliedCredit, 0)
 	for _, tag := range state.tags {
 		room(&left.CostMillicents, &tag.limit, tag.used)
 	}
