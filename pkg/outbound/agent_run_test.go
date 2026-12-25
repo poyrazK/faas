@@ -196,6 +196,12 @@ func TestAgentRunModelCallsThatActAreMarked(t *testing.T) {
 		`{"mcp_servers":[]}`:                         false,
 		`{"mcp_servers":[{"url":"https://x.test"}]}`: true,
 		mcp: true,
+		`{"tools":[{"mcp_servers":[{"name":"crm"}]}]}`:     true,
+		`{"tools":[{"mcpServers":[{"name":"crm"}]}]}`:      true,
+		`{"cached_content":"cachedContents/1"}`:            true,
+		`{"cachedContent":"cachedContents/1"}`:             true,
+		`{"conversation":"conv_1"}`:                        true,
+		`{"conversation":null,"previous_response_id":"r"}`: false,
 	} {
 		ledger.acted = 0
 		if resp := agentRunCallWith(handler, "", body); resp.Code != http.StatusOK || (ledger.acted == 1) != acts {
@@ -219,6 +225,8 @@ func TestAgentRunModelCallsThatActAreMarked(t *testing.T) {
 func TestModelCallActsFailsClosed(t *testing.T) {
 	post := httptest.NewRequest(http.MethodPost, "/", nil)
 	readable := &aiRequest{body: []byte(`{}`)}
+	model := aiEndpoint{generation: true}
+	free := func(path string) *aiCallPlan { return &aiCallPlan{path: path} }
 	for name, tc := range map[string]struct {
 		method   string
 		plan     *aiCallPlan
@@ -230,10 +238,17 @@ func TestModelCallActsFailsClosed(t *testing.T) {
 		"a delete":              {method: http.MethodDelete, want: true},
 		"a batch or realtime":   {method: http.MethodGet, deferred: true, want: true},
 		"an unmetered endpoint": {method: http.MethodPost, plan: &aiCallPlan{unmetered: true}, ai: readable, want: true},
-		"an unread body":        {method: http.MethodPost, plan: &aiCallPlan{hasBody: true}, want: true},
-		"no body":               {method: http.MethodPost, plan: &aiCallPlan{}},
-		"not JSON":              {method: http.MethodPost, plan: &aiCallPlan{}, ai: &aiRequest{body: []byte("x")}, want: true},
-		"a plain call":          {method: http.MethodPost, plan: &aiCallPlan{}, ai: readable},
+		"an unread body":        {method: http.MethodPost, plan: &aiCallPlan{endpoint: model, hasBody: true}, want: true},
+		"no body":               {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}},
+		"not JSON":              {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}, ai: &aiRequest{body: []byte("x")}, want: true},
+		"a plain call":          {method: http.MethodPost, plan: &aiCallPlan{endpoint: model}, ai: readable},
+		"conversation items":    {method: http.MethodPost, plan: free("/v1/conversations/conv_1/items"), ai: readable, want: true},
+		"an upload":             {method: http.MethodPost, plan: free("/v1/files"), ai: readable, want: true},
+		"a cancel":              {method: http.MethodPost, plan: free("/v1/responses/r_1/cancel"), want: true},
+		"a moderation":          {method: http.MethodPost, plan: free("/v1/moderations"), ai: readable},
+		"an input token count":  {method: http.MethodPost, plan: free("/v1/responses/input_tokens"), ai: readable},
+		"a message token count": {method: http.MethodPost, plan: free("/v1/messages/count_tokens"), ai: readable},
+		"a Gemini token count":  {method: http.MethodPost, plan: free("/v1beta/models/gemini-3-pro:countTokens"), ai: readable},
 	} {
 		r := post.Clone(context.Background())
 		r.Method = tc.method

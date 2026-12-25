@@ -672,6 +672,10 @@ func TestLostRunsRestart(t *testing.T) {
 	a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RestartLostRuns = true }).WithMetrics(metrics)
 	claim := func() {
 		t.Helper()
+		// A restarted run waits before its next start.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET updated_at=now()-interval '1 hour' WHERE state='queued'`); err != nil {
+			t.Fatal(err)
+		}
 		if claimed, err := a.ClaimOnce(ctx); err != nil || !claimed {
 			t.Fatalf("claim %v %v", claimed, err)
 		}

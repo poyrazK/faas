@@ -22,27 +22,34 @@ before they run. So Gregale now knows whether a run acted.
 1. **A lost run starts again as its next attempt**, at most `AgentRunAttemptsMax`
    (2) in all, when its stream or its lease is lost and:
    - it has not acted outside its VM;
-   - nobody asked to cancel it.
+   - nobody asked to cancel it;
+   - it has not used its whole timeout, because a hung run looks the same to agentd as
+     a lost machine;
+   - for a workflow step, a whole attempt still fits before the step stops waiting.
 
    Any other lost run fails as before. A run that ended by itself, timed out or ran
    out of memory is never restarted; `continue_from` picks those up.
 2. **Only calls known to read are safe.** `safe_tool_calls` counts the calls that
    could only read, by the taint rule's list, or that never ran. A run may restart only
    if it equals `tool_calls`. A tool that the list does not know, one the policy names
-   sensitive, and a connection's tool not marked read-only all count as acting. An
+   sensitive, a connection's tool not marked read-only, and a browser session that accepts
+   every dialog all count as acting. An
    outboundd that predates this raises only `tool_calls`, so its runs do not restart.
 3. **Model calls can act too.** A provider can call an MCP server itself, run a
    stored prompt with its own tools, or change what the account keeps there. outboundd
    sets `acted_at` before it forwards such a call, or any it cannot read: a batch, a
    realtime session, an unmetered endpoint, or a body too large to buffer. If it cannot
-   record that, it refuses the call.
+   record that, it refuses the call. The same goes for calls that change what the
+   account keeps at the provider (files, conversations, cancellations) and calls that
+   use Gemini's cached content, which can hold tools.
 4. **The lost attempt cannot act afterwards.** Counting a call and marking a model
    call lock the run's row and need its current lease. The restart takes the
    same lock, then reads the ledger. So the restart sees the call, or the call is
    refused, also when an approval arrives after the restart.
 5. **The next attempt starts clean, on the same run.** It keeps the run's ID, inputs,
    place in the queue, model spend, tool budget and taint, and gets its full timeout
-   again. Its VM has its own name, so a VM still being torn down cannot collide with
+   again. It waits `AgentRunRestartDelaySec` (30 s) first, so that its last
+   attempt does not meet the same outage. Its VM has its own name, so a VM still being torn down cannot collide with
    it. schedd puts it on another agent node than the one it was lost on, if one has room.
    Sessions and approvals that the lost attempt left open are closed, and its measured
    memory is dropped.

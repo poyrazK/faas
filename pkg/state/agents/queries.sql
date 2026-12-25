@@ -307,13 +307,13 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted,source_sha256,source_bytes)
+  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,source_sha256,source_bytes)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
   sqlc.narg(github_repository)::text,sqlc.narg(github_number)::bigint,sqlc.narg(github_installation_id)::bigint,
   sqlc.narg(workflow_run_id)::text::uuid,sqlc.narg(workflow_step)::text,sqlc.narg(workflow_event)::text,
-  sqlc.arg(input_untrusted)::boolean,sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint)
+  now()+make_interval(secs=>sqlc.narg(workflow_wait_seconds)::double precision),sqlc.arg(input_untrusted)::boolean,sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -392,9 +392,12 @@ UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), u
 -- agentd (ADR-20261027090014 §1) owns every transition after queued.
 
 -- name: ListClaimableAgentRuns :many
--- Oldest first. Rows another replica holds are skipped, not waited on.
+-- Oldest first. Rows another replica holds are skipped, not waited on. A
+-- restarted run waits before each try, so its last attempt does not meet the
+-- outage that ended the one before (ADR-20261224110000).
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
+ WHERE state='queued' AND (attempt=1 OR updated_at <= now()-make_interval(secs=>sqlc.arg(restart_delay_seconds)::double precision))
+ ORDER BY queued_at, id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED;
 
 -- name: AgentRunQueueStats :one
 -- Every account's queued runs and how long the oldest has waited, for
@@ -550,11 +553,16 @@ SELECT account_id::text AS account_id FROM agent_runs
 -- attempt, unless it may have acted outside its VM. The caller locked the row
 -- in an earlier statement, so this one sees every call counted before the
 -- lock, and outboundd refuses to count any after it. node_id stays: the next
--- attempt avoids that node.
+-- attempt avoids that node. An attempt that used its whole time hung rather
+-- than lost its machine: vmmd reports both the same way. A workflow step's
+-- run needs room for a whole attempt before the step stops waiting.
 UPDATE agent_runs r SET state='queued', attempt=r.attempt+1, lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL,
   started_at=NULL, running_at=NULL, instance_id=NULL, boot_ms=NULL, deadline_credit_max_sec=0, updated_at=now()
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='running' AND r.attempt < sqlc.arg(max_attempts)::integer
    AND r.cancel_requested_at IS NULL
+   AND r.running_at + make_interval(secs=>r.timeout_sec + r.deadline_credit_max_sec) > now()
+   AND (r.workflow_run_id IS NULL OR
+     r.workflow_wait_until > now() + make_interval(secs=>r.timeout_sec + sqlc.arg(restart_delay_seconds)::double precision))
    AND NOT EXISTS (SELECT 1 FROM agent_run_capability_summaries s
      WHERE s.run_id=r.id AND (s.tool_calls > s.safe_tool_calls OR s.acted_at IS NOT NULL))
 RETURNING r.attempt;
@@ -7839,11 +7847,13 @@ ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
 
 -- name: KeepAgentRunWorkspace :execrows
 -- Session files alone are not a conversation: a harness that failed to start
--- may leave an empty database. There is one once a model was called, or when
--- the run itself resumed one.
+-- may leave an empty database. There is one once this attempt called a model
+-- (an earlier attempt's calls say nothing about it), or when the run itself
+-- resumed one.
 UPDATE agent_run_workspaces SET status='kept', sha256=sqlc.arg(sha256)::text, size_bytes=sqlc.arg(size_bytes)::bigint,
   has_session=sqlc.arg(has_session)::boolean AND (
-    EXISTS (SELECT 1 FROM agent_run_ai_spend s WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0)
+    EXISTS (SELECT 1 FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
+      WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_run_workspaces f ON f.run_id=c.from_run_id
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND f.has_session))
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving';

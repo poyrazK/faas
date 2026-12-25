@@ -14357,6 +14357,9 @@ const (
 	// a run whose machine is lost before it acts outside its VM starts once
 	// more (ADR-20261224110000).
 	AgentRunAttemptsMax = 2
+	// AgentRunRestartDelaySec is how long a restarted run waits for a machine:
+	// time for a daemon to come back, or for a dead node to be taken out.
+	AgentRunRestartDelaySec = 30
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20

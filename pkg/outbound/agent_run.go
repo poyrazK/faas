@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -74,21 +74,37 @@ func modelCallActs(r *http.Request, plan *aiCallPlan, ai *aiRequest, deferred bo
 	if plan == nil || plan.unmetered {
 		return true
 	}
+	if !plan.endpoint.metered() {
+		return !aiWriteOnlyAsks(plan.path)
+	}
 	if ai == nil {
 		return plan.hasBody
 	}
 	return bodyActs(ai.body)
 }
 
+// aiWriteOnlyAsks reports a free write (aiWriteFree) that changes nothing at
+// the provider: it counts tokens, moderates or polls. The others upload,
+// cancel, or edit what the account keeps there.
+func aiWriteOnlyAsks(path string) bool {
+	switch _, verb := modelAndVerb(path); verb {
+	case "countTokens", "computeTokens", "fetchPredictOperation":
+		return true
+	}
+	return matchesAnySegments(apiSegments(path), [][]string{{"moderations"}, {"responses", "input_tokens"},
+		{"messages", "count_tokens"}, {"model", "*", "count-tokens"}})
+}
+
+// bodyActs looks for what lets the provider do more than answer: MCP
+// servers, OpenAI's stored prompts and conversations, which a call extends,
+// and Gemini's cached content, which can hold tools the call does not show.
 func bodyActs(body []byte) bool {
 	var call map[string]json.RawMessage
 	if json.Unmarshal(body, &call) != nil {
 		return true
 	}
-	for _, key := range []string{"mcp_servers", "mcpServers"} {
-		if raw, ok := call[key]; ok && string(raw) != "null" && string(raw) != "[]" {
-			return true
-		}
+	if anySet(call, "mcp_servers", "mcpServers", "conversation", "cachedContent", "cached_content") {
+		return true
 	}
 	// OpenAI's stored prompt is an object; a completion's prompt is text.
 	if bytes.HasPrefix(call["prompt"], []byte("{")) {
@@ -98,19 +114,24 @@ func bodyActs(body []byte) bool {
 	if !ok || string(raw) == "null" {
 		return false
 	}
-	var tools []struct {
-		Type       string          `json:"type"`
-		MCPServers json.RawMessage `json:"mcpServers"`
-	}
+	var tools []map[string]json.RawMessage
 	if json.Unmarshal(raw, &tools) != nil {
 		return true
 	}
 	for _, tool := range tools {
-		if strings.HasPrefix(tool.Type, "mcp") || len(tool.MCPServers) > 0 {
+		if anySet(tool, "mcp_servers", "mcpServers") || bytes.HasPrefix(tool["type"], []byte(`"mcp`)) {
 			return true
 		}
 	}
 	return false
+}
+
+// anySet reports that object gives one of keys a value.
+func anySet(object map[string]json.RawMessage, keys ...string) bool {
+	return slices.ContainsFunc(keys, func(key string) bool {
+		raw, ok := object[key]
+		return ok && string(raw) != "null" && string(raw) != "[]" && string(raw) != `""`
+	})
 }
 
 // authorizeAgentRun checks the run's lease and grant for this integration,

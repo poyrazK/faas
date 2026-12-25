@@ -13916,13 +13916,13 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,input_untrusted,source_sha256,source_bytes)
+  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,source_sha256,source_bytes)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
   $14::text,$15::bigint,$16::bigint,
   $17::text::uuid,$18::text,$19::text,
-  $20::boolean,$21::text,$22::bigint)
+  now()+make_interval(secs=>$20::double precision),$21::boolean,$22::text,$23::bigint)
  RETURNING id::text AS id
 `
 
@@ -13946,6 +13946,7 @@ type InsertAgentRunParams struct {
 	WorkflowRunID          pgtype.Text
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
+	WorkflowWaitSeconds    pgtype.Float8
 	InputUntrusted         bool
 	SourceSha256           pgtype.Text
 	SourceBytes            pgtype.Int8
@@ -13972,6 +13973,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.WorkflowRunID,
 		arg.WorkflowStep,
 		arg.WorkflowEvent,
+		arg.WorkflowWaitSeconds,
 		arg.InputUntrusted,
 		arg.SourceSha256,
 		arg.SourceBytes,
@@ -15617,7 +15619,8 @@ func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCros
 const keepAgentRunWorkspace = `-- name: KeepAgentRunWorkspace :execrows
 UPDATE agent_run_workspaces SET status='kept', sha256=$1::text, size_bytes=$2::bigint,
   has_session=$3::boolean AND (
-    EXISTS (SELECT 1 FROM agent_run_ai_spend s WHERE s.run_id=$4::text::uuid AND s.calls > 0)
+    EXISTS (SELECT 1 FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
+      WHERE s.run_id=$4::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
     OR EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_run_workspaces f ON f.run_id=c.from_run_id
       WHERE c.run_id=$4::text::uuid AND f.has_session))
  WHERE run_id=$4::text::uuid AND account_id=$5::text::uuid AND status='saving'
@@ -15632,8 +15635,9 @@ type KeepAgentRunWorkspaceParams struct {
 }
 
 // Session files alone are not a conversation: a harness that failed to start
-// may leave an empty database. There is one once a model was called, or when
-// the run itself resumed one.
+// may leave an empty database. There is one once this attempt called a model
+// (an earlier attempt's calls say nothing about it), or when the run itself
+// resumed one.
 func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAgentRunWorkspaceParams) (int64, error) {
 	result, err := db.Exec(ctx, keepAgentRunWorkspace,
 		arg.Sha256,
@@ -16709,8 +16713,14 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 const listClaimableAgentRuns = `-- name: ListClaimableAgentRuns :many
 
 SELECT id::text AS id, account_id::text AS account_id FROM agent_runs
- WHERE state='queued' ORDER BY queued_at, id LIMIT $1::integer FOR UPDATE SKIP LOCKED
+ WHERE state='queued' AND (attempt=1 OR updated_at <= now()-make_interval(secs=>$1::double precision))
+ ORDER BY queued_at, id LIMIT $2::integer FOR UPDATE SKIP LOCKED
 `
+
+type ListClaimableAgentRunsParams struct {
+	RestartDelaySeconds float64
+	MaxRows             int32
+}
 
 type ListClaimableAgentRunsRow struct {
 	ID        string
@@ -16718,9 +16728,11 @@ type ListClaimableAgentRunsRow struct {
 }
 
 // agentd (ADR-20261027090014 §1) owns every transition after queued.
-// Oldest first. Rows another replica holds are skipped, not waited on.
-func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListClaimableAgentRunsRow, error) {
-	rows, err := db.Query(ctx, listClaimableAgentRuns, maxRows)
+// Oldest first. Rows another replica holds are skipped, not waited on. A
+// restarted run waits before each try, so its last attempt does not meet the
+// outage that ended the one before (ADR-20261224110000).
+func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, arg ListClaimableAgentRunsParams) ([]ListClaimableAgentRunsRow, error) {
+	rows, err := db.Query(ctx, listClaimableAgentRuns, arg.RestartDelaySeconds, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -25014,23 +25026,29 @@ UPDATE agent_runs r SET state='queued', attempt=r.attempt+1, lease_token=NULL, l
   started_at=NULL, running_at=NULL, instance_id=NULL, boot_ms=NULL, deadline_credit_max_sec=0, updated_at=now()
  WHERE r.id=$1::text::uuid AND r.state='running' AND r.attempt < $2::integer
    AND r.cancel_requested_at IS NULL
+   AND r.running_at + make_interval(secs=>r.timeout_sec + r.deadline_credit_max_sec) > now()
+   AND (r.workflow_run_id IS NULL OR
+     r.workflow_wait_until > now() + make_interval(secs=>r.timeout_sec + $3::double precision))
    AND NOT EXISTS (SELECT 1 FROM agent_run_capability_summaries s
      WHERE s.run_id=r.id AND (s.tool_calls > s.safe_tool_calls OR s.acted_at IS NOT NULL))
 RETURNING r.attempt
 `
 
 type RestartAgentRunParams struct {
-	RunID       string
-	MaxAttempts int32
+	RunID               string
+	MaxAttempts         int32
+	RestartDelaySeconds float64
 }
 
 // ADR-20261224110000: a run whose machine was lost starts again as its next
 // attempt, unless it may have acted outside its VM. The caller locked the row
 // in an earlier statement, so this one sees every call counted before the
 // lock, and outboundd refuses to count any after it. node_id stays: the next
-// attempt avoids that node.
+// attempt avoids that node. An attempt that used its whole time hung rather
+// than lost its machine: vmmd reports both the same way. A workflow step's
+// run needs room for a whole attempt before the step stops waiting.
 func (q *Queries) RestartAgentRun(ctx context.Context, db DBTX, arg RestartAgentRunParams) (int32, error) {
-	row := db.QueryRow(ctx, restartAgentRun, arg.RunID, arg.MaxAttempts)
+	row := db.QueryRow(ctx, restartAgentRun, arg.RunID, arg.MaxAttempts, arg.RestartDelaySeconds)
 	var attempt int32
 	err := row.Scan(&attempt)
 	return attempt, err

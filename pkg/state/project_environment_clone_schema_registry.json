@@ -26101,7 +26101,8 @@
       "updated_at",
       "workflow_event",
       "workflow_run_id",
-      "workflow_step"
+      "workflow_step",
+      "workflow_wait_until"
     ],
     "kind": "operational"
   },

@@ -175,6 +175,7 @@ CREATE TABLE agent_runs (
  workflow_run_id uuid,
  workflow_step text,
  workflow_event text,
+ workflow_wait_until timestamptz,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint

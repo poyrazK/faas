@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,14 +42,22 @@ func dbExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	}
 }
 
+// restartDue ends a restarted run's wait for its next start.
+func restartDue(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	dbExec(t, pool, `UPDATE agent_runs SET updated_at=now()-make_interval(secs=>$1) WHERE state='queued' AND attempt>1`, api.AgentRunRestartDelaySec)
+}
+
 func TestRestartRunOnlyWhileNothingActed(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
+	const inWorkflow = `trigger='workflow', workflow_run_id=gen_random_uuid(), workflow_step='review', workflow_event='workflow.agent.'||gen_random_uuid(), workflow_wait_until=`
 	const ledger = `INSERT INTO agent_run_capability_summaries (run_id, account_id, tool_calls, safe_tool_calls, acted_at) VALUES ($1, $2, $3, $4, $5)`
 	for _, tc := range []struct {
 		name     string
 		calls    []any // tool_calls, safe_tool_calls, acted_at; nil: no row
 		cancel   bool
+		change   string // run fields to set before the loss
 		attempts int
 		want     bool
 	}{
@@ -59,6 +68,12 @@ func TestRestartRunOnlyWhileNothingActed(t *testing.T) {
 		{name: "a model call acted", calls: []any{0, 0, time.Now()}, attempts: 2},
 		{name: "cancelled", cancel: true, attempts: 2},
 		{name: "restarts off", attempts: 1},
+		{name: "the whole timeout used", change: `running_at=now()-make_interval(secs=>timeout_sec+1)`, attempts: 2},
+		{name: "timeout used, but approvals may extend it", change: `running_at=now()-make_interval(secs=>timeout_sec+1), deadline_credit_max_sec=60`,
+			attempts: 2, want: true},
+		{name: "a workflow step with room", change: inWorkflow + `now()+make_interval(secs=>timeout_sec+60)`, attempts: 2, want: true},
+		{name: "a workflow step without room", change: inWorkflow + `now()+make_interval(secs=>timeout_sec)`, attempts: 2},
+		{name: "a workflow step of an older schedd", change: inWorkflow + `NULL`, attempts: 2},
 	} {
 		// Both ways a run is lost follow the same rule.
 		for _, byLease := range []bool{false, true} {
@@ -66,6 +81,9 @@ func TestRestartRunOnlyWhileNothingActed(t *testing.T) {
 			_, lease := startRun(t, s, "node-1")
 			if tc.calls != nil {
 				dbExec(t, pool, ledger, append([]any{run.ID, account}, tc.calls...)...)
+			}
+			if tc.change != "" {
+				dbExec(t, pool, `UPDATE agent_runs SET `+tc.change+` WHERE id=$1`, run.ID)
 			}
 			if tc.cancel {
 				if _, err := s.CancelRun(ctx, account, run.ID); err != nil {
@@ -132,6 +150,10 @@ func TestRestartedRunStartsClean(t *testing.T) {
 		t.Fatalf("%d approvals of the lost attempt stay open: %v", open, err)
 	}
 
+	if _, found, err := s.ClaimRun(ctx, "agentd-1", uuid.NewString(), time.Minute, maxLive(50)); err != nil || found {
+		t.Fatalf("a restarted run did not wait: %v %v", found, err)
+	}
+	restartDue(t, pool)
 	second, lease := startRun(t, s, "node-2")
 	if second.RunID != run.ID || second.Attempt != 2 || second.LostNodeID != "node-1" {
 		t.Fatalf("second claim %+v", second)
@@ -196,6 +218,7 @@ func TestRestartClosesTheLostAttemptsSessions(t *testing.T) {
 	if ok, err := s.RestartRun(ctx, run.ID, lease, agents.LostTransport, 2); err != nil || !ok {
 		t.Fatalf("restart %v %v", ok, err)
 	}
+	restartDue(t, pool)
 	_, lease = startRun(t, s, "node-2")
 	fresh, err := open(lease, "call-2")
 	if err != nil {
@@ -209,6 +232,37 @@ func TestRestartClosesTheLostAttemptsSessions(t *testing.T) {
 		var closing bool
 		if err := pool.QueryRow(ctx, `SELECT close_requested_at IS NOT NULL FROM sandbox_sessions WHERE id=$1`, id).Scan(&closing); err != nil || closing != want {
 			t.Errorf("session %s asked to close: %v %v, want %v", id, closing, err, want)
+		}
+	}
+}
+
+// Model calls of the lost attempt do not prove the next one left a
+// conversation to resume.
+func TestRestartedRunsSessionNeedsItsOwnModelCall(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	for _, called := range []bool{false, true} {
+		run := admit(t, s, agents.Admission{})
+		_, lease := startRun(t, s, "node-1")
+		dbExec(t, pool, `INSERT INTO agent_run_ai_spend (run_id, account_id, calls, updated_at) VALUES ($1, $2, 3, now())`, run.ID, account)
+		if ok, err := s.RestartRun(ctx, run.ID, lease, agents.LostTransport, 2); err != nil || !ok {
+			t.Fatalf("restart %v %v", ok, err)
+		}
+		restartDue(t, pool)
+		_, lease = startRun(t, s, "node-2")
+		if called {
+			dbExec(t, pool, `UPDATE agent_run_ai_spend SET calls=calls+1, updated_at=now() WHERE run_id=$1`, run.ID)
+		}
+		if err := s.ReserveWorkspace(ctx, account, run.ID, lease, "k/"+run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, account, run.ID, lease, agents.Finish{State: agents.StateFailed, OutcomeCode: "harness_failed",
+			Workspace: &agents.SavedWorkspace{SHA256: strings.Repeat("a", 64), Bytes: 10, Session: true}}); err != nil {
+			t.Fatal(err)
+		}
+		var session bool
+		if err := pool.QueryRow(ctx, `SELECT has_session FROM agent_run_workspaces WHERE run_id=$1`, run.ID).Scan(&session); err != nil || session != called {
+			t.Errorf("model called in the second attempt %v: has_session %v, %v", called, session, err)
 		}
 	}
 }

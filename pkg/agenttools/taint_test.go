@@ -129,6 +129,8 @@ func TestReadsOnly(t *testing.T) {
 		{NameBrowse, `{}`, true},
 		{NameBrowser, `{"action":"snapshot"}`, true},
 		{NameBrowser, `{"action":"click"}`, false},
+		{NameBrowser, `{"action":"open","dialogs":"dismiss"}`, true},
+		{NameBrowser, `{"action":"open","dialogs":"accept"}`, false},
 		{NameBrowser, `{"action":"snapshot","dialog":{"accept":true}}`, false},
 		{NameSandbox, `{"action":"read_file"}`, true},
 		{NameSandbox, `{"action":"exec"}`, false},

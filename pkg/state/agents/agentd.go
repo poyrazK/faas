@@ -88,7 +88,8 @@ type Claim struct {
 func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim Claim, found bool, err error) {
 	var runID string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		candidates, err := s.q.ListClaimableAgentRuns(ctx, tx, claimWindow)
+		candidates, err := s.q.ListClaimableAgentRuns(ctx, tx, sqlc.ListClaimableAgentRunsParams{
+			MaxRows: claimWindow, RestartDelaySeconds: api.AgentRunRestartDelaySec})
 		if err != nil {
 			return fmt.Errorf("list claimable runs: %w", err)
 		}
@@ -496,7 +497,8 @@ func (s *Store) RestartRun(ctx context.Context, runID, token, reason string, max
 // restart moves a locked running run to its next attempt when it may, and
 // clears what the lost attempt left open.
 func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason string, maxAttempts int) (bool, error) {
-	attempt, err := s.q.RestartAgentRun(ctx, tx, sqlc.RestartAgentRunParams{RunID: runID, MaxAttempts: int32(maxAttempts)})
+	attempt, err := s.q.RestartAgentRun(ctx, tx, sqlc.RestartAgentRunParams{RunID: runID, MaxAttempts: int32(maxAttempts),
+		RestartDelaySeconds: api.AgentRunRestartDelaySec})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

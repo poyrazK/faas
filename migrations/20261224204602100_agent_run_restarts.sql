@@ -2,8 +2,8 @@
 -- migration-compat: expand
 
 -- +goose Up
--- The new columns lock agent_run_capability_summaries briefly; a constant
--- default adds them without rewriting the table.
+-- The new columns lock their tables briefly; a constant or no default adds
+-- them without rewriting the table.
 SET LOCAL lock_timeout = '5s';
 
 -- ADR-20261224110000: agentd restarts a lost run only when every counted
@@ -13,6 +13,11 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE agent_run_capability_summaries
     ADD COLUMN IF NOT EXISTS safe_tool_calls integer NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS acted_at timestamptz;
+-- A workflow step's run restarts only when a whole attempt still fits in the
+-- step's wait. A run an older schedd admitted has no end here and fails.
+ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS workflow_wait_until timestamptz;
+COMMENT ON COLUMN agent_runs.workflow_wait_until IS
+    'ADR-20261224110000: when the workflow step that started this run stops waiting for it.';
 COMMENT ON COLUMN agent_run_capability_summaries.safe_tool_calls IS
     'ADR-20261224110000: the tool_calls that could only read, or never ran.';
 COMMENT ON COLUMN agent_run_capability_summaries.acted_at IS
@@ -81,4 +86,5 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+ALTER TABLE agent_runs DROP COLUMN IF EXISTS workflow_wait_until;
 ALTER TABLE agent_run_capability_summaries DROP COLUMN IF EXISTS acted_at, DROP COLUMN IF EXISTS safe_tool_calls;

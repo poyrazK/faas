@@ -761,6 +761,7 @@ type AgentRun struct {
 	WorkflowRunID          pgtype.UUID
 	WorkflowStep           pgtype.Text
 	WorkflowEvent          pgtype.Text
+	WorkflowWaitUntil      pgtype.Timestamptz
 	InputUntrusted         bool
 	SourceSha256           pgtype.Text
 	SourceBytes            pgtype.Int8
