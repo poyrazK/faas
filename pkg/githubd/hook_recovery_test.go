@@ -62,7 +62,8 @@ func TestHookMonitorRecoversOnlyMissedTransientDeliveries(t *testing.T) {
 	at := now.Add(-3 * time.Minute)
 	claims := &recoveryClaims{}
 	posts := 0
-	deliveries := []HookDelivery{{ID: 1, GUID: "missed", Event: "push", StatusCode: 503, DeliveredAt: at}, {ID: 2, GUID: "auth", Event: "push", StatusCode: 401, DeliveredAt: at}, {ID: 3, GUID: "accepted", Event: "push", StatusCode: 500, DeliveredAt: at}, {ID: 4, GUID: "accepted", Event: "push", StatusCode: 200, DeliveredAt: at}, {ID: 5, GUID: "too-new", Event: "push", StatusCode: 500, DeliveredAt: now}}
+	deliveries := []HookDelivery{{ID: 1, GUID: "missed", Event: "push", StatusCode: 503, DeliveredAt: at}, {ID: 2, GUID: "auth", Event: "push", StatusCode: 401, DeliveredAt: at}, {ID: 3, GUID: "accepted", Event: "push", StatusCode: 500, DeliveredAt: at}, {ID: 4, GUID: "accepted", Event: "push", StatusCode: 200, DeliveredAt: at}, {ID: 5, GUID: "too-new", Event: "push", StatusCode: 500, DeliveredAt: now},
+		{ID: 6, GUID: "check", Event: "check_suite", Action: "requested", StatusCode: 503, DeliveredAt: at}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			json.NewEncoder(w).Encode(deliveries)

@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -407,7 +408,16 @@ func (s *server) getProjectEnvironment(w http.ResponseWriter, r *http.Request, a
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, projectEnvironmentResponse(environment))
+	response := projectEnvironmentResponse(environment)
+	if r.URL.Query().Get("include") == "deletion" {
+		plan, problem := s.projectEnvironmentDeletionPlan(r.Context(), acct, project, environment)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		response.Deletion = plan
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -442,6 +452,13 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 	if answered {
 		return
 	}
+	if req.FromEnvironment != "" {
+		// Copying databases and buckets outlasts the request budget, and
+		// stopping halfway leaves copies to clean up.
+		ctx, cancel := reqbudget.Detached(r.Context(), api.ProjectEnvironmentCreateTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	environment, clone, err := s.persistProjectEnvironment(r, acct, project, req)
 	if err != nil {
 		s.logEnvironmentCreateFailure(r.Context(), project.ID, req, err)
@@ -473,7 +490,7 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 			SecretReferencesCopied: clone.SecretReferencesCopied,
 			ProjectSecretsCopied:   clone.ProjectSecretsCopied,
 			BindingsCopied:         clone.BindingsCopied, RoutesCopied: clone.RoutesCopied, PoliciesCopied: clone.PoliciesCopied, SharedResources: sharedResources,
-			CacheVariablesRemoved: clone.CacheVariablesRemoved,
+			CacheVariablesRemoved: clone.CacheVariablesRemoved, NotCopied: clone.NotCopied,
 		}
 	}
 	writeJSON(w, http.StatusCreated, response)
@@ -624,6 +641,14 @@ func (s *server) logEnvironmentCreateFailure(ctx context.Context, projectID stri
 func writeCreateProjectEnvironmentError(w http.ResponseWriter, projectSlug string, req api.CreateProjectEnvironmentRequest, acct state.Account, err error) {
 	var quota *state.ProjectEnvironmentCloneQuotaError
 	switch {
+	case errors.Is(err, state.ErrProjectEnvironmentLimit):
+		api.WriteProblem(w, api.ErrProjectEnvironmentLimit())
+	case errors.Is(err, state.ErrProjectEnvironmentCloneTargetValues):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Values already saved for this name",
+			"variables or secrets are already saved under the scope "+req.Slug+" in this project, and the copy would mix with them; remove them (gregale env ls --scope "+req.Slug+") or choose another name"))
+	case errors.Is(err, state.ErrProjectEnvironmentCloneSourceChanged):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Source environment changed",
+			"variables or secrets of "+req.FromEnvironment+" changed while it was being copied; nothing was created, so try again"))
 	case errors.Is(err, state.ErrProjectEnvironmentCleanupPending):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "environment_cleanup_pending", "Environment cleanup in progress",
 			"Managed resources from the previous environment are still being removed. Retry after cleanup finishes."))
@@ -683,6 +708,10 @@ func (s *server) updateProjectEnvironment(w http.ResponseWriter, r *http.Request
 	// Channel names resolve before anything is written.
 	channelIDs, problem := s.environmentChangeChannelIDs(r.Context(), acct.ID, req.NotifyChannels)
 	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := s.unprotectEnvironmentProblem(r, acct, project, req); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -911,7 +940,8 @@ func projectEnvironmentNotFound(projectSlug, environmentSlug string) *api.Proble
 // live deployment is retired by confirming the teardown.
 func environmentDeleteConflictDetail(retired bool) string {
 	if retired {
-		return "only unprotected, non-production environments can be deleted"
+		return "production and protected environments cannot be deleted, and neither can one whose clone or promotion is still running; " +
+			"remove the protection (gregale environment unprotect) or wait for the work to finish, then try again"
 	}
 	return "only unprotected, non-production environments without live or in-progress deployments can be deleted; " +
 		"to stop and remove the environment's deployments with it, repeat with retire_deployments=true (CLI: --yes)"

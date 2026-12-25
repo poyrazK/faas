@@ -197,7 +197,9 @@ func (s *server) registerProductCustomers(mux *http.ServeMux) {
 	// key or token still does.
 	// Those calls still read the product before they are answered, so they
 	// have their own, larger limit per address.
-	discovery := middleware.NewLimiter(middleware.AuthLimitConfig{MaxFailures: api.ProductControlMCPDiscoveryPerMinute, Log: s.log})
+	discovery := middleware.NewLimiter(middleware.AuthLimitConfig{MaxFailures: api.ProductControlMCPDiscoveryPerMinuteDefault, Log: s.log, MaxFailuresFn: func() int {
+		return s.runtimeInt(runtimeConfigProductControlMCPDiscoveryRate, api.ProductControlMCPDiscoveryPerMinuteDefault)
+	}})
 	mcpLimited := func(next http.HandlerFunc) http.HandlerFunc {
 		signIn := middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, Discovery: middleware.AuthDiscoverySkipped}, s.apiAuthLimiter)(next)
 		return p.Gate(middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log, Discovery: middleware.AuthDiscoveryOnly}, discovery)(signIn).ServeHTTP)

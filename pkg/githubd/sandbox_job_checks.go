@@ -87,12 +87,12 @@ func DeliverSandboxJobCheck(ctx context.Context, store SandboxJobCheckStore, che
 		return store.SaveSandboxJobPullRequestCheck(ctx, check)
 	}
 	completed := payload.Status == checkCompleted
-	if check.Completed && !completed {
+	if check.Completed && (!completed || check.Restarted) {
 		if check, err = store.RenewSandboxJobPullRequestCheck(ctx, check); err != nil {
 			return err
 		}
 	}
-	payload.ExternalID = "gregale-sandbox-job:" + check.RunID + ":" + strconv.Itoa(check.Number)
+	payload.ExternalID = sandboxJobCheckExternalID(check.RunID, check.Number)
 	digest, err := sandboxJobCheckDigest(payload)
 	if err != nil {
 		return err

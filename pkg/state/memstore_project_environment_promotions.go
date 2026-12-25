@@ -35,10 +35,18 @@ func (m *MemStore) CreateProjectEnvironmentPromotion(ctx context.Context, promot
 			return ProjectEnvironmentPromotion{}, nil, ErrConflict
 		}
 	}
+	now := m.clock().UTC()
+	if promotion.HealthPolicy == nil {
+		for _, existing := range m.projectEnvironmentPromotions {
+			if existing.ProjectID == promotion.ProjectID && existing.ToEnvironment == promotion.ToEnvironment && existing.Status == "running" &&
+				m.promotionHealth[existing.ID] == nil && now.Sub(existing.UpdatedAt) <= api.ProjectEnvironmentPromotionInterruptedAfter {
+				return ProjectEnvironmentPromotion{}, nil, ErrProjectEnvironmentPromotionRunning
+			}
+		}
+	}
 	if promotion.ID == "" {
 		promotion.ID = newID()
 	}
-	now := time.Now().UTC()
 	health, err := newPromotionHealth(promotion, m.clock())
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
