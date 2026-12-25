@@ -94,8 +94,7 @@ def sync_detailed(
 ) -> Response[AITaskAssignment | Problem]:
     """Assign one task UUID to a stable route and trace.
 
-     Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write
-    scope.
+     Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -132,8 +131,7 @@ def sync(
 ) -> AITaskAssignment | Problem | None:
     """Assign one task UUID to a stable route and trace.
 
-     Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write
-    scope.
+     Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -165,8 +163,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskAssignment | Problem]:
     """Assign one task UUID to a stable route and trace.
 
-     Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write
-    scope.
+     Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -201,8 +198,7 @@ async def asyncio(
 ) -> AITaskAssignment | Problem | None:
     """Assign one task UUID to a stable route and trace.
 
-     Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write
-    scope.
+     Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
