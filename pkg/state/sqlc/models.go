@@ -24680,6 +24680,8 @@ type UsageStatementInvoiceExport struct {
 	ClaimedUntil         pgtype.Timestamptz
 	HandoffReserved      bool
 	StripeIssue          []byte
+	AmountRefundedMinor  pgtype.Int8
+	NextRefundCheckAt    pgtype.Timestamptz
 }
 
 type WarmHint struct {
