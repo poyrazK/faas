@@ -6,16 +6,21 @@ package sandboxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -100,6 +105,37 @@ func (h *Handler) folderSnapshot(ctx context.Context, acct state.Account, sb age
 	return snap, nil
 }
 
+// folderStagePrefix starts the name of a folder being unpacked, followed by the
+// Unix time it began, so a later mount can tell one an apid restart left behind.
+const folderStagePrefix = ".gregale-folder-"
+
+// clearStaleFolderStages removes what a mount that never finished left in the
+// workspace. A mount ends within api.SandboxDataTimeout; twice that is stale.
+// It is best effort: the mount itself does not depend on it.
+func (h *Handler) clearStaleFolderStages(ctx context.Context, id, token string) {
+	raw, err := h.JobClient.SandboxData(ctx, id, token, http.MethodGet, "/files:list", url.Values{"path": {"."}}, nil)
+	if err != nil {
+		return
+	}
+	var list sandboxproto.FileList
+	if json.Unmarshal(raw, &list) != nil {
+		return
+	}
+	cutoff := h.now().Add(-2 * api.SandboxDataTimeout).Unix()
+	for _, entry := range list.Entries {
+		name := path.Base(entry.Path)
+		rest, ok := strings.CutPrefix(name, folderStagePrefix)
+		began, unique, found := strings.Cut(rest, "-")
+		if !ok || !found || uuid.Validate(unique) != nil {
+			continue
+		}
+		if at, err := strconv.ParseInt(began, 10, 64); err != nil || at >= cutoff {
+			continue
+		}
+		_, _ = h.JobClient.SandboxData(ctx, id, token, http.MethodPost, "/files:remove", nil, map[string]any{"path": name, "recursive": true})
+	}
+}
+
 // mountFolder unpacks the snapshot beside its destination and renames it into
 // place once its size and checksum match, so a failed mount leaves nothing at
 // the path. The rename refuses a directory that already holds files.
@@ -108,6 +144,7 @@ func (h *Handler) mountFolder(ctx context.Context, acct state.Account, sb agents
 	if token == "" {
 		return api.ErrCapacity("could not authorize the sandbox workspace")
 	}
+	h.clearStaleFolderStages(ctx, sb.ID, token)
 	archive, err := storage.GetRange(ctx, h.Files, snap.StorageKey, 0, snap.Bytes)
 	if storage.IsNotFound(err) {
 		return h.snapshotProblem(acct, "sandbox.folder.mount", agentstore.ErrNotFound)
@@ -116,7 +153,7 @@ func (h *Handler) mountFolder(ctx context.Context, acct state.Account, sb agents
 		return api.ErrCapacity("the sandbox snapshot is temporarily unavailable")
 	}
 	defer func() { _ = archive.Close() }()
-	stage := ".gregale-folder-" + uuid.NewString()
+	stage := folderStagePrefix + strconv.FormatInt(h.now().Unix(), 10) + "-" + uuid.NewString()
 	change := func(ctx context.Context, op string, body map[string]any) error {
 		_, err := h.JobClient.SandboxData(ctx, sb.ID, token, http.MethodPost, op, nil, body)
 		return err

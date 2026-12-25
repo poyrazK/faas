@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -95,6 +96,18 @@ class CreateManyTest(unittest.TestCase):
         self.assertEqual(len({s.sandbox_id for s in sandboxes}), 3)
         self.assertEqual(self.fake.batch, {"preset": "codex", "labels": {"eval": "run-7"}, "count": 3})
         self.assertEqual(self.fake.deleted, [])
+
+    def test_sessions_start_side_by_side(self) -> None:
+        # adr: 20261225190000: each session copies its own folders in.
+        together = threading.Barrier(3, timeout=10)
+
+        def transport(method, url, headers, body, timeout):  # type: ignore[no-untyped-def]
+            if url.endswith("/folders"):
+                together.wait()
+                return FakeResponse(201, {"path": "/workspace/deps"})
+            return self.fake(method, url, headers, body, timeout)
+
+        Sandbox.create_many(3, "base", folders={"deps": "snap"}, **{**self.opts, "transport": transport})
 
     def test_batch_takes_locale_timezone_and_geolocation(self) -> None:
         # adr: 20261204171327 §5 — create_many takes create's options.

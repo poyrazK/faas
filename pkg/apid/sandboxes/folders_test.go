@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -28,6 +30,8 @@ type folderGuest struct {
 	uploaded string
 	stage    string
 	renamed  map[string]string
+	entries  []sandboxproto.FileInfo
+	removed  []string
 	refuse   map[string]string // op suffix -> problem code
 }
 
@@ -45,6 +49,15 @@ func (g *folderGuest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "workspace:hydrate":
 		g.uploaded, g.stage = string(body), r.URL.Query().Get("path")
+	case "files:list":
+		_ = json.NewEncoder(w).Encode(sandboxproto.FileList{Entries: g.entries})
+		return
+	case "files:remove":
+		var req struct {
+			Path string `json:"path"`
+		}
+		_ = json.Unmarshal(body, &req)
+		g.removed = append(g.removed, req.Path)
 	case "files:rename":
 		g.renamed = map[string]string{}
 		_ = json.Unmarshal(body, &g.renamed)
@@ -91,12 +104,30 @@ func TestMountFolderPublishesAVerifiedCopy(t *testing.T) {
 	if got != want {
 		t.Errorf("mount answered %+v, want %+v", got, want)
 	}
-	if ops := strings.Join(guest.ops, " "); ops != "workspace:hydrate files:mkdir files:rename" {
+	if ops := strings.Join(guest.ops, " "); ops != "files:list workspace:hydrate files:mkdir files:rename" {
 		t.Errorf("guest calls: %s", ops)
 	}
 	if guest.uploaded != folderArchive || guest.renamed["from"] != guest.stage || guest.renamed["to"] != "app/node_modules" ||
 		path.Dir(guest.stage) != "." {
 		t.Errorf("uploaded %q to %q, renamed %v", guest.uploaded, guest.stage, guest.renamed)
+	}
+}
+
+// A mount an apid restart cut short leaves its half-unpacked folder; the next
+// mount removes it, and nothing that could belong to a mount still running.
+func TestMountFolderClearsAbandonedStages(t *testing.T) {
+	f, guest, id := folderFixture(t)
+	stage := func(age time.Duration) string {
+		return fmt.Sprintf(".gregale-folder-%d-%s", f.now.Add(-age).Unix(), folderSnapshotID)
+	}
+	for _, name := range []string{stage(time.Hour), stage(time.Minute), ".gregale-folder-mine", "src"} {
+		guest.entries = append(guest.entries, sandboxproto.FileInfo{Path: "/workspace/" + name, Type: "dir"})
+	}
+	if code := f.call(t, f.h.MountFolder, pro(), http.MethodPost, "", mountBody, id, nil); code != http.StatusCreated {
+		t.Fatalf("mount = %d", code)
+	}
+	if !slices.Equal(guest.removed, []string{stage(time.Hour)}) {
+		t.Errorf("removed %q, want only the abandoned stage", guest.removed)
 	}
 }
 

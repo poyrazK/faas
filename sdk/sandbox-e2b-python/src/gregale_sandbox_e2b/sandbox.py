@@ -11,6 +11,7 @@ import json
 import math
 import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -441,9 +442,11 @@ class Sandbox:
             for view in page["sandboxes"]
         ]
         try:
-            # The sessions boot side by side; this waits on each in turn.
-            for sandbox in sandboxes:
-                sandbox._start(envs, ports, storage_state, folders)
+            # Side by side: mounting a folder copies it into each session.
+            with ThreadPoolExecutor(min(len(sandboxes), 16) or 1) as pool:
+                starts = [pool.submit(sandbox._start, envs, ports, storage_state, folders) for sandbox in sandboxes]
+            for start in starts:
+                start.result()
         except BaseException:
             _kill_quietly(sandboxes)
             raise
