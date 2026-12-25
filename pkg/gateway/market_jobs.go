@@ -64,8 +64,7 @@ func (h *Handler) serveMarketStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) marketStatus(r *http.Request) (api.MarketCall, *api.Problem) {
 	if r.Method != http.MethodGet {
-		return api.MarketCall{}, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "Method not allowed",
-			"a call's status is read with GET").WithHeader("Allow", http.MethodGet)
+		return api.MarketCall{}, marketMethodNotAllowed("a call's status is read with GET", http.MethodGet)
 	}
 	acct, key, problem := h.marketCaller(r)
 	if problem != nil {

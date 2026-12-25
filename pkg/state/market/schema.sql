@@ -1,4 +1,4 @@
--- Compile-time projection of migration 20261225205240100 and of the columns
+-- Compile-time projection of migration 20261225223257100 and of the columns
 -- read from accounts, apps, orgs, invocations and the agent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);

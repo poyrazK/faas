@@ -1,4 +1,4 @@
--- filename: 20261225205240200_api_key_market_call_scope.sql
+-- filename: 20261225223257200_api_key_market_call_scope.sql
 -- migration-compat: expand
 -- ADR-20261224104108: market:call lets a key call the services its
 -- organization enabled in the marketplace, and nothing else.

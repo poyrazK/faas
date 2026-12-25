@@ -57,8 +57,7 @@ func readMarketMCP(r *http.Request, sold []string) (m *marketMCP, refusal []byte
 	case http.MethodPost:
 	default:
 		// A GET stream could resume a paid answer.
-		return nil, nil, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "Method not allowed",
-			"an MCP service takes POST, and DELETE to end a session").WithHeader("Allow", "POST, DELETE")
+		return nil, nil, marketMethodNotAllowed("an MCP service takes POST, and DELETE to end a session", "POST, DELETE")
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, api.MCPPolicyMaxRequestBytes+1))
 	if err != nil {

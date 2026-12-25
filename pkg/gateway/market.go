@@ -185,8 +185,7 @@ func (h *Handler) openMarketCall(r *http.Request) (call *marketCall, refusal []b
 		}
 		tool = call.mcp.tool
 	} else if r.Method != content.Method {
-		return nil, nil, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "Method not allowed",
-			"this service is called with "+content.Method).WithHeader("Allow", content.Method)
+		return nil, nil, marketMethodNotAllowed("this service is called with "+content.Method, content.Method)
 	}
 	if err := h.market.store.Reserve(ctx, call.id, terms, tool, time.Now(), api.MarketReservationTTL); err != nil {
 		return nil, nil, h.marketProblem(err)
@@ -265,6 +264,11 @@ func (h *Handler) marketOrg(ctx context.Context, accountID, keyOrgID string) (st
 func marketNotFound() *api.Problem {
 	return api.NewProblem(http.StatusNotFound, api.CodeMarketServiceNotFound, "No such service",
 		"no service with this address is enabled for the API key's organization")
+}
+
+func marketMethodNotAllowed(detail, allow string) *api.Problem {
+	return api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed,
+		http.StatusText(http.StatusMethodNotAllowed), detail).WithHeader("Allow", allow)
 }
 
 func marketUnavailable() *api.Problem {
