@@ -71,9 +71,6 @@ var consumerAttributes = map[string][]Attribute{
 	"schedd":            {AttributePlan, AttributeOrg},
 	"githubd":           nil,
 	"gatewayd-internal": nil,
-	// gatewayd-public knows the account that owns a product app
-	// (ADR-20261223083954 am. 1).
-	"gatewayd-public": nil,
 	// vmmd decides events for an in-guest publish from the app's resource
 	// account and organization (ADR-20261027125625).
 	"vmmd": {AttributePlan, AttributeOrg},

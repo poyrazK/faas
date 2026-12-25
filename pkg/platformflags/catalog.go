@@ -1171,10 +1171,9 @@ var catalog = []Spec{
 			"handling, and its billing runs and invoices) to the accounts that own the apps. Decided by the app owner's account only, " +
 			"because its workers know nothing else, so plan and org rules are refused. While it reaches no account its routes answer 404 " +
 			"before authentication and its workers pause; turned off for one account, that account's apps keep their Product Control " +
-			"data but its routes answer 404, its starts and emails stop and its billing-run items are held, and the public edge " +
-			"gives the customer MCP path on its apps' domains back to the app.",
+			"data but its routes answer 404, its starts and emails stop and its billing-run items are held.",
 		ADR:       "ADR-20261215133653",
-		Consumers: []string{"apid", "gatewayd-public"},
+		Consumers: []string{"apid"},
 		LegacyEnv: []string{"FAAS_PRODUCT_CONTROL_ENABLED"},
 	},
 }
