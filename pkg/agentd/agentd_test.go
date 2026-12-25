@@ -237,8 +237,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
-		"20261225202927100_sandbox_browser_run_one_call.sql",
+		"20261225223134100_sandbox_browser_run_one_call.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
