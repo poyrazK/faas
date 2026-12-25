@@ -27,3 +27,28 @@ func TestNormalizeExecutionNetworkAllow(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261224160000 §1 — a request resolves to deny-all, or to exactly its
+// names in canonical form.
+func TestCreateExecutionResolvesItsNetwork(t *testing.T) {
+	resolve := func(network *ExecutionNetworkPolicy) ExecutionNetworkPolicy {
+		t.Helper()
+		got, problem := CreateExecutionRequest{Runtime: ExecutionRuntimeNode24, Source: "export default () => 1", Network: network}.Resolve(PlanHobby)
+		if problem != nil {
+			t.Fatal(problem)
+		}
+		if err := got.Network.Validate(); err != nil {
+			t.Fatalf("resolved policy is invalid: %v", err)
+		}
+		return got.Network
+	}
+	for _, network := range []*ExecutionNetworkPolicy{nil, {}, {Mode: ExecutionNetworkNone}} {
+		if got := resolve(network); got.Mode != ExecutionNetworkNone || len(got.Allow) != 0 {
+			t.Fatalf("%+v resolved to %+v, want no network", network, got)
+		}
+	}
+	got := resolve(&ExecutionNetworkPolicy{Mode: ExecutionNetworkAllowlist, Allow: []string{"pypi.org", "api.example.com", "pypi.org"}})
+	if got.Mode != ExecutionNetworkAllowlist || !slices.Equal(got.Allow, []string{"api.example.com", "pypi.org"}) {
+		t.Fatalf("allowlist resolved to %+v", got)
+	}
+}

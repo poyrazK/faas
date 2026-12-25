@@ -1,8 +1,8 @@
--- filename: 20261225071650100_analytics_anonymous_events.sql
+-- filename: 20261225092836100_analytics_anonymous_events.sql
 -- ADR-20261220100138 §3: an anonymous visitor's event, sent with a browser
 -- key, carries a subject and no customer. The CHECK is added NOT VALID, so
 -- this locks analytics_events briefly without scanning it;
--- 20261225071650200 validates it. No such event is written until the
+-- 20261225092836200 validates it. No such event is written until the
 -- analytics_anonymous_visitors platform flag is on.
 -- migration-compat: expand
 -- +goose Up
