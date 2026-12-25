@@ -66,9 +66,11 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`cron`](#cron) | Schedule requests and commands |
 | [`trigger`](#trigger) | Run apps from message brokers |
 | [`job`](#job) | Manage jobs that run to completion |
+| [`worker`](#worker) | Inspect and scale background worker pools |
 | [`workflow`](#workflow) | Manage durable workflows |
 | [`event`](#event) | Publish and send events, manage subscriptions and replays |
 | [`webhook`](#webhook) | Register webhooks and deliver events to them |
+| [`queue`](#queue) | Inspect and feed an app&#39;s queues |
 | [`dlq`](#dlq) | Inspect, replay or purge items that failed delivery |
 | [`metric`](#metric) | Show app metrics, request breakdowns and the service map |
 | [`debug`](#debug) | Inspect requests, traces, issues, profiles and regressions |
@@ -7372,6 +7374,46 @@ gregale sandbox egress address list --json
 ```
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
+### sandbox preview
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+#### sandbox preview policy
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+`gregale sandbox preview policy <get|set|clear>`
+
+##### sandbox preview policy get
+
+Show the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy get`
+
+##### sandbox preview policy set
+
+Replace the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy set [--allow-ip <RANGE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow-ip <RANGE>` | an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48
+```
+
+The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port&#39;s own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only.
+
+##### sandbox preview policy clear
+
+Remove the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy clear`
 
 ### sandbox sdk
 
@@ -16761,6 +16803,62 @@ gregale job registry rm --interactive
 ```
 
 
+## worker
+
+Inspect and scale background worker pools
+
+`gregale worker [<subcommand>] [<slug>]`
+
+### worker list
+
+List background worker pools, or one pool by app
+
+`gregale worker list [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | list only this app&#39;s worker pool |  |
+
+### worker status
+
+Show real-time status and autoscaling for a worker pool
+
+`gregale worker status [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (optional; defaults to linked context) |  |
+
+### worker logs
+
+Tail logs for a background worker pool
+
+`gregale worker logs [--follow] [--grep <SUBSTR>] [--since <RFC3339>] [--level <LEVEL>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | follow new log lines |  |
+| `--grep <SUBSTR>` | filter log lines by substring |  |
+| `--since <RFC3339>` | filter log lines after timestamp |  |
+| `--level <LEVEL>` | filter log lines by level (info\|warn\|error) |  |
+
+### worker scale
+
+Adjust scaling bounds and graceful drain for a worker pool
+
+`gregale worker scale [--min <N>] [--max <N>] [--target <N>] [--metric <METRIC>] [--name <CUSTOM_METRIC>] [--drain-timeout <DURATION>] [--stop-signal <SIG>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--min <N>` | min worker replicas (0 = scale-to-zero) |  |
+| `--max <N>` | max worker replicas |  |
+| `--target <N>` | target backlog per worker |  |
+| `--metric <METRIC>` | autoscaling metric (queue_lag \| queue_depth \| custom) |  |
+| `--name <CUSTOM_METRIC>` | custom metric name (required with --metric custom) |  |
+| `--drain-timeout <DURATION>` | shutdown grace duration (e.g. 90s, 2m) |  |
+| `--stop-signal <SIG>` | stop signal (e.g. SIGTERM, SIGINT, SIGQUIT) |  |
+
+
 ## workflow
 
 Manage durable workflows
@@ -18683,6 +18781,190 @@ Delete an endpoint; its URL then answers 404
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked one) |  |
 | `--yes` | accepted for consistency; delete does not prompt |  |
+
+
+## queue
+
+Inspect and feed an app&#39;s queues
+
+`gregale queue [<subcommand>]`
+
+### queue watch
+
+Tail the wake queue
+
+`gregale queue watch [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue dlq
+
+List a queue&#39;s dead-lettered messages and send them again
+
+#### queue dlq list
+
+Inspect the dead-letter queue
+
+`gregale queue dlq list [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+#### queue dlq replay
+
+Send a dead-lettered queue message again
+
+`gregale queue dlq replay [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue send
+
+Send a message to an app&#39;s queue
+
+`gregale queue send [--app <SLUG>] [--payload <J>] [--queue-name <QUEUE>] [--env <ENV>] [--work-policy <NAME>] [--work-key <JSON>] [--work-fairness-key <JSON>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--payload <J>` | JSON payload (inline \| @file \| -) |  |
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--env <ENV>` | registered project environment with an enabled queue binding (also --environment) |  |
+| `--work-policy <NAME>` | named work policy for an unnamed queue |  |
+| `--work-key <JSON>` | JSON scalar identifying related work |  |
+| `--work-fairness-key <JSON>` | JSON scalar shared by related work keys |  |
+
+### queue receive
+
+Wait for the next processed message&#39;s result
+
+`gregale queue receive [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Pending messages go to the app, not here.
+
+### queue state
+
+Show queue state
+
+`gregale queue state [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue status
+
+Show queue depth, scaling, bindings, and liveness
+
+`gregale queue status [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue peek
+
+Peek at pending messages
+
+`gregale queue peek [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+### queue ack
+
+Acknowledge a processed message&#39;s result
+
+`gregale queue ack [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Refused for a message that is still pending.
+
+### queue setup
+
+Configure a simple push workload with queue-depth scaling
+
+`gregale queue setup [--queue-name <QUEUE>] [--target-depth <N>] [--max-concurrency <N>] [--max-attempts <N>] [--retry-base-seconds <N>] [--retry-max-seconds <N>] [--retry-jitter-seconds <N>] [--force] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--target-depth <N>` | messages per worker before scaling out |  |
+| `--max-concurrency <N>` | maximum concurrent deliveries across the worker pool (default: keep the current value; 10 for a new binding) |  |
+| `--max-attempts <N>` | maximum delivery attempts (0 uses the plan default) |  |
+| `--retry-base-seconds <N>` | base retry delay in seconds |  |
+| `--retry-max-seconds <N>` | maximum retry delay in seconds |  |
+| `--retry-jitter-seconds <N>` | retry jitter in seconds (0..1) |  |
+| `--force` | replace an existing default binding on another queue |  |
+
+### queue bindings
+
+Manage queue bindings
+
+#### queue bindings list
+
+List app queue bindings
+
+`gregale queue bindings list [--include-retired] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--include-retired` | include retained binding UUIDs for reviewed recovery |  |
+
+#### queue bindings create
+
+Bind the app to a queue
+
+`gregale queue bindings create --name <NAME> --queue-name <QUEUE> [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | binding name | required |
+| `--queue-name <QUEUE>` | queue to bind | required |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+
+#### queue bindings update
+
+Update a queue binding
+
+`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | queue to bind |  |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+| `--enabled <BOOL>` | turn delivery on or off | one of `true` · `false` |
+
+#### queue bindings rm
+
+Retire a queue binding
+
+`gregale queue bindings rm <slug> <binding-id>`
 
 
 ## dlq
