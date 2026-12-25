@@ -44,10 +44,18 @@ CREATE TABLE IF NOT EXISTS agent_mission_task_claims (
     outcome text NOT NULL DEFAULT '' CHECK (outcome IN ('', 'done', 'failed', 'blocked', 'released', 'expired', 'cancelled', 'removed')),
     -- What the agent says the claim has cost so far; NULL until it reports.
     reported_millicents bigint CHECK (reported_millicents >= 0),
+    -- Slice 3: the hosted run a worker started for the claim, the model
+    -- spend it was left, and whether it may still be running.
+    run_id uuid,
+    run_budget_millicents bigint CHECK (run_budget_millicents >= 1),
+    run_open boolean NOT NULL DEFAULT false,
     PRIMARY KEY (mission_id, number, claim_number),
     FOREIGN KEY (mission_id, number) REFERENCES agent_mission_tasks (mission_id, number) ON DELETE CASCADE,
-    CHECK ((outcome = '') = (ended_at IS NULL))
+    CHECK ((outcome = '') = (ended_at IS NULL)),
+    CHECK ((run_id IS NULL) = (run_budget_millicents IS NULL) AND (run_id IS NOT NULL OR NOT run_open))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS agent_mission_task_claims_run_idx ON agent_mission_task_claims (run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_mission_task_claims_open_run_idx ON agent_mission_task_claims (claimed_at) WHERE run_open;
 
 CREATE TABLE IF NOT EXISTS agent_mission_task_messages (
     mission_id uuid NOT NULL,

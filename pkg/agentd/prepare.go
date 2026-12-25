@@ -165,8 +165,17 @@ func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy) {
 }
 
 // aiBudget is the run's model spend cap: the version's, or the plan's
-// default (ADR-20261027090010 Limits).
+// default (ADR-20261027090010 Limits). A run for a mission task gets at most
+// what its mission has left (ADR-20261225073835 §5).
 func aiBudget(claim agentstore.Claim) int64 {
+	budget := ownAIBudget(claim)
+	if left := claim.MissionBudgetMillicents; left > 0 && left < budget {
+		return left
+	}
+	return budget
+}
+
+func ownAIBudget(claim agentstore.Claim) int64 {
 	if claim.AIBudgetMillicents > 0 {
 		return claim.AIBudgetMillicents
 	}

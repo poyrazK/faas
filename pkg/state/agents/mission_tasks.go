@@ -108,13 +108,16 @@ func taskMessage(r sqlc.AgentMissionTaskMessage) MissionTaskMessage {
 }
 
 func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess, r sqlc.AgentMissionTask) (MissionTaskDetail, error) {
-	out := MissionTaskDetail{MissionTask: acc.task(r), Claims: []MissionTaskClaim{}, NeedResults: []MissionTask{}}
+	out := MissionTaskDetail{AgentMissionTask: acc.task(r), Claims: []MissionTaskClaim{}, NeedResults: []MissionTask{}}
 	claims, err := s.q.AgentMissionTaskClaims(ctx, db, sqlc.AgentMissionTaskClaimsParams{MissionID: r.MissionID, Number: r.Number})
 	if err != nil {
 		return out, err
 	}
 	for _, c := range claims {
 		v := MissionTaskClaim{Number: int(c.ClaimNumber), Participant: c.Participant, ClaimedAt: c.ClaimedAt.Time.UTC(), Outcome: c.Outcome}
+		if c.RunID.Valid {
+			v.RunID = c.RunID.String()
+		}
 		if c.EndedAt.Valid {
 			v.EndedAt = c.EndedAt.Time.UTC()
 		}
@@ -150,6 +153,9 @@ func (t *missionTx) message(ctx context.Context, number int32, kind, state, body
 	r, err := t.s.q.InsertAgentMissionTaskMessage(ctx, t.tx, p)
 	if err == nil && counted {
 		t.m.TaskPosts++
+	}
+	if err == nil && state != "" {
+		err = t.changed(ctx, number, state, r.Seq)
 	}
 	return taskMessage(r), err
 }
@@ -412,7 +418,7 @@ func checkTask(in *MissionTaskInput) error {
 	if err := checkLabels(in.Labels); err != nil {
 		return err
 	}
-	if in.ResultSchema = nullJSON(in.ResultSchema); in.ResultSchema != nil {
+	if in.ResultSchema = omitNull(in.ResultSchema); in.ResultSchema != nil {
 		if len(in.ResultSchema) > api.AgentMissionTaskSchemaMaxBytes {
 			return bad("result_schema is over %d bytes", api.AgentMissionTaskSchemaMaxBytes)
 		}
@@ -423,7 +429,7 @@ func checkTask(in *MissionTaskInput) error {
 	return nil
 }
 
-func nullJSON(raw json.RawMessage) json.RawMessage {
+func omitNull(raw json.RawMessage) json.RawMessage {
 	if s := strings.TrimSpace(string(raw)); s == "" || s == "null" {
 		return nil
 	}
@@ -547,17 +553,11 @@ func (s *Store) ClaimMissionTask(ctx context.Context, id string, a MissionActor,
 		if err != nil {
 			return err
 		}
-		token, hash := newClaimToken()
-		r, err := s.q.ClaimAgentMissionTask(ctx, t.tx, sqlc.ClaimAgentMissionTaskParams{MissionID: t.m.ID, Number: next.Number, ParticipantID: t.acc.self.ID,
-			ClaimHash: hash, LeaseUntil: eventTime(now.Add(lease)), AsOf: eventTime(now)})
+		if err := t.joinThread(ctx); err != nil {
+			return err
+		}
+		r, token, err := t.claim(ctx, next.Number, lease)
 		if err != nil {
-			return err
-		}
-		if err := s.q.InsertAgentMissionTaskClaim(ctx, t.tx, sqlc.InsertAgentMissionTaskClaimParams{MissionID: t.m.ID, Number: r.Number, ClaimNumber: r.ClaimNumber,
-			ParticipantID: t.acc.self.ID, Participant: t.acc.self.Name, ClaimedAt: eventTime(now)}); err != nil {
-			return err
-		}
-		if _, err := t.message(ctx, r.Number, TaskState, TaskClaimed, "", t.acc.self); err != nil {
 			return err
 		}
 		d, err := s.taskDetail(ctx, t.tx, &t.acc, r)
@@ -568,6 +568,22 @@ func (s *Store) ClaimMissionTask(ctx context.Context, id string, a MissionActor,
 		return nil, err
 	}
 	return out, nil
+}
+
+// claim holds a ready task for the actor and returns the claim's token.
+func (t *missionTx) claim(ctx context.Context, number int32, lease time.Duration) (sqlc.AgentMissionTask, string, error) {
+	token, hash := newClaimToken()
+	r, err := t.s.q.ClaimAgentMissionTask(ctx, t.tx, sqlc.ClaimAgentMissionTaskParams{MissionID: t.m.ID, Number: number, ParticipantID: t.acc.self.ID,
+		ClaimHash: hash, LeaseUntil: eventTime(t.now.Add(lease)), AsOf: eventTime(t.now)})
+	if err != nil {
+		return r, "", err
+	}
+	if err := t.s.q.InsertAgentMissionTaskClaim(ctx, t.tx, sqlc.InsertAgentMissionTaskClaimParams{MissionID: t.m.ID, Number: r.Number, ClaimNumber: r.ClaimNumber,
+		ParticipantID: t.acc.self.ID, Participant: t.acc.self.Name, ClaimedAt: eventTime(t.now)}); err != nil {
+		return r, "", err
+	}
+	_, err = t.message(ctx, r.Number, TaskState, TaskClaimed, "", t.acc.self)
+	return r, token, err
 }
 
 func taskLease(d time.Duration) (time.Duration, error) {
@@ -657,7 +673,7 @@ func (r *TaskChangeRequest) check() error {
 	if strings.TrimSpace(r.Text) == "" && slices.Contains([]string{TaskDoBlock, TaskDoComment, TaskDoProgress, TaskDoAnswer, TaskDoFail}, r.Action) {
 		return bad("%s needs text", r.Action)
 	}
-	if r.Result = nullJSON(r.Result); r.Result != nil {
+	if r.Result = omitNull(r.Result); r.Result != nil {
 		if r.Action != TaskDoComplete {
 			return bad("only complete takes a result")
 		}

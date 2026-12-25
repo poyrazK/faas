@@ -555,6 +555,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission participants", "agents missions participants"},
 	{"agent mission join", "agents missions join"},
 	{"agent mission invite", "agents missions invite"},
+	{"agent mission worker add", "agents missions worker add"},
 	{"agent mission remove", "agents missions remove"},
 	{"agent mission feed", "agents missions feed"},
 	{"agent mission task create", "agents missions task create"},

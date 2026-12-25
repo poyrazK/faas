@@ -61,7 +61,8 @@ type MissionActor struct {
 	// also reads its own account's missions.
 	KeyPrincipal, KeyName string
 	AgentKey              bool
-	AppID                 string
+	// AppID acts as a hosted app, from the thread that calls.
+	AppID, EndpointID, ThreadID string
 }
 
 // MissionParticipant is someone who works on a mission.
@@ -98,10 +99,9 @@ func (s *Store) access(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMission, a
 	own := account.Valid && m.AccountID == account
 	switch {
 	case a.AppID != "":
-		app := eventID(a.AppID)
-		out.self = out.find(func(p sqlc.AgentMissionParticipant) bool { return p.Kind == ParticipantApp && p.AppID == app })
-		out.read = out.self != nil
-		out.write = out.read
+		if err := s.appAccess(ctx, db, m, a, &out); err != nil {
+			return out, err
+		}
 	case a.Person:
 		if err := s.personAccess(ctx, db, m, a, own, account, &out); err != nil {
 			return out, err
@@ -189,7 +189,7 @@ func (s *Store) workOn(ctx context.Context, id string, a MissionActor, now time.
 			return ErrMissionClosed
 		}
 		if t.acc.self == nil {
-			if err := t.joinPerson(ctx); err != nil {
+			if err := t.join(ctx); err != nil {
 				return err
 			}
 		}
@@ -200,7 +200,11 @@ func (s *Store) workOn(ctx context.Context, id string, a MissionActor, now time.
 	})
 }
 
-func (t *missionTx) joinPerson(ctx context.Context) error {
+// join makes the actor a participant on its first write.
+func (t *missionTx) join(ctx context.Context) error {
+	if t.a.AppID != "" {
+		return t.joinApp(ctx)
+	}
 	if !t.a.Person {
 		return ErrMissionReadOnly
 	}
@@ -483,7 +487,7 @@ func (a *missionAccess) participant(p sqlc.AgentMissionParticipant) MissionParti
 
 // MissionParticipants lists who takes part.
 func (s *Store) MissionParticipants(ctx context.Context, a MissionActor, id string) ([]MissionParticipant, error) {
-	_, acc, err := s.readMission(ctx, a, id)
+	m, acc, err := s.readMission(ctx, a, id)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +495,7 @@ func (s *Store) MissionParticipants(ctx context.Context, a MissionActor, id stri
 	for _, p := range acc.parts {
 		out = append(out, acc.participant(p))
 	}
-	return out, nil
+	return out, s.withWorkers(ctx, m.ID, &acc, out)
 }
 
 // RemoveMissionParticipant takes a participant off the mission. Its claims

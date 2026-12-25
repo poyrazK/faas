@@ -141,6 +141,12 @@ type Handler struct {
 	// MissionTasksReleased decides the agent_mission_tasks flag for a
 	// request (ADR-20261225073835). Nil keeps mission access per account.
 	MissionTasksReleased func(r *http.Request, acct state.Account) bool
+	// MissionTaskToolsReleased decides the same flag for a hosted thread's
+	// app. Nil leaves the task tools off.
+	MissionTaskToolsReleased MissionsReleasedFunc
+	// MissionWorkerAccount decides the agent_mission_workers flag (slice 3).
+	// Nil leaves hosted agents out of missions' tasks.
+	MissionWorkerAccount MissionWorkerAccountFunc
 	// DirectoryReleased decides the agent_directory platform flag
 	// (ADR-20261218143724 §2). Nil leaves the directory off.
 	DirectoryReleased DirectoryReleasedFunc

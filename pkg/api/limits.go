@@ -14910,6 +14910,18 @@ const (
 	AgentMissionFeedSettleSeconds = 2
 	// The most one claim may report as its own cost.
 	AgentMissionReportedMaxCents = 1_000_000
+	// Hosted agents that take tasks (slice 3). A claim is held for the
+	// lease and renewed at a third of it, so a control plane that is down
+	// for a few minutes loses none. A worker refused for a passing reason,
+	// such as a full run queue, tries again after the retry time.
+	AgentMissionWorkerRunsMax      = 16
+	AgentMissionWorkerLeaseSeconds = 900
+	AgentMissionWorkerHoldSeconds  = 10
+	AgentMissionWorkerRetrySeconds = 300
+	AgentMissionWorkerBatch        = 16
+	AgentMissionWorkerRunBatch     = 64
+	// What a run is told of its task, within AgentRunPromptMaxBytes.
+	AgentMissionWorkerPromptBytes = 60 << 10
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

@@ -35,22 +35,34 @@ type StartAgentMissionRequest struct {
 
 // AgentMissionParticipant is someone who works on a mission: a person, a
 // profile (a named agent on the login of the person in Via), an API key, or
-// a hosted app.
+// a hosted app, or a hosted agent whose runs take tasks.
 type AgentMissionParticipant struct {
 	Name     string    `json:"name"`
 	Kind     string    `json:"kind"`
 	Via      string    `json:"via,omitempty"`
 	AddedBy  string    `json:"added_by,omitempty"`
 	JoinedAt time.Time `json:"joined_at"`
+	// Agent, Labels and MaxRuns are a hosted agent's: which tasks it takes
+	// and how many at once. Stopped says why it takes no more.
+	Agent   string   `json:"agent,omitempty"`
+	Labels  []string `json:"labels,omitempty"`
+	MaxRuns int      `json:"max_runs,omitempty"`
+	Stopped string   `json:"stopped,omitempty"`
 }
 
-// AddAgentMissionParticipantRequest names exactly one of As, KeyID and App.
+// AddAgentMissionParticipantRequest names exactly one of As, KeyID, App and
+// Agent.
 type AddAgentMissionParticipantRequest struct {
 	// As joins under a name on the caller's own login.
 	As    string `json:"as,omitempty"`
 	KeyID string `json:"key_id,omitempty"`
 	App   string `json:"app,omitempty"`
-	// Name overrides the key's label or the app's slug.
+	// Agent is a hosted agent whose runs take tasks with every one of
+	// Labels, up to MaxRuns at once (default 1).
+	Agent   string   `json:"agent,omitempty"`
+	Labels  []string `json:"labels,omitempty"`
+	MaxRuns int      `json:"max_runs,omitempty"`
+	// Name overrides the key's label, the app's slug or the agent's name.
 	Name string `json:"name,omitempty"`
 }
 
@@ -172,6 +184,8 @@ type AgentMissionTaskClaim struct {
 	ClaimedAt   time.Time `json:"claimed_at"`
 	EndedAt     time.Time `json:"ended_at,omitzero"`
 	Outcome     string    `json:"outcome,omitempty"`
+	// RunID is the hosted agent run that worked on the claim.
+	RunID string `json:"run_id,omitempty"`
 	// ReportedMillicents is nil when the holder reported no cost.
 	ReportedMillicents *int64 `json:"reported_millicents,omitempty"`
 }

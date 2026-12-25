@@ -259,11 +259,17 @@ func (h *Handler) ListMissionParticipants(w http.ResponseWriter, r *http.Request
 func (h *Handler) AddMissionParticipant(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var req api.AddAgentMissionParticipantRequest
 	if err := httpkit.DecodeJSON(r, &req); err != nil {
-		api.WriteProblem(w, api.ErrValidation("expected one of as, key_id and app"))
+		api.WriteProblem(w, api.ErrValidation("expected one of as, key_id, app and agent"))
 		return
 	}
 	h.missionTask(w, r, acct, "agent_mission.invite", "", func(store missionTaskStore, a agentstore.MissionActor) (any, error) {
-		p, err := store.InviteToMission(r.Context(), a, r.PathValue("id"), agentstore.MissionInvite{Profile: req.As, KeyID: req.KeyID, App: req.App, Name: req.Name}, h.now())
+		var p agentstore.MissionParticipant
+		var err error
+		if req.Agent != "" {
+			p, err = h.addMissionWorker(r.Context(), a, r.PathValue("id"), req)
+		} else {
+			p, err = store.InviteToMission(r.Context(), a, r.PathValue("id"), agentstore.MissionInvite{Profile: req.As, KeyID: req.KeyID, App: req.App, Name: req.Name}, h.now())
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -103,6 +103,9 @@ const (
 	// AgentMissionTasks lets a mission start without a hosted agent and
 	// gives it participants and tasks (ADR-20261225073835 slices 1 and 2).
 	AgentMissionTasks = "agent_mission_tasks"
+	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
+	// (ADR-20261225073835 slice 3).
+	AgentMissionWorkers = "agent_mission_workers"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -671,6 +674,16 @@ var catalog = []Spec{
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionWorkers,
+		Label:       "Hosted agents as mission workers",
+		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker add). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
 	},

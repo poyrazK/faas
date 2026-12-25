@@ -324,3 +324,37 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   Events appear about 2 seconds late, so that none is skipped.
 - **Reported cost** is at most $10,000 per claim.
 - **`task run`** gives the command the task on stdin.
+
+## Amendment 2 (2026-12-25): slices 2 and 3 as built
+
+- **MCP tools** are an opt-in `missions` toolset on account-wide connections.
+  Redacting stays with the CLI, because it is a person's control.
+- **In-app tools.** A tool result holds 4 KB, so
+  `gregale_mission_task_get` reads a task in parts. A thread acts as its app.
+  An app takes part once a person invites it, or from its first write when the
+  thread already belongs to the mission.
+- **A thread that claims a task joins the mission**, so its runs, jobs and
+  sandboxes count toward the budget and stop with it. A thread of another
+  mission can't claim.
+- **Wake-ups** carry the task, its state and a sequence number, never text. A
+  thread has one subscription per mission and isn't woken by its own changes.
+- **Who adds a worker.** Only a person of the account that owns the mission,
+  and only for that account's own agents, because that account pays.
+- **One run per claim.** The run is linked to its claim in the transaction
+  that admits it, and its dedupe key names the claim. A crash between the two
+  starts one run. The claim is held for 15 minutes and renewed while the run
+  is alive.
+- **What a run is told** is in its prompt, at most 60 KiB, because an agent's
+  template may not place inputs. The oldest messages are left out first.
+- **Asking.** `{"needs_input": "…"}` as the result blocks the task. The
+  answer starts a new run, in the earlier run's workspace when it was kept.
+- **Trust.** A run starts untrusted when its task holds text from a profile,
+  key or app, or from a run that was itself untrusted. Text from people is
+  trusted.
+- **Budget.** A run's model budget is at most what the mission has left when
+  it starts. Runs that start together don't share that amount, so a mission
+  can pass its budget by what its open runs may still spend.
+- **Refusals.** A full queue or daily limit gives the task back and retries in
+  5 minutes. Any other refusal stops the worker until a person adds it again.
+- **Flag.** `agent_mission_workers`. Off, no new run starts; started runs still
+  settle their tasks.

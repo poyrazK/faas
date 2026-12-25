@@ -167,6 +167,55 @@ gregale agent mission task run <mission-id> --label role=fix --wait 10m -- claud
 
 `task run` needs macOS or Linux.
 
+## Let a hosted agent take tasks
+
+A [Gregale Agent](agents.md) can work on tasks by itself:
+
+```sh
+gregale agent mission worker add <mission-id> --agent reviewer --label role=review --max 3
+```
+
+Gregale takes each ready task that has every label and starts one run for it.
+`--max` is the most tasks it works on at once, up to 16. Only a person of the
+account that owns the mission can add a worker, and the agent must belong to
+that account.
+
+- The run gets the task in its prompt: the brief, the result schema, the
+  results of tasks it needed, and the thread. If that is too long, the oldest
+  messages are left out first.
+- The run writes the task's result to `/work/output/result.json`. If it
+  doesn't match the schema, or the run fails, one attempt is used.
+- To ask a question, the run writes `{"needs_input": "…"}` instead. The task is
+  then blocked, and a new run starts once it is answered. If the agent keeps
+  its [workspace](agent-run-tools.md), the new run continues in it.
+- Cancelling the task or the mission, or removing the worker, cancels its
+  runs.
+- Runs are billed like any other run and count toward the mission's budget. A
+  run's own model budget is never more than the mission has left. Runs that
+  start together can each use that amount.
+- A run that reads text from an API key, a profile or an app counts as
+  [untrusted input](agent-run-tools.md), so its approvals follow that rule.
+
+If your run queue or daily limit is full, the task is given back and tried
+again 5 minutes later. If the agent can't start for another reason, the worker
+stops and `participants` shows why. Fix the agent and add it again.
+
+## Use tasks from a hosted agent app
+
+A hosted agent app gets `gregale_mission_task_create`, `list`, `get`, `claim`,
+`update` and `subscribe`. Invite the app with
+`gregale agent mission invite <mission-id> --app <slug>`; the threads of a
+mission it already belongs to need no invitation.
+
+`gregale_mission_task_subscribe` wakes the thread when a task becomes ready,
+blocked, done, failed or cancelled. The event has the task number and state,
+never its text.
+
+## Use tasks from an MCP client
+
+Add the `missions` toolset to connect Claude Code or another MCP client. See
+[Mission tasks over MCP](mcp.md#mission-tasks).
+
 ## Cost
 
 Work on Gregale is measured. An agent that runs elsewhere reports its own
@@ -200,5 +249,4 @@ value to `--after` to continue.
 
 ## Not yet in mission tasks
 
-Files on tasks, MCP tools, hosted agents as workers, and connections to
-Slack, GitHub and Linear.
+Files on tasks, and connections to Slack, GitHub and Linear.

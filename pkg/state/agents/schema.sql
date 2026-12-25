@@ -1887,6 +1887,9 @@ CREATE TABLE agent_mission_task_claims (
     ended_at timestamptz,
     outcome text NOT NULL DEFAULT '',
     reported_millicents bigint,
+    run_id uuid,
+    run_budget_millicents bigint,
+    run_open boolean NOT NULL DEFAULT false,
     PRIMARY KEY (mission_id, number, claim_number)
 );
 
@@ -1904,6 +1907,40 @@ CREATE TABLE agent_mission_task_messages (
     redacted_at timestamptz,
     redacted_by text NOT NULL DEFAULT '',
     PRIMARY KEY (mission_id, seq)
+);
+
+CREATE TABLE agent_mission_task_subscriptions (
+    mission_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    issued_at timestamptz NOT NULL,
+    tool_call_id text NOT NULL,
+    states text[] NOT NULL,
+    labels text[] NOT NULL DEFAULT '{}',
+    notified_seq bigint NOT NULL DEFAULT 0,
+    due_seq bigint NOT NULL DEFAULT 0,
+    due_task integer NOT NULL DEFAULT 0,
+    due_state text NOT NULL DEFAULT '',
+    next_attempt_at timestamptz,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, endpoint_id, thread_id)
+);
+
+CREATE TABLE agent_mission_workers (
+    participant_id uuid PRIMARY KEY,
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent text NOT NULL,
+    labels text[] NOT NULL DEFAULT '{}',
+    max_runs integer NOT NULL,
+    next_attempt_at timestamptz NOT NULL,
+    stopped_reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL
 );
 
 CREATE TABLE agent_mission_topics (

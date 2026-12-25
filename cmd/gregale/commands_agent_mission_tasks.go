@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | remove <mission-id> <name> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
+	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker add <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | remove <mission-id> <name> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
 	missionTaskUsage  = "usage: gregale agent mission task create|list|show|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run <mission-id> [<number>] [flags]"
 	// `task run` gives these to its command, so the command's own `task`
 	// calls need no arguments.
@@ -38,11 +38,14 @@ const (
 )
 
 // missionVerbs are the `agent mission` verbs of mission tasks.
-var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "remove", "feed", "task"}
+var missionVerbs = []string{"start", "finish", "participants", "join", "invite", "worker", "remove", "feed", "task"}
 
 func cmdAgentMissionTasks(args []string) int {
 	if args[0] == "task" {
 		return cmdMissionTask(args[1:])
+	}
+	if args[0] == "worker" {
+		return cmdMissionWorker(args[1:])
 	}
 	verb := args[0]
 	fs := newFlagSet("agent mission "+verb, flag.ContinueOnError)
@@ -129,6 +132,43 @@ func cmdAgentMissionTasks(args []string) int {
 	return 0
 }
 
+// cmdMissionWorker is `gregale agent mission worker add`: a hosted agent
+// whose runs take the mission's tasks.
+func cmdMissionWorker(args []string) int {
+	fs := newFlagSet("agent mission worker add", flag.ContinueOnError)
+	var in api.AddAgentMissionParticipantRequest
+	var labels stringList
+	fs.StringVar(&in.Agent, "agent", "", "hosted agent whose runs take tasks")
+	fs.StringVar(&in.Name, "name", "", "its name in the mission")
+	fs.Var(&labels, "label", "take only tasks with this key=value label (repeatable)")
+	fs.IntVar(&in.MaxRuns, "max", 1, "most tasks it works on at once")
+	if len(args) == 0 || args[0] != "add" {
+		PrintUsage(os.Stderr, missionTasksUsage, "agents")
+		return 1
+	}
+	if err := parseInterspersed(fs, args[1:]); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || in.Agent == "" {
+		PrintUsage(os.Stderr, missionTasksUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	in.Labels = labels
+	p, err := client.AddAgentMissionParticipant(context.Background(), fs.Arg(0), in)
+	if err != nil {
+		return printErr("Could not add the worker", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(p))
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s takes tasks as %s, up to %d at once. Its runs are billed to this account.\n", terminalSafe(p.Agent), terminalSafe(p.Name), p.MaxRuns)
+	return 0
+}
+
 func printMissionResult(m api.AgentMission, err error, what string) int {
 	if err != nil {
 		return printErr("Could not "+what, err)
@@ -150,6 +190,11 @@ func printMissionParticipants(out api.AgentMissionParticipantList) int {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", terminalSafe(p.Name), p.Kind, terminalSafe(p.Via), terminalSafe(p.AddedBy), p.JoinedAt.UTC().Format(time.RFC3339))
 	}
 	_ = tw.Flush()
+	for _, p := range out.Items {
+		if p.Stopped != "" {
+			_, _ = fmt.Fprintf(osStdout, "%s stopped taking tasks: %s\nFix the agent, then add it again.\n", terminalSafe(p.Name), terminalSafe(p.Stopped))
+		}
+	}
 	return 0
 }
 

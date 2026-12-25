@@ -224,9 +224,32 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions budget` | `gregale agent mission budget` |
 | `gregale agents missions cancel` | `gregale agent mission cancel` |
 | `gregale agents missions events` | `gregale agent mission events` |
+| `gregale agents missions feed` | `gregale agent mission feed` |
+| `gregale agents missions finish` | `gregale agent mission finish` |
 | `gregale agents missions get` | `gregale agent mission get` |
+| `gregale agents missions invite` | `gregale agent mission invite` |
+| `gregale agents missions join` | `gregale agent mission join` |
 | `gregale agents missions list` | `gregale agent mission list` |
+| `gregale agents missions participants` | `gregale agent mission participants` |
 | `gregale agents missions read` | `gregale agent mission read` |
+| `gregale agents missions remove` | `gregale agent mission remove` |
+| `gregale agents missions start` | `gregale agent mission start` |
+| `gregale agents missions task answer` | `gregale agent mission task answer` |
+| `gregale agents missions task block` | `gregale agent mission task block` |
+| `gregale agents missions task cancel` | `gregale agent mission task cancel` |
+| `gregale agents missions task claim` | `gregale agent mission task claim` |
+| `gregale agents missions task comment` | `gregale agent mission task comment` |
+| `gregale agents missions task complete` | `gregale agent mission task complete` |
+| `gregale agents missions task create` | `gregale agent mission task create` |
+| `gregale agents missions task fail` | `gregale agent mission task fail` |
+| `gregale agents missions task list` | `gregale agent mission task list` |
+| `gregale agents missions task redact` | `gregale agent mission task redact` |
+| `gregale agents missions task release` | `gregale agent mission task release` |
+| `gregale agents missions task renew` | `gregale agent mission task renew` |
+| `gregale agents missions task reopen` | `gregale agent mission task reopen` |
+| `gregale agents missions task run` | `gregale agent mission task run` |
+| `gregale agents missions task show` | `gregale agent mission task show` |
+| `gregale agents missions worker add` | `gregale agent mission worker add` |
 | `gregale agents oauth-clients create` | `gregale agent oauth client create` |
 | `gregale agents oauth-clients delete` | `gregale agent oauth client delete` |
 | `gregale agents oauth-clients list` | `gregale agent oauth client list` |

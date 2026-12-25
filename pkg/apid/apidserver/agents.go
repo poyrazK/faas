@@ -80,6 +80,20 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	h.MissionTasksReleased = func(r *http.Request, acct state.Account) bool {
 		return s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct))
 	}
+	h.MissionTaskToolsReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissionTasks, appFlagSubject(acct, app))
+	}
+	h.MissionWorkerAccount = func(ctx context.Context, accountID string) (state.Account, bool, error) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		if errors.Is(err, state.ErrNotFound) {
+			return acct, false, nil
+		}
+		return acct, err == nil && acct.Active() && s.agentStepsAllowed(acct) && s.platformFlagEnabled(platformflags.AgentMissionWorkers, acct), err
+	}
 	// ADR-20261218143724 §2: the agent directory has its own flag.
 	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
 		app, err := s.store.AppByID(ctx, appID)
