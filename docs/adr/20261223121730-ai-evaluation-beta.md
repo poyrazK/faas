@@ -61,8 +61,8 @@ rc.420, 2026-12-23, for one account:
 | Real provider | met: `TestAIEvaluationRealProvider` on Gemini |
 | Comparisons, studies, credentials | met: one journey each |
 | Deployment changes during a canary | local tests only |
-| Failover while streaming, across gateway hosts | **not measured** |
-| Overhead and database contention under load | **not measured** |
+| Failover while streaming, across gateway hosts | measured locally 2026-12-25 (Amendment 1): two gaps, and production runs one gateway host |
+| Overhead and database contention under load | measured on a laptop 2026-12-25 (Amendment 1); not yet on production-like hardware |
 
 The last two block general availability, not beta. A canary keeps the control
 route for 90% of tasks, stops by itself and never edits a route, prompt or
@@ -86,3 +86,36 @@ refused canary call.
   evaluations also need 80% of their cases scored before they start a canary,
   as ADR-20261217151500 decided for pilot accounts.
 - The catalog, the capability gate and the flags name the same four features.
+
+## Amendment 1 (2026-12-25): host loss and load
+
+`pkg/outbound/ai_gateway_hosts_test.go` runs real gateway processes on one
+Postgres. The runbook `docs/runbooks/FaasAIGateway.md` has the commands and the
+load numbers.
+
+**Losing a host mid-stream** (`TestAIGatewayHostLoss`, SIGKILL with four calls
+streaming):
+
+- Every caller saw a broken stream, never one that looked complete.
+- A second host continued at once, or after the lost calls' leases expired when
+  they filled the integration's in-flight limit. A lease lasts the request
+  timeout, at least 15 seconds.
+- A canary task kept its arm on the second host and finished there.
+- **Gap: the lost calls' spend is not counted.** Their expired leases are
+  deleted with their reservations, so what the provider bills for them never
+  reaches usage or the caps. A planned stop settles such calls at their
+  reservation (ADR-996).
+- **Gap: the canary cannot be promoted.** Its interrupted calls stay open,
+  nothing closes them, and an open call blocks promotion. The operator can only
+  stop that canary and launch another.
+- **Production has no second host.** outboundd runs on the control plane and
+  vmmd takes one relay target, so AI calls fail until outboundd is back.
+
+**Under load** (`TestAIGatewayLoad`, two hosts, 32 callers of one integration):
+no failed call, no lost or double settlement. The gateway added about 10 ms to
+the median first byte. A canary task added 35 to 78 ms, which includes its
+enrollment, and carried about 40% fewer calls per second than plain calls:
+calls of one canary share its row as well as the integration's.
+
+General availability still needs the two gaps closed, a decision on a second
+outboundd, and the load test on production-like hardware.

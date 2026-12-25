@@ -339,6 +339,40 @@ a few calls in both builds got `503` from `out of shared memory`.
 On the production control plane, watch time to first byte against the
 provider's and the settlement panel during rollout step 1.
 
+## Host loss and load on two hosts
+
+`pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
+Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
+wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
+Amendment 1. After a crash of outboundd (not a planned stop):
+
+- compare the provider's bill with the usage of that hour: calls cut off by the
+  crash are not in the usage or the caps;
+- look for running canaries whose review says `unsettled_calls`: they cannot be
+  promoted, so stop them and launch new ones.
+
+`TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
+directly, through the gateway, and as canary tasks (enroll, call, outcome):
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_LOAD_SECONDS=4 FAAS_AI_LOAD_ROUNDS=3 FAAS_AI_LOAD_WORKERS=32 \
+  DATABASE_URL=postgres://... go test -run TestAIGatewayLoad -v ./pkg/outbound/
+```
+
+Results on 2026-12-25 on a busy laptop (load average 20 to 30, local Postgres
+16), indicative only. Added time is over the direct median, for a 100 ms
+provider stream; a canary's first byte includes its enrollment. 32 callers ran
+three times.
+
+| Callers | Call | Calls/s | First byte added, p50 | p95 | p99 |
+| --- | --- | --- | --- | --- | --- |
+| 2 | plain | 16 | 6 ms | 15 ms | 205 ms |
+| 2 | canary | 14 | 18 ms | 40 ms | 78 ms |
+| 8 | plain | 68 | 6 ms | 17 ms | 36 ms |
+| 8 | canary | 52 | 26 ms | 74 ms | 105 ms |
+| 32 | plain | 228–248 | 7–11 ms | 45–75 ms | 113–228 ms |
+| 32 | canary | 130–176 | 35–78 ms | 154–213 ms | 261–305 ms |
+
 ## FaasAIGatewayOnlineEvaluationsFailing
 
 More than half of online evaluations (ADR 20261021171712) got no score for

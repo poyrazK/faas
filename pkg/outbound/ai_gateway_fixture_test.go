@@ -81,18 +81,25 @@ func (f *aiPreviewFixture) handler(rollout AIGatewayRollout, backend Backend) *H
 // handlerOn is handler on another pool of the fixture's database.
 func (f *aiPreviewFixture) handlerOn(pool *pgxpool.Pool, rollout AIGatewayRollout, backend Backend) *Handler {
 	f.t.Helper()
+	return newPreviewHandler(f.t, pool, f.upstream.Client(), rollout, backend)
+}
+
+// newPreviewHandler serves the integrations stored behind pool and reaches
+// providers with client.
+func newPreviewHandler(t *testing.T, pool *pgxpool.Pool, client *http.Client, rollout AIGatewayRollout, backend Backend) *Handler {
+	t.Helper()
 	resolver, err := NewPostgresResolver(pool)
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	if backend == nil {
 		if backend, err = NewPostgresBackend(pool); err != nil {
-			f.t.Fatal(err)
+			t.Fatal(err)
 		}
 	}
-	handler, err := NewHandler(resolver, backend, f.upstream.Client())
+	handler, err := NewHandler(resolver, backend, client)
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	handler.AIGatewayEnabled, handler.AIGatewayRollout = true, rollout
 	handler.CredentialResolver = &changingCredential{value: "Bearer provider-secret"}
