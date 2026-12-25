@@ -9191,6 +9191,7 @@
       "max_artifact_bytes",
       "max_output_bytes",
       "memory_mb",
+      "network_allow",
       "network_mode",
       "output_expired_at",
       "output_truncated",
@@ -26307,6 +26308,18 @@
       "log_tail",
       "log_truncated",
       "result",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_billing",
+    "columns": [
+      "account_id",
+      "billed_mb_ms",
+      "metered_at",
+      "metered_mb_ms",
+      "mode",
       "run_id"
     ],
     "kind": "operational"

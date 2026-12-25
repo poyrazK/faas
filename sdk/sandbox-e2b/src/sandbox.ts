@@ -895,6 +895,11 @@ export class Sandbox {
     }
   }
 
+  /**
+   * Saves the files in /workspace and answers an id for
+   * Sandbox.create({ snapshotId }). Unlike E2B's call it keeps no memory,
+   * processes or files outside /workspace: createCheckpoint keeps those.
+   */
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };

@@ -123,6 +123,8 @@ type ProjectEnvironmentResponse struct {
 	Clone               *ProjectEnvironmentCloneResponse          `json:"clone,omitempty"`
 	CloneOperation      *ProjectEnvironmentCloneOperationResponse `json:"clone_operation,omitempty"`
 	Branch              *ProjectEnvironmentBranchResponse         `json:"branch,omitempty"`
+	// Deletion is filled only for ?include=deletion.
+	Deletion *ProjectEnvironmentDeletionPlan `json:"deletion,omitempty"`
 }
 
 // ProjectEnvironmentCloneResponse reports non-secret counts copied by an
@@ -143,6 +145,35 @@ type ProjectEnvironmentCloneResponse struct {
 	// copied: a cache binding serves one environment, so bind a cache to
 	// the new environment with gregale redis bind --environment.
 	CacheVariablesRemoved []string `json:"cache_variables_removed,omitempty"`
+	// NotCopied names what the source environment has and this clone did not
+	// copy: crons, event_subscriptions, consumers, alert_rules or
+	// stored_workflows.
+	NotCopied []string `json:"not_copied,omitempty"`
+}
+
+// ProjectEnvironmentDeletionPlan lists the managed data that deleting the
+// environment removes with it.
+type ProjectEnvironmentDeletionPlan struct {
+	// BranchCopies is set for a branch: its own copies of databases and
+	// buckets are deleted, and the parent's data stays.
+	BranchCopies bool                                 `json:"branch_copies,omitempty"`
+	Databases    []ProjectEnvironmentDeletionResource `json:"databases"`
+	Buckets      []ProjectEnvironmentDeletionResource `json:"buckets"`
+}
+
+// ProjectEnvironmentDeletionResource is one database or bucket.
+type ProjectEnvironmentDeletionResource struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ErrProjectEnvironmentLimit refuses an environment past
+// ProjectEnvironmentsMax.
+func ErrProjectEnvironmentLimit() *Problem {
+	return NewProblem(http.StatusConflict, CodeConflict, "Environment limit reached",
+		fmt.Sprintf("a project can have %d environments, not counting branches; delete one you no longer use", ProjectEnvironmentsMax)).
+		WithLimit(ProjectEnvironmentsMax, ProjectEnvironmentsMax).
+		WithDocs("https://gregale.dev/docs/env")
 }
 
 // ProjectEnvironmentReleaseListResponse is the current non-secret release
@@ -654,6 +685,10 @@ type ProjectEnvironmentPromotionPreviewResponse struct {
 	Qualification           *ProjectEnvironmentQualificationResponse `json:"qualification,omitempty"`
 	PromotionHash           string                                   `json:"promotion_hash"`
 	PromotionToken          string                                   `json:"promotion_token"`
+	// SkippedReleaseCommands names the services whose release command this
+	// promotion would not run in the target environment. Promoting them
+	// needs skip_release_command.
+	SkippedReleaseCommands []string `json:"skipped_release_commands,omitempty"`
 }
 
 // ProjectEnvironmentQualificationCheck is a closed-schema result submitted
@@ -712,6 +747,9 @@ type PromoteProjectEnvironmentRequest struct {
 	// OverrideFreeze promotes into production while a freeze covers one of
 	// the project's apps (ADR-20261019071733); it is the audited reason.
 	OverrideFreeze string `json:"override_freeze,omitempty"`
+	// SkipReleaseCommand accepts that the services in the preview's
+	// skipped_release_commands go live without their release command.
+	SkipReleaseCommand bool `json:"skip_release_command,omitempty"`
 }
 
 // ProjectEnvironmentPromotionWorkloadResponse reports one workload's
