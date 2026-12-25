@@ -156,7 +156,7 @@ func (r *webAgentImport) print() {
 		_, _ = fmt.Fprintf(out, "%d pages did not load, such as %s: %s\n", len(r.Failed), r.Failed[0].URL, r.Failed[0].Reason)
 	}
 	if r.More {
-		_, _ = fmt.Fprintln(out, "The site has more pages. Read more with --max-pages, or name a section such as "+r.URL+"/docs.")
+		_, _ = fmt.Fprintln(out, "There are more pages. Read them with --max-pages, or give the URL of the section that matters.")
 	}
 }
 

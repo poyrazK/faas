@@ -23012,13 +23012,15 @@ Put an agent on your site, configure hosted MCP and manage missions
 
 Create and deploy an agent with a chat page and spending caps
 
-`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
+`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--model <NAME>] [--no-learn] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--path <DIR>` | project directory (default ./&lt;name&gt;) |  |
 | `--prompt <TEXT>` | the agent&#39;s instructions, written to agent.md |  |
 | `--site <ORIGIN>` | site that may show the chat, such as https://www.example.com (repeat) |  |
+| `--model <NAME>` | a Claude model, or one Gregale supplies (gregale ai model list), which needs no key |  |
+| `--no-learn` | do not read the site&#39;s pages into the agent |  |
 | `--daily-cost <USD>` | what the agent may spend per UTC day, in USD (default 5) |  |
 | `--visitor-daily-tokens <N>` | tokens one visitor may use per UTC day (default 200000) |  |
 | `--key-env <NAME>` | environment variable holding the Anthropic key |  |
@@ -23035,9 +23037,13 @@ gregale agent create support --prompt "Answer questions about our store." --dail
 
 Writes the agent to ./&lt;name&gt;, creates its app and an AI integration of its own, caps what it may spend, and deploys it.
 
+It reads up to 100 public pages of the first --site from this machine, so the agent can answer from them, and takes the site&#39;s name and color. --no-learn skips this.
+
 The app is public: visitors have no Gregale key. The caps and the starter&#39;s limits protect it.
 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
+
+With a --model that Gregale supplies there is no key: calls are paid from your plan&#39;s allowance and your credit.
 
 If it stops halfway, run the same command again.
 
@@ -23065,6 +23071,37 @@ Works on files only. Deploy the agent afterwards.
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 
 If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
+
+### agent knowledge
+
+What the agent knows about your site
+
+#### agent knowledge import
+
+Read a website&#39;s public pages into the agent, or refresh the ones it has
+
+`gregale agent knowledge import [--path <DIR>] [--max-pages <N>] [<url>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--max-pages <N>` | how many pages to read from a site, up to 1000 (default 100) |  |
+
+Examples:
+
+```sh
+gregale agent knowledge import https://www.example.com
+gregale agent knowledge import
+gregale agent knowledge import https://www.example.com/docs --max-pages 300
+```
+
+Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.
+
+Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.
+
+It follows links and the sitemap on that site only, obeys robots.txt, and does not run JavaScript. A URL with a path reads that section.
+
+Deploy the agent afterwards.
 
 ### agent run
 
