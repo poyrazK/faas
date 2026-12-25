@@ -77,6 +77,7 @@ func (f functionResultsFixture) results(t *testing.T, caller, query string, ids 
 	return w, out
 }
 
+// adr: 20261225120000
 // ADR-20261225120000: each input becomes its own send by the caller, one hop
 // on, with none of the map request's own headers.
 func TestFunctionMapEnqueuesOneSendPerInput(t *testing.T) {

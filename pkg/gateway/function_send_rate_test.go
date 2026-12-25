@@ -7,6 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// adr: 20261225120000: a send takes one token, a map one per input.
 // TestFunctionSendRateHoldsTargetPlanRate: sends to one app are held to its
 // plan's RateLimitRPS/RateLimitBurst; another app has its own bucket, and the
 // bucket refills with time (ADR-20261022105723 amendment 2026-11-13).
