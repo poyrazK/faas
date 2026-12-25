@@ -6472,6 +6472,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The node samples a running session every 5 seconds and keeps the last hour. Reading session stats never resumes a paused session or keeps one from idling out.", "With a handle, a running command returns status only unless you pass --live. Completed commands report final usage and termination reason."},
 				Examples: []string{"gregale sandbox session stats $SANDBOX_ID --watch", "gregale sandbox session stats $SANDBOX_ID $HANDLE --live --json"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "mode", Short: "full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume", Value: "MODE", ClosedSet: []string{"full", "filesystem"}},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
@@ -6928,6 +6929,20 @@ var cliCommands = []cliCommand{
 			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
 				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
 			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
+		},
+	},
+	{
+		// ADR-20261224140700 §2.
+		Name:    "sandbox-preview-policy",
+		DocSlug: "sandbox-preview-policy",
+		Short:   "Read or change which IP addresses may reach the account's sandbox ports",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's sandbox IP allowlist"},
+			{Name: "set", Short: "Replace the account's sandbox IP allowlist", Flags: []cliFlag{
+				{Name: "allow-ip", Short: "an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable)", Value: "RANGE"},
+			}, Notes: []string{"The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port's own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only."},
+				Examples: []string{"gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48"}},
+			{Name: "clear", Short: "Remove the account's sandbox IP allowlist"},
 		},
 	},
 	{
@@ -10498,7 +10513,7 @@ var cliCommands = []cliCommand{
 		Short:   "Inspect queues and manage queue bindings",
 		Subcommands: []cliSub{
 			{Name: "tail", Short: "Tail the wake queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
-			{Name: "send", Short: "Enqueue a wake request", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "send", Short: "Send a message to an app's queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"},
 				{Name: "payload", Short: "JSON payload (inline | @file | -)", Value: "J"},
 				{Name: "queue-name", Short: "logical queue name", Value: "QUEUE"},
@@ -10510,7 +10525,7 @@ var cliCommands = []cliCommand{
 			{Name: "receive", Short: "Wait for the next processed message's result", Notes: []string{"Pending messages go to the app, not here."}, Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "state", Short: "Show queue state", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: statusLiteral, Short: "Show queue depth, scaling, bindings, and liveness", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
-			{Name: "peek", Short: "Peek at the next wake", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "peek", Short: "Peek at pending messages", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"},
 				{Name: "limit", Short: "page size (1..100, default 50)", Value: "N"},
 				{Name: "cursor", Short: "opaque continuation cursor", Value: "CURSOR"},
@@ -10524,6 +10539,7 @@ var cliCommands = []cliCommand{
 				{Name: "before", Short: "alias for --cursor", Value: "CURSOR"},
 				{Name: "all", Short: "walk every page using --limit and --cursor"},
 			}},
+			{Name: "dead-letter-replay", Short: "Send a dead-lettered queue message again", Positionals: []string{"<slug>", "<row-id>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "ack", Short: "Acknowledge a processed message's result", Notes: []string{"Refused for a message that is still pending."}, Positionals: []string{"<slug>", "<row-id>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "setup", Short: "Configure a simple push workload with queue-depth scaling", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "queue-name", Short: "logical queue name", Value: "QUEUE"},

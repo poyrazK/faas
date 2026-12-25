@@ -68,7 +68,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql", "20261225193535100_agent_run_restarts.sql",
-		"20261225202600100_agent_run_memories.sql", "20261225202600200_agent_run_memory_jobs.sql",
+		"20261225232100100_agent_run_memories.sql", "20261225232100200_agent_run_memory_jobs.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430500_agent_dev_runs.sql",
 		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql", "20261224200337200_agent_context_agent_bindings.sql",

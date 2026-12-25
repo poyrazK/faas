@@ -245,6 +245,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
+		"20261225202438100_sandbox_port_allowed_ips.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -263,7 +264,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225022833100_sandbox_session_identity.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql"} {
+		"20261225144905100_agent_run_results.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
+	} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -311,7 +315,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
-	"20261225202600100_agent_run_memories.sql", "20261225202600200_agent_run_memory_jobs.sql", "20261225202600300_agent_run_failure_explanations.sql"}
+	"20261225232100100_agent_run_memories.sql", "20261225232100200_agent_run_memory_jobs.sql", "20261225232100300_agent_run_failure_explanations.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

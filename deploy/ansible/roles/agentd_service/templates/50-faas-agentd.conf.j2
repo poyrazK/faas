@@ -10,6 +10,7 @@ Environment=FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT={{ '1' if faas_agentd_approval_
 Environment=FAAS_AGENTD_PARTIAL_OUTPUTS={{ '1' if faas_agentd_partial_outputs | bool else '0' }}
 Environment=FAAS_AGENTD_MEMORY={{ '1' if faas_agent_memory | default(false) | bool else '0' }}
 Environment=FAAS_AGENTD_RUN_RESULTS={{ '1' if faas_agentd_run_results | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_HANDOVER={{ '1' if faas_agentd_run_handover | bool else '0' }}
 {% if faas_agentd_s3_endpoint %}
 Environment=FAAS_AGENTD_S3_ENDPOINT={{ faas_agentd_s3_endpoint }}
 {% endif %}
