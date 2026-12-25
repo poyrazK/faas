@@ -76,7 +76,8 @@ http.createServer((req, res) => {
     } else if (u.pathname === '/order' && req.method === 'POST' && signedIn && cart) {
       orders.push(cart); cart = null; go('/order/' + (7340 + orders.length));
     } else if (u.pathname.startsWith('/order/')) {
-      html(page('Thank you', '<p>Order number ' + u.pathname.slice(7) + ' is placed.</p>'));
+      html(page('Thank you', '<p>Order number ' + u.pathname.slice(7) + ' is placed.</p><p id=gift></p><button onclick="gift.textContent = ' +
+        "confirm('Add a gift note?') ? 'Gift note added' : 'No gift note'" + '">Gift note</button>'));
     } else { res.writeHead(404); res.end('no such page'); }
   });
 }).listen(8090, '127.0.0.1');
@@ -135,7 +136,7 @@ func readBrowserShop(t *testing.T, ctx context.Context, d *desktopTool, session 
 func openBrowserShop(t *testing.T, ctx context.Context, d *desktopTool) string {
 	t.Helper()
 	began := time.Now()
-	raw, err := d.http(ctx, http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "browser": true}, http.StatusCreated)
+	raw, err := d.http(ctx, http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "browser": true, "dialogs": "leave"}, http.StatusCreated)
 	if err != nil {
 		t.Fatalf("create a browser session: %v", err)
 	}
@@ -222,6 +223,19 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 			return []scriptedCall{{"request_help", in(map[string]string{"reason": "confirmation"})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Place order")} },
+		// The session leaves dialogs open, so the click answers with the
+		// dialog and the next turn answers it.
+		func(p string) []scriptedCall { return []scriptedCall{click(p, "Gift note")} },
+		func(string) []scriptedCall {
+			return []scriptedCall{{"answer_dialog", in(map[string]any{"accept": true, "text": ""})}}
+		},
+		// The first click numbers the controls again, so the second one's
+		// ref is refused.
+		func(p string) []scriptedCall {
+			ref := refOf(p, "Gift note")
+			return []scriptedCall{{"click", in(map[string]any{"ref": ref, "dialog": "dismiss", "dialog_text": ""})},
+				{"click", in(map[string]any{"ref": ref, "dialog": "accept", "dialog_text": ""})}}
+		},
 		// A ref that is not on the page fails its call, and the rest of the
 		// turn does not run.
 		func(string) []scriptedCall {
@@ -255,7 +269,8 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 		t.Fatalf("scripted browser run: %v %v %+v (%d steps)", err, stepsErr, res, len(steps))
 	}
 	last := len(steps) - 1
-	for i, want := range map[int]string{0: "Mug shop", 1: "Plain mug", 4: "Sign in", 5: "2 x Plain mug, Blue. Total $12", 8: "Order number 7341"} {
+	for i, want := range map[int]string{0: "Mug shop", 1: "Plain mug", 4: "Sign in", 5: "2 x Plain mug, Blue. Total $12", 8: "Order number 7341",
+		9: "A dialog is open", 10: "Gift note added", 11: "No gift note"} {
 		if got := steps[i].Results[0]; got.IsError || !strings.Contains(got.Text, want) {
 			t.Errorf("turn %d answered without %q: %+v", i, want, got)
 		}
@@ -265,6 +280,9 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 	}
 	if steps[6].Results[0].ShotSeq == 0 {
 		t.Errorf("the screenshot call has no image: %+v", steps[6].Results[0])
+	}
+	if got := steps[11].Results; len(got) != 2 || !got[1].IsError || !strings.Contains(got[1].Text, "use a ref of the latest page") {
+		t.Errorf("a turn's second ref call answered %+v", got)
 	}
 	if got := steps[last].Results; len(got) != 2 || !got[0].IsError || !got[1].IsError {
 		t.Errorf("a stale ref and the call after it answered %+v", got)
