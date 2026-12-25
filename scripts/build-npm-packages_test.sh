@@ -71,6 +71,11 @@ ROOT="$OUT/gregale"
 [ -f "$ROOT/README.md" ] || fail "root package omits README (it is the npm landing page)"
 [ -f "$ROOT/LICENSE" ] || fail "root package omits LICENSE"
 
+for dir in "$ROOT" "$OUT"/@gregale/cli-*; do
+	grep -Fq '"homepage": "https://gregale.dev/docs/cli"' "$dir/package.json" ||
+		fail "$dir homepage must point to the CLI documentation"
+done
+
 # Exact pins, not carets: gregale@X must never resolve a binary package
 # built from a different commit.
 for target in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
