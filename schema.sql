@@ -81159,6 +81159,34 @@ COMMENT ON TABLE public.sandbox_session_domains IS 'ADR-20261117091026 domains a
 
 
 --
+-- Name: sandbox_session_egress; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_egress (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    node_id text NOT NULL,
+    counter_tx_bytes bigint NOT NULL,
+    counter_internal_tx_bytes bigint NOT NULL,
+    tx_bytes bigint DEFAULT 0 NOT NULL,
+    internal_tx_bytes bigint DEFAULT 0 NOT NULL,
+    metered_tx_bytes bigint DEFAULT 0 NOT NULL,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_egress_check CHECK ((metered_tx_bytes <= tx_bytes)),
+    CONSTRAINT sandbox_session_egress_internal_tx_bytes_check CHECK ((internal_tx_bytes >= 0)),
+    CONSTRAINT sandbox_session_egress_metered_tx_bytes_check CHECK ((metered_tx_bytes >= 0)),
+    CONSTRAINT sandbox_session_egress_tx_bytes_check CHECK ((tx_bytes >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_session_egress; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_egress IS 'ADR-20261214155209 amendment 5: bytes a sandbox session VM transmitted, recorded by schedd from vmmd''s counters; apid meters the part not sent to Gregale''s own addresses into usage_minutes (metered_tx_bytes).';
+
+
+--
 -- Name: sandbox_session_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -104071,6 +104099,14 @@ ALTER TABLE ONLY public.sandbox_session_captures
 
 ALTER TABLE ONLY public.sandbox_session_domains
     ADD CONSTRAINT sandbox_session_domains_pkey PRIMARY KEY (sandbox_id, refused, domain);
+
+
+--
+-- Name: sandbox_session_egress sandbox_session_egress_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_pkey PRIMARY KEY (sandbox_id);
 
 
 --
@@ -153967,6 +154003,22 @@ ALTER TABLE ONLY public.sandbox_session_captures
 
 ALTER TABLE ONLY public.sandbox_session_domains
     ADD CONSTRAINT sandbox_session_domains_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_egress sandbox_session_egress_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_egress sandbox_session_egress_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_egress
+    ADD CONSTRAINT sandbox_session_egress_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
