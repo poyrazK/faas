@@ -166,10 +166,13 @@ type Packed = { pack: string; off: number; size: number };
 /** The contents of one directory pair's record: a file per SHA-256, or many in a pack (pkg/wsync's bases.go). */
 export class Bases {
   readonly #dir: string;
+  /** Another pair's store, read for what this one does not hold. */
+  readonly #from?: Bases;
   /** Where the packs hold each content. */
   #packed?: Map<string, Packed>;
 
-  constructor(stateFile: string) {
+  constructor(stateFile: string, from?: Bases) {
+    this.#from = from;
     this.#dir = stateFile.replace(/\.json$/, '') + BASES_EXT;
   }
 
@@ -210,7 +213,8 @@ export class Bases {
 
   async get(hash: string): Promise<Buffer | undefined> {
     const data = await fsp.readFile(path.join(this.#dir, hash)).catch(() => undefined);
-    return data && sha256(data) === hash ? data : this.#unpack(hash);
+    if (data && sha256(data) === hash) return data;
+    return (await this.#unpack(hash)) ?? this.#from?.get(hash);
   }
 
   async put(hash: string, data: Uint8Array): Promise<void> {
