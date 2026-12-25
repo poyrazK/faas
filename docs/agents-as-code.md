@@ -139,7 +139,8 @@ Use `field` to read another key. Preset agents are told what to write.
   the default branch. If the agent changed nothing, none is opened. Files that
   `.gitignore` names are left out.
 - An agent cannot change `.github/workflows`, add to a pull request from a fork,
-  or add to one that an agent opened. One run can change up to 300 files and
+  or add to one that an agent opened. One run can change up to 300 files, 60 of
+  them not text, and
   2 MiB.
 - The Gregale GitHub App needs write access to pull requests, and to contents
   for `github_pull_request`. If it is missing, the delivery fails and says so.

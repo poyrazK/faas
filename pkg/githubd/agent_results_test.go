@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -110,7 +112,7 @@ func (f *fakeAgentRepo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case op == "POST /git/blobs":
 		f.blobs, out = append(f.blobs, in["content"].(string)), map[string]string{"sha": "blob-1"}
 	case op == "POST /git/trees":
-		f.trees, out = append(f.trees, in), map[string]string{"sha": "tree-1"}
+		f.trees, out = append(f.trees, in), map[string]string{"sha": fmt.Sprintf("tree-%d", len(f.trees)+1)}
 	case op == "POST /git/commits":
 		out = map[string]string{"sha": "commit-1"}
 	case op == "POST /git/refs":
@@ -307,6 +309,57 @@ func TestAgentPullRequestRetriesOnItsBranch(t *testing.T) {
 	}
 }
 
+func binaries(n int) []githubdgrpc.AgentFileChange {
+	files := make([]githubdgrpc.AgentFileChange, n)
+	for i := range files {
+		files[i] = githubdgrpc.AgentFileChange{Path: fmt.Sprintf("%d.png", i), Mode: agentrunproto.ModeFile, Content: []byte{0xff, byte(i)}}
+	}
+	return files
+}
+
+func TestAgentPullRequestWithManyBinaryFiles(t *testing.T) {
+	repo, svc := agentResultsFixture(t)
+	if _, err := svc.OpenAgentPullRequest(t.Context(), agentTarget(), agentPR(binaries(api.AgentGitHubBinaryFilesMax)...)); err != nil {
+		t.Fatal(err)
+	}
+	entries := repo.trees[0]["tree"].([]any)
+	if len(repo.blobs) != api.AgentGitHubBinaryFilesMax || len(entries) != api.AgentGitHubBinaryFilesMax {
+		t.Fatalf("%d blobs, %d entries", len(repo.blobs), len(entries))
+	}
+	for i, e := range entries {
+		if e := e.(map[string]any); e["path"] != fmt.Sprintf("%d.png", i) || e["sha"] != "blob-1" {
+			t.Fatalf("entry %d: %v", i, e)
+		}
+	}
+}
+
+// A file or link in place of a directory, and the other way round, goes into
+// a second tree on top of the one with the deletions.
+func TestAgentPullRequestReplacesADirectory(t *testing.T) {
+	repo, svc := agentResultsFixture(t)
+	text := func(path, mode string) githubdgrpc.AgentFileChange {
+		return githubdgrpc.AgentFileChange{Path: path, Mode: mode, Content: []byte("x")}
+	}
+	_, err := svc.OpenAgentPullRequest(t.Context(), agentTarget(), agentPR(
+		githubdgrpc.AgentFileChange{Path: "dir/sub/a", Deleted: true}, text("dir", agentrunproto.ModeSymlink),
+		githubdgrpc.AgentFileChange{Path: "file", Deleted: true}, text("file/b", agentrunproto.ModeFile), text("other", agentrunproto.ModeFile)))
+	if err != nil || len(repo.trees) != 2 {
+		t.Fatalf("%v, %d trees", err, len(repo.trees))
+	}
+	for i, want := range []struct {
+		base  string
+		paths []string
+	}{{"tree-0", []string{"dir/sub/a", "file", "other"}}, {"tree-1", []string{"dir", "file/b"}}} {
+		var paths []string
+		for _, e := range repo.trees[i]["tree"].([]any) {
+			paths = append(paths, e.(map[string]any)["path"].(string))
+		}
+		if repo.trees[i]["base_tree"] != want.base || !slices.Equal(paths, want.paths) {
+			t.Errorf("tree %d on %v has %v, want %+v", i+1, repo.trees[i]["base_tree"], paths, want)
+		}
+	}
+}
+
 func TestAgentPullRequestRefusals(t *testing.T) {
 	file := func(path string) githubdgrpc.AgentPullRequest {
 		return agentPR(githubdgrpc.AgentFileChange{Path: path, Mode: agentrunproto.ModeFile, Content: []byte("x")})
@@ -320,15 +373,18 @@ func TestAgentPullRequestRefusals(t *testing.T) {
 		code   codes.Code
 		says   string
 	}{
-		"a workflow":      {pr: file(".github/workflows/ci.yml"), code: codes.FailedPrecondition, says: "workflow"},
-		"its other case":  {pr: file(".GitHub/Workflows/ci.yml"), code: codes.FailedPrecondition, says: "workflow"},
-		"git's own files": {pr: file("sub/.git/config"), code: codes.InvalidArgument},
-		"out of the tree": {pr: file("../x"), code: codes.InvalidArgument},
-		"another branch":  {pr: branch, code: codes.InvalidArgument},
-		"a fork":          {pr: agentPR(), pull: agentPull("feature", "eve/app", "open"), code: codes.FailedPrecondition, says: "fork"},
-		"closed":          {pr: agentPR(), pull: agentPull("feature", "acme/app", "closed"), code: codes.FailedPrecondition, says: "closed"},
-		"an agent's own":  {pr: agentPR(), pull: agentPull("gregale/agent/fixer-0", "acme/app", "open"), code: codes.FailedPrecondition, says: "opened by an agent"},
-		"no permission":   {pr: agentPR(), refuse: "POST /git/blobs", code: codes.FailedPrecondition, says: "Contents and Pull requests write access"},
+		"a workflow":       {pr: file(".github/workflows/ci.yml"), code: codes.FailedPrecondition, says: "workflow"},
+		"its other case":   {pr: file(".GitHub/Workflows/ci.yml"), code: codes.FailedPrecondition, says: "workflow"},
+		"a workflows link": {pr: file(".github/workflows"), code: codes.FailedPrecondition, says: "workflow"},
+		"a .github link":   {pr: file(".github"), code: codes.FailedPrecondition, says: "workflow"},
+		"many binaries":    {pr: agentPR(binaries(api.AgentGitHubBinaryFilesMax + 1)...), code: codes.FailedPrecondition, says: "binary files"},
+		"git's own files":  {pr: file("sub/.git/config"), code: codes.InvalidArgument},
+		"out of the tree":  {pr: file("../x"), code: codes.InvalidArgument},
+		"another branch":   {pr: branch, code: codes.InvalidArgument},
+		"a fork":           {pr: agentPR(), pull: agentPull("feature", "eve/app", "open"), code: codes.FailedPrecondition, says: "fork"},
+		"closed":           {pr: agentPR(), pull: agentPull("feature", "acme/app", "closed"), code: codes.FailedPrecondition, says: "closed"},
+		"an agent's own":   {pr: agentPR(), pull: agentPull("gregale/agent/fixer-0", "acme/app", "open"), code: codes.FailedPrecondition, says: "opened by an agent"},
+		"no permission":    {pr: agentPR(), refuse: "POST /git/blobs", code: codes.FailedPrecondition, says: "Contents and Pull requests write access"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, svc := agentResultsFixture(t)

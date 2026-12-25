@@ -7,11 +7,13 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -38,20 +40,26 @@ func validAgentPullRequest(t githubdgrpc.AgentTarget, pr githubdgrpc.AgentPullRe
 		len(pr.Files) == 0 || len(pr.Files) > api.AgentRepositoryChangesMaxFiles {
 		return status.Error(codes.InvalidArgument, "githubd: an agent pull request needs a commit, a branch, a title and changed files")
 	}
-	total := 0
+	total, binary := 0, 0
 	for _, f := range pr.Files {
 		total += len(f.Content)
+		if !f.Deleted && !utf8.Valid(f.Content) {
+			binary++
+		}
 		parts := strings.Split(f.Path, "/")
 		switch {
 		case !fs.ValidPath(f.Path) || f.Path == "." || !utf8.ValidString(f.Path) || strings.ContainsAny(f.Path, "\x00\n\\") ||
 			slices.ContainsFunc(parts, func(p string) bool { return strings.EqualFold(p, ".git") }):
 			return status.Errorf(codes.InvalidArgument, "githubd: the change to %q has an invalid path", f.Path)
-		case len(parts) > 2 && strings.EqualFold(parts[0], ".github") && strings.EqualFold(parts[1], "workflows"):
+		case strings.EqualFold(parts[0], ".github") && (len(parts) == 1 || strings.EqualFold(parts[1], "workflows")):
 			// A workflow on a branch of the repository runs with its secrets.
 			return status.Errorf(codes.FailedPrecondition, "githubd: the run changed the GitHub Actions workflow %s; agent pull requests cannot", f.Path)
 		case !f.Deleted && f.Mode != agentrunproto.ModeFile && f.Mode != agentrunproto.ModeExecutable && f.Mode != agentrunproto.ModeSymlink:
 			return status.Errorf(codes.InvalidArgument, "githubd: the change to %q has an invalid mode", f.Path)
 		}
+	}
+	if binary > api.AgentGitHubBinaryFilesMax {
+		return status.Errorf(codes.FailedPrecondition, "githubd: the run changed %d binary files; an agent pull request can hold %d", binary, api.AgentGitHubBinaryFilesMax)
 	}
 	if total > api.AgentRepositoryChangesMaxBytes {
 		return status.Errorf(codes.InvalidArgument, "githubd: the changes hold %d bytes; at most %d", total, api.AgentRepositoryChangesMaxBytes)
@@ -150,14 +158,11 @@ func (g agentGitHub) ensureAgentBranch(ctx context.Context, commit string, pr gi
 	if err := g.call(ctx, http.MethodGet, "/git/commits/"+commit, "reading the run's commit", nil, &parent); err != nil {
 		return err
 	}
-	entries, err := g.treeEntries(ctx, pr.Files)
+	tree, err := g.writeTree(ctx, parent.Tree, pr.Files)
 	if err != nil {
 		return err
 	}
-	var tree, made gitHubObject
-	if err := g.call(ctx, http.MethodPost, "/git/trees", "writing the changed files", map[string]any{"base_tree": parent.Tree.SHA, "tree": entries}, &tree); err != nil {
-		return err
-	}
+	var made gitHubObject
 	if err := g.call(ctx, http.MethodPost, "/git/commits", "writing the commit",
 		map[string]any{"message": pr.Title, "tree": tree.SHA, "parents": []string{commit}}, &made); err != nil {
 		return err
@@ -165,26 +170,76 @@ func (g agentGitHub) ensureAgentBranch(ctx context.Context, commit string, pr gi
 	return g.call(ctx, http.MethodPost, "/git/refs", "creating the branch", map[string]string{"ref": "refs/heads/" + pr.Branch, "sha": made.SHA}, &ref)
 }
 
+// writeTree applies the changes to base. A path that takes the place of a
+// removed directory, or lies below a removed file, is written in a second
+// tree, because one tree cannot hold both.
+func (g agentGitHub) writeTree(ctx context.Context, base gitHubObject, files []githubdgrpc.AgentFileChange) (gitHubObject, error) {
+	entries, err := g.treeEntries(ctx, files)
+	if err != nil {
+		return base, err
+	}
+	first, second := splitReplaced(files, entries)
+	for _, part := range [][]map[string]any{first, second} {
+		if len(part) == 0 {
+			continue
+		}
+		var tree gitHubObject
+		if err := g.call(ctx, http.MethodPost, "/git/trees", "writing the changed files", map[string]any{"base_tree": base.SHA, "tree": part}, &tree); err != nil {
+			return base, err
+		}
+		base = tree
+	}
+	return base, nil
+}
+
+// splitReplaced moves the entries that conflict with a deletion to second.
+func splitReplaced(files []githubdgrpc.AgentFileChange, entries []map[string]any) (first, second []map[string]any) {
+	deleted, above := map[string]bool{}, map[string]bool{} // removed files, and the directories they were in
+	for _, f := range files {
+		if f.Deleted {
+			deleted[f.Path] = true
+			for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
+				above[dir] = true
+			}
+		}
+	}
+	for i, f := range files {
+		replaces := !f.Deleted && above[f.Path]
+		for dir := path.Dir(f.Path); dir != "." && !f.Deleted; dir = path.Dir(dir) {
+			replaces = replaces || deleted[dir]
+		}
+		if replaces {
+			second = append(second, entries[i])
+		} else {
+			first = append(first, entries[i])
+		}
+	}
+	return first, second
+}
+
 // treeEntries sends text inline and everything else as a blob: the trees API
 // takes only UTF-8 content.
 func (g agentGitHub) treeEntries(ctx context.Context, files []githubdgrpc.AgentFileChange) ([]map[string]any, error) {
-	entries := make([]map[string]any, 0, len(files))
-	for _, f := range files {
+	entries := make([]map[string]any, len(files))
+	uploads, ctx := errgroup.WithContext(ctx)
+	uploads.SetLimit(api.AgentGitHubBlobUploads)
+	for i, f := range files {
 		entry := map[string]any{"path": f.Path, "type": "blob", "mode": f.Mode}
+		entries[i] = entry
 		switch {
 		case f.Deleted:
 			entry["mode"], entry["sha"] = agentrunproto.ModeFile, nil
 		case utf8.Valid(f.Content):
 			entry["content"] = string(f.Content)
 		default:
-			var blob gitHubObject
-			if err := g.call(ctx, http.MethodPost, "/git/blobs", fmt.Sprintf("writing %s", f.Path),
-				map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(f.Content)}, &blob); err != nil {
-				return nil, err
-			}
-			entry["sha"] = blob.SHA
+			uploads.Go(func() error {
+				var blob gitHubObject
+				err := g.call(ctx, http.MethodPost, "/git/blobs", fmt.Sprintf("writing %s", f.Path),
+					map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(f.Content)}, &blob)
+				entry["sha"] = blob.SHA
+				return err
+			})
 		}
-		entries = append(entries, entry)
 	}
-	return entries, nil
+	return entries, uploads.Wait()
 }

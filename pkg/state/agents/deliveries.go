@@ -445,9 +445,11 @@ func deliveryBackoff(attempt int) time.Duration {
 	return min(wait, deliveryBackoffMax)
 }
 
-// truncateMessage fits an outcome message in its column.
+// truncateMessage fits an outcome message in its column, which takes no NUL
+// and only valid UTF-8.
 func truncateMessage(m string) string {
 	const limit = 2048
+	m = strings.ReplaceAll(strings.ToValidUTF8(m, "\uFFFD"), "\x00", "\uFFFD")
 	if len(m) <= limit {
 		return m
 	}

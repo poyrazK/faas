@@ -131,6 +131,8 @@ func TestRepairAndChangesValidation(t *testing.T) {
 		"no command":     {&agentrunproto.Repair{Schema: schema}, nil, false},
 		"no schema":      {&agentrunproto.Repair{Command: []string{"codex", "{prompt}"}}, nil, false},
 		"large schema":   {&agentrunproto.Repair{Schema: json.RawMessage(`{"a":"` + strings.Repeat("x", api.AgentResultSchemaMaxBytes) + `"}`), Command: []string{"codex", "{prompt}"}}, nil, false},
+		"own timeout":    {&agentrunproto.Repair{Schema: schema, Command: []string{"codex", "{prompt}"}, TimeoutSec: 5}, nil, true},
+		"long timeout":   {&agentrunproto.Repair{Schema: schema, Command: []string{"codex", "{prompt}"}, TimeoutSec: agentrunproto.MaxTimeoutSec + 1}, nil, false},
 		"no change size": {nil, &agentrunproto.Changes{MaxFiles: 1}, false},
 		"many changes":   {nil, &agentrunproto.Changes{MaxFiles: api.AgentRepositoryChangesMaxFiles + 1, MaxBytes: 1}, false},
 	} {
@@ -149,5 +151,33 @@ func TestRepairAndChangesValidation(t *testing.T) {
 	argv := agentrunproto.Repair{Command: []string{"a", "{prompt}", "x{prompt}"}}.Argv("fix; it")
 	if !slices.Equal(argv, []string{"a", "fix; it", "x{prompt}"}) {
 		t.Fatalf("argv %q", argv)
+	}
+}
+
+// A tracked file behind a link, or below a file, is gone from the checkout,
+// also when the link leads to a file of that name.
+func TestCollectChangesOfAReplacedDirectory(t *testing.T) {
+	for name, replace := range map[string]func(old string) error{
+		"by a link": func(old string) error {
+			other := filepath.Join(filepath.Dir(old), "other")
+			return errors.Join(os.Mkdir(other, 0o755), os.WriteFile(filepath.Join(other, "gone.txt"), []byte("else"), 0o644), os.Symlink("other", old))
+		},
+		"by a file": func(old string) error { return os.WriteFile(old, []byte("file"), 0o644) },
+	} {
+		dir, base := checkedOut(t)
+		old := filepath.Join(dir, "old")
+		if err := errors.Join(os.RemoveAll(old), replace(old)); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, f := range collect(t, dir, base, changeLimits).Files {
+			got[f.Path] = f.Deleted
+		}
+		if deleted, ok := got["old/gone.txt"]; !ok || !deleted {
+			t.Errorf("%s: the file below it is not deleted: %v", name, got)
+		}
+		if deleted, ok := got["old"]; !ok || deleted {
+			t.Errorf("%s: the replacement is missing: %v", name, got)
+		}
 	}
 }

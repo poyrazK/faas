@@ -15227,6 +15227,11 @@ const (
 	// delivery. The bytes fit one gRPC message to githubd.
 	AgentRepositoryChangesMaxFiles = 300
 	AgentRepositoryChangesMaxBytes = 2 << 20
+	// AgentGitHubBinaryFilesMax bounds the changed files of one pull request
+	// that are not text. Each is a write of its own, and GitHub allows about
+	// 80 of those a minute. AgentGitHubBlobUploads of them run at a time.
+	AgentGitHubBinaryFilesMax = 60
+	AgentGitHubBlobUploads    = 8
 	// AgentDeliveryWindowSec is how long a succeeded run's deliveries may
 	// take, retries included, before an unfinished delivery ends.
 	AgentDeliveryWindowSec = 900

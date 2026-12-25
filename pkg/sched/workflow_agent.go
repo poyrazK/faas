@@ -152,7 +152,9 @@ func agentAdmissionFailure(err error) string {
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive):
 		return "the workflow run's platform tenant cannot run agents"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
-		return "the agent declares a GitHub comment; the step input names no github target"
+		return "the agent declares a GitHub delivery; the step input names no github target"
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return "the agent opens a pull request with its changes; the step input names no checkout"
 	case errors.Is(err, agentstore.ErrGitHubUnavailable), errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return "the account has no such GitHub installation"
 	case errors.Is(err, agentstore.ErrPresetNotOfferable):

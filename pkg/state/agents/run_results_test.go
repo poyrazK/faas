@@ -60,7 +60,7 @@ func TestClaimCarriesSchemaAndBudget(t *testing.T) {
 	}
 	for budget, want := range map[int64]int64{0: 5_000, 9_000: 9_000} {
 		endRun(t, s, agents.Admission{Agent: "checked", GitHub: pr7, AIBudgetMillicents: budget}, func(c agents.Claim) {
-			if c.AIBudgetMillicents != want || string(c.ResultSchema) != `{"type": "object"}` || len(c.Deliveries) != 1 || c.Deliveries[0].Field != "r" {
+			if c.AIBudgetMillicents != want || string(c.ResultSchema) != `{"type":"object"}` || len(c.Deliveries) != 1 || c.Deliveries[0].Field != "r" {
 				t.Errorf("budget %d: claim %+v", budget, c)
 			}
 		}, agents.Finish{State: agents.StateFailed})
@@ -245,4 +245,33 @@ func spend(t *testing.T, pool *pgxpool.Pool, runID string, refused bool) {
 		VALUES ($1, $2, 199000, 3, CASE WHEN $3 THEN now() END)`, runID, account, refused); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A reason longer than its column, or one it cannot hold, must not keep a run
+// from finishing.
+func TestFinishRunFitsItsMessage(t *testing.T) {
+	_, s := deliveryFixture(t)
+	agentWith(t, s, "wordy")
+	for name, message := range map[string]string{"long": strings.Repeat("é", 5_000), "NUL": "at /a\x00b", "not UTF-8": "at \xff"} {
+		run := endRun(t, s, agents.Admission{Agent: "wordy"}, nil,
+			agents.Finish{State: agents.StateFailed, OutcomeCode: api.AgentOutcomeResultSchema, OutcomeMessage: message})
+		if run.State != agents.StateFailed || run.OutcomeCode != api.AgentOutcomeResultSchema || run.OutcomeMessage == "" || len(run.OutcomeMessage) > 2048 {
+			t.Errorf("%s: %s %s, message of %d bytes", name, run.State, run.OutcomeCode, len(run.OutcomeMessage))
+		}
+	}
+}
+
+// jsonb stores a schema with spaces; the claim has it at the size apid checked.
+func TestClaimedSchemaIsCompact(t *testing.T) {
+	_, s := deliveryFixture(t)
+	v := spec()
+	v.ResultSchema = json.RawMessage(`{"type":"object","required":["a","b"]}`)
+	if _, _, err := s.CreateAgent(context.Background(), account, "compact", "", v, 10); err != nil {
+		t.Fatal(err)
+	}
+	endRun(t, s, agents.Admission{Agent: "compact"}, func(c agents.Claim) {
+		if len(c.ResultSchema) != len(v.ResultSchema) {
+			t.Errorf("claimed schema %s", c.ResultSchema)
+		}
+	}, agents.Finish{State: agents.StateFailed})
 }

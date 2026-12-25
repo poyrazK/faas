@@ -64,6 +64,14 @@ func TestAgentRepairSeconds(t *testing.T) {
 			t.Errorf("after %s: %d, want %d", elapsed, got, want)
 		}
 	}
+	// The request's timeout can hold approval waits that never came.
+	req.TimeoutSec, req.Repair = 700, &agentrunproto.Repair{TimeoutSec: 100}
+	if got := agentRepairSeconds(req, 95*time.Second); got != 0 {
+		t.Errorf("5 seconds before the host's deadline: %d", got)
+	}
+	if got := agentRepairSeconds(req, 30*time.Second); got != 70 {
+		t.Errorf("with 70 seconds left: %d", got)
+	}
 	if got := boundedFailure(strings.Repeat("é", agentrunproto.MaxFailureMessageBytes)); len(got) > agentrunproto.MaxFailureMessageBytes || !utf8.ValidString(got) {
 		t.Errorf("a failure of %d bytes", len(got))
 	}

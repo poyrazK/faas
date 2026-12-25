@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -432,7 +433,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 			return err
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
-			OutcomeMessage: optText(f.OutcomeMessage), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+			OutcomeMessage: optText(truncateMessage(f.OutcomeMessage)), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
 		if err := fenced(n, err, "finish run"); err != nil {
 			return err
 		}
@@ -591,7 +592,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested, ResultSchema: row.ResultSchema}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}
@@ -644,4 +645,14 @@ func optPtrInt(n *int) pgtype.Int4 {
 		return pgtype.Int4{}
 	}
 	return pgtype.Int4{Int32: int32(*n), Valid: true}
+}
+
+// compactJSON undoes the spaces jsonb adds, which could take a document over
+// the size it was accepted at.
+func compactJSON(raw []byte) json.RawMessage {
+	var buf bytes.Buffer
+	if len(raw) == 0 || json.Compact(&buf, raw) != nil {
+		return raw
+	}
+	return buf.Bytes()
 }

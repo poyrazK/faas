@@ -151,6 +151,13 @@ func (c *changeCollector) tracked() error {
 // version is the file's mode and content digest; mode is "" when there is no
 // file or link at name.
 func (c *changeCollector) version(name string) (mode, sum string, err error) {
+	// What is now behind a link is not in the checkout any more, even when
+	// the link leads to a file of that name.
+	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		if info, err := c.root.Lstat(dir); err != nil || !info.IsDir() {
+			return "", "", nil //nolint:nilerr // not a file of the checkout any more
+		}
+	}
 	info, err := c.root.Lstat(name)
 	if err != nil {
 		// Gone, or a parent is now a file or a link out of the tree.

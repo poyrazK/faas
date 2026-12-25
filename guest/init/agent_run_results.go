@@ -62,9 +62,14 @@ func agentRepairPrompt(problem string) string {
 }
 
 // agentRepairSeconds is what is left of the run's time for a repair turn; 0
-// when that is too little.
+// when that is too little. Time the host added for approval waits is not
+// known here, so it does not count.
 func agentRepairSeconds(req agentrunproto.Request, elapsed time.Duration) int {
-	left := req.TimeoutSec - int(elapsed/time.Second)
+	total := req.TimeoutSec
+	if req.Repair != nil && req.Repair.TimeoutSec > 0 {
+		total = min(total, req.Repair.TimeoutSec)
+	}
+	left := total - int(elapsed/time.Second)
 	if left < api.AgentResultRepairMinSec {
 		return 0
 	}

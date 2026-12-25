@@ -30,6 +30,8 @@ A version may have `result_schema`, a JSON Schema of at most
   match and at least `AgentResultRepairMinSec` is left, the harness gets one
   more turn in the same conversation with the reason. It uses the preset's
   `continue` command and the run's own time, spend cap and machine.
+- The time left is counted from the version's own timeout. Time added while a
+  person decided an approval does not count, because the guest does not know it.
 - There is one repair turn, never more. A seller's own command gets none:
   Gregale does not know how to resume it.
 
@@ -58,6 +60,11 @@ Three delivery types, each reading one object of `result.json`:
   closed one, and one that an agent opened. The last stops an agent that is
   started by pull requests from starting itself for ever.
 - Every write first looks for what an earlier attempt wrote, as comments do.
+- Files that are not text are uploaded one write each, so a pull request holds
+  at most `AgentGitHubBinaryFilesMax` (60) of them. GitHub allows about 80 such
+  writes a minute.
+- A file or link that takes the place of a directory, or the other way round, is
+  written after the deletions, in a second tree.
 - Limits are in `pkg/api/limits.go` (`AgentGitHub*`, `AgentRepositoryChanges*`).
   Changes over the limit fail the delivery; they are never cut.
 

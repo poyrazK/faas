@@ -23,8 +23,10 @@ func (a *Agentd) wireRunResults(claim agentstore.Claim, repair []string, req *ag
 	if !a.cfg.RunResults {
 		return
 	}
-	if len(claim.ResultSchema) > 0 && len(repair) > 0 {
-		req.Repair = &agentrunproto.Repair{Schema: claim.ResultSchema, Command: repair}
+	// jsonb writes large numbers out in full, so even a compact schema can be
+	// longer than it was accepted at. That costs the turn, not the run.
+	if n := len(claim.ResultSchema); n > 0 && n <= api.AgentResultSchemaMaxBytes && len(repair) > 0 {
+		req.Repair = &agentrunproto.Repair{Schema: claim.ResultSchema, Command: repair, TimeoutSec: claim.TimeoutSec}
 	}
 	if claim.Checkout == nil || claim.Context != nil {
 		return

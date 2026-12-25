@@ -99,8 +99,8 @@ func TestSchemaReachesPresets(t *testing.T) {
 			if (fake.run.Repair != nil) != on || fake.run.Changes != nil {
 				t.Errorf("%s with the switch %v: repair %+v changes %+v", preset.Name, on, fake.run.Repair, fake.run.Changes)
 			}
-			if on && !slices.Contains(fake.run.Repair.Command, agentrunproto.RepairPlaceholder) {
-				t.Errorf("%s: repair %q", preset.Name, fake.run.Repair.Command)
+			if on && (!slices.Contains(fake.run.Repair.Command, agentrunproto.RepairPlaceholder) || fake.run.Repair.TimeoutSec != 60) {
+				t.Errorf("%s: repair %+v", preset.Name, fake.run.Repair)
 			}
 		}
 	}
@@ -198,5 +198,24 @@ func TestRunOpensAPullRequest(t *testing.T) {
 				t.Fatalf("pull request %+v on %+v", pr, github.targets)
 			}
 		})
+	}
+}
+
+// jsonb writes 1e5000 out in full. A schema that grew over the limit costs the
+// repair turn, not the run; and a reason that quotes a long value still ends it.
+func TestRunsEndWithLargeSchemasAndReasons(t *testing.T) {
+	big := `{"type":"object","properties":{"n":{"enum":[` + strings.TrimSuffix(strings.Repeat("1e5000,", 7), ",") + `]}}}`
+	pattern := `{"type":"object","properties":{"s":{"type":"string","pattern":"^OK"}}}`
+	for name, tc := range map[string]struct{ schema, result, state, code string }{
+		"a schema that grows": {big, `{"verdict":"ok"}`, agentstore.StateSucceeded, ""},
+		"a quoted long value": {pattern, `{"s":"` + strings.Repeat("no", 3_000) + `"}`, agentstore.StateFailed, api.AgentOutcomeResultSchema},
+	} {
+		_, store := openStore(t)
+		fake := &fakeSchedd{result: json.RawMessage(tc.result)}
+		a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RunResults = true })
+		id := drive(t, store, a, agentstore.VersionSpec{Harness: agentstore.Harness{Preset: agentpresets.All()[0].Name}, ResultSchema: json.RawMessage(tc.schema)}, agentstore.Admission{})
+		if run := runState(t, store, id); run.State != tc.state || run.OutcomeCode != tc.code {
+			t.Errorf("%s: %s %s %.200s", name, run.State, run.OutcomeCode, run.OutcomeMessage)
+		}
 	}
 }
