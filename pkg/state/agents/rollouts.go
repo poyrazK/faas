@@ -23,46 +23,82 @@ var ErrNoRollout = errors.New("agents: no rollout")
 // released released (§11). It is decided when a run is admitted, under the
 // account's agent lock, so a release and a rollback of the app still need no
 // write of their own.
-func (s *Store) rolloutVersion(ctx context.Context, tx pgx.Tx, accountID, agentID string, released int) (int, error) {
+func (s *Store) rolloutVersion(ctx context.Context, tx pgx.Tx, accountID, agentID string, released int) (versionChoice, error) {
+	none := versionChoice{}
 	if err := s.q.SupersedeAgentRollout(ctx, tx, sqlc.SupersedeAgentRolloutParams{AgentID: agentID, Released: int32(released)}); err != nil {
-		return 0, fmt.Errorf("end outdated rollout: %w", err)
+		return none, fmt.Errorf("end outdated rollout: %w", err)
 	}
-	version, err := s.q.TakeAgentRolloutRun(ctx, tx, agentID)
+	took, err := s.q.TakeAgentRolloutRun(ctx, tx, agentID)
 	if err == nil {
-		return int(version), nil
+		return versionChoice{number: int(took.Version), other: int(took.Other)}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("take rollout run: %w", err)
+		return none, fmt.Errorf("take rollout run: %w", err)
 	}
 	at, err := s.q.AgentRolloutPosition(ctx, tx, sqlc.AgentRolloutPositionParams{Version: int32(released), AgentID: agentID, AccountID: accountID})
 	if err != nil {
-		return 0, fmt.Errorf("read rollout position: %w", err)
+		return none, fmt.Errorf("read rollout position: %w", err)
 	}
 	current := int(at.CurrentVersion)
+	if at.FromHistory {
+		// The agent ran before its versions were recorded.
+		if err := s.settleVersion(ctx, tx, accountID, agentID, 0, current); err != nil {
+			return none, err
+		}
+	}
 	switch {
 	case current == released:
-		return released, nil
+		return versionChoice{number: released}, nil
 	case at.WentBack:
-		return current, nil
+		return versionChoice{number: current}, nil
 	}
 	settings, err := rolloutSettings(at.Rollout)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	// The first version has nothing to go back to, and one that took all runs
 	// before returns at once: that is a rollback.
 	if current == 0 || at.SettledBefore || settings == nil {
-		return released, s.settleVersion(ctx, tx, accountID, agentID, current, released)
+		return versionChoice{number: released}, s.settleVersion(ctx, tx, accountID, agentID, current, released)
 	}
 	err = s.q.StartAgentRollout(ctx, tx, sqlc.StartAgentRolloutParams{AccountID: accountID, AgentID: agentID, FromVersion: int32(current),
 		ToVersion: int32(released), SharePercent: int32(settings.Share), RunsWanted: int32(settings.Runs), MaxSpendIncrease: optInt(settings.MaxSpendIncrease)})
 	if err != nil {
-		return 0, fmt.Errorf("start rollout: %w", err)
+		return none, fmt.Errorf("start rollout: %w", err)
 	}
-	if version, err = s.q.TakeAgentRolloutRun(ctx, tx, agentID); err != nil {
-		return 0, fmt.Errorf("take rollout run: %w", err)
+	if took, err = s.q.TakeAgentRolloutRun(ctx, tx, agentID); err != nil {
+		return none, fmt.Errorf("take rollout run: %w", err)
 	}
-	return int(version), nil
+	return versionChoice{number: int(took.Version), other: int(took.Other)}, nil
+}
+
+// versionChoice is the version a run gets. While a version rolls out, other
+// is the one the run did not get. A version is fixed when the caller, an
+// offer or another environment chose it: a rollout does not count that run.
+type versionChoice struct {
+	number, other int
+	fixed         bool
+}
+
+// admitChosen admits the run on the chosen version. One of a rollout's two
+// versions may refuse a run the other takes, say for a delivery without a
+// target or a RAM size over the plan. The run then gets the other one, so a
+// refusal never stops an agent. A refusal that is not about the version comes
+// back from the other too, and the first is returned.
+func (s *Store) admitChosen(ctx context.Context, tx pgx.Tx, a Admission, agentID string, choice versionChoice, offer Offer) (string, error) {
+	a.versionFixed = choice.fixed
+	id, err := s.admitVersion(ctx, tx, a, agentID, choice.number, offer)
+	if err == nil || choice.other == 0 {
+		return id, err
+	}
+	id, otherErr := s.admitVersion(ctx, tx, a, agentID, choice.other, offer)
+	if otherErr != nil {
+		return "", err
+	}
+	if err := s.q.MoveAgentRolloutRun(ctx, tx, sqlc.MoveAgentRolloutRunParams{Version: int32(choice.other), AgentID: agentID}); err != nil {
+		return "", fmt.Errorf("move rollout run: %w", err)
+	}
+	return id, nil
 }
 
 // rolloutVersions are the versions rolloutVersion chooses from.

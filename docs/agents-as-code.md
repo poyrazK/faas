@@ -126,7 +126,8 @@ and the live version stays. Use `advisory: true` to report a failure without
 blocking the release.
 
 A test run makes no deliveries. It can use tools that change something only if
-the case lists them in `allow_tools`. Each case is a real run that you pay for,
+the case lists them in `allow_tools`, a connection's tool as
+`<connection>__<tool>`. Each case is a real run that you pay for,
 and it runs once per version.
 
 ```sh
@@ -146,7 +147,8 @@ gregale agent capture pr-triage --run <run-id> --case missing-tests \
 This writes the run's inputs to `agents/tests/pr-triage-missing-tests.json` and
 adds the case to `gregale.yaml`, with the run's checkout. The inputs are real
 data, so read the file before you commit it. A run that had its own prompt, an
-agent context, or continued another run cannot be saved.
+agent context, a pull request or issue, or continued another run cannot be
+saved, nor can a dev run without a checkout.
 
 ## Compare a new version with past runs
 
@@ -156,8 +158,8 @@ gregale agent replay pr-triage --last 10   # up to 20
 gregale agent replay pr-triage --run <run-id>
 ```
 
-Each past run starts again with your local version, from the same prompt, inputs
-and checkout. The command shows how the state, time, model spend and
+Each past run starts again with your local version, from the same prompt, inputs,
+checkout, and pull request or issue. The command shows how the state, time, model spend and
 `result.json` changed. It fails if a run that had succeeded no longer does. A
 changed result is not a failure, because a model does not answer the same way
 twice; use a test case for what must hold.
@@ -195,7 +197,13 @@ gregale agent rollout rollback pr-triage   # all runs to the old version
 - A version that went back stays back until you change the agent, or promote it.
 - Rolling back the app gives the old version all runs at once.
 - Triggers and their inputs are those of the new release from the start.
-- A run that names a version gets that version.
+- A run that names a version gets that version, and does not count for the
+  comparison. Nor does a run that continues another, or one of another
+  environment.
+- If one version cannot take a run, for example because its timeout is over your
+  plan's limit, the other version gets it.
+- A run that failed for a reason outside the agent, such as a lost VM, does not
+  count.
 - An agent's first version, and a version that took all runs before, take all
   runs at once.
 

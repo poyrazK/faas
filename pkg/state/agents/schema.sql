@@ -193,7 +193,8 @@ CREATE TABLE agent_runs (
  workflow_event text,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
- source_bytes bigint
+ source_bytes bigint,
+ version_fixed boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,

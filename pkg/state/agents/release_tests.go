@@ -106,6 +106,7 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		}
 		spec := version.VersionSpec
 		spec.Deliveries, spec.Triggers, spec.Tests = nil, nil, nil
+		spec.KeepWorkspace = false // nothing can continue a run of the hidden agent
 		spec.CapabilityPolicy = agenttests.Policy(spec.CapabilityPolicy, c.AllowTools)
 		row, err := s.q.UpsertDevAgent(ctx, tx, sqlc.UpsertDevAgentParams{AccountID: t.AccountID, Name: t.Agent})
 		if err != nil {

@@ -120,6 +120,10 @@ func testableRun(ctx context.Context, client *Client, o agentCaptureOptions) (in
 		return nil, "", errors.New("the run continued another one, which a test case cannot")
 	case run.Context != "":
 		return nil, "", errors.New("the run started from an agent context, which a test case cannot")
+	case run.GitHub != nil:
+		return nil, "", errors.New("the run started from a pull request or issue, which a test case cannot; compare it with gregale agent replay")
+	case run.Trigger == api.AgentRunTriggerDev && run.Checkout == nil:
+		return nil, "", errors.New("the run is a dev run and may have used local working files, which a test case cannot")
 	}
 	started, err := client.GetAgentRunInputs(ctx, o.run)
 	if err != nil {

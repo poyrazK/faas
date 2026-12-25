@@ -180,6 +180,8 @@ func TestAgentCaptureRefusals(t *testing.T) {
 	}{
 		"continued":     {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.ContinuedFrom = "c" }},
 		"context":       {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Context = "docs" }},
+		"pull request":  {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.GitHub = &api.AgentGitHubTarget{} }},
+		"dev run":       {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Trigger, r.Checkout = api.AgentRunTriggerDev, nil }},
 		"other agent":   {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Agent = "other" }},
 		"own prompt":    {change: func(f *fakeReplayAPI, _ *api.AgentRun) { f.inputs.Prompt = &prompt }},
 		"bad case name": {args: []string{"--case", "One"}},

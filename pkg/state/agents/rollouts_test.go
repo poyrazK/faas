@@ -93,7 +93,7 @@ func (r *rollout) finish(version int, state, outcome string, spend int64) {
 	if _, err := r.pool.Exec(ctx, `INSERT INTO agent_run_ai_spend (run_id,account_id,spent_millicents) SELECT id,account_id,$2 FROM agent_runs WHERE agent_version=$1 AND finished_at IS NULL`, version, spend); err != nil {
 		r.t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE agent_runs SET state=$2, outcome_code=nullif($3,''), started_at=now(), finished_at=now() WHERE agent_version=$1 AND finished_at IS NULL`, version, state, outcome); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE agent_runs SET state=$2, outcome_code=nullif($3,''), exit_code=CASE WHEN $3='exit_code' THEN 1 END, started_at=now(), finished_at=now() WHERE agent_version=$1 AND finished_at IS NULL`, version, state, outcome); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -173,9 +173,11 @@ func TestRolloutGoesBack(t *testing.T) {
 	r.release("two", fifth)
 	r.runs(6, 2)
 	r.finish(2, agents.StateFailed, "lease_lost", 0)
+	r.runs(6, 2)
+	r.finish(2, agents.StateFailed, "image_unavailable", 0)
 	r.finish(1, agents.StateSucceeded, "", 1000)
 	if decided := r.judge(); len(decided) != 0 {
-		t.Fatalf("lost VMs decided it: %+v", decided)
+		t.Fatalf("failures of the platform decided it: %+v", decided)
 	}
 	r.runs(6, 2)
 	r.finish(2, agents.StateTimedOut, "", 0)
@@ -310,5 +312,164 @@ func TestOffersDuringARollout(t *testing.T) {
 	}
 	if got, err := r.s.Offer(ctx, account, "triage"); err != nil || got.MaxRunMillicents == nil || *got.MaxRunMillicents != next {
 		t.Fatalf("after the rollout: %+v, %v; want %d", got, err, next)
+	}
+}
+
+// finishRun ends one run.
+func (r *rollout) finishRun(id, state string) {
+	r.t.Helper()
+	if _, err := r.pool.Exec(context.Background(), `UPDATE agent_runs SET state=$2, exit_code=1, started_at=now(), finished_at=now() WHERE id=$1`, id, state); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// Runs whose caller chose the version decide nothing.
+func TestRolloutIgnoresNamedVersions(t *testing.T) {
+	r := newRollout(t)
+	r.release("two", fifth)
+	r.runs(1, 2)
+	for range 6 {
+		r.finishRun(admit(t, r.s, agents.Admission{Version: 2}).ID, agents.StateFailed)
+	}
+	if decided := r.judge(); len(decided) != 0 {
+		t.Fatalf("runs that name the version decided it: %+v", decided)
+	}
+	if got, err := r.s.Rollout(context.Background(), account, "triage"); err != nil || got.New.Finished != 0 || got.Old.Finished != 4 {
+		t.Fatalf("rollout %+v, %v", got, err)
+	}
+}
+
+// An agent that ran before rollouts existed goes back to the version it ran.
+func TestRolloutOfAnAgentWithHistory(t *testing.T) {
+	r := newRollout(t)
+	if _, err := r.pool.Exec(context.Background(), `DELETE FROM agent_rollouts`); err != nil {
+		t.Fatal(err)
+	}
+	r.release("two", fifth)
+	// A run of another version by name is not the history.
+	r.finishRun(admit(t, r.s, agents.Admission{Version: 2}).ID, agents.StateSucceeded)
+	if got := r.runs(10, 2); got != 2 {
+		t.Fatalf("version 2 took %d of 10 runs, want 2", got)
+	}
+	r.finish(2, agents.StateFailed, "exit_code", 0)
+	if decided := r.judge(); len(decided) != 1 || decided[0].State != api.AgentRolloutReverted || decided[0].Old.Version != 1 {
+		t.Fatalf("decided %+v", decided)
+	}
+	if got := r.runs(3, 1); got != 3 {
+		t.Fatalf("version 1 took %d of 3 runs", got)
+	}
+}
+
+// A deployment of another environment runs the version it pins, also when
+// production rolls the same one out.
+func TestRolloutLeavesOtherEnvironmentsAlone(t *testing.T) {
+	r := newRollout(t)
+	r.release("two", fifth)
+	staging := deployment(t, r.pool, `{"triage":2}`, "live", "complete", 100)
+	if _, err := r.pool.Exec(context.Background(), `UPDATE deployments SET scope='staging' WHERE id=$1`, staging); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		run := admit(t, r.s, agents.Admission{DeploymentID: staging})
+		if run.AgentVersion != 2 {
+			t.Fatalf("staging got version %d", run.AgentVersion)
+		}
+		r.finishRun(run.ID, agents.StateFailed)
+	}
+	if _, err := r.s.Rollout(context.Background(), account, "triage"); !errors.Is(err, agents.ErrNoRollout) {
+		t.Fatalf("staging started production's rollout: %v", err)
+	}
+	if got := r.runs(5, 2); got != 1 {
+		t.Fatalf("version 2 took %d of 5 production runs", got)
+	}
+	if decided := r.judge(); len(decided) != 0 {
+		t.Fatalf("staging decided it: %+v", decided)
+	}
+}
+
+// A run that one version refuses gets the other, whichever refuses it, and
+// a refusal by both is the run's answer.
+func TestRolloutWhenAVersionRefusesTheRun(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	d := declared("two")
+	d[0].Spec.Rollout, d[0].Spec.TimeoutSec = fifth, 900
+	if _, err := r.s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10); err != nil {
+		t.Fatal(err)
+	}
+	setDeployment(t, r.pool, r.live, "superseded", "complete", 0)
+	r.live = deployment(t, r.pool, `{"triage":2}`, "live", "complete", 100)
+	short := roomy
+	short.TimeoutMaxSec = 600
+	for i := range 3 {
+		if run := admit(t, r.s, agents.Admission{Limits: short}); run.AgentVersion != 1 {
+			t.Fatalf("run %d got version %d, which refuses it", i, run.AgentVersion)
+		}
+	}
+	counts := func() (admitted, taken int) {
+		t.Helper()
+		if err := r.pool.QueryRow(ctx, `SELECT runs_admitted, runs_new FROM agent_rollouts WHERE state='running'`).Scan(&admitted, &taken); err != nil {
+			t.Fatal(err)
+		}
+		return admitted, taken
+	}
+	if admitted, taken := counts(); admitted != 3 || taken != 0 {
+		t.Fatalf("counted %d runs, %d of them on version 2", admitted, taken)
+	}
+	if run := admit(t, r.s, agents.Admission{}); run.AgentVersion != 2 {
+		t.Fatalf("a run version 2 takes got version %d", run.AgentVersion)
+	}
+	short.TimeoutMaxSec = 60
+	var limit *agents.LimitError
+	if _, _, err := r.s.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Trigger: "api", Limits: short}); !errors.As(err, &limit) || limit.Observed != 300 {
+		t.Fatalf("both versions refuse the run: %v", err)
+	}
+	if admitted, taken := counts(); admitted != 4 || taken != 1 {
+		t.Fatalf("counted %d runs, %d of them on version 2", admitted, taken)
+	}
+}
+
+// Every version a run can get must be one the offer can sell.
+func TestOfferChecksBothVersions(t *testing.T) {
+	pool, s := deployFixture(t)
+	ctx := context.Background()
+	r := &rollout{t: t, pool: pool, s: s}
+	d := declared("one")
+	d[0].Spec.Harness.Preset = api.AgentPresetClaudeCode
+	if _, err := s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10); err != nil {
+		t.Fatal(err)
+	}
+	r.live = deployment(t, pool, `{"triage":1}`, "live", "complete", 100)
+	r.runs(1, 1)
+	r.release("two", fifth)
+	offer := agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingUsage}
+	if _, _, err := s.PutOffer(ctx, account, "triage", offer, 5); !errors.Is(err, agents.ErrPresetNotOfferable) {
+		t.Fatalf("offered while the old version still takes runs: %v", err)
+	}
+	r.runs(1, 2)
+	if _, err := s.ChangeRollout(ctx, account, "triage", api.AgentRolloutPromote); err != nil {
+		t.Fatal(err)
+	}
+	if _, version, err := s.PutOffer(ctx, account, "triage", offer, 5); err != nil || version.Version != 2 {
+		t.Fatalf("after the rollout: version %d, %v", version.Version, err)
+	}
+}
+
+// A replay starts tainted when the past run did, also by its pull request.
+func TestRunInputUntrusted(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	id := admit(t, r.s, agents.Admission{}).ID
+	for _, step := range []struct {
+		sql  string
+		want bool
+	}{{"", false}, {`UPDATE agent_runs SET github_repository='acme/shop', github_number=7 WHERE id=$1`, true},
+		{`UPDATE agent_runs SET github_repository=NULL, github_number=NULL, input_untrusted=true WHERE id=$1`, true}} {
+		if step.sql != "" {
+			exec(t, r.pool, step.sql, id)
+		}
+		if got, err := r.s.RunInputUntrusted(ctx, account, id); err != nil || got != step.want {
+			t.Fatalf("%q: %v, %v", step.sql, got, err)
+		}
 	}
 }

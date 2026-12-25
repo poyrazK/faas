@@ -298,6 +298,8 @@ type Admission struct {
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
 	Limits   AdmitLimits
+	// versionFixed: neither the app's release nor a rollout chose the version.
+	versionFixed bool
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -691,16 +693,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
-		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		offer, choice, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
 			return err
 		}
-		if a.Customer != nil {
-			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
-				return err
-			}
-		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
+		id, err = s.admitChosen(ctx, tx, a, agent.ID, choice, offer)
 		return err
 	})
 	if err != nil {
@@ -714,6 +711,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 // inserts the run with its links. The run is charged under offer; an offer
 // of revision 0 charges nothing.
 func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
+	if a.Customer != nil {
+		if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
@@ -853,7 +855,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
-		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil,
+		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)

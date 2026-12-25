@@ -290,33 +290,35 @@ func (s *Store) deletable(ctx context.Context, tx pgx.Tx, accountID string, agen
 // version is read from the app's deployments, never stored, so releasing or
 // rolling back the app is all it takes to change it (ADR-20261223120000 §2).
 // While that version rolls out, only its share of the runs gets it (§11).
-func (s *Store) takeVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (int, error) {
+func (s *Store) takeVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (versionChoice, error) {
+	none := versionChoice{}
 	if agent.AppID == "" {
-		return agent.LatestVersion, nil
+		return versionChoice{number: agent.LatestVersion}, nil
 	}
 	app, err := s.managingApp(ctx, tx, accountID, agent)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	if app == "" {
-		return 0, ErrNotReleased
+		return none, ErrNotReleased
 	}
 	if deploymentID != "" {
-		version, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
-		if err == nil && version > 0 {
-			return s.deploymentVersion(ctx, tx, agent, accountID, int(version))
+		pin, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
+		if err == nil && pin.Version > 0 {
+			return s.deploymentVersion(ctx, tx, agent, accountID, int(pin.Version), pin.Production)
 		}
 		if err == nil {
-			return s.adoptedVersion(ctx, tx, agent, deploymentID)
+			version, err := s.adoptedVersion(ctx, tx, agent, deploymentID)
+			return versionChoice{number: version}, err
 		}
 		// Another app's workflow runs the released version.
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, fmt.Errorf("read deployment's agent version: %w", err)
+			return none, fmt.Errorf("read deployment's agent version: %w", err)
 		}
 	}
 	released, err := s.releasedVersion(ctx, tx, agent)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	return s.rolloutVersion(ctx, tx, accountID, agent.ID, released)
 }
@@ -359,14 +361,19 @@ func (s *Store) runnableVersions(ctx context.Context, tx pgx.Tx, agent Agent, ac
 }
 
 // deploymentVersion is the version a run started by one deployment gets: the
-// one it pins, unless that is the released one and still rolls out (§11).
-func (s *Store) deploymentVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID string, pinned int) (int, error) {
+// one it pins, unless that is the released one and still rolls out (§11). A
+// deployment of another environment always gets its own.
+func (s *Store) deploymentVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID string, pinned int, production bool) (versionChoice, error) {
+	own := versionChoice{number: pinned, fixed: true}
+	if !production {
+		return own, nil
+	}
 	released, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
 	if err != nil {
-		return 0, fmt.Errorf("read released version: %w", err)
+		return own, fmt.Errorf("read released version: %w", err)
 	}
 	if int(released) != pinned {
-		return pinned, nil
+		return own, nil
 	}
 	return s.rolloutVersion(ctx, tx, accountID, agent.ID, pinned)
 }

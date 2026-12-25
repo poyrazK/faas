@@ -43575,6 +43575,7 @@ CREATE TABLE public.agent_runs (
     source_bytes bigint,
     offer_revision integer,
     customer_started boolean DEFAULT false NOT NULL,
+    version_fixed boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),

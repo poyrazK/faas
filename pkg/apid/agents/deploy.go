@@ -32,6 +32,9 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	declared := make([]agentstore.DeployedAgent, 0, len(m.Agents))
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
+		if prob == nil {
+			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace)
+		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob

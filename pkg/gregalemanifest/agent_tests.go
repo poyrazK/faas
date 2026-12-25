@@ -79,7 +79,7 @@ func (t *AgentTestConfig) validate(a *AgentConfig) error {
 		return err
 	}
 	for _, tool := range t.AllowTools {
-		if mode := a.Tools[tool]; mode == "" || mode == api.AgentCapabilityDeny {
+		if !a.usable(tool) {
 			return fmt.Errorf("allow_tools: %q is not a tool the agent may use", tool)
 		}
 	}

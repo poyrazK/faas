@@ -50,6 +50,10 @@ func TestResolveDeploymentAccessSettings(t *testing.T) {
 		t.Fatalf("switched off: %+v", prob)
 	}
 	h.WebSearchEnabled, h.ConnectionsEnabled = true, true
+	if prob := resolve(accessYAML); prob == nil || prob.Code != api.CodeAgentRunWorkspacesUnavailable || !strings.Contains(prob.Detail, "agents.triage") || store.declared != nil {
+		t.Fatalf("workspaces switched off: %+v", prob)
+	}
+	h.RunWorkspacesEnabled = func(state.Account) bool { return true }
 	if prob := resolve(accessYAML); prob != nil {
 		t.Fatalf("problem %+v", prob)
 	}

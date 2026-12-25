@@ -842,6 +842,7 @@ type AgentRun struct {
 	InputUntrusted         bool
 	SourceSha256           pgtype.Text
 	SourceBytes            pgtype.Int8
+	VersionFixed           bool
 	OfferRevision          pgtype.Int4
 	CustomerStarted        bool
 }

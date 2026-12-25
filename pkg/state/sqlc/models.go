@@ -1739,6 +1739,7 @@ type AgentRun struct {
 	SourceBytes     pgtype.Int8
 	OfferRevision   pgtype.Int4
 	CustomerStarted bool
+	VersionFixed    bool
 }
 
 type AgentRunAiReservation struct {

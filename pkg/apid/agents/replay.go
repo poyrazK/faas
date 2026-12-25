@@ -48,8 +48,10 @@ func replayRequest(body *api.CreateAgentDevRunRequest) *api.Problem {
 	return nil
 }
 
-// replayAdmission starts the run from what the past run started from. It
-// belongs to no tenant, and starts tainted when the past run did.
+// replayAdmission starts the run from what the past run started from, its pull
+// request or issue included: the run reads the title and the diff, and
+// delivers nothing there. It belongs to no tenant, and starts tainted when
+// the past run did.
 func (h *Handler) replayAdmission(ctx context.Context, store DevRunStore, acct state.Account, agent, id string, a *agentstore.Admission) *api.Problem {
 	past, err := h.Store.Run(ctx, acct.ID, id)
 	if err != nil {
@@ -68,5 +70,6 @@ func (h *Handler) replayAdmission(ctx context.Context, store DevRunStore, acct s
 		return h.problem(acct, "agent_run.get", err)
 	}
 	a.Prompt, a.Inputs, a.Checkout, a.Context, a.InputUntrusted = past.Prompt, past.Inputs, past.Checkout, past.Context, untrusted
+	a.GitHub = past.GitHub
 	return h.runContextProblem(acct, *a)
 }

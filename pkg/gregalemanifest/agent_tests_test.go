@@ -12,6 +12,7 @@ import (
 func TestAgentTestCases(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	const tools = "    tools: { gregale_browse: allow }\n"
+	const connection = "    connections: [{ name: billing, integration: billing-mcp, path: /mcp, tools: [{ name: refund }, { name: drop, mode: deny }] }]\n"
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"file and checks":      {yaml: "    tests:\n      - name: one\n        inputs: agents/tests/one.json\n        expect:\n          - { pointer: /a, equals: 1 }\n          - { pointer: /b, contains: x }\n          - { pointer: /c, exists: false }\n"},
 		"inline inputs":        {yaml: "    tests: [{ name: one, inputs: { pr: 7 }, advisory: true }]\n"},
@@ -19,6 +20,9 @@ func TestAgentTestCases(t *testing.T) {
 		"checkout":             {yaml: "    tests: [{ name: one, checkout: acme/shop@" + commit + " }]\n"},
 		"checkout of a branch": {yaml: "    tests: [{ name: one, checkout: acme/shop@main }]\n", want: "checkout"},
 		"tool not declared":    {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_sandbox] }]\n", want: "allow_tools"},
+		"connection tool":      {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__refund] }]\n"},
+		"denied connection":    {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__drop] }]\n", want: "allow_tools"},
+		"unlisted connection":  {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__other] }]\n", want: "allow_tools"},
 		"bad name":             {yaml: "    tests: [{ name: One }]\n", want: "tests[0].name"},
 		"same name twice":      {yaml: "    tests: [{ name: one }, { name: one }]\n", want: "declared twice"},
 		"file outside":         {yaml: "    tests: [{ name: one, inputs: ../x.json }]\n", want: "inputs"},
