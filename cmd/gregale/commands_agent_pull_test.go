@@ -33,7 +33,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 		case "/v1/outbound/integrations":
 			_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOfferList{Items: []api.OutboundIntegrationOffer{{ID: "int-1", Name: "main-openai"}}})
 		case "/v1/apps/shop/buckets":
-			_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: []api.ObjectBucket{{ID: "b-1", Name: "reports", Scope: "default"}}})
+			_ = json.NewEncoder(w).Encode(api.ObjectBucketList{DefaultScope: "production", Items: []api.ObjectBucket{{ID: "b-1", Name: "reports", Scope: "production"}}})
 		default:
 			http.Error(w, "unexpected "+r.URL.Path, http.StatusNotFound)
 		}

@@ -223,6 +223,14 @@ CREATE TABLE sandbox_templates (
     app_id uuid NOT NULL
 );
 
+-- Projection of shared_image_layers: the node building a shared image copy
+-- (ADR-20261225133000).
+CREATE TABLE shared_image_layers (
+    id           uuid NOT NULL PRIMARY KEY,
+    builder_node text NOT NULL,
+    ready_at     timestamptz
+);
+
 CREATE TABLE storage_grant_audit (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     node_id       uuid        NOT NULL,
