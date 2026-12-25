@@ -30,6 +30,10 @@ type AuthLimitConfig struct {
 	Window time.Duration
 	// MaxFailures is the threshold inside the window. Default 10.
 	MaxFailures int
+	// MaxFailuresFn, when set on the config a Limiter is made from, is read
+	// on every check and replaces MaxFailures while it returns a positive
+	// number: a threshold an operator can change without a restart.
+	MaxFailuresFn func() int
 	// Now is injectable for tests. nil ⇒ time.Now.
 	Now func() time.Time
 	// Log is the structured logger for the 429 event. nil ⇒ slog.Default.
@@ -453,7 +457,13 @@ func (l *authLimiter) isLimited(ip string, now time.Time) bool {
 		return false
 	}
 	l.failures[ip] = fs
-	return len(fs) >= l.cfg.MaxFailures
+	maximum := l.cfg.MaxFailures
+	if l.cfg.MaxFailuresFn != nil {
+		if v := l.cfg.MaxFailuresFn(); v > 0 {
+			maximum = v
+		}
+	}
+	return len(fs) >= maximum
 }
 
 // defaultClientIP returns the IP portion of r.RemoteAddr, falling back
