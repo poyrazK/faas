@@ -73,11 +73,12 @@ harbor-gregale card score ./my-env jobs/opus       # writes ./agent-card.json
 
 `DIR` is one task, or a folder with tasks in it or in its `tasks/`.
 
-- **`check` uses paid sandbox time** on Gregale, two trials per task, and asks first (`-y` skips that). `--env docker` runs them on your machine. Only tasks without a baseline run; `--again` runs all. It exits 1 when a solution does not earn more than doing nothing. Tasks Gregale refuses are reported and not run; `--ek` takes the options above. With `--samples 3`, the card keeps the solution's lowest reward and the do-nothing agent's highest.
+- **`check` uses paid sandbox time** on Gregale, two trials per task, and asks first (`-y` skips that). `--env docker` runs them on your machine. Only tasks without a baseline run; `--again` runs all. It exits 1 when a solution does not earn more than doing nothing. Tasks that cannot run (Gregale refuses them, they have no solution script, or an environment variable they need is not set) are reported and not paid for; `--ek` takes the options above. With `--samples 3`, the card keeps the solution's lowest reward and the do-nothing agent's highest.
 - **A changed task loses its baseline.** Results are tied to Harbor's own digest of the task's files. `score` leaves out trials of another version and says how many.
-- **A failed trial is not a baseline.** A reward counts only if the solution ran to its end, failed by itself or ran out of time. If the sandbox failed, run `check` again; a baseline the task already had stays.
+- **A failed trial is not a baseline.** A reward counts only if the solution ran to its end, failed by itself or ran out of time. If the sandbox failed or you stopped the check, run `check` again; a baseline the task already had stays.
 - **Several rewards.** If a verifier returns more than one, `reward` counts unless `check --reward-key` names another. A verifier's only reward always counts.
 - **Hugging Face.** `write` and `check` add the tags `rl-environment` and `harbor` to the `README.md` front matter, and a table between two markers. The rest of the file stays as you wrote it. When the folder is itself one task, only the tags are added, because its README is part of the task's digest.
+- **What counts in a score.** Trials whose sandbox failed, or that lack the chosen reward, are left out and listed. Settings that make a run differ from a plain one, `--ek template` included, are named on the card.
 - **What a card leaves out.** Instructions, solutions and MCP server addresses are never copied.
 - **A card is a claim you can rerun, not proof.** It is an unsigned file that anyone can edit. To confirm it, run `check --again`.
 

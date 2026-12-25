@@ -4,10 +4,12 @@
 # baseline and never counts in a score. The checks run real Harbor jobs in
 # the Gregale environment, against the fake API.
 
+import asyncio
 import contextlib
 import io
 import json
 import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -138,7 +140,7 @@ class Write(Case):
         readme.write_text("---\nlicense: mit\ntags: [math]\n---\n# Mine\n\nBefore.\n")
         self.run_cli("write", self.root)
         first = readme.read_text()
-        self.assertIn("- math\n- rl-environment\n- harbor\n", first)
+        self.assertIn("tags: [math, rl-environment, harbor]\n", first)
         readme.write_text(first + "\nAfter.\n")
         self.task("b")
         self.run_cli("write", self.root)
@@ -146,6 +148,29 @@ class Write(Case):
         self.assertEqual(text.count(cards.README_START), 1)
         for kept in ("license: mit", "# Mine\n\nBefore.\n", "\nAfter.\n", "| acme/b |"):
             self.assertIn(kept, text)
+
+    def test_only_the_tags_of_the_metadata_change(self):
+        self.task("a")
+        readme = self.root / "README.md"
+        new = "- rl-environment\n- harbor\n"
+        for before, after in (
+            ("language: no # Norwegian\nversion: 1.10\n", "language: no # Norwegian\nversion: 1.10\ntags:\n" + new),
+            ("tags:\n  - math # sums\nlicense: 'mit'\n", "tags:\n  - math # sums\n  - rl-environment\n  - harbor\nlicense: 'mit'\n"),
+            ("tags:\nlicense: mit\n", "tags: [rl-environment, harbor]\nlicense: mit\n"),
+            ("tags: []\n", "tags: [rl-environment, harbor]\n"),
+            ("tags: math\n", "tags: [math, rl-environment, harbor]\n"),
+            ("tags: [harbor]\n", "tags: [harbor, rl-environment]\n"),
+            ("", "tags:\n" + new),
+        ):
+            for lead, nl in (("", "\n"), ("\ufeff", "\r\n"), ("\n\n", "\n")):
+                with self.subTest(before=before, lead=lead):
+                    readme.write_bytes((lead + f"---\n{before}---\nBody\n").replace("\n", nl).encode())
+                    code, out = self.run_cli("write", self.root)
+                    self.assertEqual(code, 0, out)
+                    text = readme.read_bytes().decode()
+                    self.assertTrue(text.startswith((lead + f"---\n{after}---\nBody\n").replace("\n", nl)), text)
+                    if nl == "\r\n":
+                        self.assertNotIn("\n", text.replace("\r\n", ""))
 
     def test_a_damaged_readme_is_not_touched(self):
         self.task("a")
@@ -234,6 +259,72 @@ class Check(Case):
         self.assertEqual(self.check("--reward-key", "solved")[0], 0)
         self.assertEqual(self.card().tasks[0].baseline.reward_key, "solved")
         self.assertEqual((self.card().reward_key, self.baseline("two")), ("solved", (1, 0)))
+
+    def test_a_wrong_reward_key_costs_nothing(self):
+        self.task("two", test=TWO)
+        self.check("--reward-key", "solved")
+        before = (self.root / cards.ENVIRONMENT_CARD).read_text()
+        with mock.patch("sys.stdin", io.StringIO("n\n")):
+            self.run_cli("check", self.root, "--reward-key", "style", "--jobs-dir", self.tmp / "jobs")
+        self.assertEqual((self.root / cards.ENVIRONMENT_CARD).read_text(), before)
+        code, out = self.check("--reward-key", "slved")
+        self.assertEqual((code, (self.root / cards.ENVIRONMENT_CARD).read_text()), (1, before))
+        self.assertIn("solved, style, not slved", out)
+
+    def test_baselines_of_different_rewards_do_not_compare(self):
+        self.task("mixed", test=TWO.replace("; echo", '; [ $s = 0 ] && echo 0 > $GUEST/logs/verifier/reward.txt || echo'))
+        code, out = self.check("--reward-key", "solved")
+        self.assertEqual((code, self.baseline("mixed")), (1, None))
+        self.assertIn("different rewards (reward, solved)", out)
+
+    def test_tasks_that_cannot_run_are_not_paid_for(self):
+        self.task("good")
+        (self.task("unsolved") / "solution" / "solve.sh").unlink()
+        self.task("vars", env='docker_image = "i"\n[environment.env]\nKEY = "${NOT_SET_HERE}"\n')
+        code, out = self.check()
+        self.assertEqual((code, len(self.sessions), self.baseline("good")), (1, 2, (1, 0)))
+        self.assertIn("acme/unsolved: Not run. It has no solution script.", out)
+        self.assertIn("acme/vars: Not run. Environment variable 'NOT_SET_HERE' not found", out)
+
+    def test_what_docker_refuses_is_not_run_either(self):
+        self.task("none", env="")
+        with mock.patch.object(cli, "_run_job", side_effect=AssertionError("it started")):
+            code, out = self.check("--env", "docker")
+        self.assertEqual(code, 1)
+        self.assertIn("acme/none: Not run.", out)
+
+    def test_a_task_that_became_invalid_does_not_cost_the_rest(self):
+        self.task("good")
+        real = cli._run_job
+
+        async def meanwhile(*args):
+            result = await real(*args)
+            (self.root / "tasks/new").mkdir()
+            (self.root / "tasks/new/task.toml").write_text("not toml")
+            return result
+
+        with mock.patch.object(cli, "_run_job", meanwhile):
+            code, out = self.check()
+        self.assertEqual((code, self.baseline("good")), (1, (1, 0)))
+        self.assertIn("The baselines are saved", out)
+
+    def test_an_interrupted_check_keeps_what_finished(self):
+        self.task("good")
+        from harbor.job import Job
+
+        real = Job.run
+
+        async def interrupted(job):
+            await real(job)
+            os.kill(os.getpid(), signal.SIGINT)
+            await asyncio.sleep(30)
+
+        # A shell's background job ignores Ctrl-C, and so would this test.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        with mock.patch.object(Job, "run", interrupted):
+            _, out = self.check()
+        self.assertEqual(self.baseline("good"), (1, 0))
+        self.assertIn("The run stopped early: Interrupted", out)
 
     def test_one_task_with_other_rewards_does_not_cost_the_rest(self):
         self.task("good")
@@ -374,6 +465,8 @@ class Score(Case):
             r = json.loads(path.read_text())
             r["config"]["timeout_multiplier"] = 3
             r["config"]["agent"]["override_timeout_sec"] = 36000
+            r["config"]["environment"]["override_gpus"] = 0
+            r["config"]["environment"]["kwargs"] = {"template": "other", "labels": {}}
             r["config"]["agent"]["extra_allowed_hosts"] = ["pypi.org"]
             if r["task_name"] == "acme/good":
                 r["verifier_result"] = None
@@ -381,7 +474,7 @@ class Score(Case):
         code, out = self.score("--agent", "oracle")
         self.assertEqual(code, 0, out)
         s = cards.load_agent_card(self.out).scores[0]
-        self.assertEqual((s.trials, s.trials_without_reward, s.changed_settings), (2, 1, ["agent.extra_allowed_hosts", "agent.override_timeout_sec", "timeout_multiplier"]))
+        self.assertEqual((s.trials, s.trials_without_reward, s.changed_settings), (2, 1, ["agent.extra_allowed_hosts", "agent.override_timeout_sec", "environment.override_gpus", "environment.template", "timeout_multiplier"]))
 
 
     def test_a_plain_run_changed_nothing(self):
@@ -399,9 +492,35 @@ class Score(Case):
         card = cards.load_agent_card(self.out)
         self.assertEqual((card.agent.version, card.scores[0].trials_without_reward), ("1.0.0", 1))
 
+    def edit(self, task, **changes):
+        for path in self.job().glob("*/result.json"):
+            r = json.loads(path.read_text())
+            if r["task_name"] == task and r["agent_info"]["name"] == "oracle":
+                path.write_text(json.dumps({**r, **changes}))
+
+    def test_a_lost_sandbox_is_not_a_zero(self):
+        lost = {"exception_type": "SandboxException", "exception_message": "connection lost", "exception_traceback": "", "occurred_at": "2026-12-25T00:00:00Z"}
+        self.edit("acme/good", exception_info=lost, verifier_result={"rewards": {"reward": 0}})
+        code, out = self.score("--agent", "oracle")
+        self.assertIn("acme/good: SandboxException: connection lost", out)
+        s = cards.load_agent_card(self.out).scores[0]
+        self.assertEqual((code, s.reward, s.trials_without_reward), (0, 1, 1))
+        # An agent that failed by itself did earn its reward.
+        self.edit("acme/good", exception_info={**lost, "exception_type": "NonZeroAgentExitCodeError"})
+        self.score("--agent", "oracle")
+        self.assertEqual(cards.load_agent_card(self.out).scores[0].reward, 0.5)
+
+    def test_a_task_with_other_rewards_does_not_stop_the_score(self):
+        self.edit("acme/good", verifier_result={"rewards": {"a": 1, "b": 0}})
+        code, out = self.score("--agent", "oracle")
+        self.assertEqual(code, 0, out)
+        self.assertIn("acme/good: It returns the rewards a, b, not reward.", out)
+
     def test_scores_of_different_rewards_stay_apart(self):
         self.score("--agent", "oracle")
-        self.check("--reward-key", "solved")
+        card = self.card()
+        card.reward_key = "solved"
+        cards.write_environment_card(self.root, card)
         self.score("--agent", "oracle")
         self.assertEqual([s.reward_key for s in cards.load_agent_card(self.out).scores], [None, "solved"])
 

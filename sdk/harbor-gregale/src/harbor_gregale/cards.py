@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from pathlib import Path
 from statistics import fmean
 from typing import Any, Dict, Iterable, Iterator, List, Literal, Optional, Tuple
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy
@@ -37,10 +39,12 @@ from harbor.models.task.verifier_mode import (
 from harbor.models.trial.config import AgentConfig as TrialAgentConfig
 from harbor.models.trial.config import EnvironmentConfig as TrialEnvironmentConfig
 from harbor.models.trial.config import VerifierConfig as TrialVerifierConfig
+from harbor.models.trial.error_policy import ERROR_POLICIES
 from harbor.models.trial.paths import TrialPaths
 from harbor.models.trial.result import TrialResult
 from harbor.publisher.packager import Packager
 from harbor.trial.network_policy import resolve_trial_network_plan
+from harbor.utils.env import resolve_env_vars
 
 from .environment import GregaleEnvironment
 
@@ -171,7 +175,7 @@ def save(path: Path, text: str) -> None:
     """Replace a file whole, so an interrupted run leaves the old one."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         os.chmod(tmp, path.stat().st_mode & 0o777 if path.exists() else 0o644)
         os.replace(tmp, path)
@@ -284,6 +288,30 @@ def gregale_fit(task: Task, options: Optional[Dict[str, Any]] = None) -> Gregale
     return GregaleFit(runs=True)
 
 
+def unready(task: Task) -> Optional[str]:
+    """Why a check of the task on this machine cannot succeed."""
+    config = task.config
+    task_os = config.environment.os
+    variables = [config.environment.env, config.solution.env, config.verifier.env]
+    for step in config.steps or [None]:
+        solve = task.paths.discovered_solve_path_for(task_os)
+        if step:
+            variables.append(step.verifier.env)
+            if task.paths.step_solution_dir(step.name).exists():
+                solve = task.paths.discovered_step_solve_path_for(step.name, task_os)
+        if solve is None:
+            return "It has no solution script" + (f" for the step {step.name}." if step else ".")
+        separate = resolve_verifier_environment_definition(config, task.paths, step)
+        if separate:
+            variables.append(separate.config.env)
+    try:
+        for env in variables:
+            resolve_env_vars(env)
+    except ValueError as err:
+        return _first_sentence(str(err))
+    return None
+
+
 def _first_sentence(text: str) -> str:
     line = text.strip().splitlines()[0] if text.strip() else "The adapter refuses it."
     return line.split(". ")[0].rstrip(".") + "."
@@ -389,43 +417,84 @@ def update_readme(text: str, card: Optional[EnvironmentCard]) -> str:
     text = _with_tags(text)
     if card is None:
         return text
-    block = readme_block(card)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = readme_block(card).replace("\n", newline)
     start, end = text.find(README_START), text.find(README_END)
     if (start < 0) != (end < 0) or end < start:
         raise CardError(f"README.md has only one of the two markers {README_START} and {README_END}, or has them out of order. Remove what is left and try again.")
     if start < 0:
-        return text.rstrip("\n") + "\n\n" + block + "\n"
+        return text.rstrip("\r\n") + newline * 2 + block + newline
     return text[:start] + block + text[end + len(README_END) :]
 
 
-def _with_tags(text: str) -> str:
-    import yaml
+#: Hugging Face's metadata block. A byte order mark or blank lines may come
+#: before it.
+_METADATA = re.compile(r"\A(\ufeff?\s*---[ \t]*\r?\n)(.*?)^---[ \t]*\r?(?:\n|\Z)", re.DOTALL | re.MULTILINE)
 
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return "---\n" + yaml.safe_dump({"tags": list(HUB_TAGS)}, sort_keys=False) + "---\n" + ("\n" + text if text else "")
-    close = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
-    try:
-        meta = yaml.safe_load("".join(lines[1:close])) if close else None
-    except yaml.YAMLError:
-        close = None
-    if close is None or not isinstance(meta, (dict, type(None))):
+
+def _with_tags(text: str) -> str:
+    """The README with the tags in its metadata. Only the tags are edited:
+    writing the YAML out again would lose comments and turn `no` into false."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if not re.match(r"\ufeff?\s*---[ \t]*(\r?\n|\Z)", text):
+        mark = "\ufeff" if text.startswith("\ufeff") else ""
+        body = text[len(mark) :]
+        lines = ["---", "tags:", *(f"- {t}" for t in HUB_TAGS), "---", *([""] if body else [])]
+        return mark + "".join(line + newline for line in lines) + body
+    found = _METADATA.match(text)
+    meta = _yaml(found[2]) if found else None
+    if not isinstance(meta, dict):
         raise CardError("The metadata at the top of README.md, between the --- lines, is not valid YAML.")
-    meta = meta or {}
     tags = meta.get("tags") or []
-    tags = [tags] if isinstance(tags, str) else list(tags)
+    tags = tags if isinstance(tags, list) else [tags]
     missing = [t for t in HUB_TAGS if t not in tags]
     if not missing:
         return text
-    meta["tags"] = tags + missing
-    return "---\n" + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True) + "---\n" + "".join(lines[close + 1 :])
+    edited = _add_tags(found[2], missing, newline)
+    if _yaml(edited) != {**meta, "tags": tags + missing}:
+        raise CardError(f"Could not add tags to the metadata of README.md. Add these under tags: {', '.join(missing)}")
+    return text[: found.start(2)] + edited + text[found.end(2) :]
+
+
+def _yaml(text: str) -> object:
+    """What the metadata holds; None when it is not YAML."""
+    try:
+        meta = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError):
+        return None
+    return {} if meta is None else meta
+
+
+def _add_tags(text: str, new: List[str], newline: str) -> str:
+    top = yaml.compose(text, Loader=yaml.SafeLoader)
+    value = next((v for k, v in top.value if k.value == "tags"), None) if top else None
+    if value is None:
+        return text + "".join(line + newline for line in ["tags:", *(f"- {t}" for t in new)])
+    start, end = value.start_mark.index, value.end_mark.index
+    if not value.value:  # nothing, or []
+        return text[:start] + ("" if text[start - 1 : start].isspace() else " ") + f"[{', '.join(new)}]" + text[end:]
+    if not isinstance(value, yaml.SequenceNode):
+        return text[:start] + f"[{', '.join([text[start:end], *new])}]" + text[end:]
+    last = value.value[-1].end_mark.index
+    if value.flow_style:
+        return text[:last] + "".join(f", {t}" for t in new) + text[last:]
+    line_end = text.index("\n", last) + 1
+    return text[:line_end] + "".join(f"{' ' * value.start_mark.column}- {t}{newline}" for t in new) + text[line_end:]
+
+
+def _read_readme(path: Path) -> str:
+    """As it is on disk, line endings included."""
+    try:
+        return path.read_bytes().decode("utf-8") if path.exists() else ""
+    except UnicodeDecodeError as err:
+        raise CardError(f"{path} is not UTF-8 text.") from err
 
 
 def write_environment_card(root: Path, card: EnvironmentCard) -> None:
     save(root / ENVIRONMENT_CARD, dump(card))
     if not is_single_task(root):
         readme = root / "README.md"
-        save(readme, update_readme(readme.read_text(encoding="utf-8") if readme.exists() else "", card))
+        save(readme, update_readme(_read_readme(readme), card))
 
 
 def tag_single_task(root: Path) -> None:
@@ -433,7 +502,7 @@ def tag_single_task(root: Path) -> None:
     tags, and before its digest is taken."""
     if is_single_task(root):
         readme = root / "README.md"
-        old = readme.read_text(encoding="utf-8") if readme.exists() else ""
+        old = _read_readme(readme)
         new = update_readme(old, None)
         if new != old:
             save(readme, new)
@@ -477,25 +546,25 @@ def read_trials(job_dir: Path) -> List[Trial]:
     return trials
 
 
-def reward_key_of(trial: Trial, key: Optional[str]) -> Optional[str]:
-    """Which reward counts when the verifier returned several: the named one,
-    or `reward`. None when it returned one, which then counts."""
+def reward_key_of(trial: Trial, key: Optional[str]) -> str:
+    """Which reward counts: the only one, or of several the named one or
+    `reward`."""
     rewards = trial.result.verifier_result.rewards
     if len(rewards) == 1:
-        return None
+        return next(iter(rewards))
     key = key or "reward"
     if key not in rewards:
-        raise CardError(f"{trial.result.task_name} returns {', '.join(sorted(rewards))}, not {key!r}. Choose one with: card check --reward-key")
+        raise CardError(f"It returns the rewards {', '.join(sorted(rewards))}, not {key}. Choose one with: card check --reward-key")
     return key
 
 
 def reward_of(trial: Trial, key: Optional[str]) -> Optional[float]:
     """The reward that counts. None when the trial has no valid reward."""
-    if not trial.result.reward_valid:
+    # Harbor also grades a trial after an error it does not know, such as a
+    # lost sandbox. That reward says nothing about the agent.
+    if not trial.result.reward_valid or any(e.exception_type not in ERROR_POLICIES for e in trial.result.recorded_exceptions()):
         return None
-    rewards = trial.result.verifier_result.rewards
-    key = reward_key_of(trial, key)
-    value = float(rewards[key] if key else next(iter(rewards.values())))
+    value = float(trial.result.verifier_result.rewards[reward_key_of(trial, key)])
     return value if math.isfinite(value) else None
 
 
@@ -513,17 +582,22 @@ def use_reward_key(card: EnvironmentCard, key: Optional[str]) -> None:
             task.baseline = None
 
 
-def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, ran_on: str) -> Dict[str, str]:
+def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, ran_on: str, key: Optional[str] = None) -> Dict[str, str]:
     """Put the baselines on the card. Returns what is wrong, by task. A task
-    whose trials did not all give a reward keeps the baseline it had."""
+    whose trials did not all give a reward keeps the baseline it had. The
+    card takes a new reward key only when some trial returned that reward."""
+    several = [t for t in trials if t.result.verifier_result and len(t.result.verifier_result.rewards or {}) > 1]
+    if any(key in t.result.verifier_result.rewards for t in several):
+        use_reward_key(card, key)
+    key = key or card.reward_key
     rewards: Dict[Tuple[str, str], List[float]] = defaultdict(list)
     errors: Dict[Tuple[str, str], str] = {}
-    keys: Dict[str, Optional[str]] = {}
+    keys: Dict[str, set] = defaultdict(set)
     for trial in trials:
         at = (trial.digest, trial.agent[0])
         exceptions = trial.result.recorded_exceptions()
         try:
-            value = reward_of(trial, card.reward_key)
+            value = reward_of(trial, key)
         except CardError as err:
             errors[at] = str(err)
             continue
@@ -531,7 +605,8 @@ def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, r
             errors[at] = trial.error
         if value is not None and all(e.exception_type in SOLUTION_ERRORS for e in exceptions):
             rewards[at].append(value)
-            keys[trial.digest] = reward_key_of(trial, card.reward_key)
+            keys[trial.digest].add(reward_key_of(trial, key))
+    choice = {t.digest for t in several}
     problems, now = {}, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     ran = {digest for digest, _ in [*rewards, *errors]}
     for task in card.tasks:
@@ -544,10 +619,14 @@ def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, r
                 problems[task.name] = " ".join(filter(None, [f"{what} got a reward in {got} of {samples} trials.", errors.get((task.digest, agent)), kept]))
                 break
         else:
+            if len(keys[task.digest]) > 1:
+                task.baseline = None
+                problems[task.name] = f"Its trials returned different rewards ({', '.join(sorted(keys[task.digest]))}), which do not compare."
+                continue
             task.baseline = Baseline(
                 reference=min(rewards[task.digest, REFERENCE]),
                 nothing=max(rewards[task.digest, NOTHING]),
-                reward_key=keys[task.digest],
+                reward_key=next(iter(keys[task.digest])) if task.digest in choice else None,
                 samples=samples,
                 ran_on=ran_on,
                 checked_at=now,
@@ -563,25 +642,27 @@ def record_baselines(card: EnvironmentCard, trials: List[Trial], samples: int, r
 #: What a run can change that moves a score, by section of Harbor's trial
 #: config. The agent's own options and credentials are not among them.
 _SETTINGS = {
-    "": ("agent_timeout_multiplier", "verifier_timeout_multiplier", "extra_instructions", "extra_instruction_paths", "user_agent", "override_error_policy", "source_trial"),
+    "": ("timeout_multiplier", "agent_timeout_multiplier", "verifier_timeout_multiplier", "extra_instructions", "extra_instruction_paths", "user_agent", "override_error_policy", "source_trial"),
     "agent": ("override_timeout_sec", "max_timeout_sec", "extra_allowed_hosts", "skills", "mcp_servers", "load_trajectory", "resume_trajectory"),
-    "environment": ("override_cpus", "override_memory_mb", "override_storage_mb", "override_gpus", "override_tpu", "extra_allowed_hosts", "mounts", "extra_docker_compose", "env"),
+    "environment": ("override_cpus", "override_memory_mb", "override_storage_mb", "override_gpus", "override_tpu", "cpu_enforcement_policy", "memory_enforcement_policy", "extra_allowed_hosts", "mounts", "extra_docker_compose", "env"),
     "verifier": ("override_timeout_sec", "max_timeout_sec", "extra_allowed_hosts", "import_path", "kwargs", "env"),
 }
+#: --ek options that do not reach the agent.
+_PLAIN_OPTIONS = {"labels", "ready_timeout_sec"}
 
 
 def _changed_settings(trials: List[Trial]) -> List[str]:
     changed = set()
     for trial in trials:
         config = trial.result.config
-        if config.timeout_multiplier != 1:
-            changed.add("timeout_multiplier")
         for section, names in _SETTINGS.items():
             values = getattr(config, section) if section else config
             for name in names:
                 value = getattr(values, name)
-                if value and not (name.endswith("_multiplier") and value == 1):
+                plain = type(values).model_fields[name].get_default(call_default_factory=True)
+                if value != plain and not (name.endswith("_multiplier") and value == 1):
                     changed.add(f"{section}.{name}" if section else name)
+        changed |= {f"environment.{name}" for name in config.environment.kwargs.keys() - _PLAIN_OPTIONS}
     return sorted(changed)
 
 
@@ -604,20 +685,26 @@ def pick_agent(trials: List[Trial], name: Optional[str], model: Optional[str]) -
     return picked, AgentIdentity(name=agents[0][0], version=versions[0] if versions else NO_VERSION, model=agents[0][1])
 
 
-def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int]:
-    """An agent's score on the card's tasks, and how many of the trials ran
-    some other task or task version."""
+def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int, Dict[str, str]]:
+    """An agent's score on the card's tasks, how many of the trials ran some
+    other task or task version, and why trials have no reward, by task."""
     tasks = {t.digest: t for t in card.tasks}
     ours = [t for t in trials if t.digest in tasks]
     if not ours:
         raise CardError(f"None of these trials ran a task of {card.name} as the card describes it. If the tasks changed, write the card again and rerun the agent.")
     rewards: Dict[str, List[float]] = defaultdict(list)
+    problems: Dict[str, str] = {}
     for trial in ours:
-        value = reward_of(trial, card.reward_key)
-        if value is not None:
+        try:
+            value, problem = reward_of(trial, card.reward_key), trial.error
+        except CardError as err:
+            value, problem = None, str(err)
+        if value is None:
+            problems[tasks[trial.digest].name] = problem
+        else:
             rewards[trial.digest].append(value)
     if not rewards:
-        raise CardError(f"No trial got a valid reward. The first: {ours[0].error}")
+        raise CardError(f"No trial got a valid reward. The first: {next(iter(problems.values()))}")
     scored = [tasks[digest] for digest in rewards]
     baselines = [t.baseline for t in scored if t.baseline]
     complete = len(baselines) == len(scored)
@@ -638,7 +725,7 @@ def score(card: EnvironmentCard, trials: List[Trial]) -> Tuple[Score, int]:
         input_tokens=_total(u[0] for u in usage),
         output_tokens=_total(u[2] for u in usage),
         task_rewards=dict(sorted(per_task.items())),
-    ), len(trials) - len(ours)
+    ), len(trials) - len(ours), problems
 
 
 def add_score(old: Optional[AgentCard], identity: AgentIdentity, new: Score) -> AgentCard:

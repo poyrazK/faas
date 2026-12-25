@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import fnmatch
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,6 +23,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     except cards.CardError as err:
         print(f"harbor-gregale: {err}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nharbor-gregale: Interrupted.", file=sys.stderr)
+        return 130
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -121,18 +125,19 @@ def _check(args: argparse.Namespace) -> int:
     cards.task_dirs(args.dir)
     with cards.locked(args.dir):
         card = _refresh(args)
-        cards.use_reward_key(card, args.reward_key)
         cards.write_environment_card(args.dir, card)
+    # On the file, another reward key waits until trials have returned it.
+    planned = card.model_copy(deep=True)
+    cards.use_reward_key(planned, args.reward_key)
     chosen = [t.name for t in card.tasks if not args.task or any(fnmatch.fnmatch(t.name, g) for g in args.task)]
     if not chosen:
         raise cards.CardError("No task has such a name.")
-    chosen = [t.name for t in card.tasks if t.name in chosen and (args.again or t.baseline is None)]
+    chosen = [t.name for t in planned.tasks if t.name in chosen and (args.again or t.baseline is None)]
     if not chosen:
         print("Every task already has a baseline of its current version. Use --again to run them anyway.")
         return _report(card, {})
     dirs = dict(zip((t.name for t in card.tasks), cards.task_dirs(args.dir)))
-    # One refused task would stop Harbor's whole job.
-    refused = _refused({name: dirs[name] for name in chosen}, options) if on_gregale else {}
+    refused = asyncio.run(_refused(args, {name: dirs[name] for name in chosen}, options))
     chosen = [name for name in chosen if name not in refused]
     if not chosen:
         return _report(card, refused)
@@ -148,22 +153,58 @@ def _check(args: argparse.Namespace) -> int:
     trials = cards.read_trials(job_dir)
     with cards.locked(args.dir):
         # The card and the tasks may have changed while the trials ran.
-        card = _refresh(args)
-        cards.use_reward_key(card, args.reward_key)
-        problems = {**refused, **cards.record_baselines(card, trials, args.samples, args.env)}
+        invalid = None
+        try:
+            card = _refresh(args)
+        except cards.CardError as err:
+            # Someone is editing a task. The trials still count for the rest.
+            invalid, card = err, cards.load_environment_card(args.dir) or card
+        problems = {**refused, **cards.record_baselines(card, trials, args.samples, args.env, args.reward_key)}
         cards.write_environment_card(args.dir, card)
     now, ran = {t.name: t.digest for t in card.tasks}, {t.digest for t in trials}
     for name in chosen:
         if now.get(name) not in ran:
             problems[name] = "No finished trial ran this version of the task. " + ("The run stopped early." if failure else "Did it change during the check?")
-    return _report(card, problems)
+    code = _report(card, problems)
+    if invalid:
+        raise cards.CardError(f"The baselines are saved, but the card needs another card write. {invalid}")
+    return code
 
 
-def _refused(dirs: Dict[str, Path], options: Dict[str, Any]) -> Dict[str, str]:
+async def _refused(args: argparse.Namespace, dirs: Dict[str, Path], options: Dict[str, Any]) -> Dict[str, str]:
+    """The tasks that cannot run, and why. In Harbor's job one of them would
+    stop all the others, after sandboxes were paid for."""
     from harbor.models.task.task import Task
+    from harbor.models.trial.config import AgentConfig, TaskConfig, TrialConfig
+    from harbor.trial.trial import Trial
 
-    fits = {name: cards.gregale_fit(Task(path), options) for name, path in dirs.items()}
-    return {name: f"Not run. {fit.reason}" for name, fit in fits.items() if not fit.runs}
+    refused = {}
+    for name, path in dirs.items():
+        task = Task(path)
+        why = cards.unready(task)
+        if not why and args.env == GREGALE:
+            why = cards.gregale_fit(task, options).reason
+        if not why:
+            # What Harbor itself does before it starts the environment.
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    trial = await Trial.create(
+                        TrialConfig(task=TaskConfig(path=path), trial_name="dry", trials_dir=Path(tmp), agent=AgentConfig(name=cards.REFERENCE), environment=_environment(args, options))
+                    )
+                    trial._close_logger_handler()
+                except Exception as err:
+                    why = str(err) or type(err).__name__
+        if why:
+            refused[name] = f"Not run. {why}"
+    return refused
+
+
+def _environment(args: argparse.Namespace, options: Dict[str, Any]) -> Any:
+    from harbor.models.trial.config import EnvironmentConfig
+
+    if args.env == GREGALE:
+        return EnvironmentConfig(import_path="harbor_gregale:GregaleEnvironment", kwargs=options)
+    return EnvironmentConfig(type=args.env)
 
 
 def _preflight(options: Dict[str, Any]) -> None:
@@ -185,22 +226,24 @@ async def _run_job(args: argparse.Namespace, tasks: List[Path], options: Dict[st
     """The job's folder, and why it stopped if it did not finish."""
     from harbor.job import Job
     from harbor.models.job.config import JobConfig
-    from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
+    from harbor.models.trial.config import AgentConfig, TaskConfig
 
-    where = {"import_path": "harbor_gregale:GregaleEnvironment", "kwargs": options} if args.env == GREGALE else {"type": args.env}
     job = await Job.create(
         JobConfig(
             job_name="card-check-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"),
             jobs_dir=args.jobs_dir,
             n_samples=args.samples,
             n_concurrent_trials=args.concurrent,
-            environment=EnvironmentConfig(**where),
+            environment=_environment(args, options),
             agents=[AgentConfig(name=cards.REFERENCE), AgentConfig(name=cards.NOTHING)],
             tasks=[TaskConfig(path=path) for path in tasks],
         )
     )
     try:
         await job.run()
+    except asyncio.CancelledError:
+        # Ctrl-C. Returning keeps what finished; asyncio.run accepts it.
+        return Path(job.job_dir), "Interrupted"
     except Exception as err:
         while isinstance(err, ExceptionGroup):
             err = err.exceptions[0]
@@ -241,7 +284,7 @@ def _score(args: argparse.Namespace) -> int:
     if card is None:
         raise cards.CardError(f"{args.dir} has no {cards.ENVIRONMENT_CARD}. Write one with: harbor-gregale card write {args.dir}")
     trials, agent = cards.pick_agent([t for job in dict.fromkeys(p.resolve() for p in args.job) for t in cards.read_trials(job)], args.agent, args.model)
-    new, other = cards.score(card, trials)
+    new, other, problems = cards.score(card, trials)
     if not args.output.parent.is_dir():
         raise cards.CardError(f"{args.output.parent} is not a folder.")
     with cards.locked(args.output.parent):
@@ -252,6 +295,8 @@ def _score(args: argparse.Namespace) -> int:
         print(f"On the same tasks the solution earns {cards.number(new.reference)} and doing nothing {cards.number(new.nothing)}.")
     if new.trials_without_reward:
         print(f"Not in the score: {_n(new.trials_without_reward, 'trial')} without a valid reward.")
+        for name, problem in list(problems.items())[:10]:
+            print(f"  {_safe(name)}: {_safe(problem)}")
     if other:
         print(f"Left out: {_n(other, 'trial')} of other tasks, or of other versions of these.")
     if new.changed_settings:
