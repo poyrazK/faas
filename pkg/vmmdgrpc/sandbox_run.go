@@ -1295,9 +1295,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 	default:
 		return fcvm.SandboxWakeRequest{}, invalid("network_mode must be none, registries or web")
 	}
-	// Only a materialized job image or a sandbox template build boots as a
-	// session's drive1, never another app's layer, a base or a snapshot.
-	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
+	// Only a materialized job image, its own or shared, or a sandbox template
+	// build boots as a session's drive1, never another app's layer, a base or
+	// a snapshot.
+	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSharedImageLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
@@ -1587,6 +1588,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, problem
 		}
 		command = "snapshot"
+	}
+	if command == api.SandboxBrowserActionHelpStatus {
+		// ADR-20261223230500 §4: a run's wait for a person; an older guest
+		// refuses the kind.
+		if problem := api.ValidateSandboxBrowserHelpStatus(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = []string{sandboxBrowserCmd, "act", "help_status"}
+		if a.GetText() == api.SandboxBrowserHelpArm {
+			argv = append(argv, "--arm")
+		}
+		return argv, timeout, a.GetMaxOutputBytes(), ""
 	}
 	argv = []string{sandboxBrowserCmd, "act", command, "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}

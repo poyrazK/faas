@@ -12631,8 +12631,12 @@ type RestoreExecutionRequest struct {
 	// are never included in the guest manifest or execution payload.
 	LeaseToken             string   `protobuf:"bytes,12,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
 	OutboundIntegrationIds []string `protobuf:"bytes,13,rep,name=outbound_integration_ids,json=outboundIntegrationIds,proto3" json:"outbound_integration_ids,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// egress_allow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000); empty boots the guest without a network. A request
+	// with names carries no snapshot.
+	EgressAllow   []string `protobuf:"bytes,14,rep,name=egress_allow,json=egressAllow,proto3" json:"egress_allow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestoreExecutionRequest) Reset() {
@@ -12756,17 +12760,27 @@ func (x *RestoreExecutionRequest) GetOutboundIntegrationIds() []string {
 	return nil
 }
 
+func (x *RestoreExecutionRequest) GetEgressAllow() []string {
+	if x != nil {
+		return x.EgressAllow
+	}
+	return nil
+}
+
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
-// namespace and veth details are deliberately absent: execution guests have
-// no tenant network to publish and are addressed only through vsock.
+// namespace and veth details are deliberately absent: execution guests
+// publish no address and are reached only through vsock.
 type RestoreExecutionResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Instance        string                 `protobuf:"bytes,1,opt,name=instance,proto3" json:"instance,omitempty"`
 	LeaseUid        int32                  `protobuf:"varint,2,opt,name=lease_uid,json=leaseUid,proto3" json:"lease_uid,omitempty"`
 	Method          WakeMethod             `protobuf:"varint,3,opt,name=method,proto3,enum=onebox.faas.vmmd.v1.WakeMethod" json:"method,omitempty"`
 	RequestedMethod WakeMethod             `protobuf:"varint,4,opt,name=requested_method,json=requestedMethod,proto3,enum=onebox.faas.vmmd.v1.WakeMethod" json:"requested_method,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// egress_applied says the guest booted with egress_allow in force. A vmmd
+	// from before the field leaves it false, and schedd then destroys the VM.
+	EgressApplied bool `protobuf:"varint,5,opt,name=egress_applied,json=egressApplied,proto3" json:"egress_applied,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestoreExecutionResponse) Reset() {
@@ -12825,6 +12839,13 @@ func (x *RestoreExecutionResponse) GetRequestedMethod() WakeMethod {
 		return x.RequestedMethod
 	}
 	return WakeMethod_WAKE_COLD_BOOT
+}
+
+func (x *RestoreExecutionResponse) GetEgressApplied() bool {
+	if x != nil {
+		return x.EgressApplied
+	}
+	return false
 }
 
 // ReconcilePrivateNetworkFabricRequest carries the account-scoped identity
@@ -29622,7 +29643,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xda\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfd\x03\n" +
 	"\x17RestoreExecutionRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29642,12 +29663,14 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0ecpu_millicores\x18\v \x01(\x05R\rcpuMillicores\x12\x1f\n" +
 	"\vlease_token\x18\f \x01(\tR\n" +
 	"leaseToken\x128\n" +
-	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\"\xd8\x01\n" +
+	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\x12!\n" +
+	"\fegress_allow\x18\x0e \x03(\tR\vegressAllow\"\xff\x01\n" +
 	"\x18RestoreExecutionResponse\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1b\n" +
 	"\tlease_uid\x18\x02 \x01(\x05R\bleaseUid\x127\n" +
 	"\x06method\x18\x03 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12J\n" +
-	"\x10requested_method\x18\x04 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x0frequestedMethod\"\x82\x02\n" +
+	"\x10requested_method\x18\x04 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x0frequestedMethod\x12%\n" +
+	"\x0eegress_applied\x18\x05 \x01(\bR\regressApplied\"\x82\x02\n" +
 	"$ReconcilePrivateNetworkFabricRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +

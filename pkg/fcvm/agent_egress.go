@@ -158,10 +158,10 @@ func (m *Manager) SetAgentEgress(cfg AgentEgressConfig) error {
 func (m *Manager) agentEgressOn() bool { return m.agentEgress.cfg != nil }
 
 // agentEgressVM is whether a wake's VM leaves through the agent tunnel: a
-// sandbox session with egress. A session without network has none, and an
-// agent run reaches its model over vsock only.
+// sandbox session or a Run with egress (ADR-20261224160000). One without
+// network has none, and an agent run reaches its model over vsock only.
 func agentEgressVM(req WakeRequest) bool {
-	return req.sandboxID != "" && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
+	return (req.sandboxID != "" || req.ExecutionOnly) && (req.sandboxNetwork == api.SandboxNetworkRegistries || req.sandboxNetwork == api.SandboxNetworkWeb)
 }
 
 // prepareAgentEgressWake gives a booting agent VM its address and installs
@@ -194,16 +194,26 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	if policy == nil || policy.BridgeName == "" {
 		return nil, errors.New("agent egress requires the host egress policy")
 	}
-	if err := m.agentEgressHandshakeFresh(ctx, cfg); err != nil {
-		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
+	// Each check runs a host command, so they run side by side: every
+	// session start waits for them.
+	var routingErr error
+	routed := make(chan struct{})
+	go func() {
+		defer close(routed)
+		routingErr = m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6)
+	}()
+	handshakeErr := m.agentEgressHandshakeFresh(ctx, cfg)
+	<-routed
+	if handshakeErr != nil {
+		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, handshakeErr)
 	}
-	if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6); err != nil {
-		return nil, err
+	if routingErr != nil {
+		return nil, routingErr
 	}
 	m.mu.Lock()
 	addr, ok := m.agentEgress.allocateLocked(req.Instance)
 	if ok {
-		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, req.sandboxID)
+		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, agentEgressSession(req.sandboxID, req.Instance))
 		if req.sandboxDedicatedEgress.IsValid() {
 			m.agentEgress.dedicated[addr] = req.sandboxDedicatedEgress
 		}
@@ -227,23 +237,34 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 			return nil, err
 		}
 	}
-	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy,
-		req.sandboxBroker, req.sandboxDedicatedEgress); err != nil {
+	// The registration and the host rules both precede the boot and do not
+	// depend on each other. Both have ended before undo may run, so it
+	// never races either.
+	var renderErr error
+	rendered := make(chan struct{})
+	go func() {
+		defer close(rendered)
+		renderErr = m.renderHostSMTPAllowlistRules(ctx, false)
+	}()
+	registerErr := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, agentEgressSession(req.sandboxID, req.Instance), req.sandboxEgressProxy,
+		req.sandboxBroker, req.sandboxDedicatedEgress)
+	<-rendered
+	if registerErr != nil {
 		undo()
 		if req.sandboxDedicatedEgress.IsValid() {
-			return nil, fmt.Errorf("%w: %w", ErrDedicatedEgressUnavailable, err)
+			return nil, fmt.Errorf("%w: %w", ErrDedicatedEgressUnavailable, registerErr)
 		}
 		if req.sandboxBroker != nil {
 			// A gateway that cannot take the broker (one from before it, or
 			// a body over its cap) is the broker's refusal, not a lost
 			// tunnel (ADR-20261208174206 §6).
-			return nil, fmt.Errorf("%w: %w: %w", ErrCredentialBrokerUnsupported, errAgentEgressUnavailable, err)
+			return nil, fmt.Errorf("%w: %w: %w", ErrCredentialBrokerUnsupported, errAgentEgressUnavailable, registerErr)
 		}
-		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, registerErr)
 	}
-	if err := m.renderHostSMTPAllowlistRules(ctx, false); err != nil {
+	if renderErr != nil {
 		undo()
-		return nil, fmt.Errorf("install agent egress before boot: %w", err)
+		return nil, fmt.Errorf("install agent egress before boot: %w", renderErr)
 	}
 	return undo, nil
 }
@@ -269,7 +290,8 @@ func (m *Manager) agentEgressRulesLocked() []netns.AgentEgressRule {
 	var rules []netns.AgentEgressRule
 	for _, inst := range m.live {
 		if inst.agentEgressIP.IsValid() && inst.Lease.HostIP.Is4() {
-			rules = append(rules, agentEgressRule(m.agentEgress.cfg, inst.Lease.HostIP, inst.agentEgressIP, inst.AccountID, inst.SandboxID))
+			rules = append(rules, agentEgressRule(m.agentEgress.cfg, inst.Lease.HostIP, inst.agentEgressIP, inst.AccountID,
+				agentEgressSession(inst.SandboxID, inst.Lease.Instance)))
 		}
 	}
 	for id, r := range m.agentEgress.starting {
@@ -434,15 +456,20 @@ func (m *Manager) ensureAgentEgressRouting(ctx context.Context, bridge string, t
 	if m.captureRunner == nil {
 		return errors.New("agent egress routing requires a host rule probe")
 	}
-	if err := m.ensureAgentEgressRoutingFamily(ctx, "-4", bridge, table); err != nil {
-		return err
+	if !ipv6 {
+		return m.ensureAgentEgressRoutingFamily(ctx, "-4", bridge, table)
 	}
-	if ipv6 {
-		// The tunnel's IPv6 takes the same two rules (ADR-20261213134629
-		// amendment 2026-12-18, G2).
-		return m.ensureAgentEgressRoutingFamily(ctx, "-6", bridge, table)
-	}
-	return nil
+	// The tunnel's IPv6 takes the same two rules (ADR-20261213134629
+	// amendment 2026-12-18, G2).
+	var err6 error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err6 = m.ensureAgentEgressRoutingFamily(ctx, "-6", bridge, table)
+	}()
+	err4 := m.ensureAgentEgressRoutingFamily(ctx, "-4", bridge, table)
+	<-done
+	return errors.Join(err4, err6)
 }
 
 // ensureAgentEgressRoutingFamily installs the two rules in one family.

@@ -9,6 +9,7 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
@@ -347,6 +348,16 @@ export class Sandbox {
    */
   async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
     return syncWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir, runs cmd in the synced directory (cwd by
+   * default) as commands.run does, and syncs again to bring back the files it
+   * changed. Nothing runs when the first sync is not applied. A non-zero exit
+   * is returned in command, not thrown.
+   */
+  async runSynced(localDir: string, cmd: string | string[], opts?: RunSyncedOpts): Promise<RunSyncedResult> {
+    return runSynced(this.#conn, this.commands, localDir, cmd, opts);
   }
 
   /**

@@ -12,6 +12,7 @@ from ..models.outbound_ai_prompt_canary_reason_type_0 import (
     check_outbound_ai_prompt_canary_reason_type_0,
 )
 from ..models.outbound_ai_prompt_canary_state import OutboundAIPromptCanaryState, check_outbound_ai_prompt_canary_state
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="OutboundAIPromptCanary")
 
@@ -34,6 +35,8 @@ class OutboundAIPromptCanary:
     reason: None | OutboundAIPromptCanaryReasonType0
     started_at: datetime.datetime
     decided_at: datetime.datetime | None
+    max_cost_increase_percent: int | Unset = UNSET
+    max_flagged_rate_increase: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +69,10 @@ class OutboundAIPromptCanary:
         else:
             decided_at = self.decided_at
 
+        max_cost_increase_percent = self.max_cost_increase_percent
+
+        max_flagged_rate_increase = self.max_flagged_rate_increase
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -82,6 +89,10 @@ class OutboundAIPromptCanary:
                 "decided_at": decided_at,
             }
         )
+        if max_cost_increase_percent is not UNSET:
+            field_dict["max_cost_increase_percent"] = max_cost_increase_percent
+        if max_flagged_rate_increase is not UNSET:
+            field_dict["max_flagged_rate_increase"] = max_flagged_rate_increase
 
         return field_dict
 
@@ -139,6 +150,10 @@ class OutboundAIPromptCanary:
 
         decided_at = _parse_decided_at(d.pop("decided_at"))
 
+        max_cost_increase_percent = d.pop("max_cost_increase_percent", UNSET)
+
+        max_flagged_rate_increase = d.pop("max_flagged_rate_increase", UNSET)
+
         outbound_ai_prompt_canary = cls(
             version=version,
             percent=percent,
@@ -150,6 +165,8 @@ class OutboundAIPromptCanary:
             reason=reason,
             started_at=started_at,
             decided_at=decided_at,
+            max_cost_increase_percent=max_cost_increase_percent,
+            max_flagged_rate_increase=max_flagged_rate_increase,
         )
 
         outbound_ai_prompt_canary.additional_properties = d

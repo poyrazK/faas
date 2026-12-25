@@ -51,8 +51,8 @@ files identically.
   to the guest, so the sandbox's own ignore files never decide.
 - **Manifest.** Every file and symlink the rules keep: slash-separated path,
   type, permission bits, size, and the SHA-256 of a file's contents or a
-  link's target. Links are never followed; special files and empty
-  directories are not synced. A file's *version* is `f:<sha256>` with `:x`
+  link's target. Links are never followed; special files are
+  not synced, and empty directories are since amendment 12. A file's *version* is `f:<sha256>` with `:x`
   when executable, a link's `s:<sha256>`, and `-` is absent; two sides with
   one version are in sync. Hashing runs on up to 8 workers, and a cache keyed
   by (path, device, inode, size, mtime, ctime) lets a rescan read only what
@@ -420,6 +420,119 @@ a program that expects its `tmp/` or `logs/` to exist failed after a sync.
   field is asked again without it by the gateway, and a gateway that refuses it
   by the client. For a sandbox directory that does not exist yet, a client with
   empty directories to send asks `/workspace` whether the session takes them.
+
+### Forks (amendment 13, owner 2026-12-25)
+
+A fork, or a session started from a checkpoint, is a new session, so it had
+no record of a last sync: a file edited in it was a conflict on its first
+sync, although only one side had changed it. Its first sync now starts from
+the record of the session it came from.
+
+- **Which record.** With no record of its own and files in the sandbox, a
+  sync reads `forked_from`, or the checkpoint's `source_sandbox_id`, and
+  takes that session's record for the same local and sandbox directory. A
+  source never synced here is passed over for its own source, 16 levels up.
+- **When it holds.** The record carries `synced_at_ms`. Saved no later than
+  the fork (or checkpoint) was created, it is an ancestor of both sides and
+  is used whole: entries, empty directories, Git HEAD, and the kept texts,
+  so edits on both sides merge. The capture is always taken after the row
+  is created, so the created time is the safe side to compare with.
+- **When it does not.** Saved later, or by a client from before the field,
+  the record may name versions the fork never had. Planning on it would
+  read the fork's older file as an edit and bring it back over a newer
+  local one. Only the entries the fork holds exactly as recorded are then
+  used; every other path has no base, and is a conflict where the two sides
+  differ, as before.
+- **Clocks.** `synced_at_ms` is this computer's clock and the created time
+  the server's. The answer's `Date` header corrects a clock that is wrong;
+  it counts whole seconds, so a difference within one second is not seen.
+- **Cost.** One session read on a first sync, and nothing after it: the
+  fork has its own record from then on. Reports name the source as
+  `inherited_from`.
+- The CLI, the MCP tool and the three SDKs do the same (`pkg/wsync`'s
+  `inherit.go`).
+
+### Sync, run, bring back (amendment 14, owner 2026-12-25)
+
+An agent's loop was three calls: sync, run the tests, sync again for what
+they wrote. `gregale sandbox session sync <id> [dir] -- <program>` is one.
+
+- **Order.** A sync both ways, the program in the synced directory, a second
+  sync. When the first sync stops (a conflict, held deletes) nothing runs,
+  so a program never tests a tree that is not the caller's.
+- **The program** is a background command followed to its end, so it may run
+  up to the plan's limit (`--timeout` shortens it) and a dropped connection
+  does not lose it. An interrupt stops it; the second sync still runs.
+- **The second sync** runs however the program ended. Bulk deletes are held
+  in the CLI while everything else syncs; the SDKs report them and stop.
+- **Outcome.** The exit code is the program's, 124 at its time limit, and 1
+  when it succeeded but its files could not all be brought back. `--json`
+  answers `command` (the last 48 KiB of each stream), `changed` (what the
+  second sync wrote here), `before` and `after`.
+- **MCP.** `gregale_sync_sandbox_workspace` takes `shell` or `command` and
+  `timeout_seconds` (300 by default) rather than being a second tool. A
+  failing program is an answer, not a tool error, and the tool is open-world.
+- **SDKs.** `runSynced` / `run_synced` / `RunSynced`; a non-zero exit is in
+  the result.
+
+### Review, then take some of it (amendment 15, owner 2026-12-25)
+
+A dry run named paths, not changes, and a sync took everything or nothing.
+
+- **`--diff`** plans like a dry run and prints what the sandbox would change
+  here as unified diffs. `--json` answers `changes` (`path`, `op`, the
+  sandbox's `version`, `diff`, or `no_diff` with the reason), `total`,
+  `outgoing` and `conflicts`, with 64 KiB of diffs in all and 500 paths. Only
+  text under the merge limit is shown.
+- **`--only [VERSION=]PATH`** (repeatable; a directory takes everything under
+  it) narrows the plan: every other path is planned as it was after the last
+  sync, on both sides, so nothing happens to it, the saved base keeps its old
+  entry, and it is still a change (or a conflict) to the next sync. Such paths
+  are reported as `left_out`. It applies to both directions of the sync.
+- **The version** makes the review binding: the sync stops before changing
+  anything when the sandbox's file is no longer the reviewed one.
+- Empty directories and the git fast path wait for a whole sync. `--diff` and
+  `--only` do not go with `--watch` or a program.
+- **MCP.** `diff` and `only` on `gregale_sync_sandbox_workspace`. Diffs are
+  the sandbox's text, so untrusted data.
+- **SDKs.** `only`, `leftOut` / `left_out` / `LeftOut`, and `version` on
+  planned pulls. No diff text: a program compares files itself.
+
+### Between two sandboxes (amendment 16, owner 2026-12-25)
+
+An agent on a remote connection has no local directory, and one that forked a
+session to try things had no way to bring a fork's work back.
+`gregale sandbox session transfer <from> <to>` and the MCP tool
+`gregale_transfer_sandbox_files` (listed on remote connections too) bring one
+session's file changes into another. Both run `pkg/sandboxtransfer`.
+
+- **One way, three-way.** The target is planned as the local side of a pull:
+  what changed only in the source is written or deleted, what changed only in
+  the target stays (`kept`), and a path changed in both stops it with nothing
+  changed. `--on-conflict from|to` picks a side; a path decided `to` is
+  recorded as seen, so it is not reported again until the source changes it.
+  `--only`, bulk-delete holds and dry runs are the sync's.
+- **The common state** is the newest of: the record of the last transfer
+  between the two, kept in both, and a fork point, the source's manifest
+  written just before `sandbox session fork` or the MCP fork tool forks a
+  running session (four are kept). A fork carries both kinds along, so a fork
+  and its source, two forks, or a fork's fork find one. A paused session, or
+  a fork made through the bare API, has no fork point: every differing file
+  is then a conflict and the answer says `first`.
+- **Where records live.** In the sandbox, as
+  `/workspace/.gregale-sync-<uuid>/record.json.gz`: a name every released
+  guest already leaves out of manifests, archives and diffs, so this needs no
+  new guest, gateway route or table. A sandbox could forge its record, but
+  versions are content hashes: it can make its own version win only over a
+  file whose contents it already knows.
+- **Data path.** The source's fetch stream is rewritten into the target's
+  apply stream as it passes (`wsync.Relay`), each file checked against its
+  planned version, and nothing is kept in between. An MCP call compares at
+  most 50,000 files a side and sends at most 256 MiB, because a remote one
+  runs in our MCP server; the CLI has the sync's limits. Both sessions must
+  be readable by the caller's own credential.
+- **Not included.** Merging edits of one text file (the tool tells the agent
+  how to join them), empty directories, chunked large files, and the SDKs.
 
 ### Tool surfaces (slice 5b)
 

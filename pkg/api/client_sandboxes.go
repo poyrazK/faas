@@ -35,6 +35,13 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
 }
 
+// GetSandboxAt is GetSandbox that also answers the server's Date header, to
+// compare the session's times with this computer's clock.
+func (c *Client) GetSandboxAt(ctx context.Context, id string) (out Sandbox, date string, err error) {
+	h, err := c.doBytesWithHeader(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
+	return out, h.Get("Date"), err
+}
+
 // GetSandboxEgress reads the session's effective egress policy and domain history.
 func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress, error) {
 	var out SandboxEgress

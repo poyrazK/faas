@@ -73,6 +73,9 @@ type Handler struct {
 	// JobPullRequests admits triggers that run saved jobs on pull requests
 	// (ADR-20261223224611).
 	JobPullRequests bool
+	// JobSchedulesAllowed reports whether the account may still use sandbox
+	// jobs when a schedule is due. Nil allows every account.
+	JobSchedulesAllowed func(state.Account) bool
 	// JobPullRequest reads a pull request's current state from GitHub.
 	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
@@ -81,10 +84,14 @@ type Handler struct {
 	JobPipelines      bool
 	JobWorkflowEvents SandboxWorkflowEvents
 	JobApp            func(context.Context, string) (state.App, error)
-	PipelineHead      func(context.Context, ci.GitHubBinding, string) (string, bool, error)
-	PipelineChanges   ci.AutomationChangesResolver
-	JobClient         *api.Client
-	JobAccount        func(context.Context, string) (state.Account, error)
+	// JobWorkflows starts and cancels the pipelines of triggers with a workflow.
+	JobWorkflows JobWorkflowRuns
+	// JobWorkflowsEnabled reports whether this control plane executes workflows.
+	JobWorkflowsEnabled func() bool
+	PipelineHead        func(context.Context, ci.GitHubBinding, string) (string, bool, error)
+	PipelineChanges     ci.AutomationChangesResolver
+	JobClient           *api.Client
+	JobAccount          func(context.Context, string) (state.Account, error)
 	// ToolAccounts resolves sandbox tool grantees and owner handles
 	// (ADR-20261218142233 §7); nil turns grants off.
 	ToolAccounts ToolAccountStore
@@ -110,6 +117,10 @@ type Handler struct {
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
+	// SpendCapReached refuses resuming a paused session for an account at
+	// its monthly spend cap (ADR-20261214155209 amendment 4); nil checks
+	// nothing. BudgetExhausted refuses a new session at the cap.
+	SpendCapReached func(ctx context.Context, acct state.Account) *api.Problem
 	// CreatorCaps returns the open-session caps a session the calling key
 	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
 	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
@@ -162,6 +173,9 @@ type Handler struct {
 	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
 	// desktop sessions (ADR-20261215080439 §10).
 	DesktopRuns bool
+	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
+	// sessions (ADR-20261223230500 §9).
+	BrowserRuns bool
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
@@ -825,6 +839,12 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 		body, ok := decodeOptionalBody[api.ResumeSandboxRequest](w, r)
 		if !ok {
 			return
+		}
+		if h.SpendCapReached != nil {
+			if prob := h.SpendCapReached(r.Context(), acct); prob != nil {
+				api.WriteProblem(w, prob)
+				return
+			}
 		}
 		if body.AcceptOlderVolumeVersions {
 			// ADR-20261209094558 amendment 1: the owner takes the newest

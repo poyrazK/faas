@@ -74,8 +74,8 @@ func cmdSandboxDesktopProfileList(args []string) int {
 		if p.InUseBy != "" {
 			holder = p.InUseBy
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
-			p.LastUsedAt.Local().Format(time.DateOnly), holder)
+		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  deleted if unused %-10s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
+			p.LastUsedAt.Local().Format(time.DateOnly), profileExpiry(p), holder)
 	}
 	return 0
 }
