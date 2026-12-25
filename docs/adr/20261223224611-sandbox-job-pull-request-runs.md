@@ -48,9 +48,9 @@ Removing `pkg/ci` is a separate decision.
 ### 2. A trigger connects a definition to a repository
 
 ```
-PUT    /v1/sandbox-job-definitions/{name}/pull-request-trigger
-GET    /v1/sandbox-job-definitions/{name}/pull-request-trigger
-DELETE /v1/sandbox-job-definitions/{name}/pull-request-trigger
+PUT    /v1/sandbox-job-definitions/{name}/trigger
+GET    /v1/sandbox-job-definitions/{name}/trigger
+DELETE /v1/sandbox-job-definitions/{name}/trigger
 ```
 
 ```json
@@ -217,7 +217,7 @@ a rollout step: release, set both switches, pass
 
 ## Not included
 
-Pushes to branches, comments with results, merge
+Comments with results, merge
 commits, matrix runs, and pipelines on a pull request's commit.
 
 ## Amendment 1 (2026-12-24): Re-run, and the base branch's cache
@@ -252,3 +252,67 @@ starts. The job saves only under the pull request's key, and after a hit saves
 nothing, so a pull request still can't change what its base branch reads. The
 base branch's cache comes from runs that name the branch as their ref, such as
 `gregale sandbox job definition run ci --repo acme/api --ref main`.
+
+## Amendment 2 (2026-12-25): branch pushes, and a neutral trigger name
+
+A definition can also run on pushes to branches, so a team sees whether `main`
+itself passes, and `main`'s dependency cache stays fresh for new pull requests.
+
+**The trigger.** Its route is now `/v1/sandbox-job-definitions/{name}/trigger`,
+and the MCP tools and Go methods drop "pull request" from their names. No
+release had the old ones. Two fields are new:
+
+- `push_branches`: exact branch names, at most 16. Without it, no push runs.
+- `skip_pull_requests`: run only on pushes.
+
+**Runs.** githubd hands every branch push to apid over `PublishGitHubEvent` as
+`push`, which is not published as an event. A deleted branch and a tag are not
+handed over. Push runs share the pull request runs' table, worker, limits,
+Re-run and switch (`FAAS_SANDBOX_JOB_PULL_REQUESTS`). A record is unique per
+trigger, branch and commit. The worker starts a commit only while it is the
+branch's head.
+
+- **A push does not stop a running job.** It waits, and replaces only pushes
+  that have not started. Cancelling would leave a branch that gets pushes faster
+  than its job runs without any result. So one job runs per trigger and branch,
+  and some commits in a burst get a `cancelled` Check. The wait for the running
+  job does not count against the hour a run may wait for capacity.
+- **The cache** is the branch's own, as for a run started with that branch as
+  its ref. Pull requests into the branch read it (amendment 1).
+- **The Check** is named `Gregale / <definition> (push)`. The head of a pull
+  request can be the same commit, and a push must not satisfy its required Check.
+- **No secrets** here either, so one definition serves both.
+
+The migration is a contract change: it replaces the runs' unique key.
+
+## Amendment 3 (2026-12-25): schedules
+
+A nightly run finds failures that no commit causes, such as a changed
+dependency, and suits suites too slow for every pull request.
+
+**The trigger** gets an optional `schedule`: `cron` (five fields), `timezone`
+(an IANA name, UTC by default) and `branch`. A trigger has one schedule. It may
+run at most once an hour (`SandboxJobScheduleRunsPerHourMax`). Reading the
+trigger also returns `next_run_at` and `last_error`.
+
+**Runs.** The trigger's row holds the next slot. An apid worker leases a due one,
+reads the branch's head commit from GitHub, and in one transaction records a run
+and moves the slot. The rest is the push runs' path: table, worker, limits, cache,
+Re-run and switch.
+
+- **The same commit runs again**, whatever its last result was: finding a change
+  outside the commit is the point. It keeps the run's record under a new
+  generation, with a new Check. If the last run of the commit is still going, the
+  slot is skipped.
+- **A push does not replace a scheduled run.** The run tests the commit it
+  recorded, because nothing else would test the branch before the next slot.
+- **A late slot runs once.** GitHub errors and the waiting-run limit are retried
+  each minute. After an hour the slot is skipped, so older slots, from while apid
+  was down or the switch was off, are never made up.
+- **The plan is read at each slot**, since no GitHub event has checked it. An
+  account without sandbox jobs skips its slots and keeps its trigger.
+- **The Check** is named `Gregale / <definition> (schedule)`.
+- **No secrets**, as for every trigger.
+
+Not chosen: stored workflows' schedules, which need an app and a stored workflow
+and give the commit no Check. This adds no notification for a failed run.

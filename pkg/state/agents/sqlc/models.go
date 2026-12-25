@@ -15,6 +15,7 @@ type Account struct {
 	SuspendedReason pgtype.Text
 	AbuseHoldAt     pgtype.Timestamptz
 	AbuseHoldReason pgtype.Text
+	OverageCapCents pgtype.Int8
 }
 
 type AccountAbuseStrike struct {
@@ -23,6 +24,14 @@ type AccountAbuseStrike struct {
 	Reason    string
 	AppID     pgtype.UUID
 	StruckAt  pgtype.Timestamptz
+}
+
+type AccountSpendCapHold struct {
+	AccountID     pgtype.UUID
+	Month         pgtype.Date
+	CapCents      int64
+	ObservedCents int64
+	ReachedAt     pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -778,51 +787,52 @@ type AgentResourceLock struct {
 }
 
 type AgentRun struct {
-	ID                     pgtype.UUID
-	AccountID              pgtype.UUID
-	AgentID                pgtype.UUID
-	AgentVersion           int32
-	TenantID               pgtype.UUID
-	Trigger                string
-	DedupeKey              pgtype.Text
-	Prompt                 pgtype.Text
-	Inputs                 []byte
-	State                  string
-	RamMb                  pgtype.Int4
-	TimeoutSec             int32
-	DeadlineCreditMaxSec   int32
-	Attempt                int32
-	LeaseToken             pgtype.Text
-	LeaseExpiresAt         pgtype.Timestamptz
-	CancelRequestedAt      pgtype.Timestamptz
-	OutcomeCode            pgtype.Text
-	OutcomeMessage         pgtype.Text
-	QueuedAt               pgtype.Timestamptz
-	StartedAt              pgtype.Timestamptz
-	RunningAt              pgtype.Timestamptz
-	FinishedAt             pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	LeaseOwner             pgtype.Text
-	NodeID                 pgtype.Text
-	InstanceID             pgtype.Text
-	ExitCode               pgtype.Int4
-	Signal                 pgtype.Int4
-	BootMs                 pgtype.Int4
-	AiBudgetMillicents     pgtype.Int8
-	CheckoutRepository     pgtype.Text
-	CheckoutCommit         pgtype.Text
-	CheckoutInstallationID pgtype.Int8
-	GithubRepository       pgtype.Text
-	GithubNumber           pgtype.Int8
-	GithubInstallationID   pgtype.Int8
-	WorkflowRunID          pgtype.UUID
-	WorkflowStep           pgtype.Text
-	WorkflowEvent          pgtype.Text
-	InputUntrusted         bool
-	SourceSha256           pgtype.Text
-	SourceBytes            pgtype.Int8
-	OfferRevision          pgtype.Int4
-	CustomerStarted        bool
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AgentID                     pgtype.UUID
+	AgentVersion                int32
+	TenantID                    pgtype.UUID
+	Trigger                     string
+	DedupeKey                   pgtype.Text
+	Prompt                      pgtype.Text
+	Inputs                      []byte
+	State                       string
+	RamMb                       pgtype.Int4
+	TimeoutSec                  int32
+	DeadlineCreditMaxSec        int32
+	Attempt                     int32
+	LeaseToken                  pgtype.Text
+	LeaseExpiresAt              pgtype.Timestamptz
+	CancelRequestedAt           pgtype.Timestamptz
+	OutcomeCode                 pgtype.Text
+	OutcomeMessage              pgtype.Text
+	QueuedAt                    pgtype.Timestamptz
+	StartedAt                   pgtype.Timestamptz
+	RunningAt                   pgtype.Timestamptz
+	FinishedAt                  pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	LeaseOwner                  pgtype.Text
+	NodeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	ExitCode                    pgtype.Int4
+	Signal                      pgtype.Int4
+	BootMs                      pgtype.Int4
+	AiBudgetMillicents          pgtype.Int8
+	CheckoutRepository          pgtype.Text
+	CheckoutCommit              pgtype.Text
+	CheckoutInstallationID      pgtype.Int8
+	GithubRepository            pgtype.Text
+	GithubNumber                pgtype.Int8
+	GithubInstallationID        pgtype.Int8
+	WorkflowRunID               pgtype.UUID
+	WorkflowStep                pgtype.Text
+	WorkflowEvent               pgtype.Text
+	InputUntrusted              bool
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	RequestedAiBudgetMillicents pgtype.Int8
+	OfferRevision               pgtype.Int4
+	CustomerStarted             bool
 }
 
 type AgentRunAiSpend struct {
@@ -831,6 +841,7 @@ type AgentRunAiSpend struct {
 	SpentMillicents int64
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
+	RefusedAt       pgtype.Timestamptz
 }
 
 type AgentRunApproval struct {
@@ -1071,6 +1082,7 @@ type AgentVersion struct {
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
+	ResultSchema          []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -1259,6 +1271,7 @@ type Org struct {
 	SuspendedReason        pgtype.Text
 	AbuseHoldAt            pgtype.Timestamptz
 	AbuseHoldReason        pgtype.Text
+	OverageCapCents        pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
 }
 
@@ -1440,6 +1453,9 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	ExpiryNoticeAt    pgtype.Timestamptz
+	ExpiryMailAfter   pgtype.Timestamptz
+	ExpiryMailedAt    pgtype.Timestamptz
 	Kind              string
 }
 
@@ -1562,6 +1578,8 @@ type SandboxDesktopRun struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	View             pgtype.Text
+	Confirm          pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
@@ -1710,6 +1728,8 @@ type SandboxJobPullRequestRun struct {
 	RepositoryID        int64
 	InstallationID      int64
 	PullNumber          int64
+	Event               string
+	Branch              string
 	HeadSha             string
 	State               string
 	Result              pgtype.Text
@@ -1728,14 +1748,22 @@ type SandboxJobPullRequestRun struct {
 }
 
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	PushBranches     []string
+	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleTryAt    pgtype.Timestamptz
+	ScheduleError    string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type SandboxJobSecret struct {

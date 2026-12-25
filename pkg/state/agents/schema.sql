@@ -9,7 +9,15 @@ CREATE TABLE accounts (
  status text NOT NULL,
  suspended_reason text,
  abuse_hold_at timestamptz,
- abuse_hold_reason text
+ abuse_hold_reason text,
+ overage_cap_cents bigint
+);
+CREATE TABLE account_spend_cap_holds (
+ account_id uuid NOT NULL PRIMARY KEY,
+ month date NOT NULL,
+ cap_cents bigint NOT NULL,
+ observed_cents bigint NOT NULL,
+ reached_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE account_abuse_strikes (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -29,6 +37,7 @@ CREATE TABLE orgs (
  suspended_reason text,
  abuse_hold_at timestamptz,
  abuse_hold_reason text,
+ overage_cap_cents bigint,
  updated_at timestamptz NOT NULL
 );
 CREATE TABLE api_consumers (
@@ -147,6 +156,7 @@ CREATE TABLE agent_versions (
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
+ result_schema jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -192,7 +202,8 @@ CREATE TABLE agent_runs (
  workflow_event text,
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
- source_bytes bigint
+ source_bytes bigint,
+ requested_ai_budget_millicents bigint
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -807,6 +818,8 @@ CREATE TABLE sandbox_desktop_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz,
+ view text,
+ confirm text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
@@ -899,6 +912,7 @@ CREATE TABLE sandbox_browser_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  last_used_at timestamptz NOT NULL DEFAULT now(),
+ expiry_notice_at timestamptz, expiry_mail_after timestamptz, expiry_mailed_at timestamptz,
  kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
@@ -1129,6 +1143,14 @@ CREATE TABLE sandbox_job_pull_request_triggers (
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
     base_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(base_branches) <= 16),
+    push_branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(push_branches) <= 16),
+    skip_pull_requests boolean NOT NULL DEFAULT false,
+    schedule_cron text NOT NULL DEFAULT '',
+    schedule_timezone text NOT NULL DEFAULT '',
+    schedule_branch text NOT NULL DEFAULT '',
+    schedule_next_at timestamptz,
+    schedule_try_at timestamptz,
+    schedule_error text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, name)
@@ -1141,7 +1163,9 @@ CREATE TABLE sandbox_job_pull_request_runs (
     repository text NOT NULL CHECK (repository <> ''),
     repository_id bigint NOT NULL CHECK (repository_id > 0),
     installation_id bigint NOT NULL CHECK (installation_id > 0),
-    pull_number bigint NOT NULL CHECK (pull_number > 0),
+    pull_number bigint NOT NULL,
+    event text NOT NULL DEFAULT 'pull_request' CHECK (event IN ('pull_request','push','schedule')),
+    branch text NOT NULL DEFAULT '',
     head_sha text NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     state text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done')),
     result text CHECK (result IN ('success','failure','timed_out','cancelled','action_required')),
@@ -1157,7 +1181,8 @@ CREATE TABLE sandbox_job_pull_request_runs (
     next_at timestamptz NOT NULL DEFAULT now(),
     recorded_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (account_id, name, repository_id, pull_number, head_sha),
+    UNIQUE (account_id, name, repository_id, event, pull_number, branch, head_sha),
+    CHECK (CASE WHEN event = 'pull_request' THEN pull_number > 0 AND branch = '' ELSE pull_number = 0 AND branch <> '' END),
     CHECK ((state = 'done') = (result IS NOT NULL)),
     CHECK (state <> 'running' OR job_id IS NOT NULL)
 );
@@ -2315,7 +2340,8 @@ CREATE TABLE agent_run_ai_spend (
  account_id uuid NOT NULL,
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
- updated_at timestamptz NOT NULL DEFAULT now()
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ refused_at timestamptz
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,

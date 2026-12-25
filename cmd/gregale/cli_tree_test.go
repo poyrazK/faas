@@ -43,11 +43,16 @@ var cliTreeVerbs = []string{
 	"convert",
 	// `ai credit buy` starts a checkout for prepaid AI credit (ADR-20261223123851).
 	"buy",
+	// `agent offer charge waive` takes a run's charge off a customer's bill (ADR-20261222164500).
+	"waive",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
 	// session (ADR-20261122132055).
 	"fork",
+	// `sandbox session transfer` brings one session's file changes into
+	// another (ADR-20261218140941 amendment 16).
+	"transfer",
 	// branch: a lazy copy of a project environment (ADR-20261031193635 and the
 	// ADR-20261026145832 glossary); a --branch flag still names a Git branch.
 	"branch",
@@ -96,7 +101,7 @@ var cliTreeCompoundWords = []string{
 	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
 	"port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
-	"subscription-capacity", "lock-policy", "deploy-token", "preview-token", "tool-connection", "tool-grant", "tool-publication",
+	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
@@ -249,8 +254,6 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job patch job --out fix.patch", "sandbox-jobs patch job --out fix.patch"},
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
-		{"sandbox session preview-token create session 3000", "sandbox-sessions preview-token session 3000"},
-		{"sandbox session preview-token session 3000", "sandbox-sessions preview-token session 3000"},
 		{"mcp server deploy", "mcp deploy"},
 		{"mcp server uptime get --app api", "mcp uptime --app api"},
 		{"mcp server uptime --app api", "mcp uptime --app api"},

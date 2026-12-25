@@ -94,7 +94,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v10 (ADR-20261224104108) adds market:call.
 	constraintFailure(insert(ScopeMarketCall))
-	upV10, downV10 := read("20261225101435200_api_key_market_call_scope.sql")
+	upV10, downV10 := read("20261225162519200_api_key_market_call_scope.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV10); err != nil {
 			t.Fatal(err)

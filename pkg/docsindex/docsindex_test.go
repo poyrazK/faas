@@ -59,6 +59,11 @@ func TestIndexHoldsPublishedAndUnlockablePreviewPagesOnly(t *testing.T) {
 	if p := by["workers"]; !slices.Contains(p.Capabilities, "worker-pools") {
 		t.Errorf("preview page workers should be unlocked by worker-pools, got %v", p.Capabilities)
 	}
+	// The selling guide opens only for accounts admitted to sell: not through
+	// api-consumers, which links to the same page.
+	if p := by["api-monetization"]; !slices.Equal(p.Capabilities, []string{"api-monetization"}) {
+		t.Errorf("api-monetization should be unlocked by api-monetization alone, got %v", p.Capabilities)
+	}
 	// Environment branches reached beta (ADR-20261031193635 amendment
 	// 2026-12-15): a published page.
 	if p, ok := by["environment-branches"]; !ok || p.Preview() {
