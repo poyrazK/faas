@@ -173,7 +173,8 @@ Not covered: parallel model calls, and a real model.
 ## Open questions
 
 - A harness that runs subagents makes model calls in parallel, and "the last
-  session" may then be a subagent's. A call made while another is open is counted
+  session" may then be a subagent's. A call made while another is still open after
+  100 ms (`AgentRunCheckpointOverlapMaxMillis`) is counted
   as a step but gets no checkpoint; what it changed is in the next one.
 - Changing an earlier prompt instead of adding a message means editing each
   harness's session format. Not planned.

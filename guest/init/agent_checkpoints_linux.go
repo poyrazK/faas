@@ -83,7 +83,7 @@ func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunpr
 
 // beforeModelCall takes the checkpoint of a model call that is about to
 // leave, and returns what to call once it is over. A call made while another
-// one is open gets none: the harness is then in the middle of a step. Nor
+// one stays open gets none: the harness is then in the middle of a step. Nor
 // does one whose results the harness does not write in time.
 func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
 	c.mu.Lock()
@@ -93,7 +93,7 @@ func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
 	if c.stopped == "" && c.session != nil {
 		c.session.expect(r)
 	}
-	if c.open == 0 && c.stopped == "" {
+	if c.stopped == "" && c.alone(c.step, api.AgentRunCheckpointOverlapMaxMillis*time.Millisecond) {
 		begun := time.Now()
 		if c.session != nil && !c.session.wait(api.AgentRunCheckpointSessionMaxMillis*time.Millisecond) {
 			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", c.step)
@@ -107,6 +107,18 @@ func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
 		defer c.mu.Unlock()
 		c.open--
 	}
+}
+
+// alone waits, with c.mu released, for the calls before step to end, and
+// reports whether they did. A harness has the end of an answer, and may make
+// its next call, a moment before the relay is done with the last one.
+func (c *agentCheckpoints) alone(step int, limit time.Duration) bool {
+	for deadline := time.Now().Add(limit); c.open > 0 && c.step == step && time.Now().Before(deadline); {
+		c.mu.Unlock()
+		time.Sleep(time.Millisecond)
+		c.mu.Lock()
+	}
+	return c.open == 0 && c.step == step && c.stopped == ""
 }
 
 var errCheckpointsMaxSteps = errors.New("the run has as many checkpoints as it may keep")

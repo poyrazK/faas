@@ -150,6 +150,19 @@ func TestAgentCheckpointsSkipOverlappingCalls(t *testing.T) {
 	}
 }
 
+// A harness may make its next call before the relay is done with the last.
+func TestAgentCheckpointsWaitForACallThatIsEnding(t *testing.T) {
+	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10})
+	for range 5 {
+		after := c.beforeModelCall(modelCall("{}"))
+		time.AfterFunc(10*time.Millisecond, after)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 3, 4, 5}) {
+		t.Fatalf("stopped %q, steps %v", reason, steps)
+	}
+}
+
 func TestAgentCheckpointsStopAtTheirLimits(t *testing.T) {
 	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 2})
 	for range 4 {

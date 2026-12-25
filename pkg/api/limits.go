@@ -14533,6 +14533,10 @@ const (
 	AgentRunCheckpointsMax             = 500
 	AgentRunCheckpointFreezeMaxMillis  = 2000
 	AgentRunCheckpointSessionMaxMillis = 1000
+	// AgentRunCheckpointOverlapMaxMillis is how long a model call waits for
+	// the one before it to end; past it they overlap, and it gets no
+	// checkpoint.
+	AgentRunCheckpointOverlapMaxMillis = 100
 	// AgentRunStopGraceSec is how long a timed-out or cancelled harness has
 	// between SIGTERM and SIGKILL.
 	AgentRunStopGraceSec = 10
