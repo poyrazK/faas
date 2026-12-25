@@ -3719,6 +3719,10 @@ message RunSandboxPause {
   // for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
   // that predates it refuses as before.
   bool cut_calls = 3;
+  // disk_only: sync the guest and capture its private drive alone
+  // (filesystem pause, ADR-20261224185300). A guest that cannot sync is
+  // captured with its memory, which holds the unwritten files.
+  bool disk_only = 4;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -3897,7 +3901,7 @@ message RunSandboxStart {
   // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
   // the runtime release).
   string dedicated_egress_ip = 48;
-  // disk_only: with session_capture and forked_from, boot the capture's
+  // disk_only: with session_capture, boot the capture's
   // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
   // vmmd from before it restores the memory; the booted method tells.
   bool disk_only = 49;
@@ -4302,6 +4306,10 @@ message RunSandboxPaused {
   // delta_base_key is the base the capture's memory upload was handed, or
   // empty when it uploads whole (memory delta amendment).
   string delta_base_key = 6;
+  // disk_only: the capture holds the private drive alone
+  // (ADR-20261224185300); the snapshot's keys name its place, not a memory
+  // image, and its sizes are zero.
+  bool disk_only = 7;
 }
 
 message RunSandboxPauseRefused {

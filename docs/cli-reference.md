@@ -6135,10 +6135,11 @@ With a handle, a running command returns status only unless you pass --live. Com
 
 Pause a persistent session, keeping its memory and /workspace
 
-`gregale sandbox session pause [--no-wait] [--wait-timeout <D>] <id>`
+`gregale sandbox session pause [--mode <MODE>] [--no-wait] [--wait-timeout <D>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--mode <MODE>` | full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume | one of `full` · `filesystem` |
 | `--no-wait` | ask and return without waiting |  |
 | `--wait-timeout <D>` | maximum time to wait |  |
 

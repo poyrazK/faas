@@ -38,7 +38,7 @@ func (v *pausedGuestVMM) SyncSandbox(context.Context, string) error {
 
 func (v *pausedGuestVMM) PauseSandbox(_ context.Context, p fcvm.SandboxPause) (fcvm.SandboxPaused, bool, error) {
 	v.syncedAtPause = v.synced
-	return fcvm.SandboxPaused{Snapshot: &fcvm.Snapshot{StorageKey: p.CaptureID}}, false, nil
+	return fcvm.SandboxPaused{Snapshot: &fcvm.Snapshot{StorageKey: p.CaptureID}, DiskOnly: p.DiskOnly}, false, nil
 }
 
 func (v *pausedGuestVMM) SandboxSessionEnvCount(context.Context, string, string) (int, error) {
@@ -89,6 +89,29 @@ func TestPauseSyncsAGuestThatWritesNamedVolumes(t *testing.T) {
 			}
 			if vmm.syncedAtPause != tc.want {
 				t.Fatalf("the guest synced %d times before the capture, want %d", vmm.syncedAtPause, tc.want)
+			}
+		})
+	}
+}
+
+// adr: 20261224185300 — a filesystem pause syncs the guest before it keeps
+// the disk alone; a guest that cannot sync is captured with its memory,
+// which holds what it had not written.
+func TestFilesystemPauseSyncsOrKeepsTheMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		syncErr  error
+		diskOnly bool
+	}{
+		{"synced", nil, true},
+		{"a failed sync", errors.New("boom"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vmm := &pausedGuestVMM{syncErr: tc.syncErr}
+			paused, refused, err := New(vmm, nil, "1.17.0", nil).pauseSandbox(t.Context(), "vm-a", &sandboxActivity{},
+				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10", DiskOnly: true})
+			if err != nil || refused != nil || paused.GetPaused().GetDiskOnly() != tc.diskOnly || (vmm.syncedAtPause == 1) != tc.diskOnly {
+				t.Fatalf("pause = %v, refused %v, err %v after %d syncs", paused, refused, err, vmm.syncedAtPause)
 			}
 		})
 	}
