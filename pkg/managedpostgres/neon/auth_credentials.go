@@ -9,26 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/readonlyrole"
 )
 
 // authSchemas are the only schemas an ADR-1190 auth owner may own or create
 // in: GoTrue's tables and Gregale's organization and policy tables.
 var authSchemas = []string{"auth", "gregale_auth"}
-
-const authOwnerMarker = "gregale:auth-owner:v1"
-
-// authHelperSQL matches an ADR-1190 authorization helper for pg_proc p and
-// pg_namespace n: a SECURITY DEFINER function that RLS policies and Data API
-// logins call to read the caller's memberships and session. It must live in
-// gregale_auth, be owned by that schema's marked auth owner, carry the helper
-// marker, and be STABLE or IMMUTABLE SQL or PL/pgSQL. PostgreSQL runs such
-// functions read-only (it rejects data-modifying statements in non-volatile
-// SQL and PL/pgSQL), so executing one cannot give a read-only login writes.
-const authHelperSQL = `(n.nspname = 'gregale_auth' AND p.proowner = n.nspowner
- AND COALESCE(shobj_description(n.nspowner, 'pg_authid'), '') = '` + authOwnerMarker + `'
- AND COALESCE(obj_description(p.oid, 'pg_proc'), '') = 'gregale:auth-helper:v1'
- AND p.provolatile IN ('s', 'i')
- AND p.prolang IN (SELECT oid FROM pg_language WHERE lanname IN ('sql', 'plpgsql')))`
 
 // GoTrue enables RLS on every table it creates, which a DML-only login cannot
 // pass. The auth login therefore acts as a dedicated NOLOGIN owner of the
@@ -45,7 +31,7 @@ func ensureAuthOwner(ctx context.Context, tx pgx.Tx, role credentialRole) error 
 		if _, err := tx.Exec(ctx, "CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+owner+" IS '"+authOwnerMarker+"'"); err != nil {
+		if _, err := tx.Exec(ctx, "COMMENT ON ROLE "+owner+" IS '"+readonlyrole.AuthOwnerMarker+"'"); err != nil {
 			return err
 		}
 	}
@@ -53,7 +39,7 @@ func ensureAuthOwner(ctx context.Context, tx pgx.Tx, role credentialRole) error 
 	if err != nil {
 		return err
 	}
-	if info.login || info.superuser || info.createDB || info.createRole || info.replication || info.bypassRLS || info.inherit || len(info.memberships) != 0 || len(info.configuration) != 0 || info.marker != authOwnerMarker {
+	if info.login || info.superuser || info.createDB || info.createRole || info.replication || info.bypassRLS || info.inherit || len(info.memberships) != 0 || len(info.configuration) != 0 || info.marker != readonlyrole.AuthOwnerMarker {
 		return managedpostgres.ErrConflict
 	}
 	queries := []string{

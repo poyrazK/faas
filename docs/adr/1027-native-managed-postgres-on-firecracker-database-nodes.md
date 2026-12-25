@@ -2607,3 +2607,20 @@ then failed, and while it cleaned up the new primary's attach was refused as
 busy, with nothing logged. The standby sweep would have tried again later; the
 VM test, which runs none, waited for 15 minutes. Maintenance now waits until the
 attach has ended.
+
+## Amendment: read-only queries and customer restore drills (2026-12-25)
+
+The driver implements `ReadOnlyQuerier` (ADR-20261117215858 §2), which it had
+left out when it only needed the fixed catalog queries. With it, the query API
+and MCP query tools work on native databases, and so do customer restore
+drills, scheduled ones included: those check the restored copy through the
+same interface. schedd's own drills (amendment above) do not use it.
+
+Each query issues the agent query login again, wakes the database if it is
+parked, and runs through pgproxyd like any client. Before the statement runs,
+the login must pass the check Neon logins pass (`readonlyrole.Verify`). The
+native credential batch asserts only that a read-only role cannot create
+objects; a customer's grant to PUBLIC could still give it a write or a
+SECURITY DEFINER function that reads as its owner. Such a database answers
+409 and names the grant as the cause. Read-only bindings keep the narrower
+assertion: refusing them now could break an app that works.

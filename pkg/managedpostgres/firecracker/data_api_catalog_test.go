@@ -33,7 +33,8 @@ func TestDataAPICatalogPreviewUsesReadOnlyIdentityAndRedactsConnectionErrors(t *
 	if len(verifiers.byID[testDatabaseID]) == 0 {
 		t.Fatal("preview verifier was not published")
 	}
-	if _, ok := any(p).(managedpostgres.ReadOnlyQuerier); ok {
-		t.Fatal("catalog preview enabled arbitrary SQL queries")
+	_, err = p.QueryReadOnly(context.Background(), managedpostgres.ReadOnlyQueryRequest{ProviderResourceID: testDatabaseID, SQL: "SELECT 1", MaxRows: 1, MaxBytes: 1})
+	if !errors.Is(err, managedpostgres.ErrUnavailable) || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("query error=%v", err)
 	}
 }

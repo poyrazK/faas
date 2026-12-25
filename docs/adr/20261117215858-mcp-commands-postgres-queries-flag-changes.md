@@ -83,7 +83,7 @@ Execution, all enforced in apid and the provider, not the MCP bridge:
   The Neon provider issues the database's **agent query login**: a
   `read_only` credential with the fixed identity `gregale-agent-query`,
   so it carries exactly the privilege contract read-only bindings already
-  verify (`verifyReadOnlyRole`: SELECT on the public schema, no CREATE, no
+  verify (`readonlyrole.Verify`: SELECT on the public schema, no CREATE, no
   write grants, no security-definer functions). Issuing it again for each
   query recovers the same login and reruns that verification; only apid
   holds its password, and only for the query.
@@ -93,8 +93,9 @@ Execution, all enforced in apid and the provider, not the MCP bridge:
   `ROLLBACK`.
 - At most 1,000 rows (default 100) and 1 MiB of values; more sets
   `truncated`. One query per database at a time; a second gets 409.
-- Backends without the capability (the Firecracker backend today) answer
-  501 `postgres_query_unsupported`.
+- Backends without the capability answer 501 `postgres_query_unsupported`.
+  (2026-12-25: the native Firecracker backend has it too, with the same
+  login, limits and privilege check, `pkg/managedpostgres/readonlyrole`.)
 - A query on a suspended database wakes its compute and is billed as usage;
   the tool description says so.
 - Audit `postgres.query_executed` with the database ID, the SHA-256 and
