@@ -303,7 +303,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-	"20261224201203800_agent_page_sessions.sql", "20261225132200100_agent_run_memories.sql", "20261225132200200_agent_run_memory_jobs.sql", "20261225132200300_agent_run_failure_explanations.sql"}
+	"20261224201203800_agent_page_sessions.sql", "20261225140600100_agent_run_memories.sql", "20261225140600200_agent_run_memory_jobs.sql", "20261225140600300_agent_run_failure_explanations.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
