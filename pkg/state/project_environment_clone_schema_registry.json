@@ -21393,6 +21393,21 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_session_egress",
+    "columns": [
+      "account_id",
+      "counter_internal_tx_bytes",
+      "counter_tx_bytes",
+      "internal_tx_bytes",
+      "metered_tx_bytes",
+      "node_id",
+      "observed_at",
+      "sandbox_id",
+      "tx_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_usage",
     "columns": [
       "account_id",
