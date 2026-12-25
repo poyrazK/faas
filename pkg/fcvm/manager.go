@@ -482,6 +482,11 @@ type Instance struct {
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
 	// it.
 	SandboxID string
+	// vmEnded closes when the VM's process exits unexpectedly; exited says
+	// it did. SandboxVMEnded makes the channel on demand. Both are guarded by
+	// Manager.mu (sandbox_exit.go).
+	vmEnded chan struct{}
+	exited  bool
 	// sandboxSession is the session owner's state while the session may be
 	// adopted across a vmmd restart, nil otherwise (sandbox_adoption.go).
 	// Guarded by Manager.mu.
@@ -2300,6 +2305,9 @@ func (m *Manager) processExited(instance string, exitCode int, generation *uint6
 	m.cancelReadinessLoop(instance)
 	m.cancelFrameworkReadyLoop(instance)
 
+	if m.sandboxExited(inst, instance, exitCode) && relay != nil {
+		return
+	}
 	if lifecycle == nil {
 		lifecycle = context.Background()
 	}

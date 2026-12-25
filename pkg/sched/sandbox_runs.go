@@ -17,6 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -1159,7 +1162,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}()
 	var paused bool
 	hooks = withPausedMark(hooks, &paused)
+	var booted bool
+	hooks = withBootedMark(hooks, &booted)
 	err = receiveSandbox(streamCtx, stream, hooks)
+	if booted && status.Code(err) == codes.NotFound {
+		return ErrSandboxVMEnded
+	}
 	select {
 	case <-closed:
 		if errors.Is(err, io.EOF) {
@@ -1362,6 +1370,21 @@ func withPausedMark(hooks SandboxHooks, paused *bool) SandboxHooks {
 		*paused = true
 		if inner != nil {
 			return inner(ctx, p)
+		}
+		return nil
+	}
+	return hooks
+}
+
+// withBootedMark notes that vmmd reported the session's VM booted: a
+// NotFound after it means the VM is gone, not that the start named something
+// the node does not have.
+func withBootedMark(hooks SandboxHooks, booted *bool) SandboxHooks {
+	inner := hooks.Booted
+	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
+		*booted = true
+		if inner != nil {
+			return inner(ctx, b)
 		}
 		return nil
 	}

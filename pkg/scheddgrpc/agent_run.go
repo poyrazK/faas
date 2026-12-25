@@ -169,7 +169,7 @@ func agentRunStatus(err error) error {
 		// session with that outcome; an older agentd reads
 		// FailedPrecondition and ends it as rejected, never requeueing.
 		return grpcerr.ToStatus(problem)
-	case errors.Is(err, sched.ErrSandboxNotDetached):
+	case errors.Is(err, sched.ErrSandboxNotDetached) || errors.Is(err, sched.ErrSandboxVMEnded):
 		// ADR-20261122132055 §7: the session's VM is gone; agentd ends it.
 		return status.Error(codes.NotFound, "the session's VM is no longer running on its node")
 	case errors.Is(err, errAgentRunNotProceeded):

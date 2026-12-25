@@ -33,7 +33,7 @@ var hostSandboxFrames = map[uint32]bool{
 }
 
 // SandboxCall runs one sandbox session operation.
-func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
+func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr error) {
 	first, err := stream.Recv()
 	if err != nil {
 		return err
@@ -76,6 +76,10 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		// place; an instance it does not keep is not a session VM, which
 		// the dial refuses below.
 		if act := s.sandboxActivityFor(instance); act != nil {
+			if act.vmLost() {
+				return errSandboxVMEnded
+			}
+			defer func() { callErr = act.callErr(stream.Context(), callErr) }()
 			callCtx, end, ok := act.beginCall(ctx)
 			if !ok {
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")

@@ -44,6 +44,11 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	// As vmmd wires them.
+	m.WithLivenessSink(func(_ context.Context, instance, reason string) {
+		t.Errorf("a session VM was reported to schedd: %s %s", instance, reason)
+	})
+	vmm.WithProcessExitAttemptSink(m.ProcessExitedAttempt)
 	ctx := context.Background()
 	layer := sandboxRootLayer(t)
 	machine := func(instance string, plan api.Plan) SandboxWakeRequest {
@@ -99,6 +104,46 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 			diag, _, derr := tryExec(m, req.Instance, req.Instance+"-session", "root",
 				"df -k /workspace /; ls -la /workspace; dmesg | tail -40")
 			t.Fatalf("writing 1.5 GB: %q exit %d err %v\nafter:\n%s (diag err %v)", out, code, err, diag, derr)
+		}
+	})
+
+	// adr: 20261116191801 amendment "headroom scales with RAM" — memory.high
+	// must throttle a large VM's disk writes before memory.max kills it.
+	t.Run("a 2 GB session writes past its RAM and lives", func(t *testing.T) {
+		req := machine("sbx-disk-2gb", api.PlanPro)
+		req.MemSizeMiB = 2048
+		wake(t, req, WakeColdBoot)
+		scope := filepath.Join(cgroupRoot, tenantCgroupParent(Lease{Plan: api.PlanPro, Instance: req.Instance}), PerInstanceScope(req.Instance))
+		for i := range 4 {
+			out, code, err := tryExec(m, req.Instance, req.Instance+"-session", "user",
+				"rm -f /workspace/big; dd if=/dev/zero of=/workspace/big bs=1M count=1700 conv=fsync status=none")
+			peak, _ := os.ReadFile(filepath.Join(scope, "memory.peak"))     //nolint:forbidigo // the test's own cgroup scope
+			events, _ := os.ReadFile(filepath.Join(scope, "memory.events")) //nolint:forbidigo // the test's own cgroup scope
+			t.Logf("write %d: memory.peak %s (memory.max %d MB), events %q", i, strings.TrimSpace(string(peak)), api.AppVMMemoryMaxMB(2048), events)
+			if err != nil || code != 0 {
+				t.Fatalf("write %d of 1.7 GB: %q exit %d err %v", i, out, code, err)
+			}
+		}
+	})
+
+	t.Run("a session whose VM process dies is told so at once", func(t *testing.T) {
+		req := machine("sbx-disk-killed", api.PlanPro)
+		wake(t, req, WakeColdBoot)
+		ended := m.SandboxVMEnded(req.Instance)
+		scope := filepath.Join(cgroupRoot, tenantCgroupParent(Lease{Plan: api.PlanPro, Instance: req.Instance}), PerInstanceScope(req.Instance))
+		select {
+		case <-ended:
+			t.Fatal("a running VM reads as ended")
+		default:
+		}
+		// As the kernel's OOM kill does: every process of the scope.
+		if err := os.WriteFile(filepath.Join(scope, "cgroup.kill"), []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the exit of the VM process was not reported within 5 s")
 		}
 	})
 
