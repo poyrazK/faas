@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -21,6 +22,7 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 	ref := api.SandboxJobDefinitionRef{Name: "ci", Revision: 3}
 	saved := api.SandboxJobDefinition{SandboxJobDefinitionRef: ref, Spec: api.CreateSandboxJobRequest{Command: []string{"make", "test"}}}
 	watch := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release"}, PushBranches: []string{"main"}}
+	answer := watch
 	var calls []string
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
@@ -50,9 +52,9 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, watch) {
 				t.Errorf("trigger %+v, %v", got, err)
 			}
-			out = watch
+			out = answer
 		case "GET " + trigger:
-			out = watch
+			out = answer
 		case "DELETE " + trigger, "DELETE " + definition:
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -91,12 +93,23 @@ func TestSandboxJobDefinitionAndTriggerCLI(t *testing.T) {
 		}
 	}
 
+	next := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	watch = api.SandboxJobTrigger{Repository: "acme/api", SkipPullRequests: true, Schedule: &api.SandboxJobSchedule{Cron: "0 3 * * *", Timezone: "Europe/Istanbul", Branch: "main"}}
+	answer = watch
+	answer.Schedule = &api.SandboxJobSchedule{Cron: "0 3 * * *", Timezone: "Europe/Istanbul", Branch: "main", NextRunAt: &next, LastError: "missed"}
+	stdout.Reset()
+	if code := main.Run([]string{"sandbox", "job", "trigger", "set", "ci", "--repo", "acme/api", "--no-pull-requests",
+		"--schedule", "0 3 * * *", "--schedule-branch", "main", "--timezone", "Europe/Istanbul"}); code != 0 ||
+		!strings.Contains(stdout.String(), "Gregale / ci (schedule)\nNext run: 2026-12-26T00:00:00Z\nThe last due run has not started: missed") {
+		t.Errorf("schedule: exit %d, output %s %s", code, stdout, stderr)
+	}
+
 	calls = nil
 	for _, args := range []string{
 		"definition set ci --file " + write("source.json", `{"version":1,"source":".","command":["make"]}`),
 		"definition set ci --file " + write("repo.json", `{"version":1,"repository":"acme/api","command":["make"]}`),
 		"definition set ci", "definition set Bad_Name --file " + file, "definition run ci", "definition run ci --repo acme/api --snapshot x",
-		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
+		"trigger set ci", "trigger set ci --repo acme/api --base release/*", "trigger set ci --repo acme/api --no-pull-requests", "trigger set ci --repo acme/api --schedule-branch main", "trigger set ci --repo acme/api --timezone UTC", "trigger get", "trigger get ci --repo acme/api", "trigger enable ci",
 	} {
 		if code := main.Run(append([]string{"sandbox", "job"}, strings.Fields(args)...)); code == 0 {
 			t.Errorf("accepted %q", args)
