@@ -278,7 +278,7 @@ func agentOfferPricingFlags(p api.AgentOfferPricing, modelKey string, f *agentOf
 }
 
 func readAgentOfferSchema(path string) (json.RawMessage, error) {
-	file, err := os.Open(path) //nolint:gosec // the user names the file
+	file, err := openCustomerFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("--input-schema: %w", err)
 	}

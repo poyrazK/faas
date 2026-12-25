@@ -32,7 +32,7 @@ gregale agent offer set contract-review --title "Contract review" --price 2.50 \
 # 3. A plan with the agent, and a customer on it.
 gregale api tenant plan create --name team --currency USD --price-millicents 0
 gregale agent offer plan set contract-review --plan team --included-runs 5
-gregale api tenant add --external-ref acme --name "Acme"
+gregale api tenant create --external-ref acme --name "Acme"
 gregale api tenant plan set --id <tenant-id> --plan team
 
 # 4. This site.

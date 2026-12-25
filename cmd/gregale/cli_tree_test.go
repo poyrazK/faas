@@ -43,6 +43,8 @@ var cliTreeVerbs = []string{
 	"convert",
 	// `ai credit buy` starts a checkout for prepaid AI credit (ADR-20261223123851).
 	"buy",
+	// `agent offer charge waive` takes a run's charge off a customer's bill (ADR-20261222164500).
+	"waive",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
