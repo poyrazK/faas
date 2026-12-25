@@ -498,6 +498,42 @@ A dry run named paths, not changes, and a sync took everything or nothing.
 - **SDKs.** `only`, `leftOut` / `left_out` / `LeftOut`, and `version` on
   planned pulls. No diff text: a program compares files itself.
 
+### Between two sandboxes (amendment 16, owner 2026-12-25)
+
+An agent on a remote connection has no local directory, and one that forked a
+session to try things had no way to bring a fork's work back.
+`gregale sandbox session transfer <from> <to>` and the MCP tool
+`gregale_transfer_sandbox_files` (listed on remote connections too) bring one
+session's file changes into another. Both run `pkg/sandboxtransfer`.
+
+- **One way, three-way.** The target is planned as the local side of a pull:
+  what changed only in the source is written or deleted, what changed only in
+  the target stays (`kept`), and a path changed in both stops it with nothing
+  changed. `--on-conflict from|to` picks a side; a path decided `to` is
+  recorded as seen, so it is not reported again until the source changes it.
+  `--only`, bulk-delete holds and dry runs are the sync's.
+- **The common state** is the newest of: the record of the last transfer
+  between the two, kept in both, and a fork point, the source's manifest
+  written just before `sandbox session fork` or the MCP fork tool forks a
+  running session (four are kept). A fork carries both kinds along, so a fork
+  and its source, two forks, or a fork's fork find one. A paused session, or
+  a fork made through the bare API, has no fork point: every differing file
+  is then a conflict and the answer says `first`.
+- **Where records live.** In the sandbox, as
+  `/workspace/.gregale-sync-<uuid>/record.json.gz`: a name every released
+  guest already leaves out of manifests, archives and diffs, so this needs no
+  new guest, gateway route or table. A sandbox could forge its record, but
+  versions are content hashes: it can make its own version win only over a
+  file whose contents it already knows.
+- **Data path.** The source's fetch stream is rewritten into the target's
+  apply stream as it passes (`wsync.Relay`), each file checked against its
+  planned version, and nothing is kept in between. An MCP call compares at
+  most 50,000 files a side and sends at most 256 MiB, because a remote one
+  runs in our MCP server; the CLI has the sync's limits. Both sessions must
+  be readable by the caller's own credential.
+- **Not included.** Merging edits of one text file (the tool tells the agent
+  how to join them), empty directories, chunked large files, and the SDKs.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
