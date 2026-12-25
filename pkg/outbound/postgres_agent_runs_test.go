@@ -24,7 +24,11 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
+		-- ADR-20261224160500: claiming a run reads whether its owner is blocked.
+		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, status text NOT NULL DEFAULT 'active',
+			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
@@ -199,22 +203,30 @@ func TestPostgresAgentRunsAuthorizeAndCap(t *testing.T) {
 	}
 
 	expires := time.Now().Add(time.Minute)
+	var refusal AgentRunSpendDecision
 	reserve := func(lease string, cost int64, until time.Time) bool {
 		t.Helper()
-		fits, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
+		decision, err := a.ReserveAgentRunSpend(ctx, run.ID, account, lease, 1000, cost, until)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fits
+		refusal = decision
+		return decision.Granted
 	}
 	if !reserve("lease-a", 600, expires) || reserve("lease-b", 600, expires) {
 		t.Fatal("two reservations passed the cap together")
+	}
+	if refusal.LeftMillicents != 1000 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 600 of 1000 held = %+v", refusal)
 	}
 	if err := a.SettleAgentRunSpend(ctx, run.ID, "lease-a", 300); err != nil {
 		t.Fatal(err)
 	}
 	if !reserve("lease-c", 600, expires) || reserve("lease-d", 200, expires) {
 		t.Fatal("settled spend plus reservations was not the cap")
+	}
+	if refusal.LeftMillicents != 700 || refusal.HeldMillicents != 600 {
+		t.Fatalf("refusal with 300 spent and 600 held = %+v", refusal)
 	}
 	if err := a.ReleaseAgentRunSpend(ctx, "lease-c"); err != nil {
 		t.Fatal(err)

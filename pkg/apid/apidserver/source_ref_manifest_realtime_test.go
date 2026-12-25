@@ -77,3 +77,27 @@ func TestSourceRefBindsRealtimeTriggerWithoutApp(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261019102657 — a project apply takes no triggers from a manifest, so
+// it refuses a realtime trigger that names no app. A Git deploy loads the same
+// manifest and attaches the trigger.
+func TestProjectSourceManifestRefusesRealtimeTriggerWithoutApp(t *testing.T) {
+	archive := agentSourceArchive(t, map[string]string{"gregale.yaml": `realtime:
+  endpoints:
+    - slug: handoffs
+      auth: none
+      consumer_groups:
+        - {channel: agent-inbox, name: slices}
+triggers:
+  - kind: realtime
+    slug: agent-inbox
+    config: {endpoint: handoffs, channel: agent-inbox, group: slices}
+`}, false)
+	app := state.App{Slug: "shop", Type: state.AppTypeApp}
+	if _, problem := loadProjectSourceManifest(archive, app, api.PlanPro, manifestAgents{}); problem == nil || !strings.Contains(problem.Detail, "names no app") {
+		t.Fatalf("project apply = %+v, want a refusal naming the trigger", problem)
+	}
+	if m, problem := loadSourceRefManifest(archive, app, api.PlanPro, manifestAgents{}); problem != nil || len(m.Triggers) != 1 || !m.Triggers[0].Targets("shop") {
+		t.Fatalf("git deploy = %+v, %+v; want the trigger", m, problem)
+	}
+}
