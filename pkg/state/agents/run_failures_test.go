@@ -6,6 +6,7 @@ package agents_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -109,7 +110,7 @@ func TestRunFailures(t *testing.T) {
 	if g := read(7).Groups[0]; g.Resolved || g.Runs != 7 || g.LastVersion != 2 {
 		t.Fatalf("not open again: %+v", g)
 	}
-	if _, err := s.RunFailures(ctx, other, "triage", 7); err != agents.ErrNotFound {
+	if _, err := s.RunFailures(ctx, other, "triage", 7); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("another account: %v", err)
 	}
 }
