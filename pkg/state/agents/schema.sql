@@ -349,6 +349,7 @@ CREATE TABLE sandbox_sessions (
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
  placed_instance_id text,
  requires_app_read boolean NOT NULL DEFAULT false,
+ identity_name text,
  pinned_template_rootfs_key text,
  pinned_registry_rootfs_key text,
  pinned_template_start_cmd text,
