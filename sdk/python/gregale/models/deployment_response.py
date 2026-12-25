@@ -50,6 +50,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
     from ..models.build_plan import BuildPlan
+    from ..models.canary_audience_request import CanaryAudienceRequest
     from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.database_switch import DatabaseSwitch
     from ..models.deployment_cache_preflight import DeploymentCachePreflight
@@ -288,7 +289,10 @@ class DeploymentResponse:
     Action ${{ github.event.pull_request.number }}). NULL for push-to-main with no inferred PR."""
     canary_preset: DeploymentResponseCanaryPreset | Unset = UNSET
     """Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment
-    path."""
+    path; `custom` is a ladder given in the request, or one that starts with a customer stage."""
+    canary_audience: CanaryAudienceRequest | Unset = UNSET
+    """A customer stage: only these customers get the new release first, then the canary continues to everyone.
+    Preview."""
     canary_step: int | Unset = UNSET
     """Current zero-based canary ladder step."""
     canary_total_steps: int | Unset = UNSET
@@ -651,6 +655,10 @@ class DeploymentResponse:
         if not isinstance(self.canary_preset, Unset):
             canary_preset = self.canary_preset
 
+        canary_audience: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_audience, Unset):
+            canary_audience = self.canary_audience.to_dict()
+
         canary_step = self.canary_step
 
         canary_total_steps = self.canary_total_steps
@@ -851,6 +859,8 @@ class DeploymentResponse:
             field_dict["pr_number"] = pr_number
         if canary_preset is not UNSET:
             field_dict["canary_preset"] = canary_preset
+        if canary_audience is not UNSET:
+            field_dict["canary_audience"] = canary_audience
         if canary_step is not UNSET:
             field_dict["canary_step"] = canary_step
         if canary_total_steps is not UNSET:
@@ -886,6 +896,7 @@ class DeploymentResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
         from ..models.build_plan import BuildPlan
+        from ..models.canary_audience_request import CanaryAudienceRequest
         from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.database_switch import DatabaseSwitch
         from ..models.deployment_cache_preflight import DeploymentCachePreflight
@@ -1478,6 +1489,13 @@ class DeploymentResponse:
         else:
             canary_preset = check_deployment_response_canary_preset(_canary_preset)
 
+        _canary_audience = d.pop("canary_audience", UNSET)
+        canary_audience: CanaryAudienceRequest | Unset
+        if isinstance(_canary_audience, Unset):
+            canary_audience = UNSET
+        else:
+            canary_audience = CanaryAudienceRequest.from_dict(_canary_audience)
+
         canary_step = d.pop("canary_step", UNSET)
 
         canary_total_steps = d.pop("canary_total_steps", UNSET)
@@ -1669,6 +1687,7 @@ class DeploymentResponse:
             deployed_by=deployed_by,
             pr_number=pr_number,
             canary_preset=canary_preset,
+            canary_audience=canary_audience,
             canary_step=canary_step,
             canary_total_steps=canary_total_steps,
             canary_step_started_at=canary_step_started_at,
