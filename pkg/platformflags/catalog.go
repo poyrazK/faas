@@ -140,6 +140,11 @@ const (
 	// base as a shared drive0, instead of a full rootfs, for the accounts it
 	// releases (ADR-20261205152258).
 	UpstreamSharedBases = "upstream_shared_bases"
+	// SharedSandboxImages lets sandbox sessions and image runs of the accounts
+	// it releases start from one prepared copy of a public image, shared
+	// across accounts, and has imaged prepare popular images ahead of time
+	// (ADR-20261225133000).
+	SharedSandboxImages = "shared_sandbox_images"
 	// PostgresCustomRoles releases custom group roles on managed databases
 	// (ADR-20261116213000): the roles API and CLI.
 	PostgresCustomRoles = "postgres_custom_roles"
@@ -785,6 +790,15 @@ var catalog = []Spec{
 		ADR:         "ADR-20261205152258",
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         SharedSandboxImages,
+		Label:       "Shared sandbox images",
+		Description: "Start sandboxes and image runs of the accounts it releases from one prepared copy of a public registry image, shared across accounts, instead of downloading and preparing it per account. An image pulled with a registry credential always stays the account's own. While the kill switch is on, imaged also prepares the popular images in pkg/api/shared_images.go ahead of time. Off, each account prepares its own copy, as before; runner jobs already on a shared copy keep it.",
+		ADR:         "ADR-20261225133000",
+		Consumers:   []string{"imaged"},
+		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 	},
 	{
