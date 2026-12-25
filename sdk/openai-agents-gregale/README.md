@@ -1,8 +1,8 @@
 # openai-agents-gregale
 
-Gregale sandbox sessions as an [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) sandbox client for Python, the twin of [`@gregale/agents-sandbox`](../agents-sandbox). Your agent's model calls stay in your process. Its shell and file tools run in a Firecracker microVM on Gregale.
+Gregale sandbox sessions as an [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) sandbox client for Python, the twin of [`@gregale/agents-sandbox`](https://github.com/poyrazK/faas/tree/main/sdk/agents-sandbox). Your agent's model calls stay in your process. Its shell and file tools run in a Firecracker microVM on Gregale.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```python
 from agents import Runner

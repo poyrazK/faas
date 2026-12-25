@@ -926,6 +926,17 @@ jobs:
           else
             echo "no change to examples/doc-summary-service"
           fi
+      # A sandbox for five agent frameworks, each through its real package
+      # with a local fake model: no key and no billed call.
+      - name: sandbox agent framework examples
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^(examples/sandbox-agents/|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+            make test-sandbox-agents-example
+          else
+            echo "no change to examples/sandbox-agents"
+          fi
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1
         env:
