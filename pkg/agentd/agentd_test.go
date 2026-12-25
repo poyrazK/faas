@@ -229,7 +229,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225072138100_agent_run_results.sql",
+		"20261225103829100_agent_run_results.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

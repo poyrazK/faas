@@ -57,11 +57,14 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
+For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
+[Use a sandbox from your agent framework](sandbox-agent-frameworks.md).
+
 Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
 **Installing during the beta.** The packages are not on npm or PyPI yet.
-Download them with the CLI, all at version `0.1.0-beta.1` (`0.1.0b1` for
+Download them with the CLI, all at version `0.1.0-beta.2` (`0.1.0b2` for
 Python). The CLI checks each file's checksum:
 
 ```sh
@@ -73,11 +76,11 @@ The framework packages need the E2B client at the same version, so
 install them together in one command:
 
 ```sh
-npm install ./gregale-sandbox-e2b-0.1.0-beta.1.tgz ./gregale-mastra-sandbox-0.1.0-beta.1.tgz
+npm install ./gregale-sandbox-e2b-0.1.0-beta.2.tgz ./gregale-mastra-sandbox-0.1.0-beta.2.tgz
 ```
 
 ```sh
-pip install ./gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl ./openai_agents_gregale-0.1.0b1-py3-none-any.whl
+pip install ./gregale_sandbox_e2b-0.1.0b2-py3-none-any.whl ./openai_agents_gregale-0.1.0b2-py3-none-any.whl
 ```
 
 `@gregale/agents-sandbox` stands alone and needs no E2B client file.
@@ -248,6 +251,8 @@ it saw and a docs link.
   billed per running second against your plan's included GB-hours, then at
   $0.05 per GB-hour. It counts toward your spend cap.
 - Paused and frozen time is free.
+- A hosted agent run's own VM is billed the same way, as sandbox running
+  time. A session the run opens is billed as a session.
 - Paused-session storage is measured but not billed yet. Once it is, storage
   beyond the free amount above costs $0.03 per GiB-month.
 

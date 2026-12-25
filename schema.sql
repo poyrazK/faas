@@ -43103,6 +43103,30 @@ COMMENT ON COLUMN public.agent_run_approvals.reason IS 'ADR-20261027090016 amend
 
 
 --
+-- Name: agent_run_billing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_billing (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    metered_mb_ms bigint NOT NULL,
+    billed_mb_ms bigint NOT NULL,
+    metered_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_billing_check CHECK (((billed_mb_ms >= 0) AND (billed_mb_ms <= metered_mb_ms))),
+    CONSTRAINT agent_run_billing_metered_mb_ms_check CHECK ((metered_mb_ms >= 0)),
+    CONSTRAINT agent_run_billing_mode_check CHECK ((mode = ANY (ARRAY['off'::text, 'shadow'::text, 'live'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_billing; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_billing IS 'ADR-20261214155209 amendment 3: agent runs whose measured compute (agent_run_usage) apid has metered into usage_minutes (meter_kind sandbox), once each; apid is the only writer.';
+
+
+--
 -- Name: agent_run_capability_decisions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43458,7 +43482,7 @@ CREATE TABLE public.agent_run_usage (
 -- Name: TABLE agent_run_usage; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.agent_run_usage IS 'ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd''s usage frame; not billed yet.';
+COMMENT ON TABLE public.agent_run_usage IS 'ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd''s usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).';
 
 
 --
@@ -57001,6 +57025,7 @@ CREATE TABLE public.executions (
     environment_id uuid,
     output_expired_at timestamp with time zone,
     start_path text,
+    network_allow text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT executions_artifacts_check CHECK (((octet_length(artifacts) = 0) OR ((status = 'succeeded'::text) AND (octet_length(artifacts) <= max_output_bytes)))),
     CONSTRAINT executions_class_timeout_ms_check CHECK (((timeout_ms >= 100) AND (((execution_class = 'standard'::text) AND (timeout_ms <= 30000)) OR ((execution_class = 'extended'::text) AND (timeout_ms <= 300000))))),
     CONSTRAINT executions_cpu_millicores_check CHECK ((cpu_millicores = ANY (ARRAY[250, 500, 1000]))),
@@ -57017,7 +57042,7 @@ CREATE TABLE public.executions (
     CONSTRAINT executions_lifecycle_order_check CHECK ((((started_at IS NULL) OR (started_at >= created_at)) AND ((finished_at IS NULL) OR (finished_at >= created_at)) AND ((started_at IS NULL) OR (finished_at IS NULL) OR (finished_at >= started_at)) AND ((cancel_requested_at IS NULL) OR (cancel_requested_at >= created_at)) AND ((lease_expires_at IS NULL) OR (lease_expires_at > updated_at)))),
     CONSTRAINT executions_max_output_bytes_check CHECK (((max_output_bytes >= 1024) AND (max_output_bytes <= 16777216))),
     CONSTRAINT executions_memory_mb_check CHECK ((memory_mb = ANY (ARRAY[128, 256, 512, 1024]))),
-    CONSTRAINT executions_network_mode_check CHECK ((network_mode = 'none'::text)),
+    CONSTRAINT executions_network_policy_check CHECK ((((network_mode = 'none'::text) AND (cardinality(network_allow) = 0)) OR ((network_mode = 'allowlist'::text) AND ((cardinality(network_allow) >= 1) AND (cardinality(network_allow) <= 20))))),
     CONSTRAINT executions_output_budget_check CHECK (((((octet_length(stdout) + octet_length(stderr)) + result_bytes) + octet_length(artifacts)) <= max_output_bytes)),
     CONSTRAINT executions_pids_max_check CHECK ((pids_max = 64)),
     CONSTRAINT executions_profile_check CHECK (((profile = 'standard'::text) OR ((profile = 'python-data-v1'::text) AND (runtime = 'python313'::text)))),
@@ -86721,6 +86746,14 @@ ALTER TABLE public.agent_run_approvals
 
 
 --
+-- Name: agent_run_billing agent_run_billing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_billing
+    ADD CONSTRAINT agent_run_billing_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_callbacks agent_run_callbacks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106948,6 +106981,13 @@ CREATE INDEX agent_run_timelines_finished_idx ON public.agent_run_timelines USIN
 --
 
 CREATE INDEX agent_run_usage_account_idx ON public.agent_run_usage USING btree (account_id, recorded_at DESC);
+
+
+--
+-- Name: agent_run_usage_recorded_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_usage_recorded_idx ON public.agent_run_usage USING btree (recorded_at);
 
 
 --
@@ -133242,6 +133282,14 @@ ALTER TABLE ONLY public.agent_run_approvals
 
 ALTER TABLE ONLY public.agent_run_approvals
     ADD CONSTRAINT agent_run_approvals_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_billing agent_run_billing_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_billing
+    ADD CONSTRAINT agent_run_billing_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

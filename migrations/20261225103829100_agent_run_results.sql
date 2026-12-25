@@ -1,4 +1,4 @@
--- filename: 20261225072138100_agent_run_results.sql
+-- filename: 20261225103829100_agent_run_results.sql
 -- migration-compat: expand
 -- ADR-20261224190100: checked results, GitHub results and budget stops. The
 -- columns are nullable and rewrite nothing. Each CHECK is added NOT VALID and

@@ -249,7 +249,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225072138100_agent_run_results.sql"} {
+		"20261225103829100_agent_run_results.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -200,7 +200,7 @@ type ExecutionRestoreOutcome struct {
 	RequestedMethod fcvm.WakeMethod
 }
 
-// RestoreExecution creates the fresh networkless VM and returns only its
+// RestoreExecution creates the fresh execution VM and returns only its
 // lifecycle identity. The caller must subsequently use ExecuteExecution for
 // source/input delivery; this RPC never carries either field.
 func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRequest) (*ExecutionRestoreOutcome, error) {
@@ -217,10 +217,15 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 	} else if req.LeaseToken != "" {
 		return nil, fmt.Errorf("sched: execution lease fence requires outbound integration grants")
 	}
+	egressAllow, err := executionEgressAllow(req)
+	if err != nil {
+		return nil, err
+	}
 	fields, _ := wire.FromContext(ctx)
 	ctx = wire.WithCorrelationOutgoing(ctx, fields)
 	wireReq := &vmmdpb.RestoreExecutionRequest{
-		Instance: req.ID, AccountId: req.AccountID, Plan: string(req.Plan),
+		EgressAllow: egressAllow,
+		Instance:    req.ID, AccountId: req.AccountID, Plan: string(req.Plan),
 		Runtime: string(req.Runtime), KernelKey: req.KernelKey, BaseKey: req.BaseKey,
 		LayerKey: req.LayerKey, VcpuCount: int32(req.VcpuCount),
 		MemSizeMib: int32(req.MemSizeMiB), CpuMillicores: int32(req.CPUMillicores),
@@ -249,7 +254,33 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 	if err != nil {
 		return nil, liftErr(err)
 	}
+	if len(egressAllow) > 0 && !resp.GetEgressApplied() {
+		// A vmmd from before allowlists booted a guest without a network.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wire.DefaultGRPCDeadline())
+		defer cancel()
+		return nil, errors.Join(errors.New("sched: vmmd did not apply the execution's network allowlist"), c.Destroy(cleanupCtx, req.ID))
+	}
 	return &ExecutionRestoreOutcome{Instance: resp.GetInstance(), LeaseUID: int(resp.GetLeaseUid()), Method: fcvm.WakeMethod(resp.GetMethod()), RequestedMethod: fcvm.WakeMethod(resp.GetRequestedMethod())}, nil
+}
+
+// executionEgressAllow is the network allowlist to send for req, or nil for a
+// Run without a network. The mode and the names must agree, and an allowlist
+// Run has no snapshot to restore (ADR-20261224160000 §3).
+func executionEgressAllow(req ExecutionRestoreRequest) ([]string, error) {
+	if req.NetworkMode != api.ExecutionNetworkAllowlist {
+		if len(req.NetworkAllow) > 0 {
+			return nil, errors.New("sched: execution network names require the allowlist mode")
+		}
+		return nil, nil
+	}
+	if req.Snapshot.StorageKey != "" || req.Snapshot.VMStateStorageKey != "" || req.Snapshot.VMStatePath != "" {
+		return nil, errors.New("sched: an allowlist execution cannot restore a networkless snapshot")
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(req.NetworkAllow)
+	if err != nil {
+		return nil, fmt.Errorf("sched: execution network: %w", err)
+	}
+	return allow, nil
 }
 
 // LogReceiver is the per-instance callback the vmmd Logs RPC hands

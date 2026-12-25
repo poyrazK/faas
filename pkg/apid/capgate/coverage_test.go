@@ -37,10 +37,10 @@ var (
 )
 
 // pathConstants resolves literal paths and suffixes appended to previously
-// declared paths in pkg/apid and pkg/api.
+// declared paths in pkg/apid, pkg/api and pkg/tenantoauth.
 func pathConstants(t *testing.T, root string) map[string]string {
 	out := map[string]string{}
-	for _, dir := range []string{filepath.Join(root, "pkg", "apid"), filepath.Join(root, "pkg", "api")} {
+	for _, dir := range []string{filepath.Join(root, "pkg", "apid"), filepath.Join(root, "pkg", "api"), filepath.Join(root, "pkg", "tenantoauth")} {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
