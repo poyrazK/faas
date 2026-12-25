@@ -747,7 +747,7 @@ jobs:
           packages-dir: dist-pypi/
 
   # The sandbox SDKs (E2B-compatible clients and framework adapters) publish
-  # only while PUBLISH_SANDBOX_SDKS is 'true'. All ten share
+  # only while PUBLISH_SANDBOX_SDKS is 'true'. All eleven share
   # sdk/SANDBOX_SDK_VERSION; a version already on a registry is left alone.
   # See sdk/README-publishing.md.
   pack-sandbox-sdks:
