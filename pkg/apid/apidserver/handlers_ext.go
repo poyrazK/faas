@@ -255,7 +255,7 @@ func validatePerInstanceConcurrency(requested int, acct state.Account, app state
 }
 
 // validateSpareInstances bounds scaling_policy.spare_instances
-// (ADR-20261225150000). Keeping the stored value always works, so editing
+// (ADR-20261225153000). Keeping the stored value always works, so editing
 // another policy field never fails after a downgrade; the scheduler caps what
 // a stored value does.
 func validateSpareInstances(sp *api.ScalingPolicy, plan api.Plan, app state.App, req *api.UpdateAppRequest) *api.Problem {

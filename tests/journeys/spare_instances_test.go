@@ -8,7 +8,7 @@ import (
 
 // TestSpareInstances sets --spare-instances, keeps light traffic on the app
 // and expects one instance more than it needs. When the traffic stops the
-// spare instance must not hold the app awake (row 43, ADR-20261225150000).
+// spare instance must not hold the app awake (row 43, ADR-20261225153000).
 func TestSpareInstances(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()

@@ -2,7 +2,7 @@ package api
 
 import "testing"
 
-// adr: 20261225150000
+// adr: 20261225153000
 func TestValidateSpareInstances(t *testing.T) {
 	for _, tc := range []struct {
 		name              string

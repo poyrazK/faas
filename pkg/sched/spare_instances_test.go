@@ -1,4 +1,4 @@
-// adr: 20261225150000 — spare instances follow load and never keep an app awake.
+// adr: 20261225153000 — spare instances follow load and never keep an app awake.
 
 package sched_test
 

@@ -361,7 +361,7 @@ func TestReader_RequestRatesPerSecondAt(t *testing.T) {
 	}
 }
 
-// adr: 20261225150000 — another environment's instances and stale samples are
+// adr: 20261225153000 — another environment's instances and stale samples are
 // not the app's load.
 func TestReaderAppLoad(t *testing.T) {
 	now := time.Now()

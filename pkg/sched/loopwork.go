@@ -89,8 +89,10 @@ const (
 	workFloor   workKind = "floor"
 	workPrewarm workKind = "prewarm"
 	// workSpare keeps spare_instances ready above demand
-	// (ADR-20261225150000). It waits on boots like the triggers above.
+	// (ADR-20261225153000). It only measures load.
 	workSpare workKind = "spare_instances"
+	// workSpareAdmit boots one app's missing spare instances.
+	workSpareAdmit workKind = "spare_instances_admit"
 	// workRetention is the hourly instance, dead-letter and cron-history
 	// retention; workWorkflowRetention and workTriggersRetention are their
 	// siblings (ADR 20261103131546).
@@ -139,7 +141,7 @@ var workKinds = []workKind{
 	workWorkflowDispatch, workWorkflowSchedules, workWorkflowAgentRuns, workTriggerDispatch, workQueuePushDispatch, workBrokerTriggerDispatch, workEventFanout,
 	workReaper, workAdoptionReport, workRehearsalFault, workRehearsalSuspend, workRehearsalSweep, workWorkerRecovery, workWorkerRecoverySweep,
 	workAppWake, workRuntimeConfigRestart, workWatchdog, workInvocationsRetention,
-	workTargets, workFloor, workPrewarm, workSpare, workRetention, workWorkflowRetention, workTriggersRetention,
+	workTargets, workFloor, workPrewarm, workSpare, workSpareAdmit, workRetention, workWorkflowRetention, workTriggersRetention,
 	workAppPark, workAppDelete,
 	workInstanceFailure, workJobsReaper, workCronFireNow,
 	workCronSweep, workRecentLoad, workOperatorIntents, workHeartbeat,
@@ -245,6 +247,9 @@ var workSpecs = map[workKind]workSpec{
 	workFloor:   {slots: 1, overflow: overflowDrop},
 	workPrewarm: {slots: 1, overflow: overflowDrop},
 	workSpare:   {slots: 1, overflow: overflowDrop},
+	// Keyed by app. A dropped or coalesced one is asked for again by the next
+	// second's tick.
+	workSpareAdmit: {slots: 8, overflow: overflowDrop},
 	// One pass of each retention at a time; a tick while one runs
 	// coalesces, and the next pass carries on where it stopped.
 	workRetention:         {slots: 1, overflow: overflowDrop},

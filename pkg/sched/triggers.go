@@ -84,7 +84,7 @@ const (
 	TriggerPrewarm = "prewarm"
 
 	// TriggerSpare — an instance above current demand, kept ready by the app's
-	// spare_instances (ADR-20261225150000).
+	// spare_instances (ADR-20261225153000).
 	TriggerSpare = "spare"
 
 	// TriggerAppRestart — explicit customer-requested app restart. The

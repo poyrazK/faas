@@ -2587,16 +2587,11 @@ func (e *Engine) EnsureWake(ctx context.Context, appID, trigger string) (CoordOu
 // placement, plan, RAM and wake-rate gates. The returned count is the number
 // of instances actually admitted.
 func (e *Engine) Prewarm(ctx context.Context, appID string, count int) (int, error) {
-	return e.reachCapacity(ctx, appID, count, TriggerPrewarm)
-}
-
-// reachCapacity is Prewarm for any trigger that states a target capacity.
-func (e *Engine) reachCapacity(ctx context.Context, appID string, count int, trigger string) (int, error) {
 	if count <= 0 {
 		return 0, nil
 	}
 	if e == nil || e.ledger == nil {
-		return 0, fmt.Errorf("sched: %s: admission ledger unavailable", trigger)
+		return 0, fmt.Errorf("sched: prewarm: admission ledger unavailable")
 	}
 	selected, err := e.resolveWakeEnvironment(ctx, appID, nil)
 	if err != nil {
@@ -2614,7 +2609,7 @@ func (e *Engine) reachCapacity(ctx context.Context, appID string, count int, tri
 		if batch > api.ScaleUpMaxBurstPerTick {
 			batch = api.ScaleUpMaxBurstPerTick
 		}
-		results, err := e.AdmitInstances(ctx, appID, ScopeFrom(ctx), trigger, batch)
+		results, err := e.AdmitInstances(ctx, appID, ScopeFrom(ctx), TriggerPrewarm, batch)
 		batchAdmitted := 0
 		for _, result := range results {
 			if !result.AtCapacity && result.InstanceID != "" {

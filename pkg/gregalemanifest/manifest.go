@@ -1135,7 +1135,7 @@ type ScalingConfig struct {
 	//	  per_instance_concurrency: 2
 	PerInstanceConcurrency int `yaml:"per_instance_concurrency,omitempty"`
 	// SpareInstances keeps this many ready instances above what current
-	// requests need, while the app is serving (ADR-20261225150000). Pro and
+	// requests need, while the app is serving (ADR-20261225153000). Pro and
 	// Scale only; spare instances are billed as running instances.
 	//
 	//	scaling:

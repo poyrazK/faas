@@ -11,7 +11,7 @@ import (
 )
 
 // spare_instances.go keeps scaling_policy.spare_instances ready instances
-// above what an app's current requests need (ADR-20261225150000).
+// above what an app's current requests need (ADR-20261225153000).
 //
 // Spare capacity is a floor that follows load. The one-second tick measures
 // demand and admits what is missing; the reaper reads the same floor, so it
@@ -222,32 +222,79 @@ func spareAppFor(app state.App, plan api.Plan) (spareApp, bool) {
 	return spareApp{id: app.ID, spare: spare, max: maxInstances, perInstance: perInstance}, true
 }
 
-// runSpareInstances measures each app's load and admits the spare instances
-// it is short of. Admissions go through the engine's ordinary gates, so the
-// plan, the app's own maximum, RAM and spend caps all still apply.
+// runSpareInstances measures each app's load and hands the apps that are short
+// of spare instances to workSpareAdmit. Boots never hold this pass, so one slow
+// app delays neither the load readings nor another app's spare instances.
 func (l *Loop) runSpareInstances(ctx context.Context) {
 	reader, ok := l.instanceActivity.(AppLoadReader)
 	if !ok {
 		return
 	}
 	now := l.now()
+	ledger := l.engine.Ledger()
 	for _, app := range l.spare.list() {
 		inflight, requests, reported := reader.AppLoad(app.id, app.skip, now)
+		serving := ledger.servingEnvironmentConcurrency(app.id, "", true)
 		// Requests still waiting at the gateway are load no instance reports.
-		if waiting, seen := l.recentLoad.RecentInflight(app.id, now); seen {
-			inflight = max(inflight, waiting)
+		// Its count covers every environment of the app, so it is production's
+		// only while nothing else of the app runs.
+		if serving > 0 && serving == ledger.Concurrency(app.id) {
+			if waiting, seen := l.recentLoad.RecentInflight(app.id, now); seen {
+				inflight = max(inflight, waiting)
+			}
 		}
 		floor, held := l.spare.observe(app, now, inflight, requests, reported)
-		if held || floor <= l.engine.Ledger().servingEnvironmentConcurrency(app.id, "", true) {
+		if held || floor <= serving {
 			continue
 		}
-		reached, err := l.engine.reachCapacity(ctx, app.id, floor, TriggerSpare)
-		if errors.Is(err, context.Canceled) {
-			return
-		}
-		if err != nil {
-			l.log.Info("spare instances: admission refused; will retry", "app", app.id, "want", floor, "err", err)
-		}
-		l.spare.settle(app.id, now, err == nil && reached > 0)
+		l.submitWork(workSpareAdmit, app.id, func() { l.admitSpareInstances(ctx, app.id, floor) })
 	}
+}
+
+func (l *Loop) admitSpareInstances(ctx context.Context, appID string, floor int) {
+	reached, err := l.engine.admitSpare(ctx, appID, floor)
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if err != nil {
+		l.log.Info("spare instances: admission refused; will retry", "app", appID, "want", floor, "err", err)
+	}
+	l.spare.settle(appID, l.now(), err == nil && reached)
+}
+
+// admitSpare brings appID's production up to count instances and reports
+// whether it got there. It names the deployment, as the gateway's own scale-out
+// does: an unnamed admission is a request's wake, which stops at min_instances,
+// spends the app's wake allowance and starts the scale-out cooldown that real
+// traffic would then wait for. The plan, the app's maximum, RAM and spend caps
+// still apply, and a release in an OOM backoff gets nothing.
+func (e *Engine) admitSpare(ctx context.Context, appID string, count int) (bool, error) {
+	selected, err := e.resolveWakeEnvironment(ctx, appID, nil)
+	if err != nil {
+		return false, err
+	}
+	if retryAfter, active := e.oomBackoff.active(selected.deployment.ID, time.Now()); active {
+		return false, errWorkloadOOMBackoff(retryAfter)
+	}
+	missing := count - selected.concurrency(e.ledger)
+	if missing <= 0 {
+		return true, nil
+	}
+	ctx = withWakeEnvironment(ctx, selected)
+	results := make([]WakeResult, min(missing, api.ScaleUpMaxBurstPerTick))
+	errs := make([]error, len(results))
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() {
+			results[i], errs[i] = e.AdmitInstance(ctx, appID, selected.deployment.ID, ScopeFrom(ctx), TriggerSpare)
+		})
+	}
+	wg.Wait()
+	admitted := 0
+	for _, r := range results {
+		if !r.AtCapacity && r.InstanceID != "" {
+			admitted++
+		}
+	}
+	return admitted == len(results), errors.Join(errs...)
 }

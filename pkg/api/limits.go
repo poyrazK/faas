@@ -7016,7 +7016,7 @@ type Limits struct {
 	MaxMinInstances int // Free 0, Hobby 1, Pro 3, Scale 10
 
 	// SpareInstancesMax bounds scaling_policy.spare_instances
-	// (ADR-20261225150000), the ready instances an app keeps above current
+	// (ADR-20261225153000), the ready instances an app keeps above current
 	// demand while it is serving. The values follow MaxMinInstances: both are
 	// resident RAM against the §6.2-2 ceiling. 0 means the plan has none.
 	SpareInstancesMax int // Free 0, Hobby 0, Pro 3, Scale 10
@@ -10533,7 +10533,7 @@ const (
 	MaxFloorBackoffSeconds = 60
 
 	// SpareInstancesWindow is how long an app's busiest recent moment holds
-	// its spare instances (ADR-20261225150000). Traffic with gaps shorter
+	// its spare instances (ADR-20261225153000). Traffic with gaps shorter
 	// than this does not start and stop them.
 	SpareInstancesWindow = time.Minute
 	// SpareInstancesBusySamples is how many one-second readings one request

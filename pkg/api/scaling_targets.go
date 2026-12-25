@@ -287,7 +287,7 @@ func ValidatePerInstanceConcurrency(plan Plan, requested int) *Problem {
 }
 
 // ValidateSpareInstances bounds scaling_policy.spare_instances
-// (ADR-20261225150000) to the plan's SpareInstancesMax and below the app's
+// (ADR-20261225153000) to the plan's SpareInstancesMax and below the app's
 // instance ceiling: a spare instance that can never start would be a setting
 // that silently does nothing.
 func ValidateSpareInstances(plan Plan, requested, maxInstances int) *Problem {

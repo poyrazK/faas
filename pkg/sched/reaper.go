@@ -143,7 +143,7 @@ type InstanceInfo struct {
 	// MinInstances remains the effective floor consulted by the selectors.
 	PrewarmMinInstances int
 	// SpareMinInstances is what current demand plus the app's spare_instances
-	// hold ready (ADR-20261225150000); 0 while the app is quiet.
+	// hold ready (ADR-20261225153000); 0 while the app is quiet.
 	SpareMinInstances int
 	// DeploymentID carries the immutable runtime policy selection.
 	DeploymentID  string

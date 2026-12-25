@@ -2607,7 +2607,7 @@ type ScalingPolicy struct {
 	// also clamps a value a plan downgrade left above the bound.
 	PerInstanceConcurrency int
 	// SpareInstances is how many ready instances the app keeps above current
-	// demand while it is serving (ADR-20261225150000). Readers cap it at the
+	// demand while it is serving (ADR-20261225153000). Readers cap it at the
 	// plan's SpareInstancesMax, so a downgrade does not leave it running.
 	SpareInstances int
 	// Timezone is the IANA zone every schedule's cron is evaluated in

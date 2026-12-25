@@ -8,7 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// adr: 20261225150000
+// adr: 20261225153000
 func TestValidateSpareInstancesForApp(t *testing.T) {
 	stored := state.App{MaxConcurrency: 1, ScalingPolicy: &state.ScalingPolicy{SpareInstances: 3}}
 	raised := 4

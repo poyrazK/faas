@@ -8,7 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// SpareDemand exposes the spare_instances load window (ADR-20261225150000).
+// SpareDemand exposes the spare_instances load window (ADR-20261225153000).
 type SpareDemand struct{ d spareDemand }
 
 func (s *SpareDemand) Observe(now time.Time, inflight int64, requests uint64, reported bool) {
@@ -22,5 +22,11 @@ func SpareAppFor(app state.App, plan api.Plan) (spare, perInstance, maxInstances
 	return a.spare, a.perInstance, a.max
 }
 
-// RunSpareInstances runs one spare_instances tick.
-func (l *Loop) RunSpareInstances(ctx context.Context) { l.runSpareInstances(ctx) }
+// RunSpareInstances runs one spare_instances tick and waits for its boots.
+func (l *Loop) RunSpareInstances(ctx context.Context) {
+	l.runSpareInstances(ctx)
+	l.workPool().wg.Wait()
+}
+
+// StartSpareInstances runs one tick without waiting for its boots.
+func (l *Loop) StartSpareInstances(ctx context.Context) { l.runSpareInstances(ctx) }
