@@ -93,7 +93,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_database_plans VALIDATE CONSTRAINT project_environment_clone_postgres_database_plans_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_database_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_plans_key_id_che;
+ALTER TABLE project_environment_clone_postgres_database_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_plans_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -107,7 +107,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_database_sql_pins VALIDATE CONSTRAINT project_environment_clone_postgres_database_sql_p_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_database_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_sql_pi_key_id_ch;
+ALTER TABLE project_environment_clone_postgres_database_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_database_sql_pi_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -135,7 +135,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_membership_plans VALIDATE CONSTRAINT project_environment_clone_postgres_membership_pla_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_membership_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_membership_plan_key_id_ch;
+ALTER TABLE project_environment_clone_postgres_membership_plans DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_membership_plan_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -163,7 +163,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_target_sql_pins VALIDATE CONSTRAINT project_environment_clone_postgres_target_sql_pin_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_target_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_target_sql_pins_key_id_ch;
+ALTER TABLE project_environment_clone_postgres_target_sql_pins DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_target_sql_pins_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -177,7 +177,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_verification_attempts VALIDATE CONSTRAINT project_environment_clone_postgres_verification_a_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_verification_attempts DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verification_at_key_id_ch;
+ALTER TABLE project_environment_clone_postgres_verification_attempts DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verification_at_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -191,7 +191,7 @@ END $fix$;
 ALTER TABLE project_environment_clone_postgres_verifications VALIDATE CONSTRAINT project_environment_clone_postgres_verifications_key_id_v2_chk;
 -- +goose StatementEnd
 -- +goose StatementBegin
-ALTER TABLE project_environment_clone_postgres_verifications DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verifications_key_id_chec;
+ALTER TABLE project_environment_clone_postgres_verifications DROP CONSTRAINT IF EXISTS project_environment_clone_postgres_verifications_key_id_check;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $fix$ BEGIN
@@ -206,6 +206,18 @@ ALTER TABLE release_secret_key_retirements VALIDATE CONSTRAINT release_secret_ke
 -- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE release_secret_key_retirements DROP CONSTRAINT IF EXISTS release_secret_key_retirements_kid_check;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $verify$
+DECLARE left_over text;
+BEGIN
+ SELECT string_agg(conname, ', ') INTO left_over FROM pg_constraint
+  WHERE contype = 'c' AND connamespace = current_schema()::regnamespace
+    AND pg_get_constraintdef(oid) LIKE '%{1,2041}%';
+ IF left_over IS NOT NULL THEN
+  RAISE EXCEPTION 'broken age key checks remain: %', left_over;
+ END IF;
+END $verify$;
 -- +goose StatementEnd
 
 -- +goose Down
