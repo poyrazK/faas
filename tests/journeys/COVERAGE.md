@@ -498,6 +498,16 @@ session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
 
+`TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
+a session, limits its port to every address and gets the page, limits it to an
+address nobody has and gets 404 with the right token, exposes the port again
+without a list and still gets 404, then clears the list. It also sets, reads
+and clears the account's list with `gregale sandbox preview policy`, with
+ranges that admit everyone, because the list holds on the sessions other tests
+run at the same time. It skips where allowlists are off or the plan has none.
+Not covered: a blocked client on a public TCP port and on the account's list
+(unit tests cover both).
+
 `TestSandboxBrowserFeatures` (full tier) starts a browser session with a
 locale, timezone, viewport, `dialogs: accept` and request rules
 (ADR-20261214102716: a header on `/api`, images blocked), serves its own pages
