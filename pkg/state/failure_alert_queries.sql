@@ -142,3 +142,129 @@ SELECT c.id::text AS cron_id,
          ORDER BY t.created_at DESC LIMIT 1)::timestamptz AS task_success_at
   FROM crons c
  WHERE c.app_id = sqlc.arg(app_id)::uuid;
+
+-- name: CountAgentRunFailures :one
+-- The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
+-- that failed, timed out or ran out of memory in a window, whatever started
+-- them; dev and test runs do not count. An app rule counts the agents the
+-- app declares and the account's agents that no app declares. The latter are
+-- left out of an organization's app, whose rules its members read: they are
+-- the creator's own.
+SELECT count(*)::bigint AS total
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at <= sqlc.arg(until)::timestamptz;
+
+-- name: ListAgentRunFailures :many
+-- The newest failed runs a firing agent_run_failures rule counted, for the
+-- notification.
+SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+       coalesce(r.outcome_message, '')::text AS outcome_message, r.finished_at::timestamptz AS finished_at
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active'
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)))
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND r.finished_at >= sqlc.arg(since)::timestamptz AND r.finished_at <= sqlc.arg(until)::timestamptz
+ ORDER BY r.finished_at DESC, r.id
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: AlertAgentTarget :one
+-- Whether a rule's agent filter names an active agent the rule can watch, and
+-- whether that agent is the app's own: only those have schedules.
+SELECT (g.app_id IS NOT NULL)::boolean AS declared
+  FROM agents g
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.state = 'active' AND g.name = sqlc.arg(agent_name)::text
+   AND (g.app_id = sqlc.arg(app_id)::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = sqlc.arg(app_id)::uuid AND NOT o.personal_org)));
+
+-- name: ListAgentSchedules :many
+-- Every schedule of an app's agents, or of all agents, with what tells
+-- whether it works: when it took its times, its newest successful run, how
+-- its newest finished run ended and its runs still going
+-- (ADR-20261225110748). A schedule the live release no longer declares is
+-- left out; without a live release every schedule stays, because the app has
+-- stopped running it. A run of a workflow someone cancelled is neither a
+-- success nor a failure.
+SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug, c.workflow_name,
+       coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
+       coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
+       c.schedule_since, c.status, c.scheduled_for,
+       coalesce(v.timeout_sec, 0)::integer AS timeout_sec,
+       (d.id IS NOT NULL)::boolean AS released, a.maintenance_mode, ac.plan::text AS plan,
+       won.created_at::timestamptz AS succeeded_run_at, won.finished_at::timestamptz AS succeeded_at,
+       coalesce(ended.id::text, '')::text AS ended_workflow_run_id,
+       coalesce(ended.status <> 'succeeded', false)::boolean AS ended_unsuccessful, ended.finished_at::timestamptz AS ended_at,
+       coalesce(failure.id::text, '')::text AS failed_run_id, coalesce(failure.state, '')::text AS failed_run_state,
+       coalesce(failure.outcome_code, '')::text AS failed_run_code,
+       ARRAY(SELECT w.created_at FROM workflow_runs w
+              WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name
+                AND w.status IN ('pending', 'running', 'awaiting_event')
+              ORDER BY w.created_at DESC LIMIT 100)::timestamptz[] AS active_run_times
+  FROM agents g
+  JOIN apps a ON a.id = g.app_id AND a.account_id = g.account_id AND a.status <> 'deleted'
+   AND coalesce(a.preview_of_slug, '') = '' AND NOT a.platform_tenant_required
+  JOIN app_resource_accounts ac ON ac.app_id = a.id
+  JOIN workflow_schedule_cursors c ON c.app_id = a.id
+   AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text || g.name || '.')
+  LEFT JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+  LEFT JOIN deployments fired ON fired.id = c.deployment_id
+  LEFT JOIN agent_versions v ON v.agent_id = g.id
+   AND v.version = CASE WHEN d.id IS NOT NULL THEN d.agents->>g.name ELSE fired.agents->>g.name END::integer
+  LEFT JOIN LATERAL (
+      SELECT w.created_at, w.finished_at FROM workflow_runs w
+       WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name AND w.status = 'succeeded'
+       ORDER BY w.created_at DESC LIMIT 1) won ON true
+  LEFT JOIN LATERAL (
+      SELECT w.id, w.status, w.created_at, w.finished_at FROM workflow_runs w
+       WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name
+         AND w.finished_at IS NOT NULL AND w.cancelled_at IS NULL
+       ORDER BY w.created_at DESC LIMIT 1) ended ON true
+  LEFT JOIN LATERAL (
+      SELECT r.id, r.state, r.outcome_code FROM agent_runs r
+       WHERE r.agent_id = g.id AND r.state IN ('failed', 'timed_out', 'out_of_memory', 'cancelled')
+         AND r.trigger NOT IN ('dev', 'test') AND r.workflow_run_id = ended.id AND r.finished_at >= ended.created_at
+       ORDER BY r.finished_at DESC LIMIT 1) failure ON ended.status <> 'succeeded'
+ WHERE g.state = 'active' AND g.app_id IS NOT NULL
+   AND (sqlc.narg(app_id)::uuid IS NULL OR g.app_id = sqlc.narg(app_id)::uuid)
+   AND (sqlc.narg(agent_name)::text IS NULL OR g.name = sqlc.narg(agent_name)::text)
+   AND (sqlc.narg(after_agent_id)::uuid IS NULL
+        OR (g.id, c.workflow_name) > (sqlc.narg(after_agent_id)::uuid, sqlc.arg(after_workflow_name)::text))
+   AND (d.id IS NULL OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v.triggers) t(definition)
+         WHERE t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name))
+ ORDER BY g.id, c.workflow_name
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: ListAgentScheduleHealth :many
+SELECT * FROM agent_schedule_health WHERE agent_id = ANY(sqlc.arg(agent_ids)::uuid[]);
+
+-- name: RecordAgentScheduleState :execrows
+-- One change of an agent's schedules between working and stopped, with the
+-- email it needs. Recording the state an agent already has changes nothing,
+-- so two meterds never send two emails for one change.
+INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_name, changed_at, notice, due_at)
+VALUES (sqlc.arg(agent_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(state)::text, sqlc.arg(workflow_name)::text,
+        sqlc.arg(changed_at)::timestamptz, sqlc.arg(notice)::text, sqlc.arg(due_at)::timestamptz)
+ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_name = EXCLUDED.workflow_name,
+    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL
+WHERE agent_schedule_health.state <> EXCLUDED.state;
+
+-- name: ClaimAgentScheduleNotice :execrows
+UPDATE agent_schedule_health SET lease_until = sqlc.arg(lease_until)::timestamptz
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND notice = 'pending'
+  AND due_at <= sqlc.arg(now)::timestamptz AND (lease_until IS NULL OR lease_until < sqlc.arg(now)::timestamptz);
+
+-- name: FinishAgentScheduleNotice :exec
+-- A notice left pending is tried again at due_at.
+UPDATE agent_schedule_health
+SET notice = sqlc.arg(notice)::text, attempts = attempts + 1, lease_until = NULL, due_at = sqlc.arg(due_at)::timestamptz,
+    stopped_notice_at = CASE WHEN state = 'stopped' AND sqlc.arg(notice)::text = 'sent' THEN sqlc.arg(now)::timestamptz ELSE stopped_notice_at END
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND changed_at = sqlc.arg(changed_at)::timestamptz;

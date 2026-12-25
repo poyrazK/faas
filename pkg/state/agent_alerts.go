@@ -1,0 +1,350 @@
+package state
+
+// ADR-20261225110748 step 1: what tells an owner that a hosted agent stopped
+// working. The agent_run_failures and agent_missed_runs alert metrics read it,
+// and so does the email meterd sends without any alert rule. Only PgStore
+// implements it: hosted agents exist only there.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+// FailedAgentRun is one hosted agent run an agent_run_failures rule counted.
+type FailedAgentRun struct {
+	ID, AgentName, Trigger string
+	// State is failed, timed_out or out_of_memory.
+	State                       string
+	OutcomeCode, OutcomeMessage string
+	FinishedAt                  time.Time
+}
+
+// AgentScheduleFilter selects agent schedules in (agent, schedule) order.
+type AgentScheduleFilter struct {
+	// AppID and AgentName are optional.
+	AppID, AgentName string
+	// AfterAgentID and AfterWorkflowName are the last row of the page before.
+	AfterAgentID, AfterWorkflowName string
+	Limit                           int
+}
+
+// AgentSchedule is one schedule of a hosted agent and what tells whether it
+// works.
+type AgentSchedule struct {
+	AgentID, AgentName, AccountID string
+	AppID, AppSlug                string
+	// WorkflowName is the schedule's generated workflow.
+	WorkflowName       string
+	Schedule, Timezone string
+	// Since is when the schedule took its current times.
+	Since time.Time
+	// Status and ScheduledFor are the scheduler's last decision, one of the
+	// WorkflowSchedule* values, and the time it was about.
+	Status       string
+	ScheduledFor time.Time
+	// Timeout is the agent version's; zero when its version is unknown.
+	Timeout time.Duration
+	// Released reports a live production release.
+	Released, Maintenance bool
+	Plan                  api.Plan
+	// SucceededRunAt is when the newest successful run was started and
+	// SucceededAt when it ended; zero without one.
+	SucceededRunAt, SucceededAt time.Time
+	// Ended* describe the newest finished run nobody cancelled. The failed
+	// run is empty when the workflow could not start the agent.
+	EndedUnsuccessful                       bool
+	EndedAt                                 time.Time
+	EndedWorkflowRunID                      string
+	FailedRunID, FailedRunState, FailedCode string
+	// ActiveRunTimes are when the runs still going were started.
+	ActiveRunTimes []time.Time
+}
+
+// LastRunFailed reports that the schedule's newest finished run failed. A run
+// from before the schedule took its times does not count, and neither does an
+// agent run someone cancelled.
+func (s AgentSchedule) LastRunFailed() bool {
+	return s.EndedUnsuccessful && s.EndedAt.After(s.Since) && s.FailedRunState != agentRunCancelled
+}
+
+const agentRunCancelled = "cancelled"
+
+// Missed counts the scheduled times since the schedule's last successful run
+// (or since it took its times, if later) that no run may still make good:
+// older than api.CronMissedRunGrace plus the agent's timeout, and without a
+// run that is still going, such as one waiting for an approval. It stops at
+// api.CronMissedRunsMax. Workflow runs are kept for
+// api.WorkflowScheduleHistoryRetention, so an older time, whose successful
+// run may be gone, is not counted.
+func (s AgentSchedule) Missed(now time.Time) (int, error) {
+	sched, err := cronexpr.Parse(s.Schedule, s.Timezone)
+	if err != nil {
+		return 0, fmt.Errorf("parse %q: %w", s.Schedule, err)
+	}
+	from := now.Add(-api.WorkflowScheduleHistoryRetention)
+	for _, at := range []time.Time{s.Since, s.SucceededRunAt} {
+		if at.After(from) {
+			from = at
+		}
+	}
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = time.Duration(api.AgentRunTimeoutMaxSec[len(api.AgentRunTimeoutMaxSec)-1]) * time.Second
+	}
+	deadline := now.Add(-api.CronMissedRunGrace - timeout)
+	n := 0
+	for t := sched.Next(from); !t.IsZero() && !t.After(deadline) && n < api.CronMissedRunsMax; {
+		next := sched.Next(t)
+		if !s.activeBetween(t, next) {
+			n++
+		}
+		t = next
+	}
+	return n, nil
+}
+
+func (s AgentSchedule) activeBetween(from, until time.Time) bool {
+	for _, at := range s.ActiveRunTimes {
+		if !at.Before(from) && (until.IsZero() || at.Before(until)) {
+			return true
+		}
+	}
+	return false
+}
+
+// MissedReason says why the schedule's last times had no run, in words that
+// follow "the schedule missed them because"; empty when nothing says so.
+func (s AgentSchedule) MissedReason() string {
+	switch {
+	case !s.Released:
+		return "the app has no live release"
+	case s.Maintenance:
+		return "the app is in maintenance mode"
+	case !s.Plan.WorkflowsAllowed():
+		return "the " + string(s.Plan) + " plan does not run schedules"
+	case s.Status == WorkflowScheduleSkippedOverlap:
+		return "the run before it was still going"
+	case s.Status == WorkflowScheduleSkippedQuota:
+		return "the app was at its limit of concurrent workflow runs"
+	}
+	return ""
+}
+
+// AgentAlertStore is what the hosted agent alert metrics read. It is
+// optional: the evaluator degrades a rule on a store without it.
+type AgentAlertStore interface {
+	// CountAgentRunFailures counts the runs that failed, timed out or ran out
+	// of memory in [since, until], dev and test runs apart. A non-empty
+	// agentName counts only that agent.
+	CountAgentRunFailures(ctx context.Context, accountID, appID, agentName string, since, until time.Time) (int64, error)
+	// ListAgentRunFailures returns up to limit of the newest runs
+	// CountAgentRunFailures counts.
+	ListAgentRunFailures(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) ([]FailedAgentRun, error)
+	// AlertAgentTarget reports whether a rule of the app may watch the agent,
+	// and whether an app declares it: only then can it have a schedule. It
+	// returns ErrNotFound for an agent the rule may not watch.
+	AlertAgentTarget(ctx context.Context, accountID, appID, agentName string) (declared bool, err error)
+	ListAgentSchedules(ctx context.Context, filter AgentScheduleFilter) ([]AgentSchedule, error)
+}
+
+// States of an agent's schedules, and of the email about the last change.
+const (
+	AgentSchedulesWorking = "working"
+	AgentSchedulesStopped = "stopped"
+
+	AgentScheduleNoticeNone    = "none"
+	AgentScheduleNoticePending = "pending"
+	AgentScheduleNoticeSent    = "sent"
+	AgentScheduleNoticeSkipped = "skipped"
+	AgentScheduleNoticeFailed  = "failed"
+)
+
+// AgentScheduleHealth is what meterd last knew about an agent's schedules.
+type AgentScheduleHealth struct {
+	AgentID, AccountID string
+	State              string
+	// WorkflowName is the schedule that stopped last.
+	WorkflowName string
+	ChangedAt    time.Time
+	// StoppedNoticeAt is when the last "stopped" email was sent.
+	StoppedNoticeAt time.Time
+	Notice          string
+	DueAt           time.Time
+	Attempts        int
+}
+
+// AgentScheduleHealthStore keeps AgentScheduleHealth. meterd is the only
+// writer.
+type AgentScheduleHealthStore interface {
+	ListAgentSchedules(ctx context.Context, filter AgentScheduleFilter) ([]AgentSchedule, error)
+	// AgentScheduleHealth returns the known state of each agent, by id.
+	AgentScheduleHealth(ctx context.Context, agentIDs []string) (map[string]AgentScheduleHealth, error)
+	// RecordAgentScheduleState records a change of state with its email. It
+	// reports false when the agent already has that state.
+	RecordAgentScheduleState(ctx context.Context, health AgentScheduleHealth) (bool, error)
+	// ClaimAgentScheduleNotice takes a due email until leaseUntil; false when
+	// it is not due or someone else has it.
+	ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (bool, error)
+	// FinishAgentScheduleNotice records how a claimed email went; pending
+	// tries it again at dueAt.
+	FinishAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, notice string, now, dueAt time.Time) error
+}
+
+// AgentScheduleCursorPruner removes the cursors of agent schedules that a
+// live release no longer declares.
+type AgentScheduleCursorPruner interface {
+	PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefore time.Time) (int64, error)
+}
+
+var (
+	_ AgentAlertStore           = (*PgStore)(nil)
+	_ AgentScheduleHealthStore  = (*PgStore)(nil)
+	_ AgentScheduleCursorPruner = (*PgStore)(nil)
+)
+
+// CountAgentRunFailures runs the sqlc CountAgentRunFailures query.
+func (s *PgStore) CountAgentRunFailures(ctx context.Context, accountID, appID, agentName string, since, until time.Time) (int64, error) {
+	n, err := sqlc.New().CountAgentRunFailures(ctx, s.pool, sqlc.CountAgentRunFailuresParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("state: count agent run failures: %w", err)
+	}
+	return n, nil
+}
+
+// ListAgentRunFailures runs the sqlc ListAgentRunFailures query.
+func (s *PgStore) ListAgentRunFailures(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) ([]FailedAgentRun, error) {
+	rows, err := sqlc.New().ListAgentRunFailures(ctx, s.pool, sqlc.ListAgentRunFailuresParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until), RowLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list agent run failures: %w", err)
+	}
+	out := make([]FailedAgentRun, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, FailedAgentRun{ID: pgUUIDString(r.ID), AgentName: r.AgentName, Trigger: r.Trigger, State: r.State,
+			OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, FinishedAt: r.FinishedAt.Time.UTC()})
+	}
+	return out, nil
+}
+
+// AlertAgentTarget runs the sqlc AlertAgentTarget query.
+func (s *PgStore) AlertAgentTarget(ctx context.Context, accountID, appID, agentName string) (bool, error) {
+	declared, err := sqlc.New().AlertAgentTarget(ctx, s.pool, sqlc.AlertAgentTargetParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: agentName})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("state: read alert agent: %w", err)
+	}
+	return declared, nil
+}
+
+// ListAgentSchedules runs the sqlc ListAgentSchedules query.
+func (s *PgStore) ListAgentSchedules(ctx context.Context, filter AgentScheduleFilter) ([]AgentSchedule, error) {
+	rows, err := sqlc.New().ListAgentSchedules(ctx, s.pool, sqlc.ListAgentSchedulesParams{
+		AgentPrefix: api.AgentTriggerWorkflowPrefix, AppID: mustPgUUID(filter.AppID), AgentName: optionalAgentName(filter.AgentName),
+		AfterAgentID: mustPgUUID(filter.AfterAgentID), AfterWorkflowName: filter.AfterWorkflowName, RowLimit: int32(filter.Limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list agent schedules: %w", err)
+	}
+	out := make([]AgentSchedule, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, agentScheduleFromSQL(r))
+	}
+	return out, nil
+}
+
+func agentScheduleFromSQL(r sqlc.ListAgentSchedulesRow) AgentSchedule {
+	schedule := AgentSchedule{AgentID: pgUUIDString(r.AgentID), AgentName: r.AgentName, AccountID: pgUUIDString(r.AccountID),
+		AppID: pgUUIDString(r.AppID), AppSlug: r.AppSlug, WorkflowName: r.WorkflowName, Schedule: r.Schedule, Timezone: r.Timezone,
+		Since: r.ScheduleSince.Time.UTC(), Status: r.Status, ScheduledFor: timeFromPgtype(r.ScheduledFor),
+		Timeout: time.Duration(r.TimeoutSec) * time.Second, Released: r.Released, Maintenance: r.MaintenanceMode, Plan: api.Plan(r.Plan),
+		SucceededRunAt: timeFromPgtype(r.SucceededRunAt), SucceededAt: timeFromPgtype(r.SucceededAt),
+		EndedUnsuccessful: r.EndedUnsuccessful, EndedAt: timeFromPgtype(r.EndedAt), EndedWorkflowRunID: r.EndedWorkflowRunID,
+		FailedRunID: r.FailedRunID, FailedRunState: r.FailedRunState, FailedCode: r.FailedRunCode}
+	for _, at := range r.ActiveRunTimes {
+		schedule.ActiveRunTimes = append(schedule.ActiveRunTimes, at.Time.UTC())
+	}
+	return schedule
+}
+
+// AgentScheduleHealth runs the sqlc ListAgentScheduleHealth query.
+func (s *PgStore) AgentScheduleHealth(ctx context.Context, agentIDs []string) (map[string]AgentScheduleHealth, error) {
+	ids := make([]pgtype.UUID, 0, len(agentIDs))
+	for _, id := range agentIDs {
+		ids = append(ids, mustPgUUID(id))
+	}
+	rows, err := sqlc.New().ListAgentScheduleHealth(ctx, s.pool, ids)
+	if err != nil {
+		return nil, fmt.Errorf("state: read agent schedule health: %w", err)
+	}
+	out := make(map[string]AgentScheduleHealth, len(rows))
+	for _, r := range rows {
+		id := pgUUIDString(r.AgentID)
+		out[id] = AgentScheduleHealth{AgentID: id, AccountID: pgUUIDString(r.AccountID), State: r.State, WorkflowName: r.WorkflowName,
+			ChangedAt: r.ChangedAt.Time.UTC(), StoppedNoticeAt: timeFromPgtype(r.StoppedNoticeAt), Notice: r.Notice,
+			DueAt: r.DueAt.Time.UTC(), Attempts: int(r.Attempts)}
+	}
+	return out, nil
+}
+
+// RecordAgentScheduleState runs the sqlc RecordAgentScheduleState query.
+func (s *PgStore) RecordAgentScheduleState(ctx context.Context, health AgentScheduleHealth) (bool, error) {
+	n, err := sqlc.New().RecordAgentScheduleState(ctx, s.pool, sqlc.RecordAgentScheduleStateParams{
+		AgentID: mustPgUUID(health.AgentID), AccountID: mustPgUUID(health.AccountID), State: health.State, WorkflowName: health.WorkflowName,
+		ChangedAt: pgTimestamptzUTC(health.ChangedAt), Notice: health.Notice, DueAt: pgTimestamptzUTC(health.DueAt),
+	})
+	if err != nil {
+		return false, fmt.Errorf("state: record agent schedule state: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ClaimAgentScheduleNotice runs the sqlc ClaimAgentScheduleNotice query.
+func (s *PgStore) ClaimAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, now, leaseUntil time.Time) (bool, error) {
+	n, err := sqlc.New().ClaimAgentScheduleNotice(ctx, s.pool, sqlc.ClaimAgentScheduleNoticeParams{
+		AgentID: mustPgUUID(health.AgentID), State: health.State, Now: pgTimestamptzUTC(now), LeaseUntil: pgTimestamptzUTC(leaseUntil)})
+	if err != nil {
+		return false, fmt.Errorf("state: claim agent schedule notice: %w", err)
+	}
+	return n > 0, nil
+}
+
+// FinishAgentScheduleNotice runs the sqlc FinishAgentScheduleNotice query.
+func (s *PgStore) FinishAgentScheduleNotice(ctx context.Context, health AgentScheduleHealth, notice string, now, dueAt time.Time) error {
+	err := sqlc.New().FinishAgentScheduleNotice(ctx, s.pool, sqlc.FinishAgentScheduleNoticeParams{
+		AgentID: mustPgUUID(health.AgentID), State: health.State, ChangedAt: pgTimestamptzUTC(health.ChangedAt),
+		Notice: notice, Now: pgTimestamptzUTC(now), DueAt: pgTimestamptzUTC(dueAt)})
+	if err != nil {
+		return fmt.Errorf("state: finish agent schedule notice: %w", err)
+	}
+	return nil
+}
+
+// PruneRetiredAgentScheduleCursors runs the sqlc query of the same name.
+func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefore time.Time) (int64, error) {
+	n, err := sqlc.New().PruneRetiredAgentScheduleCursors(ctx, s.pool, sqlc.PruneRetiredAgentScheduleCursorsParams{
+		AgentPrefix: api.AgentTriggerWorkflowPrefix, IdleBefore: pgTimestamptzUTC(idleBefore)})
+	if err != nil {
+		return 0, fmt.Errorf("state: prune retired agent schedules: %w", err)
+	}
+	return n, nil
+}
+
+func optionalAgentName(name string) pgtype.Text {
+	return pgtype.Text{String: name, Valid: name != ""}
+}

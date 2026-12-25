@@ -202,6 +202,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := api.ValidateAgentAlert(req.Metric, req.Comparison, req.Threshold, app.ID, environmentID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := s.anomalyAlertsGate(appFlagSubject(acct, app), req.Comparison); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -247,7 +251,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := validateAlertFailureFilter(r.Context(), s.store, state.AlertRule{AccountID: acct.ID, AppID: app.ID, EnvironmentID: environmentID,
-		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID}, true); prob != nil {
+		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID, AgentName: req.AgentName}, true); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -301,6 +305,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		SyntheticCheckID:                req.SyntheticCheckID,
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
+		AgentName:                       req.AgentName,
 		Action:                          alertRuleActionFrom(req.Action),
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealed,
@@ -361,6 +366,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"synthetic_check_id":                  row.SyntheticCheckID,
 		"job_name":                            row.JobName,
 		"cron_id":                             row.CronID,
+		"agent_name":                          row.AgentName,
 		"edge_rule_id":                        row.EdgeRuleID,
 		"webhook_url":                         row.WebhookURL,
 		"enabled":                             row.Enabled,
@@ -656,6 +662,7 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		NotifyResolved:                  req.NotifyResolved,
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
+		AgentName:                       req.AgentName,
 	})
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -903,6 +910,7 @@ func alertRuleResponseFromRow(r state.AlertRule) api.AlertRuleResponse {
 		SyntheticCheckID:                r.SyntheticCheckID,
 		JobName:                         r.JobName,
 		CronID:                          r.CronID,
+		AgentName:                       r.AgentName,
 		Action:                          string(r.Action),
 		WebhookURL:                      r.WebhookURL,
 		NotifyResolved:                  r.NotifyResolved,
@@ -1185,6 +1193,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 	if p := api.ValidateCronMissedRunsAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
 		return p
 	}
+	if p := api.ValidateAgentAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
+		return p
+	}
 	if api.IsMCPProtocolMetric(string(merged.Metric)) && merged.AppID == "" {
 		return api.ErrAlertRuleInvalid("MCP performance alerts require an app")
 	}
@@ -1341,6 +1352,9 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	}
 	if req.CronID != nil {
 		merged.CronID = *req.CronID
+	}
+	if req.AgentName != nil {
+		merged.AgentName = *req.AgentName
 	}
 	return merged
 }

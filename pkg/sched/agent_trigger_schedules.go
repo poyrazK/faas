@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // agentSchedulePass is the keyset position of the agent schedule pass. A
@@ -22,7 +23,7 @@ type agentSchedulePass struct {
 // (ADR-20261223120000 §4). It is a pass of its own because agent triggers run
 // on the release that serves, not on the newest deployment.
 func (l *Loop) runAgentSchedulesTick(ctx context.Context) error {
-	store, ok := l.engine.Store().(state.AgentTriggerStore)
+	store, ok := optional.As[state.AgentTriggerStore](l.engine.Store())
 	if !ok {
 		return nil
 	}
@@ -52,11 +53,26 @@ func (l *Loop) runAgentSchedulesTick(ctx context.Context) error {
 	pass.failed = pass.failed || len(failures) > 0
 	if len(candidates) < workflowScheduleBatch {
 		pass.complete = !pass.failed
+		if pass.complete {
+			failures = append(failures, l.pruneAgentScheduleCursors(ctx))
+		}
 		pass.after, pass.failed = "", false
 	} else {
 		pass.after = candidates[len(candidates)-1].AppID
 	}
 	return errors.Join(failures...)
+}
+
+// pruneAgentScheduleCursors forgets the schedules live releases no longer
+// declare. Admission forgets them too, but only for an app that still has an
+// agent schedule (ADR-20261225110748).
+func (l *Loop) pruneAgentScheduleCursors(ctx context.Context) error {
+	pruner, ok := optional.As[state.AgentScheduleCursorPruner](l.engine.Store())
+	if !ok {
+		return nil
+	}
+	_, err := pruner.PruneRetiredAgentScheduleCursors(ctx, l.now().Add(-api.AgentScheduleCursorIdle))
+	return err
 }
 
 func (l *Loop) admitAgentSchedules(ctx context.Context, store state.AgentTriggerStore, candidate state.WorkflowScheduleCandidate) []error {

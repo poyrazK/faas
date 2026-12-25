@@ -371,6 +371,22 @@
     "kind": "operational"
   },
   {
+    "table": "agent_schedule_health",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "changed_at",
+      "due_at",
+      "lease_until",
+      "notice",
+      "state",
+      "stopped_notice_at",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_pause_notifications",
     "columns": [
       "account_id",
@@ -1312,6 +1328,7 @@
     "columns": [
       "account_id",
       "action",
+      "agent_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -25760,6 +25777,7 @@
       "last_admitted_at",
       "last_evaluated_at",
       "last_run_id",
+      "schedule_since",
       "scheduled_for",
       "status",
       "trigger_snapshot",
