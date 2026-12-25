@@ -670,6 +670,41 @@ func (q *Queries) AdoptedAgentVersion(ctx context.Context, db DBTX, arg AdoptedA
 	return version, err
 }
 
+const advanceSandboxJobSchedule = `-- name: AdvanceSandboxJobSchedule :execrows
+UPDATE sandbox_job_pull_request_triggers
+SET schedule_next_at=$1::timestamptz, schedule_try_at=$1::timestamptz, schedule_error=$2
+WHERE account_id=$3::text::uuid AND name=$4 AND schedule_next_at=$5::timestamptz
+  AND schedule_branch=$6::text AND repository_id=$7
+`
+
+type AdvanceSandboxJobScheduleParams struct {
+	NextAt       pgtype.Timestamptz
+	Error        string
+	AccountID    string
+	Name         string
+	DueAt        pgtype.Timestamptz
+	Branch       string
+	RepositoryID int64
+}
+
+// Matching the slot and its source keeps a second worker, or one that read a
+// trigger before it was replaced, from starting it again.
+func (q *Queries) AdvanceSandboxJobSchedule(ctx context.Context, db DBTX, arg AdvanceSandboxJobScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, advanceSandboxJobSchedule,
+		arg.NextAt,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.DueAt,
+		arg.Branch,
+		arg.RepositoryID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const agentA2AAccountConsumer = `-- name: AgentA2AAccountConsumer :one
 SELECT id FROM api_consumers WHERE app_id = $1 AND environment_id IS NULL
  AND external_ref = 'gregale-account:' || $2::uuid::text AND status = 'active' AND revoked_at IS NULL
@@ -5658,6 +5693,52 @@ func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, cl
 	return i, err
 }
 
+const claimSandboxJobSchedule = `-- name: ClaimSandboxJobSchedule :one
+WITH due AS (
+ SELECT account_id, name FROM sandbox_job_pull_request_triggers
+ WHERE schedule_try_at<=now() ORDER BY schedule_try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_job_pull_request_triggers t SET schedule_try_at=now()+make_interval(secs=>$1::int)
+FROM due WHERE t.account_id=due.account_id AND t.name=due.name
+RETURNING t.account_id::text AS account_id, t.name, t.repository, t.repository_id, t.installation_id, t.schedule_cron, t.schedule_timezone,
+    t.schedule_branch, t.schedule_next_at, t.schedule_error, EXTRACT(EPOCH FROM now()-t.schedule_next_at)::bigint AS late_seconds
+`
+
+type ClaimSandboxJobScheduleRow struct {
+	AccountID        string
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleError    string
+	LateSeconds      int64
+}
+
+// Leases the slot that has waited longest. The slot itself moves only when its
+// run is recorded or skipped, so a worker that dies loses nothing.
+func (q *Queries) ClaimSandboxJobSchedule(ctx context.Context, db DBTX, claimSeconds int32) (ClaimSandboxJobScheduleRow, error) {
+	row := db.QueryRow(ctx, claimSandboxJobSchedule, claimSeconds)
+	var i ClaimSandboxJobScheduleRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Name,
+		&i.Repository,
+		&i.RepositoryID,
+		&i.InstallationID,
+		&i.ScheduleCron,
+		&i.ScheduleTimezone,
+		&i.ScheduleBranch,
+		&i.ScheduleNextAt,
+		&i.ScheduleError,
+		&i.LateSeconds,
+	)
+	return i, err
+}
+
 const claimSandboxProfileExpiryNotices = `-- name: ClaimSandboxProfileExpiryNotices :many
 UPDATE sandbox_browser_profiles p SET expiry_mail_after=now() + make_interval(secs=>$1::double precision)
  WHERE p.expiry_mail_after <= now() AND p.account_id IN (
@@ -7510,6 +7591,31 @@ func (q *Queries) DelaySandboxJobPullRequestRun(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const delaySandboxJobSchedule = `-- name: DelaySandboxJobSchedule :exec
+UPDATE sandbox_job_pull_request_triggers
+SET schedule_try_at=now()+make_interval(secs=>$1::int), schedule_error=$2
+WHERE account_id=$3::text::uuid AND name=$4 AND schedule_next_at=$5::timestamptz
+`
+
+type DelaySandboxJobScheduleParams struct {
+	DelaySeconds int32
+	Error        string
+	AccountID    string
+	Name         string
+	DueAt        pgtype.Timestamptz
+}
+
+func (q *Queries) DelaySandboxJobSchedule(ctx context.Context, db DBTX, arg DelaySandboxJobScheduleParams) error {
+	_, err := db.Exec(ctx, delaySandboxJobSchedule,
+		arg.DelaySeconds,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.DueAt,
+	)
+	return err
 }
 
 const deleteAgentA2APushConfig = `-- name: DeleteAgentA2APushConfig :execrows
@@ -11809,7 +11915,9 @@ func (q *Queries) GetSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 const getSandboxJobTrigger = `-- name: GetSandboxJobTrigger :one
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
        COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches,
-       COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests
+       COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
+       COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
+       COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -11828,6 +11936,11 @@ type GetSandboxJobTriggerRow struct {
 	BaseBranches     []string
 	PushBranches     []string
 	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleError    string
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -11841,6 +11954,11 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.BaseBranches,
 		&i.PushBranches,
 		&i.SkipPullRequests,
+		&i.ScheduleCron,
+		&i.ScheduleTimezone,
+		&i.ScheduleBranch,
+		&i.ScheduleNextAt,
+		&i.ScheduleError,
 	)
 	return i, err
 }
@@ -23777,12 +23895,16 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 }
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
-INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests)
+INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
-        $7::text[],$8)
+        $7::text[],$8,
+        $9,$10,$11,$12::timestamptz,$12::timestamptz)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
-    push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests, updated_at=now()
+    push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
+    schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
+    schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='', updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -23794,6 +23916,10 @@ type PutSandboxJobTriggerParams struct {
 	BaseBranches     []string
 	PushBranches     []string
 	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -23806,6 +23932,10 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.BaseBranches,
 		arg.PushBranches,
 		arg.SkipPullRequests,
+		arg.ScheduleCron,
+		arg.ScheduleTimezone,
+		arg.ScheduleBranch,
+		arg.ScheduleNextAt,
 	)
 	return err
 }
@@ -24256,7 +24386,7 @@ const recheckSandboxJobPullRequestRuns = `-- name: RecheckSandboxJobPullRequestR
 UPDATE sandbox_job_pull_request_runs SET recheck=true, next_at=now(), updated_at=now()
 WHERE account_id=$1::text::uuid AND repository_id=$2
   AND pull_number=$3 AND branch=$4::text AND state<>'done'
-  AND (branch='' OR (head_sha=$5::text AND stop_reason<>''))
+  AND (branch='' OR (event='push' AND head_sha=$5::text AND stop_reason<>''))
 `
 
 type RecheckSandboxJobPullRequestRunsParams struct {
@@ -24698,7 +24828,7 @@ ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha) DO
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
-WHERE r.state='done' AND excluded.state='waiting' AND r.reason=ANY($12::text[])
+WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY($12::text[]))
 `
 
 type RecordSandboxJobPullRequestRunParams struct {
@@ -24718,7 +24848,8 @@ type RecordSandboxJobPullRequestRunParams struct {
 
 // A redelivered event changes nothing. A commit whose run stopped before it
 // could give a verdict starts over under a new generation, so reopening the
-// pull request or pushing the commit again tests it.
+// pull request or pushing the commit again tests it. A schedule tests its
+// branch again whatever the last result was, unless that run is still going.
 func (q *Queries) RecordSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RecordSandboxJobPullRequestRunParams) error {
 	_, err := db.Exec(ctx, recordSandboxJobPullRequestRun,
 		arg.AccountID,
@@ -25850,8 +25981,8 @@ type ReplaceSandboxJobPullRequestRunsParams struct {
 
 // The caller has just seen its own commit at the head of the pull request, so
 // every other live run of this trigger tests an old one. It waits for them. A
-// push lets a running job finish: a busy branch would otherwise never get a
-// result. That wait does not count against the time a run may wait.
+// push or a schedule lets a running job finish: a busy branch would otherwise
+// never get a result. That wait does not count against the time a run may wait.
 func (q *Queries) ReplaceSandboxJobPullRequestRuns(ctx context.Context, db DBTX, arg ReplaceSandboxJobPullRequestRunsParams) (int32, error) {
 	row := db.QueryRow(ctx, replaceSandboxJobPullRequestRuns, arg.ID, arg.Claim)
 	var live int32

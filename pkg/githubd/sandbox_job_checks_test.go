@@ -175,11 +175,16 @@ func TestSandboxJobCheckAnswersAQuickRerun(t *testing.T) {
 	}
 }
 
-func TestSandboxJobCheckNamesAPush(t *testing.T) {
-	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
-	store.check.Event = agentstore.SandboxJobEventPush
-	if deliver(); github.runs[0]["name"] != "Gregale / ci (push)" {
-		t.Fatalf("Check %v", github.runs[0])
+func TestSandboxJobCheckNamesItsEvent(t *testing.T) {
+	for event, want := range map[string]string{
+		agentstore.SandboxJobEventPullRequest: "Gregale / ci", agentstore.SandboxJobEventPush: "Gregale / ci (push)",
+		agentstore.SandboxJobEventSchedule: "Gregale / ci (schedule)",
+	} {
+		store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestWaiting)
+		store.check.Event = event
+		if deliver(); github.runs[0]["name"] != want {
+			t.Fatalf("%s Check %v", event, github.runs[0])
+		}
 	}
 }
 
