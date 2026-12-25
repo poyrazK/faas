@@ -5,9 +5,11 @@ package sandboxtransfer
 //
 //   - A pair record, written to both sandboxes after each transfer, holds
 //     what the two then agreed on.
-//   - A fork point, written just before a session is forked (MarkFork), holds
-//     its workspace at that moment. Every fork takes it along, so a fork and
-//     its source, or two forks, find the state they started from.
+//   - A fork point holds the workspace a fork started with. The fork's guest
+//     writes it when it is restored (guest/init/sandbox_fork_point.go); for
+//     guests that do not, a client marks the source just before it forks it
+//     (MarkFork), and every fork takes the mark along. A fork and its source,
+//     or two forks, find the state they started from.
 //
 // Records live in directories named as a sync's staging directory, which
 // every release of the guest leaves out of syncs, archives and diffs. A fork
@@ -18,12 +20,8 @@ package sandboxtransfer
 // only by the hash of its contents.
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"path"
 	"slices"
 	"strings"
@@ -35,41 +33,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const (
-	recordFile = "record.json.gz"
-	// maxForkPoints is how many a sandbox keeps: enough for forks of forks.
-	maxForkPoints = 4
-)
-
-// record is a state of a directory.
-type record struct {
-	ID string `json:"id"`
-	// SandboxID is the peer a pair record is with, or the session a fork
-	// point was taken of.
-	SandboxID string        `json:"sandbox_id"`
-	At        int64         `json:"at_ms"`
-	Entries   []wsync.Entry `json:"entries"`
-}
-
-type recordList struct {
-	Version int      `json:"version"`
-	Records []record `json:"records"`
-}
-
-func recordDir(name string) string {
-	return wsync.StagingPrefix + uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale:transfer:"+name)).String()
-}
-
-func pairDir(own, peer End) string {
-	return recordDir("pair\n" + peer.SandboxID + "\n" + peer.Dir + "\n" + own.Dir)
-}
-
-var forkDir = recordDir("fork")
+func pairDir(own, peer End) string { return wsync.PairRecordDir(own.Dir, peer.SandboxID, peer.Dir) }
 
 // ancestor answers the newest state both directories came from.
 func ancestor(ctx context.Context, client *api.Client, o Options) (wsync.Index, bool) {
-	var newest record
-	take := func(r record) {
+	var newest wsync.Record
+	take := func(r wsync.Record) {
 		if newest.ID == "" || r.At > newest.At {
 			newest = r
 		}
@@ -86,17 +55,51 @@ func ancestor(ctx context.Context, client *api.Client, o Options) (wsync.Index, 
 	// A fork point is of all of /workspace, so it says nothing of two
 	// different directories.
 	if o.From.Dir == o.To.Dir {
-		points := [2][]record{readRecords(ctx, client, o.To, forkDir, o.MaxEntries), readRecords(ctx, client, o.From, forkDir, o.MaxEntries)}
-		for i, side := range sides {
-			for _, r := range points[i] {
-				if r.SandboxID == side[1].SandboxID || slices.ContainsFunc(points[1-i], func(q record) bool { return q.ID == r.ID }) {
-					r.Entries = under(r.Entries, side[0].Dir)
-					take(r)
-				}
-			}
+		points := [2][]wsync.Record{readRecords(ctx, client, o.To, wsync.ForkRecordDir, o.MaxEntries), readRecords(ctx, client, o.From, wsync.ForkRecordDir, o.MaxEntries)}
+		for _, r := range commonPoints(points, [2]string{o.To.SandboxID, o.From.SandboxID}) {
+			r.Entries = under(r.Entries, o.To.Dir)
+			take(r)
 		}
 	}
 	return wsync.NewIndex(newest.Entries), newest.ID != ""
+}
+
+// commonPoints are the fork points that say what both sandboxes had: one
+// taken of the other, one both hold, and what two forks of a third session
+// each started with where the two agree.
+func commonPoints(points [2][]wsync.Record, ids [2]string) []wsync.Record {
+	var out []wsync.Record
+	for i, own := range points {
+		for _, r := range own {
+			if r.SandboxID == ids[1-i] {
+				out = append(out, r)
+			}
+		}
+	}
+	for _, r := range points[0] {
+		if slices.ContainsFunc(points[1], func(q wsync.Record) bool { return q.ID == r.ID }) {
+			out = append(out, r)
+			continue
+		}
+		// Each fork's own point, the newest of their source.
+		if i := slices.IndexFunc(points[1], func(q wsync.Record) bool { return q.SandboxID == r.SandboxID }); i >= 0 {
+			out = append(out, agreed(r, points[1][i]))
+		}
+	}
+	return out
+}
+
+// agreed is what two states of one session have in common. The session had
+// each file it lists when either fork was made, so both came from it.
+func agreed(a, b wsync.Record) wsync.Record {
+	other := wsync.NewIndex(b.Entries)
+	out := wsync.Record{ID: a.ID, SandboxID: a.SandboxID, At: min(a.At, b.At)}
+	for _, e := range a.Entries {
+		if version(other, e.Path) == e.Version() {
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	return out
 }
 
 // under are the entries below dir, relative to it.
@@ -122,12 +125,12 @@ func MarkFork(ctx context.Context, client *api.Client, id, token string, maxEntr
 	if err != nil {
 		return err
 	}
-	points := append([]record{newRecord(id, idx)}, readRecords(ctx, client, all, forkDir, maxEntries)...)
-	return writeRecords(ctx, client, all, forkDir, points[:min(len(points), maxForkPoints)])
+	points := append([]wsync.Record{newRecord(id, idx)}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries)...)
+	return writeRecords(ctx, client, all, wsync.ForkRecordDir, points[:min(len(points), wsync.MaxForkPoints)])
 }
 
-func newRecord(sandboxID string, idx wsync.Index) record {
-	r := record{ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
+func newRecord(sandboxID string, idx wsync.Index) wsync.Record {
+	r := wsync.Record{ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
 	for _, e := range idx {
 		r.Entries = append(r.Entries, e)
 	}
@@ -135,49 +138,89 @@ func newRecord(sandboxID string, idx wsync.Index) record {
 	return r
 }
 
-// keepPair records in both sandboxes what they now agree on.
-func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index) error {
+// keepPair records in both sandboxes what they now agree on, and the small
+// texts of it that are known here, for merging the next edits.
+func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index, texts *wsync.Texts) error {
+	live := map[string]bool{}
+	for _, e := range agreed {
+		live[e.Hash] = true
+	}
+	for hash, data := range readTextsFile(ctx, client, o.To, pairDir(o.To, o.From)) {
+		if live[hash] {
+			texts.Add(hash, data)
+		}
+	}
+	var kept []byte
+	if len(texts.Map()) > 0 {
+		var err error
+		if kept, err = wsync.EncodeTexts(texts.Map()); err != nil {
+			return err
+		}
+	}
 	r := newRecord("", agreed)
 	var errs []error
 	for _, side := range [][2]End{{o.To, o.From}, {o.From, o.To}} {
 		own, peer := side[0], side[1]
+		dir := pairDir(own, peer)
+		if kept != nil {
+			errs = append(errs, writeRecordFile(ctx, client, own, dir, wsync.TextsFile, kept))
+		}
 		r.SandboxID = peer.SandboxID
-		errs = append(errs, writeRecords(ctx, client, own, pairDir(own, peer), []record{r}))
+		errs = append(errs, writeRecords(ctx, client, own, dir, []wsync.Record{r}))
 	}
 	return errors.Join(errs...)
 }
 
 // readRecords answers a sandbox's records in dir; none when they are
 // missing, damaged or larger than records of maxEntries files get.
-func readRecords(ctx context.Context, client *api.Client, end End, dir string, maxEntries int) []record {
+func readRecords(ctx context.Context, client *api.Client, end End, dir string, maxEntries int) []wsync.Record {
 	end.Dir = dir
-	most := int64(maxForkPoints) * int64(maxEntries) * entryBytes
-	files, err := readFiles(ctx, client, end, []string{recordFile}, most)
-	if err != nil || files[recordFile] == nil {
+	most := int64(wsync.MaxForkPoints) * int64(maxEntries) * entryBytes
+	files, err := readFiles(ctx, client, end, []string{wsync.RecordFile}, most)
+	if err != nil || files[wsync.RecordFile] == nil {
 		return nil
 	}
-	gz, err := gzip.NewReader(bytes.NewReader(files[recordFile]))
-	if err != nil {
-		return nil
-	}
-	var list recordList
-	if err := json.NewDecoder(io.LimitReader(gz, most)).Decode(&list); err != nil || list.Version != 1 {
-		return nil
-	}
-	list.Records = slices.DeleteFunc(list.Records, func(r record) bool { return r.ID == "" })
-	for i := range list.Records {
-		r := &list.Records[i]
-		r.Entries = slices.DeleteFunc(r.Entries, func(e wsync.Entry) bool { return !wsync.SyncableRemoteEntry(e, nil) })
-	}
-	return list.Records
+	return wsync.DecodeRecords(files[wsync.RecordFile], most)
 }
 
-func writeRecords(ctx context.Context, client *api.Client, end End, dir string, records []record) error {
-	var data bytes.Buffer
-	gz := gzip.NewWriter(&data)
-	if err := errors.Join(json.NewEncoder(gz).Encode(recordList{Version: 1, Records: records}), gz.Close()); err != nil {
+func writeRecords(ctx context.Context, client *api.Client, end End, dir string, records []wsync.Record) error {
+	data, err := wsync.EncodeRecords(records)
+	if err != nil {
 		return err
 	}
-	_, err := client.WriteSandboxFile(ctx, end.SandboxID, end.Token, path.Join("/workspace", dir, recordFile), data.Bytes(), true)
+	return writeRecordFile(ctx, client, end, dir, wsync.RecordFile, data)
+}
+
+func writeRecordFile(ctx context.Context, client *api.Client, end End, dir, name string, data []byte) error {
+	_, err := client.WriteSandboxFile(ctx, end.SandboxID, end.Token, path.Join("/workspace", dir, name), data, true)
 	return err
+}
+
+// readTexts answers the wanted contents, by hash, that the sandboxes'
+// records hold.
+func readTexts(ctx context.Context, client *api.Client, o Options, want map[string]bool) map[string][]byte {
+	out := map[string][]byte{}
+	for _, at := range []struct {
+		end End
+		dir string
+	}{{o.To, pairDir(o.To, o.From)}, {o.From, pairDir(o.From, o.To)}, {o.From, wsync.ForkRecordDir}, {o.To, wsync.ForkRecordDir}} {
+		if len(out) == len(want) {
+			break
+		}
+		for hash, data := range readTextsFile(ctx, client, at.end, at.dir) {
+			if want[hash] {
+				out[hash] = data
+			}
+		}
+	}
+	return out
+}
+
+func readTextsFile(ctx context.Context, client *api.Client, end End, dir string) map[string][]byte {
+	end.Dir = dir
+	files, err := readFiles(ctx, client, end, []string{wsync.TextsFile}, 2*wsync.RecordTextsMaxBytes)
+	if err != nil || files[wsync.TextsFile] == nil {
+		return nil
+	}
+	return wsync.DecodeTexts(files[wsync.TextsFile])
 }

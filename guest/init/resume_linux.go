@@ -125,6 +125,7 @@ func runResumeHookTimed(hostTimeUnixNano int64, hostEntropy []byte, t *resumetim
 		return fmt.Errorf("resume: reseed entropy: %w", err)
 	}
 	lap(&t.HWRNGUs)
+	noteRestoreClock(time.Now(), hostTimeUnixNano)
 	if err := stepClockTo(hostTimeUnixNano); err != nil {
 		resumeDiag(fmt.Sprintf("resume: stepClockTo err=%v", err))
 		return fmt.Errorf("resume: step clock: %w", err)

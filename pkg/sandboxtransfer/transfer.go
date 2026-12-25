@@ -56,14 +56,20 @@ type Options struct {
 	Only wsync.Selection
 	// AllowDeletes makes deletes over the bulk-delete limit.
 	AllowDeletes bool
-	DryRun       bool
+	// NoMerge leaves a text file edited in both a conflict.
+	NoMerge bool
+	DryRun  bool
 	// MaxEntries bounds each side's file count, MaxBytes what is sent.
 	MaxEntries int
 	MaxBytes   int64
 }
 
+// opMerge is a text file edited in both, written with both sides' edits.
+const opMerge = "merge"
+
 // Change is one change to the target.
 type Change struct {
+	// Op is put, delete or merge.
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	// Version is the source's version, which Only takes.
@@ -98,6 +104,8 @@ type Result struct {
 	Kept      []string   `json:"kept,omitempty"`
 	LeftOut   []string   `json:"left_out,omitempty"`
 	Conflicts []Conflict `json:"conflicts,omitempty"`
+	// Merged are text files edited in both, whose edits were joined.
+	Merged []string `json:"merged,omitempty"`
 	// HeldDeletes are deletes over the limit, which stopped it.
 	HeldDeletes *wsync.BulkDelete `json:"held_deletes,omitempty"`
 	// Totals counts every entry of a list Capped cut.
@@ -159,6 +167,11 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	}
 	base, found := ancestor(ctx, client, o)
 	res.First = !found
+	for p := range base { // a fork point holds what the source ignores since
+		if matcher.Ignored(p, false) {
+			delete(base, p)
+		}
+	}
 	if changed := o.Only.ChangedSince(theirs); len(changed) > 0 {
 		return res, refused("the source changed %s since the reviewed version; nothing was changed", strings.Join(changed, ", "))
 	}
@@ -166,8 +179,21 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	local, remote, left := o.Only.Narrow(base, ours, theirs)
 	plan := wsync.PlanSync(base, local, remote, wsync.DirectionPull, policy)
 	res.InSync, res.Kept, res.LeftOut = plan.InSync-left.Agreed, plan.LeftLocal, left.Paths
+	var merged merges
+	if policy == wsync.OnConflictFail && !o.NoMerge {
+		if merged, err = mergeConflicts(ctx, client, o, base, local, remote, plan.Conflicts); err != nil {
+			return res, fmt.Errorf("read the files edited in both: %w", err)
+		}
+		plan = merged.into(plan)
+		res.Merged = merged.paths()
+	}
 	var fetch []string
 	for _, op := range plan.Pull {
+		if _, ok := merged.made[op.Path]; ok {
+			res.Changes = append(res.Changes, Change{Op: opMerge, Path: op.Path, Version: version(remote, op.Path)})
+			res.Bytes += op.Entry.Size
+			continue
+		}
 		c := Change{Op: op.Kind, Path: op.Path, Version: wsync.Absent}
 		if op.Kind == wsync.OpPut {
 			c.Version = op.Entry.Version()
@@ -188,11 +214,16 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	if res.Bytes > o.MaxBytes {
 		return res, refused("the changed files are %d bytes, over the %d one transfer sends; take some with only", res.Bytes, o.MaxBytes)
 	}
+	var texts wsync.Texts
+	for hash, data := range merged.theirs {
+		texts.Add(hash, data)
+	}
 	if len(plan.Pull) > 0 {
-		sent, err := send(ctx, client, o, plan.Pull, fetch)
+		sent, err := send(ctx, client, o, plan.Pull, fetch, merged.made, texts.Add)
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			// Written in the target since it was read.
+			res.Merged = nil
 			for _, c := range apiErr.Problem.SyncConflicts {
 				res.Conflicts = append(res.Conflicts, Conflict{Path: c.Path, From: c.Local, To: c.Remote, Base: c.Base})
 			}
@@ -208,7 +239,7 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	if policy == wsync.OnConflictLocal {
 		settle(next, base, local, remote)
 	}
-	if err := keepPair(ctx, client, o, next); err != nil {
+	if err := keepPair(ctx, client, o, next, &texts); err != nil {
 		res.Note = "the files were transferred, but the record of it could not be kept, so the next transfer may report conflicts: " + err.Error()
 	}
 	return res, nil
@@ -227,7 +258,7 @@ func settle(next, base, local, remote wsync.Index) {
 }
 
 // send streams the planned files from one sandbox to the other.
-func send(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, fetch []string) (api.SandboxSyncResult, error) {
+func send(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, fetch []string, made map[string][]byte, seen func(string, []byte)) (api.SandboxSyncResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var from io.Reader
@@ -242,7 +273,7 @@ func send(ctx context.Context, client *api.Client, o Options, ops []wsync.Op, fe
 	pr, pw := io.Pipe()
 	relayed := make(chan error, 1)
 	go func() {
-		err := wsync.Relay(pw, from, ops)
+		err := wsync.Relay(pw, from, ops, made, seen)
 		_ = pw.CloseWithError(err)
 		relayed <- err
 	}()
@@ -395,6 +426,9 @@ func (r Result) Capped(n int) Result {
 	}
 	if cut("kept", len(r.Kept)) {
 		r.Kept = r.Kept[:n]
+	}
+	if cut("merged", len(r.Merged)) {
+		r.Merged = r.Merged[:n]
 	}
 	if cut("left_out", len(r.LeftOut)) {
 		r.LeftOut = r.LeftOut[:n]

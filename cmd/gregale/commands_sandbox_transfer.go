@@ -21,7 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxTransferUsage = "usage: gregale sandbox session transfer <from-id> <to-id> [--from-dir WORKSPACE_DIRECTORY] [--to-dir WORKSPACE_DIRECTORY] [--on-conflict fail|from|to] [--only [VERSION=]PATH]... [--allow-deletes] [--dry-run]"
+const sandboxTransferUsage = "usage: gregale sandbox session transfer <from-id> <to-id> [--from-dir WORKSPACE_DIRECTORY] [--to-dir WORKSPACE_DIRECTORY] [--on-conflict fail|from|to] [--only [VERSION=]PATH]... [--allow-deletes] [--merge=false] [--dry-run]"
 
 func cmdSandboxSessionTransfer(args []string) int {
 	fs := newFlagSet("sandbox session transfer", flag.ContinueOnError)
@@ -30,9 +30,10 @@ func cmdSandboxSessionTransfer(args []string) int {
 	onConflict := fs.String("on-conflict", sandboxtransfer.OnConflictFail, "fail (default), from or to")
 	allowDeletes := fs.Bool("allow-deletes", false, "delete any number of files; without it a transfer that would lose many stops")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
+	merge := fs.Bool("merge", true, "merge a text file edited in both sessions when the edits are on different lines")
 	var only multiFlag
 	fs.Var(&only, "only", "take only this file or directory (repeatable)")
-	flags, positional := splitArgsForFlags(args, "allow-deletes", "dry-run")
+	flags, positional := splitArgsForFlags(args, "allow-deletes", "merge", "dry-run")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -40,7 +41,7 @@ func cmdSandboxSessionTransfer(args []string) int {
 		PrintUsage(os.Stderr, sandboxTransferUsage, "sandbox-sessions")
 		return 1
 	}
-	o := sandboxtransfer.Options{OnConflict: *onConflict, AllowDeletes: *allowDeletes, DryRun: *dryRun,
+	o := sandboxtransfer.Options{OnConflict: *onConflict, AllowDeletes: *allowDeletes, NoMerge: !*merge, DryRun: *dryRun,
 		MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}
 	for _, v := range only {
 		s, err := sandboxtransfer.ParseOnly(v)
@@ -90,6 +91,9 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 			return out
 		}
 		return code
+	}
+	for _, p := range res.Merged {
+		_, _ = fmt.Fprintf(osStdout, "merged %s (edited in both, on different lines)\n", p)
 	}
 	for _, c := range res.Conflicts {
 		_, _ = fmt.Fprintf(osStderr, "conflict %s (%s)\n", c.Path, sandboxTransferConflictKind(c))
