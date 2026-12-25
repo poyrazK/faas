@@ -21,7 +21,7 @@ func TestSandboxStaticEgress(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &sandboxJourney{tg: tg, label: tg.slug("sbxip")}
-	j.key = tg.scopedKey(t, "sandbox-static-egress", "sandboxes:write")
+	j.key = tg.scopedKey(t, "sandbox-egress-ip", "sandboxes:write")
 	s := newStory(t)
 	s.check("shared_session_leaves_from_the_list", j.sharedStaticEgress)
 	s.check("refused_without_a_network", j.staticEgressNeedsNetwork)
