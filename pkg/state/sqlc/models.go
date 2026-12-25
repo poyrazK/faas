@@ -22452,6 +22452,9 @@ type SandboxJobPullRequestRun struct {
 	UpdatedAt           pgtype.Timestamptz
 	Event               string
 	Branch              string
+	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
 }
 
 type SandboxJobPullRequestTrigger struct {
@@ -22471,6 +22474,8 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	ScheduleTryAt    pgtype.Timestamptz
 	ScheduleError    string
+	Matrix           []byte
+	Workflow         string
 }
 
 type SandboxJobSecret struct {

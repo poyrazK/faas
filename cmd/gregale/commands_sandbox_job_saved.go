@@ -227,7 +227,7 @@ func cmdSandboxJobSavedDelete(args []string) int {
 // cmdSandboxJobTrigger manages what starts a saved definition on GitHub
 // events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -240,13 +240,15 @@ func cmdSandboxJobTrigger(args []string) int {
 	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
 	var trigger api.SandboxJobTrigger
 	var schedule api.SandboxJobSchedule
-	var bases, pushes stringList
+	var bases, pushes, matrix stringList
 	if action == "set" {
 		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
 		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
 		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
 		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
+		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
+		fs.Var(&matrix, "matrix", "run one job per value of this environment variable, as NAME=VALUE,VALUE (repeatable for every combination)")
 		fs.StringVar(&schedule.Cron, "schedule", "", "also run at these times, as a cron expression")
 		fs.StringVar(&schedule.Branch, "schedule-branch", "", "branch that the schedule tests")
 		fs.StringVar(&schedule.Timezone, "timezone", "", "IANA timezone of the schedule (default UTC)")
@@ -260,6 +262,10 @@ func cmdSandboxJobTrigger(args []string) int {
 		trigger.Schedule = &schedule
 	}
 	if action == "set" {
+		var prob *api.Problem
+		if trigger.Matrix, prob = parseJobMatrix(matrix); prob != nil {
+			return printErr("Invalid trigger", prob)
+		}
 		if prob := trigger.Validate(); prob != nil {
 			return printErr("Invalid trigger", prob)
 		}
@@ -301,7 +307,28 @@ func cmdSandboxJobTrigger(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
 	}
 	printJobSchedule(name, trigger)
+	if trigger.Workflow != "" {
+		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
+	}
+	if combinations := trigger.Matrix.Combinations(); len(trigger.Matrix) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Each run starts %d jobs, with a Check for each: %s\n", len(combinations), strings.Join(combinations, " | "))
+	}
 	return 0
+}
+
+func parseJobMatrix(flags []string) (api.SandboxJobMatrix, *api.Problem) {
+	if len(flags) == 0 {
+		return nil, nil
+	}
+	out := api.SandboxJobMatrix{}
+	for _, raw := range flags {
+		name, values, ok := strings.Cut(raw, "=")
+		if _, repeated := out[name]; !ok || repeated {
+			return nil, api.ErrValidation("--matrix takes NAME=VALUE,VALUE, once per name")
+		}
+		out[name] = strings.Split(values, ",")
+	}
+	return out, nil
 }
 
 func printJobSchedule(name string, trigger api.SandboxJobTrigger) {
