@@ -41,12 +41,14 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	var contextVersion *int
 	err := a.pool.QueryRow(ctx, `
 		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false), version.record_content,
-		       context.package, context.version
+		       context.package, context.version, coalesce(left(message.content, 1000), '')
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
 		  JOIN outbound_integrations integration
 		    ON integration.id = $5::uuid AND integration.account_id = run.account_id
+		  LEFT JOIN agent_conversation_messages message
+		    ON message.run_id = run.id AND message.role = 'user'
 		  LEFT JOIN agent_offer_revisions offer
 		    ON offer.agent_id = run.agent_id AND offer.revision = run.offer_revision
 		  LEFT JOIN agent_context_agent_bindings context
@@ -71,7 +73,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}

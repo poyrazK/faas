@@ -230,13 +230,16 @@ type SandboxJob struct {
 	Queue               *SandboxJobQueue         `json:"queue,omitempty"`
 	Quality             *SandboxJobQuality       `json:"quality,omitempty"`
 	Definition          *SandboxJobDefinitionRef `json:"definition,omitempty"`
-	Outputs             SandboxJobOutputs        `json:"outputs,omitempty"`
-	OutputError         string                   `json:"output_error,omitempty"`
-	Usage               *SandboxJobUsage         `json:"usage,omitempty"`
-	ID                  string                   `json:"id"`
-	RerunOf             string                   `json:"rerun_of,omitempty"`
-	TimeoutSeconds      int                      `json:"timeout_seconds,omitempty"`
-	Template            string                   `json:"template,omitempty"`
+	// Matrix holds the values a trigger's matrix gave the job as environment
+	// variables.
+	Matrix         map[string]string `json:"matrix,omitempty"`
+	Outputs        SandboxJobOutputs `json:"outputs,omitempty"`
+	OutputError    string            `json:"output_error,omitempty"`
+	Usage          *SandboxJobUsage  `json:"usage,omitempty"`
+	ID             string            `json:"id"`
+	RerunOf        string            `json:"rerun_of,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Template       string            `json:"template,omitempty"`
 	// Docker says the job's session runs a Docker Engine.
 	Docker bool `json:"docker,omitempty"`
 	// Network is the effective egress policy at admission.

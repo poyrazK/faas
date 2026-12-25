@@ -89,7 +89,7 @@ def sync_detailed(
 ) -> Response[AITaskReport | Problem]:
     """Compare AI spend and task outcomes by assigned route.
 
-     Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.
+     Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -123,7 +123,7 @@ def sync(
 ) -> AITaskReport | Problem | None:
     """Compare AI spend and task outcomes by assigned route.
 
-     Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.
+     Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -152,7 +152,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskReport | Problem]:
     """Compare AI spend and task outcomes by assigned route.
 
-     Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.
+     Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -184,7 +184,7 @@ async def asyncio(
 ) -> AITaskReport | Problem | None:
     """Compare AI spend and task outcomes by assigned route.
 
-     Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.
+     Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
 
     Args:
         slug (str):
