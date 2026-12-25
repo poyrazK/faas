@@ -77,7 +77,9 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
-	Continue      *Continuation
+	// ConversationID is the conversation the run is a turn of, if any.
+	ConversationID string
+	Continue       *Continuation
 	// ResultSchema is the JSON Schema the run's result must match, and
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
@@ -396,6 +398,9 @@ type Finish struct {
 	DeliveriesOff bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
+	// Reply is what the harness answered, when the run is a conversation's
+	// turn (ADR-20261224213000).
+	Reply Reply
 	// Usage is measured usage RecordUsage could not store; nil records
 	// nothing. A sold run is charged for its memory by it.
 	Usage *Usage
@@ -437,6 +442,9 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err := fenced(n, err, "finish run"); err != nil {
 			return err
 		}
+		if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {
+			return err
+		}
 		if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
 			return fmt.Errorf("store outputs: %w", err)
 		}
@@ -449,6 +457,11 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 // announced and never twice (ADR-20261027090010 §8). It reads what it announces from
 // the transaction: the run, its outputs and its deliveries.
 func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID string) error {
+	// Every way a run ends comes here, so a conversation's turn always gets
+	// a reply; one without text when none was saved.
+	if err := s.saveReply(ctx, tx, runID, Reply{}); err != nil {
+		return err
+	}
 	row, err := s.q.GetAgentRun(ctx, tx, sqlc.GetAgentRunParams{RunID: runID, AccountID: accountID})
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
@@ -592,7 +605,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}
