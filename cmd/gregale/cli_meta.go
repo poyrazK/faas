@@ -6204,16 +6204,19 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale sandbox job definition run ci --repo acme/api --ref main"}},
 				{Name: "delete", Short: "Delete a definition and all its revisions", Positionals: []string{"<name>"}},
 			}},
-			{Name: "trigger", Short: "Run a saved definition on pull requests and pushes", Subcommands: []cliSub{
+			{Name: "trigger", Short: "Run a saved definition on pull requests, pushes and a schedule", Subcommands: []cliSub{
 				{Name: subGet, Short: "Show a definition's trigger", Positionals: []string{"<definition>"}},
-				{Name: "set", Short: "Run a definition on a repository's pull requests and pushes", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+				{Name: "set", Short: "Run a definition on a repository's pull requests, pushes and a schedule", Positionals: []string{"<definition>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO", Req: true},
 					{Name: "base", Short: "run only for pull requests into this branch (default every branch)", Value: "BRANCH", Repeatable: true},
 					{Name: "push", Short: "also run on pushes to this branch", Value: "BRANCH", Repeatable: true},
-					{Name: "no-pull-requests", Short: "run only on pushes", Bool: true},
+					{Name: "schedule", Short: "also run at these times, as a cron expression", Value: "CRON"},
+					{Name: "schedule-branch", Short: "branch that the schedule tests", Value: "BRANCH"},
+					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
+					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
 					{Name: "install-id", Short: "GitHub App installation to use", Value: "ID"},
-				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main"}},
-				{Name: "delete", Short: "Stop running a definition on GitHub events", Positionals: []string{"<definition>"}},
+				}, Examples: []string{"gregale sandbox job trigger set ci --repo acme/api --base main --push main", "gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule \"0 3 * * *\" --schedule-branch main"}},
+				{Name: "delete", Short: "Stop running a definition on its own", Positionals: []string{"<definition>"}},
 			}},
 			{Name: "artifact", Short: "List or download saved files, or request a private download link", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "out", Short: "download into a new local directory", Value: "PATH"},
