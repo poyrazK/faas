@@ -120,6 +120,10 @@ four model calls. Going back to steps 2 and 3, to step 3 again, and to a step of
 rewound run each gave exactly that step's files and session, about 3 to 4 s after
 the run was asked for.
 
+Since 2026-12-25 it goes through the public API, and also checks the listed steps, the
+step numbers in the timeline and `tool_calls_after_step`. It found that a call made
+just as the last one ended got no checkpoint; such a call now waits up to 100 ms.
+
 Not covered: parallel model calls, and a real model.
 
 ## Consequences
