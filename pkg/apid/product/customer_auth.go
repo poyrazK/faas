@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -260,19 +261,39 @@ func (s *Service) authCallAuthorization(ctx context.Context, realm customerRealm
 	again, err := s.authAttempt(ctx, realm, method, path, authorization, encoded, out)
 	// A read changes nothing in the Auth app, so one that failed in transit
 	// or at a gateway is asked once more before the customer sees 503.
-	if again && method == http.MethodGet && ctx.Err() == nil {
-		_, err = s.authAttempt(ctx, realm, method, path, authorization, encoded, out)
+	if !again || method != http.MethodGet {
+		return err
 	}
+	// A short, uneven pause keeps the second call off the heels of the
+	// first for an Auth app that is struggling.
+	pause := time.NewTimer(authRetryPause + rand.N(authRetryPause))
+	defer pause.Stop()
+	select {
+	case <-ctx.Done():
+		return err
+	case <-pause.C:
+	}
+	_, err = s.authAttempt(ctx, realm, method, path, authorization, encoded, out)
 	return err
 }
 
+// authRetryPause is the least a retried read waits; the wait is up to twice
+// this.
+const authRetryPause = 150 * time.Millisecond
+
 // authAttempt makes one call to the product's Auth app. again reports a
 // failure that another attempt may not meet: no answer at all, or a 502,
-// 503 or 504. Every failure that reaches the customer as 503 is logged with
-// what the Auth app answered, never with a credential or a body.
+// 503 or 504 that names no time to come back (Retry-After). A failure of
+// the Auth app or of the way to it is logged with what was answered, never
+// with a credential or a body; an answer a caller can cause, such as a 404
+// or a 409, is logged for debugging only.
 func (s *Service) authAttempt(ctx context.Context, realm customerRealm, method, path, authorization string, encoded []byte, out any) (again bool, err error) {
 	unavailable := func(reason string, status int, cause error) error {
-		slog.WarnContext(ctx, "product auth app call failed", "auth_app", realm.authApp.Slug, "method", method, "path", path,
+		level := slog.LevelWarn
+		if status >= 400 && status < 500 {
+			level = slog.LevelDebug
+		}
+		slog.Log(ctx, level, "product auth app call failed", "auth_app", realm.authApp.Slug, "method", method, "path", path,
 			"reason", reason, "upstream_status", status, "error", cause)
 		return customerAuthFailure{http.StatusServiceUnavailable}
 	}
@@ -303,7 +324,8 @@ func (s *Service) authAttempt(ctx context.Context, realm customerRealm, method, 
 	case status == 403:
 		return false, customerAuthFailure{http.StatusForbidden}
 	default:
-		return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout, unavailable("status", status, nil)
+		gateway := status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+		return gateway && response.Header.Get("Retry-After") == "", unavailable("status", status, nil)
 	}
 	if out == nil {
 		return false, nil

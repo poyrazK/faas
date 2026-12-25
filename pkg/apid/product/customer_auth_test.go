@@ -263,6 +263,8 @@ func TestProductCustomerAuthRetriesOneRead(t *testing.T) {
 		{"dropped connection on a read", http.MethodGet, "drop", 2, true},
 		{"auth app error on a read", http.MethodGet, "500", 1, false},
 		{"gateway error on a write", http.MethodPost, "503", 1, false},
+		{"gateway error that says when to come back", http.MethodGet, "503 later", 1, false},
+		{"an answer a caller can cause", http.MethodGet, "409", 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -279,6 +281,11 @@ func TestProductCustomerAuthRetriesOneRead(t *testing.T) {
 					}
 				case "500":
 					w.WriteHeader(http.StatusInternalServerError)
+				case "409":
+					w.WriteHeader(http.StatusConflict)
+				case "503 later":
+					w.Header().Set("Retry-After", "30")
+					w.WriteHeader(http.StatusServiceUnavailable)
 				default:
 					w.WriteHeader(http.StatusServiceUnavailable)
 				}
@@ -293,7 +300,7 @@ func TestProductCustomerAuthRetriesOneRead(t *testing.T) {
 			}
 		})
 	}
-	if text := logged.String(); !strings.Contains(text, "product auth app call failed") || !strings.Contains(text, "upstream_status=503") || strings.Contains(text, "private-secret") {
+	if text := logged.String(); !strings.Contains(text, "product auth app call failed") || !strings.Contains(text, "upstream_status=503") || strings.Contains(text, "upstream_status=409") || strings.Contains(text, "private-secret") {
 		t.Fatalf("failures logged as %q; want each with its upstream status and no credential", text)
 	}
 }
