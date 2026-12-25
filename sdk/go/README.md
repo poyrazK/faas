@@ -576,7 +576,8 @@ u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.Kept
 ```
 
 `Kept` lists those syncs. It skips `node_modules/` and the like, `.gitignore` /
-`.gregaleignore` patterns and `.git`. A file of 256 KiB or more travels as
+`.gregaleignore` patterns and `.git`. Empty directories are made and removed
+too, with a session started since the sandbox image learned of them. A file of 256 KiB or more travels as
 chunks, so an edit sends only what is around it and a sync cut short resumes
 (`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
 

@@ -43,6 +43,8 @@ type agentJourney struct {
 // shows the dispatched tool call, and what the tool posts back.
 type agentShape struct {
 	template string
+	// name keeps each shape's app and database apart: the shapes run in parallel.
+	name string
 	// toolCall finds the dispatched call's callback URL and ID in the view.
 	toolCall func(view map[string]any) (url, id string)
 	// result is the tool's answer for one message or tool call.
@@ -55,6 +57,7 @@ type agentShape struct {
 var agentShapes = []agentShape{
 	{
 		template: "agent-stateless-node",
+		name:     "node",
 		toolCall: func(view map[string]any) (string, string) {
 			messages, _ := view["messages"].([]any)
 			for _, m := range messages {
@@ -71,6 +74,7 @@ var agentShapes = []agentShape{
 	},
 	{
 		template: "agent-infinity-rust",
+		name:     "rust",
 		toolCall: func(view map[string]any) (string, string) {
 			held, _ := view["held_tool_calls"].([]any)
 			for _, c := range held {
@@ -112,9 +116,9 @@ func TestStatelessAgent(t *testing.T) {
 func statelessAgent(t *testing.T, tg *target, shape agentShape) {
 	j := &agentJourney{tg: tg, pg: &postgresJourney{tg: tg, bindings: map[string]string{}}, shape: shape, threadID: "e2e-" + tg.slug("thread")}
 	j.available(t)
-	j.app = tg.app(t, "agent")
+	j.app = tg.app(t, "agent-"+shape.name)
 	j.pg.app = j.app
-	j.db = tg.slug("agent-db")
+	j.db = tg.slug("agent-db-" + shape.name)
 	j.readToken = randomHex(t, 24)
 	// Registered after the app, so it runs first: an attached database
 	// cannot be deleted.

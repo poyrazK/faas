@@ -52,6 +52,7 @@
 //	FAAS_POLAR_MANAGED_POSTGRES_METER_ID      separate charge_millicents meter for shadow/live
 //	FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE  off | shadow | live; default off (ADR-20261122132055 §8)
 //	FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM  UTC-month activation boundary for shadow/live
+//	FAAS_POLAR_AI_CREDIT_PACKS               AI credit packs, <cents>=<product id>,...
 //	FAAS_POLAR_SANDBOX_STORAGE_METER_ID      separate charge_millicents meter for shadow/live
 //	FAAS_POLAR_BASE_URL    optional; private API proxy / contract-test endpoint
 //
@@ -252,6 +253,9 @@ func resolvedPolarConfig(cfg *RootBillingConfig, env func(string) string) polar.
 	}
 	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
 		out.SandboxStorageMeterID = v
+	}
+	if v := env("FAAS_POLAR_AI_CREDIT_PACKS"); v != "" {
+		out.AICreditPacks = v
 	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		out.SuccessURL = v

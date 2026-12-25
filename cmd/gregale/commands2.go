@@ -330,6 +330,7 @@ func cmdApp(args []string) int {
 	preAuthRPS := fs.Int("pre-auth-rps", 0, "pre-auth requests per second per source")
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
+	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
 	healthPath := fs.String("health-path", "", "monitor-facing health path (default /healthz)")
 	healthPathWakes := fs.Bool("health-path-wakes", false, "allow health probes to wake the app (Pro/Scale only)")
@@ -695,6 +696,13 @@ func cmdApp(args []string) int {
 			return printErr("Invalid --release-policy", fmt.Errorf("must be 'safe', 'fast' or 'immediate'; got %q", v))
 		}
 		req.ReleasePolicy = &v
+	}
+	if explicit["sandbox-callers"] {
+		environments, err := sandboxCallersFlag(*sandboxCallers)
+		if err != nil {
+			return printErr("Invalid --sandbox-callers", err)
+		}
+		req.SandboxCallerEnvironments = environments
 	}
 	if explicit["release-probe-paths"] {
 		paths := []string{}
@@ -1978,7 +1986,7 @@ func validateSingleAppManifestTargets(cwd, slug string) error {
 		return err
 	}
 	for i, trigger := range m.Triggers {
-		if trigger.App != slug {
+		if !trigger.Targets(slug) {
 			return fmt.Errorf("trigger %d targets app %q, but this single-app deploy targets %q; fix the app name or use --project", i+1, trigger.App, slug)
 		}
 		if trigger.Kind != gregalemanifest.TriggerKindCron && trigger.Kind != gregalemanifest.TriggerKindRealtime {
@@ -2021,6 +2029,9 @@ func validateProjectManifestConfig(cwd string) error {
 		return nil
 	}
 	if err := m.Validate(); err != nil {
+		return err
+	}
+	if err := m.AppRequiredForRealtimeTriggers(); err != nil {
 		return err
 	}
 	if m.Scaling != nil {
@@ -2213,7 +2224,7 @@ func templateFunctionConfig(name string) (runtime, handler string, ok bool) {
 		// ADR-987: built from the template's Dockerfile; the handler value
 		// is vestigial, but the deploy API requires it to be non-empty.
 		return runtimeBinary, "handler", true
-	case "cron-worker", "event-worker", "queue-worker", "agent-stateless-node":
+	case "cron-worker", "event-worker", "queue-worker", "agent-stateless-node", "agent-team-node":
 		return runtimeNode22, defaultTemplateHandler, true
 	default:
 		return "", "", false

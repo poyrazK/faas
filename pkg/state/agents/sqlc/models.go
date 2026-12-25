@@ -9,10 +9,20 @@ import (
 )
 
 type Account struct {
-	ID          pgtype.UUID
-	Plan        string
-	Status      string
-	AbuseHoldAt pgtype.Timestamptz
+	ID              pgtype.UUID
+	Plan            string
+	Status          string
+	SuspendedReason pgtype.Text
+	AbuseHoldAt     pgtype.Timestamptz
+	AbuseHoldReason pgtype.Text
+}
+
+type AccountAbuseStrike struct {
+	ID        int64
+	AccountID pgtype.UUID
+	Reason    string
+	AppID     pgtype.UUID
+	StruckAt  pgtype.Timestamptz
 }
 
 type Agent struct {
@@ -154,6 +164,15 @@ type AgentContext struct {
 	AccountID pgtype.UUID
 	Name      string
 	DeletedAt pgtype.Timestamptz
+}
+
+type AgentCustomerSetting struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	TenantID               pgtype.UUID
+	StartsPaused           bool
+	MonthlySpendMillicents pgtype.Int8
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type AgentDelivery struct {
@@ -612,6 +631,44 @@ type AgentObjectImportBatch struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentOffer struct {
+	AgentID        pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	LatestRevision int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentOfferRevision struct {
+	AgentID                    pgtype.UUID
+	Revision                   int32
+	Title                      string
+	Description                string
+	AgentVersion               pgtype.Int4
+	PricingModel               string
+	PriceMillicents            int64
+	AiMarkupBasisPoints        int32
+	ComputeMillicentsPerGbHour int64
+	ChargeFailedRuns           bool
+	ModelKey                   string
+	InputSchema                []byte
+	CustomerStart              bool
+	CreatedAt                  pgtype.Timestamptz
+}
+
+type AgentPageSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	TenantID      pgtype.UUID
+	SellerName    string
+	Scopes        []string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -764,6 +821,8 @@ type AgentRun struct {
 	InputUntrusted         bool
 	SourceSha256           pgtype.Text
 	SourceBytes            pgtype.Int8
+	OfferRevision          pgtype.Int4
+	CustomerStarted        bool
 }
 
 type AgentRunAiSpend struct {
@@ -817,6 +876,24 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 	TaintedAt    pgtype.Timestamptz
 	TaintSource  pgtype.Text
+}
+
+type AgentRunCharge struct {
+	RunID            pgtype.UUID
+	TenantID         pgtype.UUID
+	AgentID          pgtype.UUID
+	AmountMillicents int64
+	Reason           string
+	FinishedAt       pgtype.Timestamptz
+}
+
+type AgentRunChargeQueue struct {
+	RunID         pgtype.UUID
+	MaxMillicents int64
+}
+
+type AgentRunChargeWaiver struct {
+	RunID pgtype.UUID
 }
 
 type AgentRunContext struct {
@@ -1180,6 +1257,11 @@ type Org struct {
 	DeletedPending         bool
 	Plan                   string
 	Slug                   string
+	Status                 string
+	SuspendedReason        pgtype.Text
+	AbuseHoldAt            pgtype.Timestamptz
+	AbuseHoldReason        pgtype.Text
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiTagUsageDaily struct {
@@ -1221,6 +1303,57 @@ type PlatformTenant struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Status    string
+	Name      string
+}
+
+type PlatformTenantModelKey struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Provider            string
+	AuthorizationSealed []byte
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type PlatformTenantOverdueHold struct {
+	PlatformTenantID pgtype.UUID
+}
+
+type PlatformTenantPlan struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Currency  string
+}
+
+type PlatformTenantPlanAgent struct {
+	PlanID               pgtype.UUID
+	AgentID              pgtype.UUID
+	AccountID            pgtype.UUID
+	IncludedRunsPerMonth int64
+	MaxRunsPerDay        pgtype.Int4
+	MaxConcurrent        pgtype.Int4
+	UpdatedAt            pgtype.Timestamptz
+}
+
+type PlatformTenantPlanAssignment struct {
+	TenantID      pgtype.UUID
+	PlanID        pgtype.UUID
+	EffectiveFrom pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
+type PlatformTenantRateCard struct {
+	PlatformTenantID pgtype.UUID
+	Currency         string
+	Unit             string
+	EffectiveFrom    pgtype.Timestamptz
+}
+
+type PlatformTenantSpendCap struct {
+	PlatformTenantID pgtype.UUID
+	Capped           bool
+	MonthStart       pgtype.Timestamptz
 }
 
 type Project struct {
@@ -1739,6 +1872,21 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxPrivateApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateMember struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	GroupName string
+	Name      string
+}
+
 type SandboxRunningBillingNotice struct {
 	AccountID pgtype.UUID
 	LiveDate  pgtype.Date
@@ -1774,6 +1922,7 @@ type SandboxSession struct {
 	PlacedNodeID                pgtype.Text
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
+	IdentityName                pgtype.Text
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedRegistryRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text

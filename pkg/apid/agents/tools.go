@@ -256,7 +256,7 @@ func (h *Handler) CloseThread(w http.ResponseWriter, _ *http.Request) {
 // declares its tools.
 func (h *Handler) toolOptions() agenttools.Options {
 	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions,
-		BrowserHelp: h.BrowserHelp, Desktop: h.desktopToolOptions()}
+		BrowserHelp: h.BrowserHelp, BrowserTypeSecret: h.BrowserTypeSecret, Desktop: h.desktopToolOptions()}
 }
 
 // toolListed reports whether the manifest lists a catalog tool: the tools
