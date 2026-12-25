@@ -30952,7 +30952,10 @@
       "outcome",
       "participant",
       "participant_id",
-      "reported_millicents"
+      "reported_millicents",
+      "run_budget_millicents",
+      "run_id",
+      "run_open"
     ],
     "kind": "operational"
   },
@@ -31181,5 +31184,44 @@
       "provider_ref"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_task_subscriptions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "due_seq",
+      "due_state",
+      "due_task",
+      "endpoint_id",
+      "issued_at",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "labels",
+      "mission_id",
+      "next_attempt_at",
+      "notified_seq",
+      "states",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_workers",
+    "columns": [
+      "account_id",
+      "agent",
+      "created_at",
+      "labels",
+      "max_runs",
+      "mission_id",
+      "next_attempt_at",
+      "participant_id",
+      "stopped_reason"
+    ],
+    "kind": "operational"
   }
 ]

@@ -1431,15 +1431,18 @@ type AgentMissionTask struct {
 }
 
 type AgentMissionTaskClaim struct {
-	MissionID          pgtype.UUID
-	Number             int32
-	ClaimNumber        int32
-	ParticipantID      pgtype.UUID
-	Participant        string
-	ClaimedAt          pgtype.Timestamptz
-	EndedAt            pgtype.Timestamptz
-	Outcome            string
-	ReportedMillicents pgtype.Int8
+	MissionID           pgtype.UUID
+	Number              int32
+	ClaimNumber         int32
+	ParticipantID       pgtype.UUID
+	Participant         string
+	ClaimedAt           pgtype.Timestamptz
+	EndedAt             pgtype.Timestamptz
+	Outcome             string
+	ReportedMillicents  pgtype.Int8
+	RunID               pgtype.UUID
+	RunBudgetMillicents pgtype.Int8
+	RunOpen             bool
 }
 
 type AgentMissionTaskMessage struct {
@@ -1455,6 +1458,27 @@ type AgentMissionTaskMessage struct {
 	CreatedAt  pgtype.Timestamptz
 	RedactedAt pgtype.Timestamptz
 	RedactedBy string
+}
+
+type AgentMissionTaskSubscription struct {
+	MissionID      pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	IssuedAt       pgtype.Timestamptz
+	ToolCallID     string
+	States         []string
+	Labels         []string
+	NotifiedSeq    int64
+	DueSeq         int64
+	DueTask        int32
+	DueState       string
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
 }
 
 type AgentMissionThread struct {
@@ -1501,6 +1525,18 @@ type AgentMissionWork struct {
 	CreatedAt       pgtype.Timestamptz
 	CancelAttemptAt pgtype.Timestamptz
 	CancelledAt     pgtype.Timestamptz
+}
+
+type AgentMissionWorker struct {
+	ParticipantID pgtype.UUID
+	MissionID     pgtype.UUID
+	AccountID     pgtype.UUID
+	Agent         string
+	Labels        []string
+	MaxRuns       int32
+	NextAttemptAt pgtype.Timestamptz
+	StoppedReason string
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentObjectImportBatch struct {
