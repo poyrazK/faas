@@ -246,9 +246,9 @@ type Service struct {
 	// AutomationEvents forwards pull_request deliveries to apid as
 	// gregale.github events (ADR-20261027090010 §9); nil forwards none.
 	AutomationEvents AutomationEventPublisher
-	// SandboxJobReruns hands apid GitHub's requests to run a sandbox job's
-	// Check again (ADR-20261223224611 §3); nil ignores them.
-	SandboxJobReruns AutomationEventPublisher
+	// SandboxJobEvents hands apid the pushes and the requests to run a Check
+	// again that start sandbox jobs (ADR-20261223224611); nil ignores them.
+	SandboxJobEvents AutomationEventPublisher
 	// PullRequestBranches asks apid for branch-backed PR previews
 	// (ADR-20261113121342); nil keeps every pull request on app previews.
 	PullRequestBranches PullRequestBranchClient
@@ -322,6 +322,10 @@ func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body
 			return unprocessableWebhook(errors.New("githubd: push missing installation.id"))
 		}
 		if err := s.syncAgentContextsForPush(ctx, event); err != nil {
+			return err
+		}
+		// Jobs come first: a push that deploys nothing ends in an error.
+		if err := s.forwardSandboxJobPush(ctx, event); err != nil {
 			return err
 		}
 		_, err = s.HandlePushRequest(ctx, body)

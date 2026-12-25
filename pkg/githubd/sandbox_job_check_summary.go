@@ -20,6 +20,10 @@ const (
 // holds log output, output values, test names or error messages.
 func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob) (checkRunRequest, bool) {
 	out := checkRunRequest{Name: "Gregale / " + check.Definition, Status: checkQueued}
+	if check.Event == agentstore.SandboxJobEventPush {
+		// A pull request's head can be the same commit.
+		out.Name += " (push)"
+	}
 	title, text := "Queued", "The job is waiting to start."
 	switch check.State {
 	case agentstore.SandboxJobPullRequestDone:
@@ -64,13 +68,14 @@ var sandboxJobCheckReasons = map[string][2]string{
 	agentstore.SandboxJobPullRequestClosed:            {"Pull request closed", "The pull request was closed before the job finished."},
 	agentstore.SandboxJobPullRequestDraft:             {"Pull request is a draft", "The pull request became a draft before the job started."},
 	agentstore.SandboxJobPullRequestBaseBranch:        {"Base branch changed", "The trigger does not cover the pull request's new base branch."},
-	agentstore.SandboxJobPullRequestTriggerRemoved:    {"Trigger removed", "The pull request trigger was removed before the job started."},
-	agentstore.SandboxJobPullRequestDisabled:          {"Pull request jobs are off", "Gregale turned off jobs on pull requests before this one started."},
+	agentstore.SandboxJobPullRequestTriggerRemoved:    {"Trigger removed", "The trigger was removed before the job started."},
+	agentstore.SandboxJobPullRequestDisabled:          {"GitHub jobs are off", "Gregale turned off jobs on GitHub events before this one started."},
 	agentstore.SandboxJobPullRequestFork:              {"Forks do not run", "The pull request comes from a fork. Gregale does not run a fork's code in your account. To test it, push its commits to a branch of this repository and open a pull request from there."},
-	agentstore.SandboxJobPullRequestDefinitionSecrets: {"The definition uses secrets", "The saved definition now uses secrets, and pull request runs cannot have any. Remove them from the definition, or remove its trigger."},
-	agentstore.SandboxJobPullRequestRunLimit:          {"Too many waiting runs", "The account reached its limit for pull request runs that wait to start. Re-run this Check when earlier runs have finished."},
-	agentstore.SandboxJobPullRequestGitHubUnavailable: {"Could not read the pull request", "Gregale could not read the pull request from GitHub, so the job did not start. The commit was not tested. Re-run this Check to try again."},
+	agentstore.SandboxJobPullRequestDefinitionSecrets: {"The definition uses secrets", "The saved definition now uses secrets, and jobs that GitHub starts cannot have any. Remove them from the definition, or remove its trigger."},
+	agentstore.SandboxJobPullRequestRunLimit:          {"Too many waiting runs", "The account reached its limit for GitHub runs that wait to start. Re-run this Check when earlier runs have finished."},
+	agentstore.SandboxJobPullRequestGitHubUnavailable: {"Could not read GitHub", "Gregale could not read the commit's state from GitHub, so the job did not start. The commit was not tested. Re-run this Check to try again."},
 	agentstore.SandboxJobPullRequestNoCapacity:        {"No capacity", "Gregale had no capacity to start the job. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
+	agentstore.SandboxJobPullRequestBranchDeleted:     {"Branch deleted", "The branch was deleted before the job started."},
 	"job_unavailable":                                 {"The job is gone", "Gregale lost the job's record. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
 	"job_cancelled":                                   {"Cancelled", "The job was cancelled."},
 	"account_inactive":                                {"The account cannot run jobs", "The Gregale account cannot start jobs at the moment. Check its status in the dashboard."},

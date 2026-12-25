@@ -3011,6 +3011,30 @@ const RollbackOutcomeBatchSize = 100
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
 
+// A canary's customer stage (ADR-20261224150000) runs at least its set time
+// and ends only once its audience has sent CanaryAudienceMinRequests real
+// requests. A stage still short of them CanaryAudienceMaxWait after its set
+// time is aborted. The longest stage and its wait together stay inside the
+// shortest paid request-telemetry retention (Hobby, 3 days), which holds the
+// evidence.
+const (
+	CanaryAudienceDefaultDuration = time.Hour
+	CanaryAudienceMinDuration     = 5 * time.Minute
+	CanaryAudienceMaxDuration     = 24 * time.Hour
+	CanaryAudienceMaxWait         = 24 * time.Hour
+	CanaryAudienceMinRequests     = 20
+	CanaryAudienceMaxCustomers    = 100
+	CanaryAudienceMaxPlans        = 10
+	CanaryAudienceMaxCohorts      = 10
+	// CanaryAudienceTelemetryRowsPerMinute caps the request telemetry apid
+	// keeps per app for judging a customer stage on a plan that otherwise
+	// keeps none (Free).
+	CanaryAudienceTelemetryRowsPerMinute = 300
+	// CanaryAudienceStageCacheTTL is how long apid reuses whether such an
+	// app is in a customer stage.
+	CanaryAudienceStageCacheTTL = 15 * time.Second
+)
+
 // An idle app has no users for a canary to protect (ADR-1321 amendment 1).
 // Once its first stage has advanced on evidence, a rollout whose candidate
 // and predecessor together served fewer than CanaryIdleAppMaxRequests real
@@ -13667,7 +13691,9 @@ var (
 	// ADR-20261128180713 §2: an account keeps at most
 	// SandboxBrowserProfilesMax browser profiles, each saved at most
 	// SandboxBrowserProfileMaxMB (a save over it fails and keeps the last
-	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted.
+	// copy); a profile unused for SandboxBrowserProfileIdleDays is deleted,
+	// at least SandboxBrowserProfileExpiryNoticeDays after its owner was
+	// first warned.
 	// A plan with no profiles (idle days 0) keeps a downgraded account's
 	// profiles for SandboxBrowserProfileDowngradeGraceDays unused instead.
 	// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces.
@@ -13675,6 +13701,7 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	SandboxBrowserProfileExpiryNoticeDays   = 7
 	// ADR-20261124075005 amendment 10: an account keeps at most
 	// SandboxDesktopProfilesMax desktop profiles (a desktop user's home
 	// without caches), each saved at most SandboxDesktopProfileMaxMB.
@@ -13687,6 +13714,10 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// ADR-20261223230500 §7: a run on a browser session starts while the
+	// account's active runs, on browsers and desktops together, are fewer
+	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
+	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13713,6 +13744,10 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxBrowserRunCaptchaAlertSec: a hosted run's request for a person
+	// about a CAPTCHA sends nothing when the CAPTCHA's own alert went out
+	// this recently (ADR-20261223230500 §3).
+	SandboxBrowserRunCaptchaAlertSec = 120
 	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
 	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
 	// person is in the interactive view, until they leave or the request is
@@ -14232,9 +14267,9 @@ var (
 	// (ADR-20261027090013): each is a platform-managed app that builds an
 	// image, counted in this pool instead of DeployedApps.
 	SandboxTemplatesMax = [4]int{0, 3, 20, 100}
-	// SandboxJobPullRequestTriggersMax caps the saved job definitions an
-	// account runs on pull requests (ADR-20261223224611). Free runs no jobs.
-	SandboxJobPullRequestTriggersMax = [4]int{0, 32, 32, 32}
+	// SandboxJobTriggersMax caps the saved job definitions an account runs
+	// on pull requests and pushes (ADR-20261223224611). Free runs no jobs.
+	SandboxJobTriggersMax = [4]int{0, 32, 32, 32}
 	// RedisCachesMax caps an account's managed Redis caches by plan
 	// (ADR-20261116192126): Free none, Hobby 1, Pro 3, Scale 10. Each is a
 	// platform-managed app counted in this pool instead of DeployedApps
@@ -14388,9 +14423,9 @@ const (
 	SandboxJobGroupWaitSec             = 12
 	SandboxJobDefinitionNamesMax       = 128
 	SandboxJobDefinitionRevisionsMax   = 256
-	SandboxJobTriggerBaseBranchesMax   = 16
+	SandboxJobTriggerBranchesMax       = 16
 	SandboxJobTriggerBranchMaxBytes    = 200
-	// Jobs on pull requests (ADR-20261223224611): runs waiting for a job per
+	// Jobs on pull requests and pushes (ADR-20261223224611): runs waiting for a job per
 	// account, how long one waits for capacity, and how long a finished
 	// record outlives its job.
 	SandboxJobPullRequestRunsWaitingMax        = 100

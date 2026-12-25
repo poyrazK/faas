@@ -139518,8 +139518,11 @@ components:
         # SAFE-RELEASES-A/F: canary ladder and durable rollout state.
         canary_preset:
           type: string
-          enum: [none, slow, balanced, aggressive, 1-10-50-100, adaptive]
-          description: "Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path."
+          enum: [none, slow, balanced, aggressive, 1-10-50-100, adaptive, custom]
+          description: "Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path; `custom` is a ladder given in the request, or one that starts with a customer stage."
+        canary_audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudienceRequest' }]
+          description: "The customers this release's canary starts with. Omitted without a customer stage; kept after the stage ended."
         canary_step:
           type: integer
           minimum: 0
@@ -149885,6 +149888,45 @@ components:
             - $ref: '#/components/schemas/MirrorCleanCondition'
             - type: 'null'
           description: "Require a clean traffic-mirror window before advancing out of this stage. Any status, schema, body, or crash diff aborts the rollout."
+        min_duration:
+          type: string
+          readOnly: true
+          description: "Shortest dwell of an evidence-paced stage. Gregale sets it on the ladder it stores for a canary with an audience; a request that sets it is refused."
+        audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudience' }]
+          readOnly: true
+          description: "Who a customer stage serves. Gregale sets it on the ladder it stores; ask for a customer stage with the audience beside preset."
+
+    CanaryAudience:
+      description: "The customers a customer stage serves. A verified customer who matches any list is included."
+      type: object
+      properties:
+        customers:
+          type: array
+          maxItems: 100
+          items: { type: string }
+          description: "Platform customer IDs. A deploy request may also use `ref:EXTERNAL_REF`; the stored audience holds the ID."
+        plans:
+          type: array
+          maxItems: 10
+          items: { type: string }
+          description: "Names of the account's customer plans."
+        cohorts:
+          type: array
+          maxItems: 10
+          items: { type: string }
+          description: "Cohort keys of the project's production environment."
+
+    CanaryAudienceRequest:
+      description: "A customer stage: only these customers get the new release first, then the canary continues to everyone. Preview."
+      allOf:
+        - $ref: '#/components/schemas/CanaryAudience'
+        - type: object
+          properties:
+            duration:
+              type: string
+              description: "Shortest time the stage lasts, from 5m to 24h; default 1h. The stage also waits for 20 requests from the chosen customers, and the release is aborted 24 hours after the set time without them."
+              example: "1h"
 
     MirrorCleanCondition:
       description: "Mirror quality gate for a canary stage."
@@ -149926,6 +149968,9 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CustomStage' }
           description: "Per-stage ladder. Required when preset='custom' (the API handler 422s otherwise); ignored for catalog presets (the catalog resolution runs server-side)."
+        audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudienceRequest' }]
+          description: "Release to these customers before the ladder starts. The deployment then reports canary_preset 'custom' and its audience in canary_audience."
 
     # ─── Deployment audit timeline (issue #976 / ADR-122 / SAFE-RELEASES-E.2) ──
     # Drill-down surface added by production-leveling Stream A.
