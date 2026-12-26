@@ -36,4 +36,4 @@ await sbx.kill();
 - `getMetrics({ start, end })` returns a running session's 5-second samples of the last hour (CPU, memory, disk at the guest's last answer); a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
 - Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 
-Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `folders` ([share a folder between sessions](https://gregale.dev/docs/sandbox-folders)), `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
