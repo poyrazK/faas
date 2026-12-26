@@ -252,6 +252,53 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 	return i, err
 }
 
+const accountAgentMemory = `-- name: AccountAgentMemory :many
+SELECT coalesce(r.ram_mb, 0)::integer AS ram_mb, coalesce(v.harness_preset, '')::text AS preset, true AS is_run, count(*)::integer AS vms
+ FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.account_id=$1::text::uuid AND r.state IN ('starting','running','delivering')
+ GROUP BY 1,2
+UNION ALL
+SELECT sb.ram_mb, ''::text, false, count(*)::integer FROM sandbox_sessions sb
+ WHERE sb.account_id=$1::text::uuid AND sb.state IN ('starting','ready','frozen','pausing','resuming')
+ GROUP BY 1
+`
+
+type AccountAgentMemoryRow struct {
+	RamMb  int32
+	Preset string
+	IsRun  bool
+	Vms    int32
+}
+
+// The plan RAM the account's live runs and sessions hold, by size
+// (ADR-20261226180000). ram_mb is 0 for a run sized by its preset's default,
+// which RunRAMMB resolves. A session that is pausing or resuming holds its
+// VM's memory too.
+func (q *Queries) AccountAgentMemory(ctx context.Context, db DBTX, accountID string) ([]AccountAgentMemoryRow, error) {
+	rows, err := db.Query(ctx, accountAgentMemory, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AccountAgentMemoryRow{}
+	for rows.Next() {
+		var i AccountAgentMemoryRow
+		if err := rows.Scan(
+			&i.RamMb,
+			&i.Preset,
+			&i.IsRun,
+			&i.Vms,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const accountAgentMission = `-- name: AccountAgentMission :one
 SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 AND account_id = $2
 `
@@ -27284,7 +27331,9 @@ func (q *Queries) ReadAgentMemories(ctx context.Context, db DBTX, arg ReadAgentM
 }
 
 const readClaimableAgentRunHead = `-- name: ReadClaimableAgentRunHead :one
-SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+SELECT h.id::text AS id, coalesce(h.ram_mb, 0)::integer AS ram_mb, coalesce(h.harness_preset, '')::text AS preset
+ FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at, r.ram_mb, v.harness_preset
+   FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=$1::text::uuid AND r.state='queued'
    AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND ($2::boolean OR NOT r.customer_started)
@@ -27306,24 +27355,30 @@ type ReadClaimableAgentRunHeadParams struct {
 	RetryDelaySeconds   float64
 }
 
+type ReadClaimableAgentRunHeadRow struct {
+	ID     string
+	RamMb  int32
+	Preset string
+}
+
 // The account's oldest queued run ListClaimableAgentRunAccounts would pick,
 // unless it waits for its next try or the account is blocked. customer_room
 // says whether a run a customer started may still start. Read under the
 // account's lock, so it sees every claim committed before it.
-func (q *Queries) ReadClaimableAgentRunHead(ctx context.Context, db DBTX, arg ReadClaimableAgentRunHeadParams) (string, error) {
+func (q *Queries) ReadClaimableAgentRunHead(ctx context.Context, db DBTX, arg ReadClaimableAgentRunHeadParams) (ReadClaimableAgentRunHeadRow, error) {
 	row := db.QueryRow(ctx, readClaimableAgentRunHead,
 		arg.AccountID,
 		arg.CustomerRoom,
 		arg.RestartDelaySeconds,
 		arg.RetryDelaySeconds,
 	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i ReadClaimableAgentRunHeadRow
+	err := row.Scan(&i.ID, &i.RamMb, &i.Preset)
+	return i, err
 }
 
 const readClaimableSandboxHead = `-- name: ReadClaimableSandboxHead :one
-SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions sb
+SELECT sb.id::text AS id,sb.account_id::text AS account_id,sb.ram_mb FROM sandbox_sessions sb
  WHERE sb.account_id=$1::text::uuid
  AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
  AND ((sb.state='queued' AND sb.expires_at > now()
@@ -27347,6 +27402,7 @@ SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions
 type ReadClaimableSandboxHeadRow struct {
 	ID        string
 	AccountID string
+	RamMb     int32
 }
 
 // An account's oldest claimable session, read under the account's advisory
@@ -27356,7 +27412,7 @@ type ReadClaimableSandboxHeadRow struct {
 func (q *Queries) ReadClaimableSandboxHead(ctx context.Context, db DBTX, accountID string) (ReadClaimableSandboxHeadRow, error) {
 	row := db.QueryRow(ctx, readClaimableSandboxHead, accountID)
 	var i ReadClaimableSandboxHeadRow
-	err := row.Scan(&i.ID, &i.AccountID)
+	err := row.Scan(&i.ID, &i.AccountID, &i.RamMb)
 	return i, err
 }
 
