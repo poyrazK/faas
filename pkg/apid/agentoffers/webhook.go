@@ -1,6 +1,7 @@
 package agentoffers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,14 +37,14 @@ func (s *Service) webhooks(w http.ResponseWriter, r *http.Request, acct state.Ac
 	return c, store, store != nil
 }
 
-func (c customer) webhookFailed(operation string, err error) {
+func (c customer) webhookFailed(ctx context.Context, operation string, err error) {
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		api.WriteProblem(c.w, api.NewProblem(http.StatusNotFound, api.CodeAgentWebhookNotFound, "No webhook", "you set no webhook"))
 	case errors.Is(err, state.ErrConflict):
 		api.WriteProblem(c.w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Address in use", "another webhook about you already goes to this address"))
 	default:
-		c.fail(c.r.Context(), operation, err)
+		c.fail(ctx, operation, err)
 	}
 }
 
@@ -55,7 +56,7 @@ func (s *Service) GetSelfWebhook(w http.ResponseWriter, r *http.Request, acct st
 	}
 	hook, err := store.CustomerAgentWebhook(r.Context(), acct.ID, c.tenantID)
 	if err != nil {
-		c.webhookFailed("customer_agent_webhook.get", err)
+		c.webhookFailed(r.Context(), "customer_agent_webhook.get", err)
 		return
 	}
 	c.write(http.StatusOK, webhookJSON(hook))
@@ -87,7 +88,7 @@ func (s *Service) PutSelfWebhook(w http.ResponseWriter, r *http.Request, acct st
 	}
 	hook, err := store.PutCustomerAgentWebhook(r.Context(), acct.ID, c.tenantID, state.CustomerAgentWebhook{URL: body.URL, Events: events}, sealed)
 	if err != nil {
-		c.webhookFailed("customer_agent_webhook.put", err)
+		c.webhookFailed(r.Context(), "customer_agent_webhook.put", err)
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_webhook.saved", acct.ID, map[string]any{"webhook_id": hook.ID, "tenant_id": c.tenantID,
@@ -117,7 +118,7 @@ func (s *Service) DeleteSelfWebhook(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	if err := store.DeleteCustomerAgentWebhook(r.Context(), acct.ID, c.tenantID); err != nil {
-		c.webhookFailed("customer_agent_webhook.delete", err)
+		c.webhookFailed(r.Context(), "customer_agent_webhook.delete", err)
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_webhook.deleted", acct.ID, map[string]any{"tenant_id": c.tenantID, "by": "tenant"})

@@ -321,7 +321,7 @@ func TestReleasedOffers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return deployment(t, pool, string(raw), "building", "pending", 0)
+		return deployment(t, pool, string(raw), "building", "pending", 0) //nolint:contextcheck // a test helper with its own context
 	}
 	apply := func(want int) {
 		t.Helper()
