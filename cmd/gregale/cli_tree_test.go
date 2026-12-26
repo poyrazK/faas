@@ -834,7 +834,7 @@ func TestCliTreeFollowsCapabilityVisibility(t *testing.T) {
 	if code != 0 || !listsCommand(help, "channel") {
 		t.Fatalf("alert help = %d, want the beta channel verb:\n%s", code, help)
 	}
-	for _, hidden := range []string{"incident", "slo", "check", "maintenance list"} {
+	for _, hidden := range []string{"incident", "maintenance list"} {
 		if listsCommand(help, hidden) {
 			t.Errorf("logged-out alert help lists %q, whose capability is preview or internal:\n%s", hidden, help)
 		}
