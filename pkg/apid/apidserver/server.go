@@ -152,6 +152,7 @@ import (
 	usagestore "github.com/onebox-faas/faas/pkg/state/dataapiusage"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
@@ -389,6 +390,9 @@ type server struct {
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
+	// browserSigner publishes the key that signs browser sessions' requests
+	// (ADR-20261226130000); nil without a key.
+	browserSigner *webbotauth.Signer
 	// sandboxKeys closes the sessions of dead or over-budget keys and
 	// charges agent budgets (ADR-20261209153953); nil without a sandbox store.
 	sandboxKeys sandboxKeyGuardStore
@@ -3639,6 +3643,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deleted-apps/{id}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.purgeDeletedAppNow))))
 	// First-class preview state keeps URL, expiry, production diff, and
 	// observability/configuration links behind the normal read surface.
+	mux.HandleFunc("GET /v1/release-report", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getReleaseReport))))
 	mux.HandleFunc("GET /v1/unfinished", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listUnfinished))))
 	mux.HandleFunc("GET /v1/first-git-previews", s.firstGitPreviewAuth(s.listFirstGitPreviews))
 	mux.HandleFunc("POST /v1/first-git-previews/plan", s.firstGitPreviewAuth(s.planFirstGitPreview))
@@ -4520,6 +4525,20 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateRun)))))
 	// ADR-20261223230500 §6: a browser run that opens and closes its own session.
 	mux.HandleFunc("POST /v1/browser-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateBrowserRun)))))))
+	// ADR-20261226090000: browser runs saved to repeat.
+	mux.HandleFunc("POST /v1/browser-recipes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).SaveBrowserRecipe))))))
+	mux.HandleFunc("GET /v1/browser-recipes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListBrowserRecipes)))))
+	mux.HandleFunc("GET /v1/browser-recipes/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetBrowserRecipe)))))
+	mux.HandleFunc("DELETE /v1/browser-recipes/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteBrowserRecipe)))))
+	// ADR-20261226110000: browser runs from a list of inputs or by cron.
+	mux.HandleFunc("POST /v1/browser-run-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateBrowserRunBatch)))))))
+	mux.HandleFunc("GET /v1/browser-run-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListBrowserRunBatches)))))
+	mux.HandleFunc("GET /v1/browser-run-batches/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetBrowserRunBatch)))))
+	mux.HandleFunc("POST /v1/browser-run-batches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelBrowserRunBatch)))))
+	mux.HandleFunc("PUT /v1/browser-run-schedules/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.sandboxRoute((*sandboxes.Handler).PutBrowserRunSchedule))))))
+	mux.HandleFunc("GET /v1/browser-run-schedules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListBrowserRunSchedules)))))
+	mux.HandleFunc("GET /v1/browser-run-schedules/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetBrowserRunSchedule)))))
+	mux.HandleFunc("DELETE /v1/browser-run-schedules/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteBrowserRunSchedule)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRuns)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRun)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/{run_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelRun)))))
@@ -4554,6 +4573,8 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090013 step 7: persisted workspaces.
 	mux.HandleFunc("POST /v1/sandbox-snapshots/source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).UploadSource))))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots/source/lookup", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).LookupSource))))))
+	// ADR-20261225190000: a snapshot unpacked into a running session.
+	mux.HandleFunc("POST /v1/sandboxes/{id}/folders", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).MountFolder))))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListSnapshots)))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetSnapshot)))))
 	mux.HandleFunc("POST /v1/sandbox-snapshots/{id}/archive-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateArchiveLink)))))
@@ -4637,9 +4658,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/suites/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CancelSuite)))))
 	// Amendment 10: a package that follows a branch.
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutGitSource)))))
+	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutSemanticSearch)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetGitSource)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetSemanticSearch)))))
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DeleteGitSource)))))
+	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DeleteSemanticSearch)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/git/sync", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SyncGitSource)))))
+	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/git/checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutChecks)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/git/checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetChecks)))))
+	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/git/checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DeleteChecks)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/git/checks/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetCheck)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutCanary)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Canary)))))
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).StopCanary)))))
@@ -7745,6 +7773,10 @@ func (s *server) handler() http.Handler {
 	// asserting; richer readiness semantics (DB ping, etc.) belong
 	// in /readyz later. Mirrors pkg/gateway/control.go::ControlMux.
 	mux.HandleFunc("GET /healthz", s.healthz)
+	if s.browserSigner != nil {
+		// ADR-20261226130000: verifiers fetch the browsers' public key.
+		mux.Handle("GET "+webbotauth.DirectoryPath, s.browserSigner.Handler())
+	}
 	// Dependency-aware readiness probe (testing PostgreSQL pool ping).
 	// Note: this is the CUSTOMER-side /readyz (cookie-auth path) and
 	// returns a rich JSON body. The OPERATOR-side /readyz on the

@@ -217,7 +217,9 @@
       ],
       "settings": [
         "manifest.agent",
-        "app.sandbox_caller_environments"
+        "app.sandbox_caller_environments",
+        "app.sandbox_target_environments",
+        "app.tenant_sandbox_caller_environments"
       ]
     },
     {
@@ -248,6 +250,7 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents export",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
@@ -1142,6 +1145,9 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
         "=/v1/browser-runs"
       ],
       "cli": [
@@ -6103,6 +6109,27 @@
       ],
       "cli": [
         "release-gates"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "release report"
       ]
     },
     {

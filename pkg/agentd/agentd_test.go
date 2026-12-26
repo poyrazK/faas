@@ -79,6 +79,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
@@ -126,7 +127,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	}
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
-	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
+	for _, name := range []string{"20261225155208100_agent_conversations.sql", "20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+		"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
 		// ADR-20261128180713: the actions API's columns and kinds.
@@ -243,8 +245,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261226130000: signed browser requests.
+		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261225075804: apps that connect to sessions.
-		"20261226180444100_sandbox_private_callers.sql",
+		"20261226234427100_sandbox_private_callers.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -845,20 +849,9 @@ func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
 	const app, issue, erased = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"
 	pool, store := openStore(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
-		INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug) VALUES ('`+app+`', '`+account+`', 'shop');
 		INSERT INTO app_issues (id, app_id) VALUES ('`+issue+`', '`+app+`'), ('`+erased+`', '`+app+`');`); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
-		raw, err := migrations.FS.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		if _, err := pool.Exec(ctx, up); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
 	}
 	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
 		PromptTemplate: "Explain", RAMMB: 1024, TimeoutSec: 60}

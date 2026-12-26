@@ -1051,6 +1051,8 @@ type Manager struct {
 	// sandboxIdentitySigner is set once at startup, after the vsock
 	// receivers are registered.
 	sandboxIdentitySigner atomic.Pointer[SandboxIdentitySigner]
+	// sandboxRequestSigner is set the same way (ADR-20261226130000).
+	sandboxRequestSigner atomic.Pointer[SandboxRequestSigner]
 
 	mu   sync.Mutex
 	live map[string]*Instance

@@ -29,6 +29,12 @@ const (
 	CLIIdentityToken = "identity-token"
 	// CLIMaxAudienceBytes bounds its audience, so a request fits one line.
 	CLIMaxAudienceBytes = 512
+	// CLISignRequest signs a request to one https authority as Gregale's
+	// browser, for a session created with signed_requests
+	// (ADR-20261226130000).
+	CLISignRequest = "sign-request"
+	// CLIMaxAuthorityBytes bounds that authority: a DNS name and a port.
+	CLIMaxAuthorityBytes = 260
 )
 
 // CLIRequest has no selectors for sessions, accounts, apps or deployments.
@@ -38,9 +44,20 @@ type CLIRequest struct {
 	Limit   int    `json:"limit,omitempty"`
 	// Audience is who an identity token is for, on that command only.
 	Audience string `json:"audience,omitempty"`
+	// Authority is the host a signed request goes to, on that command only.
+	Authority string `json:"authority,omitempty"`
 }
 
 func (r CLIRequest) Validate() error {
+	if r.Command == CLISignRequest {
+		if r.Limit != 0 || r.Audience != "" || r.Authority == "" || len(r.Authority) > CLIMaxAuthorityBytes {
+			return fmt.Errorf("give --authority: the https host, up to %d bytes", CLIMaxAuthorityBytes)
+		}
+		return nil
+	}
+	if r.Authority != "" {
+		return fmt.Errorf("sandbox CLI command %q takes no authority", r.Command)
+	}
 	if r.Command == CLIIdentityToken {
 		if r.Limit != 0 || !validCLIAudience(r.Audience) {
 			return fmt.Errorf("give --audience: 1-%d printable ASCII characters without spaces, quotes or backslashes", CLIMaxAudienceBytes)
@@ -104,7 +121,9 @@ func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 
 type CLIReply struct {
 	// IdentityToken answers CLIIdentityToken.
-	IdentityToken *CLIIdentity    `json:"identity_token,omitempty"`
+	IdentityToken *CLIIdentity `json:"identity_token,omitempty"`
+	// SignedRequest answers CLISignRequest.
+	SignedRequest *CLISignature   `json:"signed_request,omitempty"`
 	Error         string          `json:"error,omitempty"`
 	SandboxID     string          `json:"sandbox_id,omitempty"`
 	App           *CLIApp         `json:"app,omitempty"`
@@ -137,4 +156,13 @@ type CLILog struct {
 type CLIIdentity struct {
 	AccessToken string `json:"access_token"`
 	ExpiresIn   int64  `json:"expires_in"`
+}
+
+// CLISignature is the headers that sign a request (RFC 9421, tag
+// web-bot-auth) and the seconds they are good for.
+type CLISignature struct {
+	Agent     string `json:"signature_agent"`
+	Input     string `json:"signature_input"`
+	Signature string `json:"signature"`
+	ExpiresIn int64  `json:"expires_in"`
 }

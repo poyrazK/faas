@@ -394,7 +394,8 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 	// An archive of the workspace leaves out sync state, and only that: a
 	// user's directory that merely starts with the prefix is kept.
 	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
-	for _, name := range []string{wsync.ChunkStoreDir + "/abc", staging + "/0", "app/" + staging + "/1", "app/" + wsync.StagingPrefix + "notes/n"} {
+	folder := wsync.FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e")
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", folder + "/half", staging + "/0", "app/" + staging + "/1", "app/" + wsync.StagingPrefix + "notes/n"} {
 		p := filepath.Join(f.workspace, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -417,7 +418,7 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 		if err != nil {
 			break
 		}
-		if strings.Contains(hdr.Name, wsync.ChunkStoreDir) || strings.Contains(hdr.Name, staging) {
+		if strings.Contains(hdr.Name, wsync.ChunkStoreDir) || strings.Contains(hdr.Name, staging) || strings.Contains(hdr.Name, folder) {
 			t.Errorf("the archive holds %s", hdr.Name)
 		}
 		sawApp = sawApp || strings.Contains(hdr.Name, "app/a.txt")
@@ -435,7 +436,8 @@ func TestWorkspaceTrackingSkipsSyncState(t *testing.T) {
 	writeSearchFile(t, f, "app/a.txt", "a")
 	base := captureWorkspace(t, f, api.SandboxWorkspaceBaselineRequest{Path: "."})
 	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
-	for _, name := range []string{wsync.ChunkStoreDir + "/abc", "app/" + staging + "/0", "app/new.txt", "app/" + wsync.StagingPrefix + "notes/n"} {
+	folder := wsync.FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e")
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", folder + "/half", "app/" + staging + "/0", "app/new.txt", "app/" + wsync.StagingPrefix + "notes/n"} {
 		writeSearchFile(t, f, name, "x")
 	}
 	page := compareWorkspace(t, f, trackingDiff(base.BaselineID, false))
