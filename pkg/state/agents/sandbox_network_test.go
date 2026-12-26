@@ -180,7 +180,7 @@ func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
 // adr: 20261226014200 §3 — request rules live and die with the sealed blob
 // that enforces them, and a fork keeps both.
 func TestSandboxNetworkRequestRules(t *testing.T) {
-	_, s := agentdFixture(t)
+	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	const set = "55555555-5555-5555-5555-555555555555"
 	rules := []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Methods: []string{"GET"}, Path: "/a/**", Action: "allow",
@@ -207,11 +207,19 @@ func TestSandboxNetworkRequestRules(t *testing.T) {
 	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"example.com"}}); err != nil {
 		t.Fatal(err)
 	}
+	setState := func(q string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, sb.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState(`UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance', lease_token='test', lease_expires_at=now()+interval '1 minute' WHERE id=$1`)
 	forks, err := s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: sb.ID, Count: 1, Kind: sb.Kind,
 		QueuedMax: 10, ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil || len(forks) != 1 || !reflect.DeepEqual(forks[0].NetworkRules, rules) {
 		t.Fatalf("fork = %+v, %v", forks, err)
 	}
+	setState(`UPDATE sandbox_sessions SET state='queued', node_id=NULL, instance_id=NULL, lease_token=NULL, lease_expires_at=NULL WHERE id=$1`)
 	if got := read(); !reflect.DeepEqual(got, rules) {
 		t.Fatalf("rules after a domain change = %+v", got)
 	}
