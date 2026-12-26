@@ -6610,6 +6610,8 @@ type Querier interface {
 	LockProjectReleaseStagePolicies(ctx context.Context, db DBTX, arg LockProjectReleaseStagePoliciesParams) ([]string, error)
 	// Taken before any value or app lock, as a bucket binding is created.
 	LockProjectReleaseStartBuckets(ctx context.Context, db DBTX, arg LockProjectReleaseStartBucketsParams) error
+	// Holds off runs, which lease the sync first, until the release commits.
+	LockProjectReleaseStartSyncs(ctx context.Context, db DBTX, arg LockProjectReleaseStartSyncsParams) error
 	LockProjectWorkerHandoff(ctx context.Context, db DBTX, appID string) error
 	LockProjectWorkerReleasePinOwner(ctx context.Context, db DBTX, arg LockProjectWorkerReleasePinOwnerParams) (pgtype.UUID, error)
 	LockProjectWorkerReleasePinRoot(ctx context.Context, db DBTX, invocationID pgtype.UUID) (Invocation, error)
@@ -7041,6 +7043,9 @@ type Querier interface {
 	MoveManagedPostgresBranchExpiry(ctx context.Context, db DBTX, arg MoveManagedPostgresBranchExpiryParams) (ManagedPostgresDatabase, error)
 	// Deploys, clones and new bindings look for a bucket in their own scope.
 	MoveProjectReleaseStartBuckets(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
+	// A sync's values are ordinary secrets the start already copied; from here on
+	// it owns and updates the production ones.
+	MoveProjectReleaseStartSyncs(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
 	NativeIssueTicketClaim(ctx context.Context, db DBTX, arg NativeIssueTicketClaimParams) (NativeIssueTicketReceipt, error)
 	// Completed links and explicit provider rejections remain as durable
 	// idempotency evidence, but no longer occupy an unresolved-request slot.

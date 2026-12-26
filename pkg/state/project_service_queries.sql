@@ -129,9 +129,10 @@ SELECT a.id::text AS app_id, a.slug,
     AND (EXISTS (SELECT 1 FROM object_bucket_write_fences f WHERE f.bucket_id = d.id)
       OR EXISTS (SELECT 1 FROM project_environment_clone_operations o WHERE o.project_id = a.project_id AND o.source_environment IN ('default', 'production')
         AND o.status IN ('pending', 'capturing', 'copying', 'publishing', 'compensating')))) AS buckets_cloning,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', y.id, 'scope', y.scope, 'source', y.source_ref,
+      'running', y.lease_until IS NOT NULL AND y.lease_until > clock_timestamp()) ORDER BY y.id)
+    FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS secret_syncs,
   array_remove(ARRAY[
-    CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
-    CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,
     CASE WHEN EXISTS (SELECT 1 FROM customer_operation_definitions o WHERE o.app_id = a.id AND o.scope = 'default') THEN 'operations' END,
     CASE WHEN EXISTS (SELECT 1 FROM app_mcp_readiness_policies p WHERE p.app_id = a.id) THEN 'mcp_readiness' END,
     CASE WHEN EXISTS (SELECT 1 FROM app_binding_release_policies p WHERE p.app_id = a.id AND p.scope IN ('default', 'production') AND p.mode = 'enforce') THEN 'binding_policy' END
@@ -197,6 +198,23 @@ ORDER BY b.id FOR UPDATE OF b;
 -- name: MoveProjectReleaseStartBuckets :exec
 UPDATE object_buckets SET scope = 'production'
 WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND scope = 'default' AND state NOT IN ('deleting', 'deleted');
+
+-- Holds off runs, which lease the sync first, until the release commits.
+-- name: LockProjectReleaseStartSyncs :exec
+SELECT y.id FROM secret_syncs y JOIN apps a ON a.id = y.app_id
+WHERE a.account_id = sqlc.arg(account_id)::uuid AND a.project_id = sqlc.arg(project_id)::uuid AND y.scope = 'default'
+ORDER BY y.id FOR NO KEY UPDATE OF y;
+
+-- A sync's values are ordinary secrets the start already copied; from here on
+-- it owns and updates the production ones.
+-- name: MoveProjectReleaseStartSyncs :exec
+WITH moved AS (
+  UPDATE secret_syncs SET scope = 'production', updated_at = now()
+  WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND scope = 'default'
+  RETURNING id, app_id
+)
+UPDATE secret_sync_keys k SET target = 'app:' || moved.app_id::text || ':production'
+FROM moved WHERE k.sync_id = moved.id AND k.target = 'app:' || moved.app_id::text || ':default';
 
 -- name: AppScopeHasLiveDeployment :one
 SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.scope = sqlc.arg(scope)::text

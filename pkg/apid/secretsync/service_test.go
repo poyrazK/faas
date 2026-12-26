@@ -174,3 +174,21 @@ func TestCreateOnePasswordSync(t *testing.T) {
 		t.Fatalf("webhook on a 1Password sync = %d %s", c.status, c.raw)
 	}
 }
+
+// adr: 20261223170000 — a sync saved for default just after the project's first
+// production release started would write secrets no deployment reads.
+func TestCreateDuringAReleaseStart(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	f.host.source = pairs("A", "1")
+	f.host.onRead = func() { f.host.scope = "production" }
+	c := f.serve(t, f.service().Create, "POST", "/v1/secret-syncs", "", createBody("dp.st.good", ""))
+	if c.status != http.StatusConflict || c.body["code"] != api.CodeConflict {
+		t.Fatalf("create during a start = %d %s", c.status, c.raw)
+	}
+	if list, err := f.host.mem.ListSecretSyncs(t.Context(), f.account.ID); err != nil || len(list) != 0 || len(f.host.secrets) != 0 {
+		t.Fatalf("left syncs %+v (%v), secrets %v", list, err, f.host.secrets)
+	}
+	if c := f.serve(t, f.service().Create, "POST", "/v1/secret-syncs", "", createBody("dp.st.good", "")); c.status != http.StatusCreated {
+		t.Fatalf("create after the start = %d %s", c.status, c.raw)
+	}
+}

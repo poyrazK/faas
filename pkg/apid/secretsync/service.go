@@ -61,6 +61,10 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := s.confirmScope(r, req.Target, created); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	out := s.runNow(r, created, opts)
 	// A Doppler sync gets its webhook at once; the secret is shown only now.
 	// A failure here leaves the schedule running: rotate the webhook later.
@@ -109,6 +113,41 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	return &state.SecretSync{AccountID: owner, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
 		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: secretgroups.ActorID(r, acct)}, nil
+}
+
+// confirmScope removes a sync saved just after its project's first production
+// release started: it would write default, which no deployment reads any more
+// (ADR-20261223170000). The start moves a sync that was saved before it.
+func (s Service) confirmScope(r *http.Request, target api.SecretSyncTarget, created state.SecretSync) *api.Problem {
+	if created.TargetKind != state.SecretSyncTargetApp {
+		return nil
+	}
+	store := s.Host.Store()
+	unconfirmed := api.ErrCapacity("the sync was saved, but its environment could not be confirmed; check it with gregale env sync get")
+	app, err := store.AppByID(r.Context(), created.AppID)
+	if err != nil {
+		return unconfirmed
+	}
+	scope, prob := s.Host.AppScope(r.Context(), app, target.Scope)
+	if prob != nil {
+		return unconfirmed
+	}
+	if scope == created.Scope {
+		return nil
+	}
+	current, err := store.GetSecretSync(r.Context(), created.AccountID, created.ID)
+	if err != nil {
+		return unconfirmed
+	}
+	if current.Scope == scope {
+		return nil
+	}
+	if err := store.DeleteSecretSync(r.Context(), created.AccountID, created.ID); err != nil {
+		return unconfirmed
+	}
+	s.Host.Audit(r.Context(), "secret.sync.deleted", &created.AccountID, map[string]any{"sync_id": created.ID, "source": created.SourceRef, "target": created.Target()})
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
+		"the project's first production release started while the sync was saved, so it was not kept; create it again")
 }
 
 // orgOwnedApp refuses a personal-route sync of an app an organization owns

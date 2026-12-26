@@ -2,6 +2,7 @@
 package secretsync_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -38,6 +39,10 @@ type fakeHost struct {
 	shared         map[string]string
 	sharedMax      int
 	sharedRestarts int
+	// onRead runs when a request reads the source; scope is the answer for a
+	// request that names none.
+	onRead func()
+	scope  string
 }
 
 func (h *fakeHost) Store() secretsync.Store { return h.mem }
@@ -55,7 +60,7 @@ func (h *fakeHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 }
 func (h *fakeHost) AppScope(_ context.Context, _ state.App, scope string) (string, *api.Problem) {
 	if scope == "" {
-		return "default", nil
+		return cmp.Or(h.scope, "default"), nil
 	}
 	return scope, nil
 }
@@ -85,6 +90,9 @@ func (h *fakeHost) OpenToken(ownerID string, sealed []byte) (string, error) {
 	return token, nil
 }
 func (h *fakeHost) Fetch(_ context.Context, _, _, token string) ([]secretimport.Pair, error) {
+	if h.onRead != nil {
+		h.onRead()
+	}
 	h.fetches++
 	if token != "dp.st.good" && token != "ops_good" {
 		return nil, &core.FetchError{Code: core.CodeProviderAuthFailed, Err: errors.New("refused")}
