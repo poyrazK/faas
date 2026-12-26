@@ -9,6 +9,24 @@
     group: root
     mode: "0700"
 
+# The roles converge before the release activates, so /usr/local/bin/gregalectl
+# is still the previous release's, and one older than ADR-20261203090749 slice 3
+# has no `verify --writes`. Such a node's recipient checks run without it, as
+# they did before that release; the next convergence passes the write mode.
+- name: seal_domains — read which options the installed gregalectl verifies with
+  ansible.builtin.command:
+    argv: [/usr/local/bin/gregalectl, seal-domain, verify, --help]
+  register: faas_seal_domain_verify_help
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: seal_domains — note whether it takes the writers' mode
+  ansible.builtin.set_fact:
+    faas_seal_domain_verify_takes_writes: >-
+      {{ ((faas_seal_domain_verify_help.stdout | default('')) ~ (faas_seal_domain_verify_help.stderr | default('')))
+         is search('(?m)^\s+--?writes\s') }}
+
 - name: seal_domains — outbound domain
   ansible.builtin.include_tasks: outbound.yml
   when:

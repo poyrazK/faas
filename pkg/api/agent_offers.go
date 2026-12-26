@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -58,6 +59,12 @@ const (
 	// customer's key.
 	CodeAgentCustomerKeyIntegration = "agent_customer_key_integration"
 	CodeAgentModelKeyNotFound       = "agent_model_key_not_found"
+	// CodeAgentConnectionRequired: the tenant has not connected an account
+	// the agent works on.
+	CodeAgentConnectionRequired = "agent_connection_required"
+	// AgentWarningOAuthClientMissing: customers cannot connect an account the
+	// offer names, because the seller registered no OAuth client for it.
+	AgentWarningOAuthClientMissing = "agent_oauth_client_missing"
 )
 
 // AgentOfferPricing is what a customer pays, in USD millicents: per_run takes
@@ -89,6 +96,23 @@ type AgentOfferRequest struct {
 	// CustomerStart lets customers whose plan lists the agent start runs.
 	InputSchema   json.RawMessage `json:"input_schema,omitempty"`
 	CustomerStart bool            `json:"customer_start,omitempty"`
+	// TrialRuns is how many charged runs each customer gets free, once.
+	TrialRuns int `json:"trial_runs,omitempty"`
+	// Connections are the accounts at a provider the agent works on. A
+	// customer connects them before it starts the agent.
+	Connections []AgentOfferConnection `json:"connections,omitempty"`
+}
+
+// AgentOfferConnection is one provider account an offered agent needs, and
+// the access the customer is asked for.
+type AgentOfferConnection struct {
+	Provider string   `json:"provider"`
+	Scopes   []string `json:"scopes"`
+}
+
+// CoveredBy reports whether a connection with the scopes gives the access.
+func (c AgentOfferConnection) CoveredBy(scopes []string) bool {
+	return !slices.ContainsFunc(c.Scopes, func(s string) bool { return !slices.Contains(scopes, s) })
 }
 
 // AgentOffer is an agent offered to the account's platform tenants. Every
@@ -103,14 +127,16 @@ type AgentOffer struct {
 	// MaxRunMillicents is the most one run can charge; a run keeps the
 	// maximum it was admitted with. Absent while the agent has no version to
 	// run.
-	MaxRunMillicents *int64              `json:"max_run_millicents,omitempty"`
-	ModelKey         string              `json:"model_key"`
-	InputSchema      json.RawMessage     `json:"input_schema,omitempty"`
-	CustomerStart    bool                `json:"customer_start"`
-	Revision         int                 `json:"revision"`
-	CreatedAt        time.Time           `json:"created_at"`
-	RevisedAt        time.Time           `json:"revised_at"`
-	Warnings         []AgentOfferWarning `json:"warnings,omitempty"`
+	MaxRunMillicents *int64                 `json:"max_run_millicents,omitempty"`
+	ModelKey         string                 `json:"model_key"`
+	InputSchema      json.RawMessage        `json:"input_schema,omitempty"`
+	CustomerStart    bool                   `json:"customer_start"`
+	TrialRuns        int                    `json:"trial_runs"`
+	Connections      []AgentOfferConnection `json:"connections,omitempty"`
+	Revision         int                    `json:"revision"`
+	CreatedAt        time.Time              `json:"created_at"`
+	RevisedAt        time.Time              `json:"revised_at"`
+	Warnings         []AgentOfferWarning    `json:"warnings,omitempty"`
 }
 
 type AgentOfferWarning struct {
@@ -147,7 +173,8 @@ type PlanAgentList struct {
 }
 
 // AgentRunCharge is what one finished run charges a platform tenant, in USD
-// millicents. Reason is succeeded, included, not_succeeded, unsuccessful (it
+// millicents. Reason is succeeded, included, trial (one of the customer's
+// free runs), not_succeeded, unsuccessful (it
 // did not succeed and the offer charges such runs) or platform_fault (Gregale
 // ended it, which is free).
 type AgentRunCharge struct {

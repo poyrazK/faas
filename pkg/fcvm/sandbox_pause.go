@@ -38,6 +38,9 @@ type SandboxPause struct {
 	// base its memory may upload as a delta against (memory delta
 	// amendment); empty uploads the whole image.
 	DeltaBaseKey string
+	// DiskOnly captures the private drive alone (ADR-20261224185300). The
+	// caller synced the guest: what it had not written is lost.
+	DiskOnly bool
 }
 
 // SandboxPaused is a pause's capture: the snapshot, its sizes, and whether
@@ -50,6 +53,8 @@ type SandboxPaused struct {
 	// MemDeltaBase is the base the memory upload was handed, or "" when it
 	// uploads whole.
 	MemDeltaBase string
+	// DiskOnly: the capture holds the private drive alone.
+	DiskOnly bool
 }
 
 // PauseSandbox captures sandboxID's VM and destroys it. kept reports whether
@@ -83,12 +88,12 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	if !storagekey.IsSandboxSessionSnapshotKey(memKey, p.AccountID) || state.SnapshotDriveKey(state.Snapshot{StorageKey: memKey}) == "" {
 		return SandboxPaused{}, true, errors.New("fcvm: a sandbox pause capture must be a v2 key of the account's session namespace")
 	}
-	spec := SnapshotSpec{StorageKey: memKey, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: memKey})}
+	spec := SnapshotSpec{StorageKey: memKey, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: memKey}), diskOnly: p.DiskOnly}
 	if m.storage != nil {
 		spec.Storage = storage.NodeFirst(m.storage)
 	}
 	var deltaBase string
-	if validMemDeltaBase(p.DeltaBaseKey, memKey, p.AccountID) {
+	if !p.DiskOnly && validMemDeltaBase(p.DeltaBaseKey, memKey, p.AccountID) {
 		spec.memDeltaBase, spec.memDeltaUsed = p.DeltaBaseKey, &deltaBase
 	}
 	info, err := m.Park(ctx, p.Instance, spec)
@@ -97,6 +102,9 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	}
 	snap := &Snapshot{StorageKey: memKey, VMStateStorageKey: spec.VMStateStorageKey, FCVersion: m.fcVersion,
 		MemBytes: info.MemBytes, Networkless: networkless}
+	if p.DiskOnly {
+		return SandboxPaused{Snapshot: snap, Info: info, DiskOnly: true}, false, nil
+	}
 	backing := state.SnapshotBackingKey(state.Snapshot{StorageKey: memKey})
 	return SandboxPaused{Snapshot: snap, Info: info, HasBacking: m.holdsObject(ctx, backing), MemDeltaBase: deltaBase}, false, nil
 }

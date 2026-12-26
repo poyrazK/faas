@@ -38,7 +38,8 @@ type AnalyticsArchivedDay struct {
 }
 
 // AnalyticsDailyRow is one event's summary of one archived UTC day.
-// SubjectEvents and SubjectValues count only events that carry a subject.
+// Events and Values count only events with a customer, SubjectEvents and
+// SubjectValues only events that carry a subject.
 type AnalyticsDailyRow struct {
 	Day                                 time.Time
 	Events, Customers, Subjects, Values int64

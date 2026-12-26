@@ -130,9 +130,9 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 	ctx = wire.WithCorrelationOutgoing(ctx, fields)
 	streamCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	stream, err := c.cli.RunAgent(streamCtx, grpc.MaxCallRecvMsgSize(agentRunMaxRecvBytes))
+	stream, err := c.openAgentRun(streamCtx, stop)
 	if err != nil {
-		return agentrunproto.Result{}, liftErr(err)
+		return agentrunproto.Result{}, err
 	}
 	if err := stream.Send(&vmmdpb.RunAgentRequest{Frame: &vmmdpb.RunAgentRequest_Start{Start: &vmmdpb.RunAgentStart{
 		Instance: spec.Instance, AccountId: spec.AccountID, Plan: string(spec.Plan), BaseKey: spec.BaseKey, LayerKey: spec.LayerKey,
@@ -148,6 +148,26 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 		go forwardAgentRunControl(streamCtx, stream, cancel, hooks.Extend)
 	}
 	return receiveAgentRun(streamCtx, stream, run, hooks)
+}
+
+// agentRunConnectWait is how long a run waits for its node's vmmd to be
+// reachable. A restarting vmmd is back within it, a dead node is not.
+const agentRunConnectWait = 15 * time.Second
+
+// openAgentRun opens the run's stream, waiting for a vmmd that restarts:
+// failing at once would use up the run's one restart (ADR-20261224110000)
+// before any VM booted. Only the connection is waited for; nothing is sent
+// twice. stop cancels ctx.
+func (c *VMMClient) openAgentRun(ctx context.Context, stop context.CancelFunc) (vmmdpb.Vmmd_RunAgentClient, error) {
+	timer := time.AfterFunc(agentRunConnectWait, stop)
+	stream, err := c.cli.RunAgent(ctx, grpc.MaxCallRecvMsgSize(agentRunMaxRecvBytes), grpc.WaitForReady(true))
+	if !timer.Stop() {
+		return nil, fmt.Errorf("sched: vmmd was not reachable within %s", agentRunConnectWait)
+	}
+	if err != nil {
+		return nil, liftErr(err)
+	}
+	return stream, nil
 }
 
 // forwardAgentRunControl sends the run's cancel and credit frames to vmmd

@@ -17,6 +17,7 @@ import (
 type Metrics struct {
 	runs             *prometheus.CounterVec
 	requeues         *prometheus.CounterVec
+	restarts         *prometheus.CounterVec
 	startSeconds     *prometheus.HistogramVec
 	runSeconds       prometheus.Histogram
 	queueDepth       prometheus.Gauge
@@ -33,6 +34,8 @@ type Metrics struct {
 	// deadlineCredit is approval-wait credit sent to vmmd
 	// (ADR-20261027090016 amendment 3).
 	deadlineCredit prometheus.Counter
+	// handovers counts runs that changed agentd (ADR-20261225190100).
+	handovers *prometheus.CounterVec
 	// Persistent session pauses and resumes (ADR-20261122132055, Metrics).
 	sandboxPause prometheus.Histogram
 	// sandboxDeltaDepth is each pause capture's place in its memory delta
@@ -134,6 +137,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "agent_runs_total",
 			Help: "Agent runs this replica finished, by terminal state (succeeded, failed, timed_out, out_of_memory, cancelled).",
 		}, []string{"outcome"}),
+		restarts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_run_restarts_total",
+			Help: "Agent runs started again after their machine was lost, by how it was lost (ADR-20261224110000).",
+		}, []string{"reason"}),
 		requeues: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "agent_run_requeues_total",
 			Help: "Claimed agent runs queued again before reaching a VM, by the gRPC code of the cause.",
@@ -186,6 +193,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "sandbox_session_paused_seconds_total",
 			Help: "Seconds sandbox session VMs spent quiet-paused or frozen, which are not billed (ADR-20261027090013 §5).",
 		}),
+		handovers: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_run_handovers_total",
+			Help: "Agent runs a stopping agentd left for the next one, by result: left, adopted, or lost.",
+		}, []string{"result"}),
 		deadlineCredit: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "agent_run_deadline_credit_seconds_total",
 			Help: "Seconds agent run deadlines grew by while a person decided an approval (ADR-20261027090016 amendment 3).",
@@ -288,8 +299,8 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, measure := range []string{measurePrivate, measureUnpausedPrivate, measureBillable, measureConfigured} {
 		m.memory.WithLabelValues(measure)
 	}
-	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
-		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
+	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
+		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit, m.handovers,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
 		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts} {
 		if err := reg.Register(c); err != nil {
@@ -350,6 +361,15 @@ func (m *Metrics) requeued(cause string) {
 		return
 	}
 	m.requeues.WithLabelValues(cause).Inc()
+}
+
+// restarted counts running runs that started again after their machine was
+// lost, by how it was lost.
+func (m *Metrics) restarted(reason string, n int64) {
+	if m == nil || n < 1 {
+		return
+	}
+	m.restarts.WithLabelValues(reason).Add(float64(n))
 }
 
 // queue records the queue's depth and the oldest queued run's wait.
@@ -439,6 +459,10 @@ func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
 // resume that dropped its capture because the owner accepted a named
 // volume's older version.
 const coldOlderVolumeAccepted = "older_volume_accepted"
+
+// coldFilesystemPause is the reason of a resume from a filesystem pause,
+// which boots cold as asked (ADR-20261224185300).
+const coldFilesystemPause = "filesystem_pause"
 
 // resumeRefused counts one resume agentd refused at the claim.
 func (m *Metrics) resumeRefused(code string) {
@@ -537,6 +561,20 @@ func (m *Metrics) checkpointSaved(outcome string, n int) {
 		return
 	}
 	m.checkpoints.WithLabelValues(outcome).Add(float64(n))
+}
+
+// Results of agent_run_handovers_total.
+const (
+	handoverLeft    = "left"
+	handoverAdopted = "adopted"
+	handoverLost    = "lost"
+)
+
+func (m *Metrics) handover(result string) {
+	if m == nil {
+		return
+	}
+	m.handovers.WithLabelValues(result).Inc()
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

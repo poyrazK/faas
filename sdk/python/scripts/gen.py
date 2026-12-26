@@ -232,6 +232,9 @@ ROOT_WRAPPER_MODULES = (
     # The runtime flags client's stable path (ADR-20261210122852 §3);
     # gregale/preview/flags.py is its deprecated alias.
     "flags.py",
+    # The queue consumer's stable path (ADR-20261224183000);
+    # gregale/preview/queue_consumer.py is its deprecated alias.
+    "queue_consumer.py",
 )
 
 # Hand-written modules of preview and internal capabilities,
@@ -1043,7 +1046,7 @@ This package covers generally available and beta capabilities
 (ADR-20261023115741): the client generated from `sdk/openapi.yaml` under
 `gregale.api` and `gregale.models`, and the helpers below. Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags, and more) are in `gregale.preview`, which
 re-exports this package too.
 

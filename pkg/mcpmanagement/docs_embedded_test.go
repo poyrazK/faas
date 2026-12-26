@@ -68,12 +68,12 @@ func TestPreviewPagesNeedAnAvailableCapability(t *testing.T) {
 
 func TestSearchHidesPreviewPagesTheAccountLacks(t *testing.T) {
 	corpus := buildDocsCorpus("https://gregale.dev", embeddedDocsPages(), time.Now())
-	// workers is a preview page behind worker-pools (redis was, until it
-	// reached beta, ADR-20261208222405).
-	hidden := previewVisibility(map[string]bool{"worker-pools": true}, true)
-	for _, hit := range corpus.search("background worker queue consumer no port", 10, hidden) {
-		if hit.Page == "workers" {
-			t.Fatal("the workers preview page showed for an account without worker-pools")
+	// email is a preview page behind the email capability (workers was, until
+	// it reached beta, ADR-20261224183000).
+	hidden := previewVisibility(map[string]bool{"email": true}, true)
+	for _, hit := range corpus.search("send transactional email from my app", 10, hidden) {
+		if hit.Page == "email" {
+			t.Fatal("the email preview page showed for an account without email")
 		}
 	}
 }

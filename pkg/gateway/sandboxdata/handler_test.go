@@ -55,6 +55,8 @@ type fakeVmmd struct {
 	// paused makes that many calls miss the VM, as a paused session's do,
 	// before it answers again under the same instance name.
 	paused int
+	// dies ends calls the guest already had, as a VM that dies does.
+	dies bool
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -81,7 +83,11 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	f.mu.Lock()
 	f.seen = append(f.seen, req)
+	dies := f.dies
 	f.mu.Unlock()
+	if dies {
+		return status.Error(codes.Aborted, "the session's VM ended while the call ran")
+	}
 	host, guest := net.Pipe()
 	go func() { _ = sandboxproto.Serve(context.Background(), guest, f.guest) }()
 	conn := sandboxproto.NewConn(host)

@@ -3,7 +3,9 @@
 package desktoprun_test
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,5 +132,93 @@ func TestBrowserPage(t *testing.T) {
 	}
 	if got := desktoprun.BrowserPage([]byte("not a page\n")); got != "not a page" {
 		t.Errorf("other output = %q", got)
+	}
+}
+
+// adr: 20261223230500 §2 — the screenshots view has the computer tools and,
+// beside them, what a browser without its bars needs.
+func TestBrowserScreenshotsViewRequest(t *testing.T) {
+	in := desktoprun.Input{Model: "m", Goal: "g", View: api.SandboxBrowserRunViewScreenshots, Confirm: api.SandboxBrowserRunConfirmAsk}
+	for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+		body, err := build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req struct {
+			Tools []struct{ Type, Name string }
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range req.Tools {
+			names = append(names, cmp.Or(tool.Name, tool.Type))
+		}
+		computer := map[string]string{"anthropic": desktoprun.ToolsetType, "openai": desktoprun.OpenAIComputerTool}[name]
+		want := []string{computer, "click_dialog", "navigate", "back", "answer_dialog", "tab_switch", "tab_close", "request_help"}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s tools = %q", name, names)
+		}
+		if s := string(body); strings.Contains(s, "parallel_tool") || strings.Contains(s, "Linux desktop") || !strings.Contains(s, "no address bar") ||
+			!strings.Contains(s, "request_help with confirmation") {
+			t.Errorf("%s request: %s", name, s)
+		}
+	}
+}
+
+// §6: a one-call run's session opens on an empty page, so both providers
+// are told where to start.
+func TestStartURLIsInTheGoal(t *testing.T) {
+	in := desktoprun.Input{Model: "m", Goal: "find the price", Confirm: api.SandboxBrowserRunConfirmAsk}
+	const want = "Start with navigate to https://shop.example.com/a"
+	for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+		for start, told := range map[string]bool{"": false, "https://shop.example.com/a": true} {
+			for _, view := range api.SandboxBrowserRunViews {
+				in.StartURL, in.View = start, view
+				if body, err := build(in); err != nil || strings.Contains(string(body), want) != told {
+					t.Errorf("%s, view %s, with start %q told = %v, %v; want %v", name, view, start, !told, err, told)
+				}
+			}
+		}
+	}
+}
+
+// §3: with typed credentials a run has type_secret, by ref in the text view
+// and into the focused field in the screenshots view, and the prompt names
+// them; without, it has neither.
+func TestBrowserTypesACredential(t *testing.T) {
+	typed := []desktoprun.TypedCredential{{Name: "shop", Hosts: []string{"login.example.com"}}, {Name: "shop-code", Hosts: []string{"login.example.com"}, TOTP: true}}
+	for _, view := range api.SandboxBrowserRunViews {
+		for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+			in := desktoprun.Input{Model: "m", Goal: "g", View: view, Confirm: api.SandboxBrowserRunConfirmAsk}
+			bare, err := build(in)
+			if err != nil || strings.Contains(string(bare), "type_secret") || !strings.Contains(string(bare), "When you meet a sign-in, a verification code") {
+				t.Fatalf("%s %s without credentials (%v): %s", name, view, err, bare)
+			}
+			in.Typed = typed
+			body, err := build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`"name":"type_secret"`, `"enum":["shop","shop-code"]`, "- shop: secret for login.example.com",
+				"- shop-code: current one-time code for login.example.com", "a sign-in you have no typed credential for"} {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("%s %s has no %q", name, view, want)
+				}
+			}
+			if focused := strings.Contains(string(body), "Click the field first"); focused != (view == api.SandboxBrowserRunViewScreenshots) {
+				t.Errorf("%s %s types into the focused field: %v", name, view, focused)
+			}
+		}
+	}
+	if c, refusal := desktoprun.BrowserAction("type_secret", json.RawMessage(`{"ref":4,"name":"shop","submit":true}`)); refusal != "" ||
+		c.Kind != api.SandboxBrowserActionTypeSecret || c.Text != "shop" || c.Ref != 4 || c.Selector != "" || !c.Submit {
+		t.Errorf("by ref = %+v, %q", c, refusal)
+	}
+	if c, _ := desktoprun.BrowserAction("type_secret", json.RawMessage(`{"name":"shop","submit":false}`)); c.Ref != 0 || c.Selector != ":focus" {
+		t.Errorf("into the focused field = %+v", c)
+	}
+	if !desktoprun.BrowserRefTool("type_secret") {
+		t.Error("type_secret with an old ref would type into another field")
 	}
 }

@@ -171,6 +171,9 @@ type Service struct {
 	eventAccountID string
 	Log            *slog.Logger
 	IssueCallbacks state.IssueTrackerCallbackStore
+	// AgentComments reads who wrote a comment for an agent; without it such
+	// comments start nothing.
+	AgentComments  AgentCommentClient
 	RepairComments interface {
 		Enqueue(context.Context, githubrepair.Comment) error
 	}
@@ -310,7 +313,11 @@ func unprocessableWebhook(err error) error {
 func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body []byte) error {
 	switch eventType {
 	case "issue_comment":
-		return s.handleRepairComment(ctx, body)
+		// A comment is a repair command, a request to an agent, or neither.
+		if err := s.handleRepairComment(ctx, body); err != nil {
+			return err
+		}
+		return s.handleAgentComment(ctx, body)
 	case "issues":
 		return s.handleIssueCallback(ctx, body)
 	case "push":

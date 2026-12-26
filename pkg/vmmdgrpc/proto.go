@@ -232,14 +232,14 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 	}
 	var snapshot *fcvm.Snapshot
 	if ref := req.GetSnapshot(); ref != nil {
-		if !ref.GetNetworkless() {
+		if ref.GetNetworkless() == (len(egressAllow) > 0) {
 			return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
-				api.CodeValidation, "Invalid execution restore request", "snapshot is not marked networkless")
+				api.CodeValidation, "Invalid execution restore request", "the snapshot's network device does not match the execution's network")
 		}
 		snapshot = &fcvm.Snapshot{
 			DeploymentID: ref.GetDeploymentId(), VMStatePath: ref.GetVmstatePath(),
 			FCVersion: ref.GetFcVersion(), StorageKey: ref.GetStorageKey(),
-			VMStateStorageKey: ref.GetVmstateStorageKey(), Networkless: true,
+			VMStateStorageKey: ref.GetVmstateStorageKey(), Networkless: ref.GetNetworkless(),
 			MemBytes: ref.GetMemBytes(),
 		}
 	}
@@ -259,10 +259,6 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 func executionEgressAllowFromProto(req *vmmdpb.RestoreExecutionRequest) ([]string, error) {
 	if len(req.GetEgressAllow()) == 0 {
 		return nil, nil
-	}
-	if req.GetSnapshot() != nil {
-		return nil, api.NewProblem(int(codes.InvalidArgument),
-			api.CodeValidation, "Invalid execution restore request", "an allowlist execution cannot restore a networkless snapshot")
 	}
 	allow, err := api.NormalizeExecutionNetworkAllow(req.GetEgressAllow())
 	if err != nil {

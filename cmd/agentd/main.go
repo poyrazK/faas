@@ -268,9 +268,13 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	// ADR-20261027090016 amendment 3: off until every node's guest accepts
 	// the higher timeout ceiling.
 	cfg.ApprovalDeadlineCredit = strings.TrimSpace(getenv("FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT")) == "1"
+	// ADR-20261224110000: off until every outboundd counts read-only calls.
+	cfg.RestartLostRuns = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESTARTS")) == "1"
 	// ADR-20261027090010 amendment 2: off until every node knows the field.
 	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
 	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
+	// ADR-20261225190100: off until schedd knows the hand-over frames.
+	cfg.RunHandover = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_HANDOVER")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"

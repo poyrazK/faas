@@ -89,6 +89,8 @@ func TestAdvanceReleaseTest(t *testing.T) {
 		"meets the checks":        {test: running, run: ended("succeeded", nil), result: `{"ok":true}`, want: api.AgentTestPassed},
 		"misses a check":          {test: running, run: ended("succeeded", nil), result: `{"ok":false}`, want: api.AgentTestFailed},
 		"harness failed":          {test: running, run: ended("failed", &exit), want: api.AgentTestFailed},
+		"files not kept":          {test: running, run: agentstore.Run{State: "failed", FinishedAt: &now, ExitCode: &exit, OutcomeCode: "outputs_unavailable"}, want: "retry"},
+		"unreadable result":       {test: running, run: agentstore.Run{State: "failed", FinishedAt: &now, ExitCode: &exit, OutcomeCode: "invalid_result"}, want: api.AgentTestFailed},
 		"timed out":               {test: running, run: ended("timed_out", nil), want: api.AgentTestFailed},
 		"VM lost":                 {test: running, run: ended("failed", nil), want: "retry"},
 		"VM lost on last attempt": {test: with(running, func(c *agentstore.ReleaseTest) { c.Attempt = api.AgentTestAttempts }), run: ended("failed", nil), want: api.AgentTestUnavailable},

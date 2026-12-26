@@ -22431,14 +22431,53 @@ AND NOT EXISTS (
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
 );
 
+-- name: PruneRetiredAgentScheduleCursors :execrows
+-- The admission that prunes cursors runs only for an app that still has an
+-- agent schedule, so the cursors of its last one would stay. This removes
+-- cursors the schedule pass has stopped visiting, unless the app has no live
+-- release: then the schedule is still wanted, and its times are missed
+-- (ADR-20261225110748).
+DELETE FROM workflow_schedule_cursors c
+USING apps a
+WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+  AND c.last_evaluated_at < sqlc.arg(idle_before)::timestamptz
+  AND app_released_deployment(a.id, 'default') IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agents g ON g.account_id = a.account_id AND g.app_id = a.id AND g.state = 'active'
+       AND g.name = split_part(c.workflow_name, '.', 3)
+      JOIN agent_versions v ON v.agent_id = g.id AND v.version = (d.agents->>g.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  );
+
+-- name: HoldBlockedAgentScheduleCursors :execrows
+-- Scheduled times of an account that may not run schedules are not missed. The
+-- pass moves schedule_since along while the account is blocked, so when it
+-- comes back, times count from then (ADR-20261225110748). The accounts are the
+-- ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+-- a schedule the plan does not run is reported with that reason. Each node
+-- runs a pass a minute, and half a minute between moves makes that one write.
+UPDATE workflow_schedule_cursors c SET schedule_since = sqlc.arg(now)::timestamptz
+FROM app_resource_accounts ac
+WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+  AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
+  AND c.schedule_since < sqlc.arg(now)::timestamptz - interval '30 seconds';
+
 -- name: UpsertWorkflowScheduleCursor :one
+-- schedule_since moves only when the schedule's times change, so a deploy that
+-- keeps them does not reset what counts as missed (ADR-20261225110748).
 INSERT INTO workflow_schedule_cursors (app_id, workflow_name, deployment_id, trigger_snapshot,
     last_evaluated_at, scheduled_for, status, last_run_id, last_admitted_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (app_id, workflow_name) DO UPDATE SET
     deployment_id = EXCLUDED.deployment_id, trigger_snapshot = EXCLUDED.trigger_snapshot,
     last_evaluated_at = EXCLUDED.last_evaluated_at, scheduled_for = EXCLUDED.scheduled_for,
-    status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now()
+    status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now(),
+    schedule_since = CASE WHEN workflow_schedule_cursors.trigger_snapshot->>'schedule' IS NOT DISTINCT FROM EXCLUDED.trigger_snapshot->>'schedule'
+        AND workflow_schedule_cursors.trigger_snapshot->>'timezone' IS NOT DISTINCT FROM EXCLUDED.trigger_snapshot->>'timezone'
+        THEN workflow_schedule_cursors.schedule_since ELSE now() END
 RETURNING *;
 
 -- Tenant schedule candidates are one row per active tenant/app binding. The
@@ -24083,6 +24122,9 @@ SELECT r.receipt FROM alert_rollback_actions r JOIN apps a ON a.id=r.app_id
 -- name: ListPendingAlertRollbacks :many
 SELECT receipt FROM alert_rollback_actions WHERE status IN ('pending','blocked') ORDER BY updated_at,fire_id LIMIT sqlc.arg(batch_size);
 
+-- name: ListUnfinishedAlertRollbacks :many
+SELECT receipt FROM alert_rollback_actions WHERE status IN ('failed','blocked') AND updated_at>=sqlc.arg(since)::timestamptz ORDER BY updated_at DESC,fire_id LIMIT sqlc.arg(batch_size);
+
 -- name: SaveAlertRollback :exec
 UPDATE alert_rollback_actions SET status=sqlc.arg(status),receipt=sqlc.arg(receipt),updated_at=clock_timestamp() WHERE fire_id=sqlc.arg(fire_id);
 
@@ -24105,10 +24147,10 @@ INSERT INTO alert_historical_rollback_claims(deployment_id,fire_id)
 
 -- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,observation_started_at)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,observation_started_at)
 VALUES(sqlc.arg(account_id),sqlc.narg(app_id),sqlc.arg(name),sqlc.arg(enabled),sqlc.arg(metric),sqlc.arg(comparison),
  sqlc.arg(threshold),sqlc.arg(window_spec),sqlc.narg(failure_source),sqlc.narg(event_subscription_id),sqlc.narg(edge_rule_id),sqlc.arg(action),sqlc.arg(webhook_url),
- sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
+ sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,sqlc.narg(agent_name)::text,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
 RETURNING *;
 
 -- name: LockCustomerAlertRule :one
@@ -24127,6 +24169,7 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  notify_resolved=coalesce(sqlc.narg(notify_resolved)::boolean,notify_resolved),
  job_name=CASE WHEN sqlc.narg(job_name)::text IS NULL THEN job_name ELSE nullif(sqlc.narg(job_name)::text,'') END,
  cron_id=CASE WHEN sqlc.narg(cron_id)::text IS NULL THEN cron_id ELSE nullif(sqlc.narg(cron_id)::text,'')::uuid END,
+ agent_name=CASE WHEN sqlc.narg(agent_name)::text IS NULL THEN agent_name ELSE nullif(sqlc.narg(agent_name)::text,'') END,
  state=CASE WHEN observe_only <> sqlc.arg(observe_only)::boolean THEN 'ok' ELSE state END,
  observe_only=sqlc.arg(observe_only),observation_enabled=sqlc.arg(observation_enabled),
  observation_started_at=sqlc.narg(observation_started_at)::timestamptz,

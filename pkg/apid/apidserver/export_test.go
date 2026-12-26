@@ -3274,3 +3274,9 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
 	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
 }
+
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget

@@ -177,7 +177,7 @@ func (p previewRoutes) PreviewRoute(ctx context.Context, sandboxID string) (sand
 	// Resuming is not paused: it runs again in seconds, like a starting one.
 	paused := r.State == agentstore.SandboxPaused || r.State == agentstore.SandboxPausing
 	return sandboxpreview.Route{AccountID: r.AccountID, Plan: api.Plan(r.Plan), Live: !agentstore.SandboxTerminal(r.State),
-		Paused: paused, NodeID: r.NodeID, InstanceID: r.InstanceID, Ports: r.Ports}, nil
+		Paused: paused, NodeID: r.NodeID, InstanceID: r.InstanceID, Ports: r.Ports, AllowedIPs: r.AllowedIPs}, nil
 }
 
 // sandboxPreviewCarveOut routes preview hosts to their handler ahead of

@@ -4820,6 +4820,12 @@ func (c *Client) QueuePeek(ctx context.Context, slug string, limit int, before s
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
+// ReplayQueueDeadLetter sends a dead-lettered queue message again.
+func (c *Client) ReplayQueueDeadLetter(ctx context.Context, slug, id string) (AsyncInvokeResponse, error) {
+	var out AsyncInvokeResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+url.PathEscape(slug)+"/queues/dead_letter/"+url.PathEscape(id)+"/replay", nil, &out)
+}
+
 // QueueDeadLetter lists messages that exhausted the plan's retry
 // budget (state='dead_letter'). Read-only: no lease, no mutation.
 // Ordered newest-first; same cursor convention as QueuePeek.

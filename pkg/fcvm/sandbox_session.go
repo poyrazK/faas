@@ -128,9 +128,10 @@ type SandboxWakeRequest struct {
 	// a restore runs none of them again. A cold-boot fallback (ADR-005) runs
 	// them as for a new session.
 	SessionCapture bool
-	// DiskOnly boots a fork capture's drive1 cold, without its memory
-	// (ADR-20261218142233 §5): what was installed survives, no process or
-	// memory of the source does.
+	// DiskOnly boots a session capture's drive1 cold, without its memory
+	// (ADR-20261218142233 §5, and the resume of a filesystem pause,
+	// ADR-20261224185300): what was installed survives, no process or memory
+	// of the captured VM does.
 	DiskOnly bool
 	// ForkedFrom is the source session of a fork restored from its fork
 	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
@@ -197,10 +198,11 @@ type SandboxWakeRequest struct {
 // when its capture cannot restore (ADR-20261209094558 §1.4): the capture's
 // drive1, the session's root filesystem as it was captured, so what was
 // installed survives without the memory. A session with a workspace volume
-// keeps its disk on the volume and cold boots its layer; any other wake
-// cold boots its layer as before.
+// whose capture's memory cannot restore keeps its disk on the volume and
+// cold boots its layer; a disk-only start boots the captured drive1 beside
+// the volume (ADR-20261224185300). Any other wake cold boots its layer.
 func sandboxColdLayerKey(req SandboxWakeRequest) string {
-	if !req.SessionCapture || req.Snapshot == nil || req.Volume != "" {
+	if !req.SessionCapture || req.Snapshot == nil || (req.Volume != "" && !req.DiskOnly) {
 		return ""
 	}
 	return state.SnapshotDriveKey(state.Snapshot{StorageKey: req.Snapshot.StorageKey})
@@ -232,13 +234,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
 	}
 	// A disk-only start (ADR-20261218142233 §5) boots the capture's disk
-	// cold: its drive1, or the workspace volume restored beside it. The
+	// cold: its drive1, with the workspace volume restored beside it. The
 	// memory is never restored, so no process or memory of the source
 	// reaches the new session.
 	coldLayer := sandboxColdLayerKey(req)
 	if req.DiskOnly {
-		if !req.SessionCapture || req.ForkedFrom == "" {
-			return nil, errors.New("fcvm: a disk-only start needs a fork capture")
+		if !req.SessionCapture {
+			return nil, errors.New("fcvm: a disk-only start needs a session capture")
 		}
 		req.Snapshot = nil
 	}

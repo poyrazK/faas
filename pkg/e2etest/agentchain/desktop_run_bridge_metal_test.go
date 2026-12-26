@@ -136,6 +136,9 @@ type desktopRunEvalRequest struct {
 type scriptedCall struct {
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input,omitempty"`
+	// Toolset is a computer member's in a browser run, whose other calls
+	// are Gregale's own tools.
+	Toolset string `json:"toolset,omitempty"`
 }
 
 type desktopRunEvalResult struct {
@@ -350,8 +353,8 @@ func recordScriptedTurn(ctx context.Context, store *agentstore.Store, c agentsto
 			input = json.RawMessage("{}")
 		}
 		block := map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", n, k), "name": call.Name, "input": input}
-		if toolset != "" {
-			block["toolset_name"] = toolset
+		if ts := cmp.Or(call.Toolset, toolset); ts != "" {
+			block["toolset_name"] = ts
 		}
 		blocks = append(blocks, block)
 	}

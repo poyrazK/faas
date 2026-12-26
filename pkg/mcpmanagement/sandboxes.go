@@ -274,6 +274,11 @@ type updateSandboxArgs struct {
 	VolumeGB     *int   `json:"volume_gb,omitempty" jsonschema:"Grow a persistent session's volume to this many GB"`
 }
 
+type pauseSandboxArgs struct {
+	SandboxID string `json:"sandbox_id" jsonschema:"Running persistent session to pause"`
+	Mode      string `json:"mode,omitempty" jsonschema:"full (default) keeps memory and files, so processes continue on resume; filesystem keeps the files alone, which pauses faster, and processes and session env start fresh on resume"`
+}
+
 type resumeSandboxArgs struct {
 	SandboxID string `json:"sandbox_id" jsonschema:"Paused persistent session to resume"`
 	// ADR-20261209094558 amendment 1: only the owner accepts losing writes.
@@ -368,9 +373,10 @@ type sandboxPortArgs struct {
 }
 
 type exposeSandboxPortArgs struct {
-	SandboxID  string `json:"sandbox_id" jsonschema:"Sandbox session ID"`
-	Port       int    `json:"port" jsonschema:"Guest TCP port an HTTP or WebSocket server listens on"`
-	Visibility string `json:"visibility,omitempty" jsonschema:"private (default; the URL needs the returned preview token) or public (anyone with the URL; asks the user first)"`
+	SandboxID  string    `json:"sandbox_id" jsonschema:"Sandbox session ID"`
+	Port       int       `json:"port" jsonschema:"Guest TCP port an HTTP or WebSocket server listens on"`
+	Visibility string    `json:"visibility,omitempty" jsonschema:"private (default; the URL needs the returned preview token) or public (anyone with the URL; asks the user first)"`
+	AllowedIPs *[]string `json:"allowed_ips,omitempty" jsonschema:"Only these client IP addresses or CIDR ranges reach the port; a private port still needs its token. Omit to keep the port's list, send [] to remove it. Include a network's IPv6 range too"`
 }
 
 // sandboxAccess reports whether this connection can use sandbox sessions.
@@ -487,7 +493,7 @@ func registerSandboxes(s *mcp.Server, m *management) {
 	registerTool(s, m, "gregale_checkout_sandbox_repo", "Import a connected GitHub repo at a branch, tag or commit into a ready sandbox. Returns the exact commit and workspace path. Reuse idempotency_key to retry the same checkout in this sandbox. The source archive contains files without Git object history.", false, m.checkoutSandboxRepo)
 	registerTool(s, m, "gregale_update_sandbox", "Change a sandbox session's idle timeout or lifetime, or grow a persistent session's volume, within the plan's limits.", false, m.updateSandbox)
 	registerTool(s, m, "gregale_close_sandbox", "Close a sandbox session. Its VM, memory and workspace are discarded. Idempotent.", false, m.closeSandbox)
-	registerTool(s, m, "gregale_pause_sandbox", "Pause a persistent sandbox session with its memory and workspace kept; it stops billing for RAM. Resume it with gregale_resume_sandbox.", false, m.pauseSandbox)
+	registerTool(s, m, "gregale_pause_sandbox", "Pause a persistent sandbox session with its memory and workspace kept (or, with mode filesystem, its files alone); it stops billing for RAM. Resume it with gregale_resume_sandbox.", false, m.pauseSandbox)
 	registerTool(s, m, "gregale_resume_sandbox", "Resume a paused persistent sandbox session where it left off, waiting up to 20 s for it to be ready.", false, m.resumeSandbox)
 	registerSandboxCheckpoints(s, m)
 	registerTool(s, m, "gregale_fork_sandbox", "Start copies of a running or paused persistent sandbox session from its memory and workspace as they are now. Each fork is a new session and bills as one. Bring a fork's file changes back with gregale_transfer_sandbox_files.", false, m.forkSandbox)
@@ -867,12 +873,15 @@ func (m *management) closeSandbox(ctx context.Context, a sandboxArgs) (any, erro
 	return v, nil
 }
 
-func (m *management) pauseSandbox(ctx context.Context, a sandboxArgs) (any, error) {
+func (m *management) pauseSandbox(ctx context.Context, a pauseSandboxArgs) (any, error) {
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
+	if a.Mode != "" && a.Mode != api.SandboxPauseFull && a.Mode != api.SandboxPauseFilesystem {
+		return nil, invalid("invalid_argument", "mode must be full or filesystem")
+	}
 	m.dropSandboxToken(a.SandboxID)
-	sb, err := m.client.PauseSandbox(ctx, a.SandboxID)
+	sb, err := m.client.PauseSandboxWith(ctx, a.SandboxID, api.PauseSandboxRequest{Mode: a.Mode})
 	if err != nil {
 		return nil, err
 	}
@@ -1506,11 +1515,14 @@ func (m *management) exposeSandboxPort(ctx context.Context, a exposeSandboxPortA
 			return pending, err
 		}
 	}
-	port, err := m.client.ExposeSandboxPort(ctx, a.SandboxID, api.ExposeSandboxPortRequest{Port: a.Port, Visibility: visibility})
+	port, err := m.client.ExposeSandboxPort(ctx, a.SandboxID, api.ExposeSandboxPortRequest{Port: a.Port, Visibility: visibility, AllowedIPs: a.AllowedIPs})
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{"sandbox_id": a.SandboxID, "port": port.Port, "visibility": port.Visibility, "url": port.URL}
+	if len(port.AllowedIPs) > 0 {
+		out["allowed_ips"] = port.AllowedIPs
+	}
 	if port.PreviewToken != "" {
 		out["preview_token"] = port.PreviewToken
 		if port.PreviewTokenExpiresAt != nil {
@@ -1522,10 +1534,17 @@ func (m *management) exposeSandboxPort(ctx context.Context, a exposeSandboxPortA
 }
 
 // confirmPublicPort asks the user before a port answers anyone. The
-// request state names the session and port, so a retry with another port
-// is asked again. It answers nil, nil once the user accepted.
+// request state names the session, the port and its allowlist, so a retry
+// that opens another port, or this one wider, is asked again. It answers nil, nil once the user accepted.
 func (m *management) confirmPublicPort(ctx context.Context, a exposeSandboxPortArgs) (any, error) {
 	state := "public-port:" + a.SandboxID + ":" + strconv.Itoa(a.Port)
+	who := "Anyone with its URL"
+	if a.AllowedIPs != nil {
+		state += ":" + strings.Join(*a.AllowedIPs, ",")
+		if len(*a.AllowedIPs) > 0 {
+			who = "Anyone at " + strings.Join(*a.AllowedIPs, ", ") + " with its URL"
+		}
+	}
 	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
 	if call != nil && call.Params != nil && call.Params.RequestState != "" {
 		if call.Params.RequestState != state {
@@ -1542,7 +1561,7 @@ func (m *management) confirmPublicPort(ctx context.Context, a exposeSandboxPortA
 	}
 	return &needsInput{state: state, requests: mcp.InputRequestMap{sandboxPublicPortInput: &mcp.ElicitParams{
 		Mode:    "form",
-		Message: fmt.Sprintf("Make port %d of sandbox %s public? Anyone with its URL can reach whatever the session serves there, until the port or the session is closed.", a.Port, a.SandboxID),
+		Message: fmt.Sprintf("Make port %d of sandbox %s public? %s can reach whatever the session serves there, until the port or the session is closed.", a.Port, a.SandboxID, who),
 		RequestedSchema: map[string]any{"type": "object", "required": []string{"confirm"}, "properties": map[string]any{
 			"confirm": map[string]any{"type": "boolean", "title": "Make the port public"},
 		}},

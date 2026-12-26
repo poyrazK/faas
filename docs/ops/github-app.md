@@ -76,6 +76,11 @@ eligible saved rollout. It confirms the sender's current repository Maintain
 or Admin access with GitHub. The existing Issues write permission lets the
 App update its reply.
 
+The same event starts agents that have a `github: comment` trigger
+(ADR-20261225190000), from `@gregale <agent> <request>` on an open pull request.
+githubd checks with GitHub that the author can push to the repository, which
+needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1` and no further permission.
+
 ## Permissions
 
 | Permission | Access | Used for |

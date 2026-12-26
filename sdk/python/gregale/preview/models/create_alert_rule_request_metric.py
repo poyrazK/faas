@@ -2,6 +2,8 @@ from typing import Literal
 
 CreateAlertRuleRequestMetric = Literal[
     "account_spend_eur",
+    "agent_missed_runs",
+    "agent_run_failures",
     "ai_budget_alerts",
     "api_up",
     "boot_failures",
@@ -96,6 +98,8 @@ CreateAlertRuleRequestMetric = Literal[
 
 CREATE_ALERT_RULE_REQUEST_METRIC_VALUES: set[CreateAlertRuleRequestMetric] = {
     "account_spend_eur",
+    "agent_missed_runs",
+    "agent_run_failures",
     "ai_budget_alerts",
     "api_up",
     "boot_failures",

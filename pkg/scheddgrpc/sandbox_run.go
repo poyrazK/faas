@@ -76,7 +76,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	}
 	if r := start.GetResume(); r != nil {
 		admission.Resume = &sched.SandboxResume{NodeID: r.GetNodeId(), RequireNode: r.GetRequireNode(), Fork: r.GetFork(),
-			ForkedFrom: r.GetForkedFrom(), DiskOnly: r.GetFork() && r.GetDiskOnly(), WarmNodeIDs: r.GetWarmNodeIds(), Snapshot: sched.AgentRunSnapshot{StorageKey: r.GetStorageKey(),
+			ForkedFrom: r.GetForkedFrom(), DiskOnly: r.GetDiskOnly(), WarmNodeIDs: r.GetWarmNodeIds(), Snapshot: sched.AgentRunSnapshot{StorageKey: r.GetStorageKey(),
 				VMStateStorageKey: r.GetVmstateStorageKey(), FCVersion: r.GetFcVersion(), MemBytes: r.GetMemBytes()}}
 	}
 	ctx := stream.Context()
@@ -129,7 +129,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		},
 		PersistDone: func(_ context.Context, d sched.SandboxPersistDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistDone{PersistDone: &scheddpb.SandboxRunPersistDone{
-				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey, UnpackedBytes: d.UnpackedBytes}}})
+				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey, UnpackedBytes: d.UnpackedBytes,
+				Sealed: d.Sealed}}})
 		},
 		Usage: func(_ context.Context, u sched.AgentRunUsage) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: agentRunUsageToProto(u)}})
@@ -147,7 +148,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: p.Snapshot.StorageKey, VmstateStorageKey: p.Snapshot.VMStateStorageKey, FcVersion: p.Snapshot.FCVersion,
 				MemBytes: p.Snapshot.MemBytes, VmstateBytes: p.VMStateBytes, PauseMs: p.PauseMs, HasBacking: p.HasBacking,
-				VolumeBackupId: p.VolumeBackupID, DeltaBaseKey: p.DeltaBaseKey}}})
+				VolumeBackupId: p.VolumeBackupID, DeltaBaseKey: p.DeltaBaseKey, DiskOnly: p.DiskOnly}}})
 		},
 		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
@@ -229,7 +230,7 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				g := frame.GetPersistGrant()
 				req = sched.SandboxControl{Op: sched.SandboxOpPersistGrant, PersistGrant: &sched.SandboxPersistGrant{
 					RequestID: g.GetRequestId(), SnapshotID: g.GetSnapshotId(), StorageKey: g.GetStorageKey(), MaxBytes: g.GetMaxBytes(),
-					ExpiresAtUnixMs: g.GetExpiresAtUnixMs(), Refusal: g.GetRefusal()}}
+					ExpiresAtUnixMs: g.GetExpiresAtUnixMs(), Refusal: g.GetRefusal(), SealRecipient: g.GetSealRecipient()}}
 			case frame.GetPersistRecorded() != nil:
 				r := frame.GetPersistRecorded()
 				req = sched.SandboxControl{Op: sched.SandboxOpPersistRecorded, PersistRecorded: &sched.SandboxPersistRecorded{
@@ -238,7 +239,7 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				req = sched.SandboxControl{Op: sched.SandboxOpAction, Action: sandboxActionFromProto(frame.GetAction())}
 			case frame.GetPause() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpPause, CaptureID: frame.GetPause().GetCaptureId(),
-					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey(), CutCalls: frame.GetPause().GetCutCalls()}
+					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey(), CutCalls: frame.GetPause().GetCutCalls(), DiskOnly: frame.GetPause().GetDiskOnly()}
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}

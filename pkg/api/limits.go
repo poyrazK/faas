@@ -2762,6 +2762,16 @@ const AlertRollbackMaxWindowSeconds = 3600
 const AlertRollbackBatchSize = 32
 const AlertRollbackCheckIntervalSeconds = 2
 
+// A rollback an alert asked for that failed, or stayed blocked for
+// AlertRollbackBlockedNoticeAfter, emails the app's owner (ADR-602 amendment
+// 2026-12-24). The lookback is shorter than PlatformAlertCooldown, so each
+// rollback is reported once.
+const (
+	AlertRollbackNoticeBatchSize    = 200
+	AlertRollbackNoticeLookback     = 12 * time.Hour
+	AlertRollbackBlockedNoticeAfter = 10 * time.Minute
+)
+
 // Production telemetry collapses timestamps to minutes. Only complete minutes
 // after cutover qualify, with time for the asynchronous publisher to ingest them.
 const AlertRollbackEvidenceMinRequests int64 = 20
@@ -3152,6 +3162,20 @@ const (
 const (
 	CronMissedRunGrace = 15 * time.Minute
 	CronMissedRunsMax  = 1000
+)
+
+// The email about a hosted agent whose schedule stopped working
+// (ADR-20261225110748). meterd reads AgentScheduleCheckPage schedules at a
+// time every AgentScheduleCheckInterval and emails the account when one fails
+// or misses a time, and once more when it works again. An agent that keeps
+// flipping sends one "stopped" email per AgentScheduleEmailSpacing. The
+// scheduler forgets a schedule that no live release declares after
+// AgentScheduleCursorIdle, so adding it back later does not count the gap.
+const (
+	AgentScheduleCheckInterval = 5 * time.Minute
+	AgentScheduleCheckPage     = 500
+	AgentScheduleEmailSpacing  = 6 * time.Hour
+	AgentScheduleCursorIdle    = 10 * time.Minute
 )
 
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,
@@ -3885,6 +3909,11 @@ const (
 	// AnalyticsPropertyKeysMaxPerEnvironment bounds distinct property keys
 	// per environment; a new key over the bound is dropped from the event.
 	AnalyticsPropertyKeysMaxPerEnvironment = 50
+	// AnalyticsAnonymousEventsQuotaPercent is the part of the monthly event
+	// quota that anonymous visitors' events may take (ADR-20261220100138
+	// §3). They need only the browser key any page visitor can copy, so the
+	// rest stays available for events that name a customer.
+	AnalyticsAnonymousEventsQuotaPercent = 50
 	// AnalyticsEventMaxFlags bounds the flag decisions an event carries,
 	// the same bound as a propagated decision set.
 	AnalyticsEventMaxFlags = 32
@@ -7015,6 +7044,12 @@ type Limits struct {
 	// locked off regardless.
 	MaxMinInstances int // Free 0, Hobby 1, Pro 3, Scale 10
 
+	// SpareInstancesMax bounds scaling_policy.spare_instances
+	// (ADR-20261225153000), the ready instances an app keeps above current
+	// demand while it is serving. The values follow MaxMinInstances: both are
+	// resident RAM against the §6.2-2 ceiling. 0 means the plan has none.
+	SpareInstancesMax int // Free 0, Hobby 0, Pro 3, Scale 10
+
 	// ScaleUpTargetRPSAllowed toggles `autoscale_target_rps` per plan
 	// (issue #169 / #172). Hobby + Pro + Scale opt in; Free does not
 	// (Free is single-concurrency and the per-request cost envelope
@@ -9406,7 +9441,8 @@ var planLimits = map[Plan]Limits{
 		// "always-warm fan-out for a customer-facing API" pattern
 		// without letting one Pro app reserve a quarter of the
 		// box's RAM ceiling.
-		MaxMinInstances: 3,
+		MaxMinInstances:   3,
+		SpareInstancesMax: 3,
 		// TrustedSignerCountMax: Pro covers a small-team rotation
 		// matrix (5-8 publishers). Enough for "every dev has their own
 		// key" workflows without letting the table grow unbounded.
@@ -9843,7 +9879,8 @@ var planLimits = map[Plan]Limits{
 		// comfortable headroom for live wakes while still
 		// delivering the "always-warm for traffic spikes" UX
 		// the tier promises.
-		MaxMinInstances: 10,
+		MaxMinInstances:   10,
+		SpareInstancesMax: 10,
 		// TrustedSignerCountMax: Scale is the regulated-workload
 		// tier; 16 publishers covers "every platform team's CI
 		// plus break-glass" without letting the table grow into
@@ -10253,13 +10290,19 @@ const (
 	// PerVMOverheadMB is added to every instance's ram_mb for admission and
 	// billing (VMM + jailer + TAP slack, spec §1, §4.7).
 	PerVMOverheadMB = 8
-	// AppVMHeadroomMB is how far an app or job VM's cgroup memory.max sits
-	// above BillableRAMMB (ADR-20261116191801). A cold-booting guest touches
+	// AppVMHeadroomMinMB is the least an app or job VM's cgroup memory.max
+	// sits above BillableRAMMB (ADR-20261116191801). A cold-booting guest touches
 	// all of its RAM, and Firecracker's own mapped pages (~16 MB) did not fit
 	// in PerVMOverheadMB: every 128 MB app OOM-killed on cold boot on prod
 	// (2026-11-15/16). Admission, billing and invariant 2 stay at
 	// BillableRAMMB; only the kill fence moves.
-	AppVMHeadroomMB = 24
+	AppVMHeadroomMinMB = 24
+	// AppVMHeadroomRAMDivisor makes the headroom at least 1/32 (3.1%) of the
+	// VM's RAM. Linux skips memory.high throttling delays below 10 ms, which
+	// is an overshoot of about 1.25% of memory.high, so a fixed 24 MB let a
+	// 2 GB VM reach memory.max unthrottled and be OOM-killed on prod
+	// (ADR-20261116191801 amendment "headroom scales with RAM").
+	AppVMHeadroomRAMDivisor = 32
 	// DatabaseVMWritebackBurstMB is how far a database VM's memory.max sits
 	// above its memory.high, which is BillableRAMMB (ADR-1027). The VM's
 	// volume writes leave host page cache charged to its cgroup; with only
@@ -10523,6 +10566,15 @@ const (
 	// RAM-saturated box: a stuck ceiling produces at most ~6 FAILED
 	// rows per app per hour, not 3,600 (one per second).
 	MaxFloorBackoffSeconds = 60
+
+	// SpareInstancesWindow is how long an app's busiest recent moment holds
+	// its spare instances (ADR-20261225153000). Traffic with gaps shorter
+	// than this does not start and stop them.
+	SpareInstancesWindow = time.Minute
+	// SpareInstancesBusySamples is how many one-second readings one request
+	// must stay in flight for before it counts as load on its own. A health
+	// probe finishes well inside it.
+	SpareInstancesBusySamples = 3
 
 	// CPU (spec §1).
 	CPUOvercommit = 8
@@ -13363,6 +13415,10 @@ const (
 	// AgentPlanStartLimitMax bounds a tenant plan's own start limits for one
 	// agent (max_runs_per_day, max_concurrent).
 	AgentPlanStartLimitMax = 1_000_000
+	// AgentOfferTrialRunsMax bounds the runs an offer gives each customer
+	// free, and AgentOfferConnectionsMax the provider accounts it asks for.
+	AgentOfferTrialRunsMax   = 1_000
+	AgentOfferConnectionsMax = 5
 	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
 	AgentOfferSchemaMaxBytes = 32 << 10
 	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
@@ -13386,6 +13442,34 @@ const (
 	// page, which are not taken from the seller's API budget. An open run
 	// makes about 60 a minute.
 	AgentCustomerPageCallsPerMinute = 300
+	// AgentCustomerPageConnectsPerMinute bounds the sign-ins at a provider one
+	// session of the page starts.
+	AgentCustomerPageConnectsPerMinute = 10
+	// AgentCustomerSchedulesMax bounds the schedules one customer has; each
+	// runs at most hourly.
+	AgentCustomerSchedulesMax = 10
+	// A planned run that cannot start for a reason that may pass is tried
+	// again every RetrySec for WindowSec. RefusalsMax planned runs in a row
+	// that could not start for one that does not, or FailuresMax failed runs
+	// in a row, pause the schedule.
+	AgentCustomerScheduleRetrySec    = 600
+	AgentCustomerScheduleWindowSec   = 3600
+	AgentCustomerScheduleRefusalsMax = 3
+	AgentCustomerScheduleFailuresMax = 5
+	// AgentCustomerEmailsPerDay bounds the run emails one customer gets per
+	// UTC day, and AgentCustomerEmailAttemptsMax the tries of one.
+	AgentCustomerEmailsPerDay     = 50
+	AgentCustomerEmailAttemptsMax = 5
+	// Confirmations go to addresses nobody has confirmed: per UTC day, for
+	// one customer and for all of a seller's.
+	AgentCustomerEmailConfirmsPerDay       = 5
+	AgentCustomerEmailConfirmsPerSellerDay = 200
+	AgentCustomerEmailConfirmTTLSec        = 24 * 3600
+	// AgentSellerPageLogoMaxBytes and ...MaxPixels bound the logo on the page.
+	AgentSellerPageLogoMaxBytes  = 256 << 10
+	AgentSellerPageLogoMaxPixels = 2048
+	// AgentSellerPageHomeURLMaxBytes bounds the seller's own address on it.
+	AgentSellerPageHomeURLMaxBytes = 2048
 	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
 	// seller.
 	AgentCustomerPageSellerNameMaxChars = 100
@@ -13432,6 +13516,26 @@ var (
 	AgentTestGateMaxSec = 3 * 60 * 60
 	// AgentTestBatch bounds the cases one worker pass handles.
 	AgentTestBatch = 20
+
+	// AgentRolloutRunsMin and AgentRolloutRunsMax bound the finished runs a
+	// gradual rollout of an agent version waits for (ADR-20261223120000 §11),
+	// AgentRolloutShareMax the percent of runs the new version takes, and
+	// AgentRolloutSpendIncreaseMax the percent its spend per run may grow.
+	AgentRolloutRunsMin          = 5
+	AgentRolloutRunsMax          = 100
+	AgentRolloutShareMax         = 99
+	AgentRolloutSpendIncreaseMax = 1000
+	// AgentRolloutBaselineRuns is how many of the old version's latest runs
+	// the new one is compared with, AgentRolloutFailuresMin the failed runs
+	// before it can go back, and AgentRolloutSpendRunsMin the finished runs of
+	// each version before their spend is compared.
+	AgentRolloutBaselineRuns = 50
+	AgentRolloutFailuresMin  = 2
+	AgentRolloutSpendRunsMin = 5
+	// AgentRolloutBatch bounds the rollouts one worker pass judges, and
+	// AgentRolloutNoticeAttempts how often its email is tried.
+	AgentRolloutBatch          = 50
+	AgentRolloutNoticeAttempts = 5
 
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's
 	// agents that are built from their repositories (ADR-20261223120000 §6).
@@ -14267,6 +14371,10 @@ var (
 	// exposed ports (ADR-20261027090013 item 17). Anyone who knows the
 	// address connects; the preview token does not apply to them.
 	SandboxTCPPublicPortsMax = [4]int{0, 2, 10, 50}
+	// SandboxPreviewAllowedIPsMax bounds the addresses and ranges in one
+	// sandbox port's allowed_ips (ADR-20261224140700 §3). Free may only
+	// clear a list.
+	SandboxPreviewAllowedIPsMax = [4]int{0, 8, 16, 64}
 	// SandboxReservedPorts are guest-init's own loopback listeners
 	// (workload identity, the outbound relay, tracing, profile health and
 	// profiles); no preview may expose them.
@@ -14532,6 +14640,13 @@ const (
 	// ADR-382). The input files are the rendered prompt, the event and
 	// earlier steps' small files; a checkout comes on the input drive.
 	AgentRunInputFilesMax = 64
+	// AgentRunAttemptsMax is how many times one run may start on a machine:
+	// a run whose machine is lost before it acts outside its VM starts once
+	// more (ADR-20261224110000).
+	AgentRunAttemptsMax = 2
+	// AgentRunRestartDelaySec is how long a restarted run waits for a machine:
+	// time for a daemon to come back, or for a dead node to be taken out.
+	AgentRunRestartDelaySec = 30
 	// AgentRunInputFilesMaxBytes keeps a run's start frame, base64 in JSON,
 	// under gRPC's default 4 MB receive limit on schedd and vmmd.
 	AgentRunInputFilesMaxBytes = 2 << 20
@@ -15303,6 +15418,13 @@ const (
 	// such as one no node had room for, waits before agentd claims it again
 	// (ADR-20261027090010 §4). Other accounts' runs are claimed meanwhile.
 	AgentRunRequeueDelaySec = 2
+	// ADR-20261225190100: a run that agentd hands over when it stops keeps
+	// its VM for AgentRunHandoverSec until another agentd attaches, and
+	// takes at most AgentRunHandoverStateMaxBytes of state along. The agentd
+	// that stops has AgentRunHandoverDrainSec to hand its runs over.
+	AgentRunHandoverSec           = 90
+	AgentRunHandoverDrainSec      = 10
+	AgentRunHandoverStateMaxBytes = 1 << 20
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000
@@ -15354,6 +15476,9 @@ const (
 	// gregale.github event carries; further labels are left out.
 	GitHubEventLabelsMax     = 20
 	GitHubEventLabelMaxBytes = 100
+	// GitHubEventRequestMaxBytes bounds what a comment asks an agent to do
+	// (ADR-20261225190000); githubd cuts a longer comment and says so.
+	GitHubEventRequestMaxBytes = 16 << 10
 )
 
 // An agent step waits for its run (ADR-20261027090010 §9). The default covers the
@@ -16526,6 +16651,12 @@ func (p Plan) FlagEventsPerMonth() int64 {
 		return 0
 	}
 	return l.FlagEventsPerMonth
+}
+
+// AnonymousEventsPerMonth returns the part of FlagEventsPerMonth that
+// anonymous visitors' events may take (ADR-20261220100138 §3).
+func (p Plan) AnonymousEventsPerMonth() int64 {
+	return p.FlagEventsPerMonth() * AnalyticsAnonymousEventsQuotaPercent / 100
 }
 
 // DebugTelemetryFairSharePressure is the fraction of an account's telemetry
@@ -18128,11 +18259,19 @@ func BillableRAMMB(ramMB int) int {
 	return ramMB + PerVMOverheadMB
 }
 
+// AppVMHeadroomMB is how far an app, job or sandbox VM's memory.max sits
+// above its billable RAM, where memory.high sits: room for Firecracker's own
+// pages, and enough for memory.high to throttle disk writes before
+// memory.max kills the VM (ADR-20261116191801).
+func AppVMHeadroomMB(ramMB int) int {
+	return max(AppVMHeadroomMinMB, (ramMB+AppVMHeadroomRAMDivisor-1)/AppVMHeadroomRAMDivisor)
+}
+
 // AppVMMemoryMaxMB is the per-instance cgroup memory.max of an app or job VM:
-// its billable RAM plus AppVMHeadroomMB for Firecracker's own pages
-// (ADR-20261116191801). Never use it for admission or billing.
+// its billable RAM plus AppVMHeadroomMB (ADR-20261116191801). Never use it
+// for admission or billing.
 func AppVMMemoryMaxMB(ramMB int) int {
-	return BillableRAMMB(ramMB) + AppVMHeadroomMB
+	return BillableRAMMB(ramMB) + AppVMHeadroomMB(ramMB)
 }
 
 // SnapshotMemoryMaxMB returns the temporary per-instance memory.max used for
@@ -24916,6 +25055,11 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// SandboxBrowserViewportWidth x SandboxBrowserViewportHeight is a
+	// browser session's viewport when its device sets none, as
+	// gregale-browser starts it.
+	SandboxBrowserViewportWidth  = 1280
+	SandboxBrowserViewportHeight = 800
 	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
 	// relays files between two sessions, on the MCP server for a remote
 	// connection: it compares at most SandboxTransferEntriesMax files a side

@@ -128,7 +128,7 @@ Here reservation = min(`ram_mb`, `SandboxReservationFloorMB`), fixed at admissio
 - Prewarm captures stay charged at `ram_mb` + 8 MB: they are short, and charging them in full errs safe.
 
 **Unchanged:**
-- `memory.max = ram_mb + 8 + 24` (`api.AppVMMemoryMaxMB`): no session can exceed its configured RAM.
+- `memory.max = ram_mb + 8 + max(24, ram_mb/32)` (`api.AppVMMemoryMaxMB`): no session can exceed its configured RAM.
 - Billing: plan RAM per running second (§4.7). Admission changes, not what the customer pays.
 
 **Invariant 2 for sandbox nodes:**

@@ -170,7 +170,7 @@ func TestAgentRunnerReleasesOnFailure(t *testing.T) {
 	if _, err := runner.Run(context.Background(), agentAdmission(), agentRun(), nil, sched.AgentRunHooks{}, nil); err == nil {
 		t.Fatal("router failure not reported")
 	}
-	if ledger.ResidentFor(sched.AgentRunInstanceID(agentAdmission().RunID)) {
+	if ledger.ResidentFor(sched.AgentRunInstanceID(agentAdmission().RunID, 1)) {
 		t.Fatal("reservation kept after a failed run")
 	}
 	// A placement the caller refuses (agentd lost its lease) boots nothing.
@@ -181,8 +181,33 @@ func TestAgentRunnerReleasesOnFailure(t *testing.T) {
 	if err == nil || router.nodeID != "" {
 		t.Fatalf("a refused placement still ran on %q: %v", router.nodeID, err)
 	}
-	if ledger.ResidentFor(sched.AgentRunInstanceID(agentAdmission().RunID)) {
+	if ledger.ResidentFor(sched.AgentRunInstanceID(agentAdmission().RunID, 1)) {
 		t.Fatal("reservation kept after a refused placement")
+	}
+}
+
+// adr: 20261224110000 — a restarted run gets a VM name of its own and avoids
+// the node it was lost on, unless no other agent node has room.
+func TestAgentRunnerRestartsElsewhere(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		nodes []string
+		same  bool
+	}{
+		{name: "another agent node", nodes: []string{"agents-1", "compute-1"}},
+		{name: "the only agent node", nodes: []string{"agents-1"}, same: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner, router, _, agentNode := agentRunnerFixtureConfig(t, func(cfg *sched.AgentRunConfig) { cfg.Nodes = tc.nodes })
+			a := agentAdmission()
+			a.Attempt, a.AvoidNodeID = 2, agentNode
+			if _, err := runner.Run(context.Background(), a, agentRun(), nil, sched.AgentRunHooks{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if (router.nodeID == agentNode) != tc.same || router.spec.Instance != "agent-"+a.RunID+"-2" {
+				t.Fatalf("ran on %q as %q; lost on %q", router.nodeID, router.spec.Instance, agentNode)
+			}
+		})
 	}
 }
 

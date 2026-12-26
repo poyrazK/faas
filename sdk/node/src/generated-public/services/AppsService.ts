@@ -40,6 +40,7 @@ import type { CreateAppRequest } from '../models/CreateAppRequest.js';
 import type { CreateBindingVerificationRunRequest } from '../models/CreateBindingVerificationRunRequest.js';
 import type { CreateDeployTokenRequest } from '../models/CreateDeployTokenRequest.js';
 import type { CreateIssueIngestTokenRequest } from '../models/CreateIssueIngestTokenRequest.js';
+import type { CreateQueueBindingCanaryRequest } from '../models/CreateQueueBindingCanaryRequest.js';
 import type { CreateRouteSplitRequest } from '../models/CreateRouteSplitRequest.js';
 import type { CustomMetricListResponse } from '../models/CustomMetricListResponse.js';
 import type { CustomMetricRequest } from '../models/CustomMetricRequest.js';
@@ -93,6 +94,7 @@ import type { Problem } from '../models/Problem.js';
 import type { PublishIssueSourceMapsRequest } from '../models/PublishIssueSourceMapsRequest.js';
 import type { PutIssueSavedViewRequest } from '../models/PutIssueSavedViewRequest.js';
 import type { PutIssueTeamRequest } from '../models/PutIssueTeamRequest.js';
+import type { QueueBindingCanary } from '../models/QueueBindingCanary.js';
 import type { ReleasePerformanceSnapshot } from '../models/ReleasePerformanceSnapshot.js';
 import type { ReleasePerformanceSnapshotList } from '../models/ReleasePerformanceSnapshotList.js';
 import type { RenameAppRequest } from '../models/RenameAppRequest.js';
@@ -114,6 +116,7 @@ import type { ServiceBindingExplanation } from '../models/ServiceBindingExplanat
 import type { ServiceWakeAheadResponse } from '../models/ServiceWakeAheadResponse.js';
 import type { SetBindingReleasePolicyRequest } from '../models/SetBindingReleasePolicyRequest.js';
 import type { SetObjectStorageBindingReleasePolicyRequest } from '../models/SetObjectStorageBindingReleasePolicyRequest.js';
+import type { SetQueueBindingReleasePolicyRequest } from '../models/SetQueueBindingReleasePolicyRequest.js';
 import type { SetServiceWakeAheadRequest } from '../models/SetServiceWakeAheadRequest.js';
 import type { SlowRoutesResponse } from '../models/SlowRoutesResponse.js';
 import type { SourceReviewRequest } from '../models/SourceReviewRequest.js';
@@ -6721,6 +6724,183 @@ export class AppsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Observe exact-deployment queue completion evidence.
+   * @returns QueueBindingCanary Current evidence; an in-flight handler may finish after cancellation.
+   * @throws ApiError
+   */
+  public static getQueueBindingCanary({
+    slug,
+    canary,
+  }: {
+    /**
+     * Slug of the app for inspecting or cancelling an existing queue completion canary.
+     */
+    slug: string,
+    /**
+     * Identifier of the push queue completion canary selected for inspection or cancellation.
+     */
+    canary: string,
+  }): CancelablePromise<QueueBindingCanary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/bindings/queue-canaries/{canary}',
+      path: {
+        'slug': slug,
+        'canary': canary,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Cancel the canary and revoke its evidence.
+   * @returns QueueBindingCanary Queue canary cancellation. Current evidence; an in-flight handler may finish after cancellation.
+   * @throws ApiError
+   */
+  public static cancelQueueBindingCanary({
+    slug,
+    canary,
+  }: {
+    /**
+     * Slug of the app for inspecting or cancelling an existing queue completion canary.
+     */
+    slug: string,
+    /**
+     * Identifier of the push queue completion canary selected for inspection or cancellation.
+     */
+    canary: string,
+  }): CancelablePromise<QueueBindingCanary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/bindings/queue-canaries/{canary}',
+      path: {
+        'slug': slug,
+        'canary': canary,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish one explicitly consented safe message through a push queue binding.
+   * Requires a live pinned deployment declaring this binding in GREGALE_QUEUE_CANARY_BINDINGS. Uses normal queue and runtime capacity; no traffic change.
+   * @returns QueueBindingCanary Published canary; publication does not prove delivery or handler completion.
+   * @throws ApiError
+   */
+  public static createQueueBindingCanary({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Slug of the app for publishing a consented push queue completion canary.
+     */
+    slug: string,
+    requestBody: CreateQueueBindingCanaryRequest,
+  }): CancelablePromise<QueueBindingCanary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/bindings/queue-canaries',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replace release policy with explicit per-binding queue readiness requirements.
+   * Requires deploy:write or admin and completed MFA. queue_requirements is
+   * explicit, including an empty object to clear it. Names select one shared
+   * or selected-environment push binding; consumer_readiness requires a
+   * confirmed queue environment and an enabled, active, healthy scheduler
+   * consumer with a poll at most thirty seconds old. Missing, ambiguous,
+   * disabled, external pull, unobserved or
+   * stale consumers block. Connectivity and message delivery remain
+   * unverified; passed readiness policies retain partial coverage. Unlisted
+   * queues retain strict unsupported coverage. Existing storage requirements
+   * must be explicitly retained or cleared. Policy and queue facts, and poll
+   * expiry, are checked at the traffic write. This call sends no messages and
+   * performs no probes. Older servers return 404 before mutation.
+   *
+   * @returns BindingReleasePolicy Saved policy with explicit queue requirements and incremented revision.
+   * @throws ApiError
+   */
+  public static setQueueBindingReleasePolicy({
+    slug,
+    requestBody,
+    scope = 'default',
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetQueueBindingReleasePolicyRequest,
+    /**
+     * Deployment scope whose queue release requirements will be replaced. Omit for default.
+     */
+    scope?: string,
+  }): CancelablePromise<BindingReleasePolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/bindings/release-policy-with-queues',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'scope': scope,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

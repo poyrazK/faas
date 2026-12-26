@@ -56,7 +56,7 @@ func TestSealDomainRoleRecipientChecksPassWriteMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(runtime), "- --writes") {
+	if s := string(runtime); strings.Contains(s, "- --writes") || strings.Contains(s, "'--writes'") {
 		t.Error("runtime.yml: the runtime recipient check passes --writes, which refuses a post-quantum key in auto mode")
 	}
 	for _, d := range []string{"alerting", "build", "delivery", "edge", "outbound", "source", "storage"} {
@@ -64,10 +64,32 @@ func TestSealDomainRoleRecipientChecksPassWriteMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := regexp.MustCompile(`- --recipient-only\n\s+- --writes\n\s+- "\{\{ faas_seal_domain_` + d + `_writes \}\}"\n`)
-		if !want.Match(raw) {
-			t.Errorf("%s.yml: the recipient check does not pass --writes {{ faas_seal_domain_%s_writes }}", d, d)
+		want := "(['--writes', faas_seal_domain_" + d + "_writes] if faas_seal_domain_verify_takes_writes else [])"
+		if strings.Count(string(raw), want) != 1 || strings.Count(string(raw), "--writes") != 1 {
+			t.Errorf("%s.yml: the recipient check must pass --writes only to a gregalectl that takes it: want %q once", d, want)
 		}
+	}
+}
+
+// The role finds --writes in the installed gregalectl's help, because it runs
+// before the release activates: rc.422 failed on production when rc.421's
+// gregalectl refused the option. This CLI's help must match the role's search.
+func TestSealDomainRoleFindsWritesInHelp(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ansible", "roles", "seal_domains", "tasks", "main.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`is search\('([^']+)'\)`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("main.yml: no search for --writes in the installed gregalectl's help")
+	}
+	search := regexp.MustCompile(string(m[1]))
+	const flagLine = "  -writes string\n"
+	if !search.MatchString("Usage of seal-domain verify:\n" + flagLine) {
+		t.Errorf("search %s misses the flag package's line %q", m[1], flagLine)
+	}
+	if search.MatchString("  -recipient-only\n    \tchecks what writers seal to\n") {
+		t.Errorf("search %s matches help without the option", m[1])
 	}
 }
 

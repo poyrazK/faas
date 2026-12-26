@@ -159,7 +159,7 @@ func TestCmdInit_AllTemplatesMaterialize(t *testing.T) {
 				"queue binding",
 				"queue-depth autoscaling",
 				"gregale queue send",
-				"gregale dlq",
+				"gregale queue dlq",
 			},
 		},
 	}
@@ -238,7 +238,7 @@ func TestCmdInit_QueueWorkerQuickstartContract(t *testing.T) {
 		"gregale deploy --name orders-worker",
 		"gregale queue send orders-worker",
 		"gregale queue status orders-worker",
-		"gregale dlq list orders-worker",
+		"gregale queue dlq list orders-worker",
 	}
 	last := -1
 	for _, step := range steps {

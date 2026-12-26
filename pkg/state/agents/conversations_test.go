@@ -234,8 +234,8 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	c.claim()
 	c.send(conv.ID, "five")
 	c.exec(`UPDATE agent_runs SET lease_expires_at=now() - interval '1 minute' WHERE state='running'`)
-	if _, failed, err := c.s.ExpireLeases(c.ctx); err != nil || failed != 1 {
-		t.Fatalf("expired %d %v", failed, err)
+	if got, err := c.s.ExpireLeases(c.ctx, 1); err != nil || got.Failed != 1 {
+		t.Fatalf("expired %+v %v", got, err)
 	}
 	if err := c.s.AdvanceConversations(c.ctx); err != nil {
 		t.Fatal(err)

@@ -467,12 +467,16 @@ func (s *Server) handleWebhookPush(w http.ResponseWriter, r *http.Request) {
 			observe(nil)
 			return
 		}
-		if _, err := decodeRepairComment(body); errors.Is(err, ErrIgnored) {
+		_, err := decodeRepairComment(body)
+		if errors.Is(err, ErrIgnored) {
+			_, err = decodeAgentComment(body)
+		}
+		if errors.Is(err, ErrIgnored) {
 			w.WriteHeader(http.StatusAccepted)
 			observe(nil)
 			return
 		} else if err != nil {
-			s.rejectWebhook(w, r, start, http.StatusBadRequest, webhookRejectInvalidPayload, "invalid repair comment")
+			s.rejectWebhook(w, r, start, http.StatusBadRequest, webhookRejectInvalidPayload, "invalid comment")
 			return
 		}
 	}
@@ -620,11 +624,14 @@ func (s *Server) rejectWebhook(w http.ResponseWriter, r *http.Request, start tim
 func webhookDeliveryMetadata(eventType string, body []byte) (installationID int64, repoFullName, commitSHA, pushRef string) {
 	switch eventType {
 	case "issue_comment":
-		comment, err := decodeRepairComment(body)
+		if comment, err := decodeRepairComment(body); err == nil {
+			return comment.InstallationID, comment.Repository, "", ""
+		}
+		comment, err := decodeAgentComment(body)
 		if err != nil {
 			return 0, "", "", ""
 		}
-		return comment.InstallationID, comment.Repository, "", ""
+		return comment.wire.Installation.ID, comment.wire.Repository.FullName, "", ""
 	case "issues":
 		event, err := issuetracker.DecodeGitHubIssueCallback(body, "metadata")
 		if err != nil {

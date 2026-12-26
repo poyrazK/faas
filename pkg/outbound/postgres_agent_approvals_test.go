@@ -61,7 +61,7 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 	// An exhausted search must not persist an approval or a webhook. The
 	// summary row is shared with reservations by other tools.
 	budget := 1
-	if ok, err := a.ReserveToolCall(ctx, identity, budget); err != nil || !ok {
+	if ok, err := a.ReserveToolCall(ctx, identity, budget, true); err != nil || !ok {
 		t.Fatalf("consume budget: %v %v", ok, err)
 	}
 	search := req

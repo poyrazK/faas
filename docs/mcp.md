@@ -1413,7 +1413,7 @@ A typical loop:
 4. `gregale_expose_sandbox_port` gives a server a preview URL. A private URL
    needs the returned preview token. A public URL answers anyone, so the
    client asks you to confirm first; a client that cannot ask gets a private
-   port instead.
+   port instead. `allowed_ips` limits the port to the addresses you list.
 5. `gregale_close_sandbox` discards the session. A persistent session
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.
@@ -1807,7 +1807,7 @@ with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 An agent's harness does not need to poll these sessions. Sessions publish
 `sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
 browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
-and `sandbox.recording.finished`, to the account's event bus and to account
+and `sandbox.recording.finished`, and hosted runs `sandbox.run.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
 `gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
 to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,

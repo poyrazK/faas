@@ -108,6 +108,7 @@ WHERE environment_id = $1::uuid
   AND name = $2::text
   AND properties @> $3::jsonb
   AND at >= $4::timestamptz
+  AND customer_id IS NOT NULL
 GROUP BY customer_id
 HAVING count(*) >= $5::bigint
 ORDER BY customer_id
@@ -157,6 +158,7 @@ SELECT DISTINCT e.customer_id::uuid AS customer_id
 FROM analytics_events e
 WHERE e.environment_id = $1::uuid
   AND e.at >= $2::timestamptz
+  AND e.customer_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM analytics_events x
     WHERE x.environment_id = $1::uuid AND x.customer_id = e.customer_id
@@ -265,6 +267,7 @@ const analyticsEntriesByCustomer = `-- name: AnalyticsEntriesByCustomer :many
 SELECT DISTINCT ON (e.customer_id) e.customer_id, e.at, e.properties, e.flags
 FROM analytics_events e
 WHERE e.environment_id = $1::uuid
+  AND e.customer_id IS NOT NULL
   AND e.name = $2::text
   AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.properties @> $5::jsonb
@@ -589,6 +592,7 @@ WITH grouped AS (
            min(e.at)::timestamptz AS first_at, max(e.at)::timestamptz AS last_at
     FROM analytics_events e
     WHERE e.environment_id = $1::uuid AND e.name = $2::text
+      AND e.customer_id IS NOT NULL
       AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
       AND e.properties @> $5::jsonb
       AND ($6::uuid IS NULL OR EXISTS (
@@ -731,7 +735,7 @@ WHERE e.environment_id = $3::uuid AND e.name = $4::text
   AND e.at >= $5::timestamptz AND e.at < $6::timestamptz
   AND e.properties @> $7::jsonb
   AND ($2::jsonb = '{}'::jsonb OR sp.properties @> $2::jsonb)
-  AND ($1::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN $1::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND ($8::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = $8::uuid AND m.customer_id = e.customer_id
@@ -793,7 +797,7 @@ WITH popular AS (
           AND e.at >= $8::timestamptz AND e.at < $9::timestamptz
           AND e.properties @> $10::jsonb AND e.properties ? $4::text
           AND ($5::jsonb = '{}'::jsonb OR sp.properties @> $5::jsonb)
-          AND ($3::text <> 'subject' OR e.subject_hash IS NOT NULL)
+          AND CASE WHEN $3::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
           AND ($11::uuid IS NULL OR EXISTS (
               SELECT 1 FROM analytics_cohort_members m
               WHERE m.cohort_id = $11::uuid AND m.customer_id = e.customer_id
@@ -820,7 +824,7 @@ WHERE e.environment_id = $6::uuid AND e.name = $7::text
   AND e.at >= $8::timestamptz AND e.at < $9::timestamptz
   AND e.properties @> $10::jsonb
   AND ($5::jsonb = '{}'::jsonb OR sp.properties @> $5::jsonb)
-  AND ($3::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN $3::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND ($11::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = $11::uuid AND m.customer_id = e.customer_id
@@ -919,7 +923,7 @@ WHERE e.environment_id = $7::uuid
   AND e.at >= $9::timestamptz AND e.at < $10::timestamptz
   AND e.properties @> $11::jsonb
   AND ($6::jsonb = '{}'::jsonb OR sp.properties @> $6::jsonb)
-  AND ($5::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN $5::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND ($12::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = $12::uuid AND m.customer_id = e.customer_id
@@ -955,7 +959,8 @@ type AnalyticsEventSeriesRow struct {
 // property, flag, profile or empty; a series breaks down by the event's own
 // value, or by the current profile of the event's user (subject units only,
 // ADR-20261220100138 §4). profile_filter keeps events of users whose
-// profile holds every given value.
+// profile holds every given value. An anonymous visitor's event has no
+// customer and counts only in subject series (§3).
 func (q *Queries) AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error) {
 	rows, err := db.Query(ctx, analyticsEventSeries,
 		arg.BucketSeconds,
@@ -1651,6 +1656,7 @@ SELECT e.name,
 FROM analytics_events e
 WHERE e.environment_id = $3::uuid
   AND e.name IN ($4::text, $5::text)
+  AND e.customer_id IS NOT NULL
   AND e.at >= $6::timestamptz AND e.at < $7::timestamptz
   AND e.properties @> $8::jsonb
   AND ($9::uuid IS NULL OR EXISTS (
@@ -1682,6 +1688,7 @@ type CompareAnalyticsTrendEventsRow struct {
 }
 
 // A shared scan aligns both event counts and their distinct accounts.
+// Anonymous visitors' events have no account and are left out.
 func (q *Queries) CompareAnalyticsTrendEvents(ctx context.Context, db DBTX, arg CompareAnalyticsTrendEventsParams) ([]CompareAnalyticsTrendEventsRow, error) {
 	rows, err := db.Query(ctx, compareAnalyticsTrendEvents,
 		arg.BucketSeconds,

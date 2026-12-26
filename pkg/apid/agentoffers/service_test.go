@@ -41,6 +41,7 @@ type fake struct {
 	keyed     string
 	approvals []agentstore.Approval
 	status    state.AccountStatus // the seller's account
+	extras
 }
 
 func (s fakeStore) PutOffer(_ context.Context, _, name string, spec agentstore.OfferSpec, _ int) (agentstore.Offer, agentstore.Version, error) {

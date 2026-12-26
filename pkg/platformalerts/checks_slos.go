@@ -13,9 +13,10 @@ import (
 )
 
 // Default alerts for synthetic checks and SLOs (ADR-20261115194000,
-// amendment 2026-11-16). A check or SLO with no enabled alert rule naming it
-// emails the account like an outage does; a rule naming it means its owner
-// chose how to be told.
+// amendments 2026-11-16 and 2026-12-24). A check or SLO emails the account like
+// an outage does unless an enabled alert rule already tells its owner about the
+// same failure: a consecutive-failures rule on the check, or a burn rule on the
+// SLO. A latency or budget-remaining rule does not fire on that failure.
 
 // CheckStore is the synthetic check read the failing-check detector needs;
 // PgStore and MemStore satisfy it. Optional: without it no check notices.
@@ -45,6 +46,8 @@ type sloBurnDetail struct {
 	Name      string  `json:"name"`
 	BurnRate  float64 `json:"burn_rate"`
 	Objective float64 `json:"objective_pct"`
+	// WindowDays is 0 on a notice queued before it was recorded.
+	WindowDays int `json:"window_days,omitempty"`
 }
 
 // ruleCover answers "does an enabled rule name this subject" with one rule
@@ -75,8 +78,8 @@ func (c *ruleCover) covered(ctx context.Context, accountID string, match func(st
 }
 
 // DetectFailingChecks queues a check_failing notice for every enabled check
-// whose last SyntheticCheckFailingRuns runs all failed and that no enabled
-// alert rule names.
+// whose last SyntheticCheckFailingRuns runs all failed and that has no enabled
+// consecutive-failures rule.
 func (w *Worker) DetectFailingChecks(ctx context.Context) error {
 	checks, ok := w.Store.(CheckStore)
 	if !ok {
@@ -99,7 +102,9 @@ func (w *Worker) DetectFailingChecks(ctx context.Context) error {
 		if !allFailed(runs, api.SyntheticCheckFailingRuns) || staleRuns(runs, c.IntervalSeconds, w.now()) {
 			continue
 		}
-		covered, err := cover.covered(ctx, c.AccountID, func(r state.AlertRule) bool { return r.SyntheticCheckID == c.ID })
+		covered, err := cover.covered(ctx, c.AccountID, func(r state.AlertRule) bool {
+			return r.SyntheticCheckID == c.ID && r.Metric == state.AlertMetricSyntheticConsecutiveFailures
+		})
 		if err != nil {
 			w.log().Warn("platform alerts: read alert rules", "account_id", c.AccountID, "err", err)
 			continue
@@ -149,8 +154,8 @@ func allFailed(runs []state.SyntheticCheckRun, want int) bool {
 }
 
 // DetectBurningSLOs queues an slo_burn notice for every SLO whose
-// multi-window burn rate is at least PlatformAlertSLOBurnRate and that no
-// enabled alert rule names.
+// multi-window burn rate is at least PlatformAlertSLOBurnRate and that has no
+// enabled burn rule.
 func (w *Worker) DetectBurningSLOs(ctx context.Context) error {
 	lister, ok := w.Store.(SLOLister)
 	if !ok {
@@ -173,7 +178,9 @@ func (w *Worker) DetectBurningSLOs(ctx context.Context) error {
 		if err != nil || math.IsNaN(burn) || math.IsInf(burn, 0) || burn < api.PlatformAlertSLOBurnRate {
 			continue
 		}
-		covered, err := cover.covered(ctx, def.AccountID, func(r state.AlertRule) bool { return r.SLOID == def.ID })
+		covered, err := cover.covered(ctx, def.AccountID, func(r state.AlertRule) bool {
+			return r.SLOID == def.ID && r.Metric == state.AlertMetricSLOBudgetBurn
+		})
 		if err != nil {
 			w.log().Warn("platform alerts: read alert rules", "account_id", def.AccountID, "err", err)
 			continue
@@ -181,18 +188,18 @@ func (w *Worker) DetectBurningSLOs(ctx context.Context) error {
 		if covered {
 			continue
 		}
-		detail, _ := json.Marshal(sloBurnDetail{Name: def.Name, BurnRate: math.Round(burn*10) / 10, Objective: float64(def.ObjectiveBP) / 100})
+		detail, _ := json.Marshal(sloBurnDetail{Name: def.Name, BurnRate: math.Round(burn*10) / 10, Objective: float64(def.ObjectiveBP) / 100, WindowDays: def.WindowDays})
 		w.queue(ctx, state.PlatformAlertNotice{AccountID: def.AccountID, AppID: def.AppID, Kind: state.PlatformAlertSLOBurn, SubjectID: def.ID, Detail: detail})
 	}
 	return nil
 }
 
-// budgetLeft renders how long a 30-day budget lasts at this burn rate.
-func budgetLeft(burn float64) string {
+// budgetLeft renders how long a windowDays-day budget lasts at this burn rate.
+func budgetLeft(burn float64, windowDays int) string {
 	if burn <= 0 {
 		return "never"
 	}
-	d := time.Duration(float64(30*24*time.Hour) / burn)
+	d := time.Duration(float64(windowDays) * 24 * float64(time.Hour) / burn)
 	if d >= 48*time.Hour {
 		return fmt.Sprintf("%.0f days", d.Hours()/24)
 	}

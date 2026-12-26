@@ -173,7 +173,7 @@ func ErrProjectEnvironmentLimit() *Problem {
 	return NewProblem(http.StatusConflict, CodeConflict, "Environment limit reached",
 		fmt.Sprintf("a project can have %d environments, not counting branches; delete one you no longer use", ProjectEnvironmentsMax)).
 		WithLimit(ProjectEnvironmentsMax, ProjectEnvironmentsMax).
-		WithDocs("https://gregale.dev/docs/env")
+		WithDocs("https://gregale.dev/docs/project-environments")
 }
 
 // ProjectEnvironmentReleaseListResponse is the current non-secret release
