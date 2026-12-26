@@ -56,17 +56,3 @@ func layerHolds(layer io.Reader, name string) (bool, error) {
 		}
 	}
 }
-
-// rewindLayers makes layers that were read readable from the start again.
-func rewindLayers(layers []io.ReadCloser) error {
-	for i, layer := range layers {
-		file, ok := layer.(io.Seeker)
-		if !ok {
-			return fmt.Errorf("function image layer %d cannot be read twice", i)
-		}
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("rewind function image layer %d: %w", i, err)
-		}
-	}
-	return nil
-}
