@@ -52,11 +52,13 @@ func NormalizeGitSource(req api.PutAgentContextGitSourceRequest) (api.PutAgentCo
 }
 
 // Tree is a package read from a repository's tree. Reads are the files an
-// import looked up beyond those ImportCandidate names.
+// import looked up beyond those ImportCandidate names. Sources says where the
+// tree keeps each file of the bundle.
 type Tree struct {
-	Bundle Bundle
-	Kind   string
-	Reads  []string
+	Bundle  Bundle
+	Kind    string
+	Reads   []string
+	Sources map[string]SourceFile
 }
 
 // ReadTree reads fsys as package name. A tree with a manifest is the
@@ -66,10 +68,22 @@ func ReadTree(name string, fsys fs.FS) (Tree, error) {
 	manifest, err := fs.ReadFile(fsys, ManifestPath)
 	if err != nil {
 		im, err := ImportRepository(fsys, ImportOptions{Name: name})
-		return Tree{Bundle: im.Bundle, Kind: TreeImport, Reads: im.Reads}, err
+		out := Tree{Bundle: im.Bundle, Kind: TreeImport, Reads: im.Reads, Sources: map[string]SourceFile{}}
+		for _, f := range im.Files {
+			src := SourceFile{Path: f.Source}
+			for _, p := range im.Copies[f.Source] {
+				src.Copies = append(src.Copies, SourceFile{Path: p})
+			}
+			out.Sources[f.Path] = src
+		}
+		return out, err
 	}
 	b, err := readPackageTree(name, fsys, manifest)
-	return Tree{Bundle: b, Kind: TreePackage}, err
+	out := Tree{Bundle: b, Kind: TreePackage, Sources: map[string]SourceFile{}}
+	for _, f := range b.Files {
+		out.Sources[f.Path] = SourceFile{Path: f.Path}
+	}
+	return out, err
 }
 
 func readPackageTree(name string, fsys fs.FS, manifest []byte) (Bundle, error) {
