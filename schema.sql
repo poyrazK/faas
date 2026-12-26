@@ -52499,9 +52499,11 @@ CREATE TABLE public.data_upstream_probes (
     ok boolean NOT NULL,
     error_class text,
     probe_node text,
+    port integer,
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
+    CONSTRAINT data_upstream_probes_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT data_upstream_probes_region_check CHECK ((region ~ '^[a-z0-9_-]{1,32}$'::text)),
     CONSTRAINT data_upstream_probes_rtt_ms_check CHECK (((rtt_ms IS NULL) OR ((rtt_ms >= 0) AND (rtt_ms <= 600000))))
 )
@@ -52522,9 +52524,11 @@ CREATE TABLE public.data_upstream_probes_default (
     ok boolean NOT NULL,
     error_class text,
     probe_node text,
+    port integer,
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
+    CONSTRAINT data_upstream_probes_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT data_upstream_probes_region_check CHECK ((region ~ '^[a-z0-9_-]{1,32}$'::text)),
     CONSTRAINT data_upstream_probes_rtt_ms_check CHECK (((rtt_ms IS NULL) OR ((rtt_ms >= 0) AND (rtt_ms <= 600000))))
 );
@@ -126475,7 +126479,7 @@ CREATE TRIGGER data_repair_rehearsals_require_cleanup BEFORE DELETE ON public.da
 -- Name: data_upstreams data_upstreams_notify_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER data_upstreams_notify_trg AFTER INSERT OR DELETE OR UPDATE ON public.data_upstreams FOR EACH ROW EXECUTE FUNCTION public.data_upstreams_notify();
+CREATE TRIGGER data_upstreams_notify_trg AFTER INSERT OR DELETE OR UPDATE OF scope, deployment_scope, kind, host, port, declared_region ON public.data_upstreams FOR EACH ROW EXECUTE FUNCTION public.data_upstreams_notify();
 
 
 --

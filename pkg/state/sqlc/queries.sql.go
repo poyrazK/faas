@@ -12492,6 +12492,54 @@ func (q *Queries) CountOpenUploadSessionsByAccountApp(ctx context.Context, db DB
 	return count, err
 }
 
+const countOtherDataUpstreams = `-- name: CountOtherDataUpstreams :one
+SELECT count(*)::integer FROM data_upstreams
+WHERE app_id = $1
+  AND (scope, deployment_scope, kind, host, port) IS DISTINCT FROM
+      ($2::text, $3::text, $4::text, $5::text, $6::integer)
+`
+
+type CountOtherDataUpstreamsParams struct {
+	AppID           pgtype.UUID
+	Scope           string
+	DeploymentScope string
+	Kind            string
+	Host            string
+	Port            int32
+}
+
+// The rows an insert would join, not counting the one it would replace.
+func (q *Queries) CountOtherDataUpstreams(ctx context.Context, db DBTX, arg CountOtherDataUpstreamsParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherDataUpstreams,
+		arg.AppID,
+		arg.Scope,
+		arg.DeploymentScope,
+		arg.Kind,
+		arg.Host,
+		arg.Port,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOtherEnabledEgressCircuitBreakers = `-- name: CountOtherEnabledEgressCircuitBreakers :one
+SELECT count(*)::integer FROM data_upstreams
+WHERE app_id = $1 AND id <> $2 AND circuit_breaker_enabled
+`
+
+type CountOtherEnabledEgressCircuitBreakersParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) CountOtherEnabledEgressCircuitBreakers(ctx context.Context, db DBTX, arg CountOtherEnabledEgressCircuitBreakersParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherEnabledEgressCircuitBreakers, arg.AppID, arg.ID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countOutstandingManagedPostgresRestoreDrills = `-- name: CountOutstandingManagedPostgresRestoreDrills :one
 SELECT count(*) FROM managed_postgres_restore_drills
 WHERE policy_subject_id=$1 AND step<>'complete'
@@ -30187,27 +30235,33 @@ const getDataUpstreamByID = `-- name: GetDataUpstreamByID :one
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE id = $1
 `
 
 type GetDataUpstreamByIDRow struct {
-	ID               pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	Source           string
-	Scope            string
-	DeploymentScope  string
-	Kind             string
-	Host             string
-	Port             int32
-	HostRedactedHash string
-	DeclaredRegion   string
-	LastRttMs        pgtype.Int4
-	LastProbedAt     pgtype.Timestamptz
-	LastSeenAt       pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
+	ID                             pgtype.UUID
+	AccountID                      pgtype.UUID
+	AppID                          pgtype.UUID
+	Source                         string
+	Scope                          string
+	DeploymentScope                string
+	Kind                           string
+	Host                           string
+	Port                           int32
+	HostRedactedHash               string
+	DeclaredRegion                 string
+	LastRttMs                      pgtype.Int4
+	LastProbedAt                   pgtype.Timestamptz
+	LastSeenAt                     pgtype.Timestamptz
+	CreatedAt                      pgtype.Timestamptz
+	CircuitBreakerEnabled          bool
+	CircuitBreakerFailureThreshold pgtype.Float8
+	CircuitBreakerMinSamples       pgtype.Int4
+	CircuitBreakerOpenSeconds      pgtype.Int4
 }
 
 // Single-row read for the dashboard's "edit upstream"
@@ -30234,6 +30288,10 @@ func (q *Queries) GetDataUpstreamByID(ctx context.Context, db DBTX, id pgtype.UU
 		&i.LastProbedAt,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.CircuitBreakerEnabled,
+		&i.CircuitBreakerFailureThreshold,
+		&i.CircuitBreakerMinSamples,
+		&i.CircuitBreakerOpenSeconds,
 	)
 	return i, err
 }
@@ -37049,10 +37107,7 @@ INSERT INTO data_upstreams (
 )
 ON CONFLICT (app_id, scope, deployment_scope, kind, host, port) DO UPDATE SET
     source          = EXCLUDED.source,
-    declared_region = EXCLUDED.declared_region,
-    last_rtt_ms     = EXCLUDED.last_rtt_ms,
-    last_probed_at  = EXCLUDED.last_probed_at,
-    deployment_scope = EXCLUDED.deployment_scope,
+    declared_region = COALESCE(EXCLUDED.declared_region, data_upstreams.declared_region),
     last_seen_at    = now()
 RETURNING id
 `
@@ -37097,10 +37152,9 @@ type InsertDataUpstreamParams struct {
 // data_upstreams_dedupe_uniq on (app_id, scope,
 // deployment_scope, kind, host, port) per ADR-098 amendment
 // (issue #954 / 00281_data_upstreams_deployment_scope.sql).
-// On conflict: bump last_seen_at; refresh last_rtt_ms /
-// last_probed_at / declared_region / deployment_scope
-// from EXCLUDED so a re-classification re-stamps the
-// deployment overlay on the latest observation. id is
+// On conflict: bump last_seen_at and keep a known
+// declared_region. last_rtt_ms / last_probed_at belong to
+// meterd's probe loop, so naming an upstream again keeps them. id is
 // caller-supplied (uuidv7) so the row identity is stable
 // across the dedupe-merge.
 func (q *Queries) InsertDataUpstream(ctx context.Context, db DBTX, arg InsertDataUpstreamParams) (pgtype.UUID, error) {
@@ -37127,10 +37181,10 @@ func (q *Queries) InsertDataUpstream(ctx context.Context, db DBTX, arg InsertDat
 const insertDataUpstreamProbe = `-- name: InsertDataUpstreamProbe :exec
 INSERT INTO data_upstream_probes (
     id, host_redacted_hash, region, kind, sampled_at, rtt_ms,
-    ok, error_class, probe_node
+    ok, error_class, probe_node, port
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9
+    $7, $8, $9, $10
 )
 `
 
@@ -37144,6 +37198,7 @@ type InsertDataUpstreamProbeParams struct {
 	Ok               bool
 	ErrorClass       pgtype.Text
 	ProbeNode        pgtype.Text
+	Port             pgtype.Int4
 }
 
 // meterd's probe loop writer (PR-C). One row per
@@ -37164,6 +37219,7 @@ func (q *Queries) InsertDataUpstreamProbe(ctx context.Context, db DBTX, arg Inse
 		arg.Ok,
 		arg.ErrorClass,
 		arg.ProbeNode,
+		arg.Port,
 	)
 	return err
 }
@@ -52814,42 +52870,50 @@ const listDataUpstreamsByApp = `-- name: ListDataUpstreamsByApp :many
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE app_id = $1::uuid
   AND ($2::text IS NULL OR $2::text = ''
        OR deployment_scope = $2::text)
-  AND ($3::timestamptz IS NULL
-       OR (created_at, id) < ($3::timestamptz,
-                              $4::uuid))
+  AND ($3::text = '' OR scope = $3::text)
+  AND ($4::timestamptz IS NULL
+       OR (created_at, id) < ($4::timestamptz,
+                              $5::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $5::int
+LIMIT $6::int
 `
 
 type ListDataUpstreamsByAppParams struct {
 	AppID                 pgtype.UUID
 	CursorDeploymentScope string
+	CursorScope           string
 	CursorCreatedAt       pgtype.Timestamptz
 	CursorID              pgtype.UUID
 	PageLimit             int32
 }
 
 type ListDataUpstreamsByAppRow struct {
-	ID               pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	Source           string
-	Scope            string
-	DeploymentScope  string
-	Kind             string
-	Host             string
-	Port             int32
-	HostRedactedHash string
-	DeclaredRegion   string
-	LastRttMs        pgtype.Int4
-	LastProbedAt     pgtype.Timestamptz
-	LastSeenAt       pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
+	ID                             pgtype.UUID
+	AccountID                      pgtype.UUID
+	AppID                          pgtype.UUID
+	Source                         string
+	Scope                          string
+	DeploymentScope                string
+	Kind                           string
+	Host                           string
+	Port                           int32
+	HostRedactedHash               string
+	DeclaredRegion                 string
+	LastRttMs                      pgtype.Int4
+	LastProbedAt                   pgtype.Timestamptz
+	LastSeenAt                     pgtype.Timestamptz
+	CreatedAt                      pgtype.Timestamptz
+	CircuitBreakerEnabled          bool
+	CircuitBreakerFailureThreshold pgtype.Float8
+	CircuitBreakerMinSamples       pgtype.Int4
+	CircuitBreakerOpenSeconds      pgtype.Int4
 }
 
 // GET /v1/apps/{slug}/upstreams (PR-B). Cursor pagination
@@ -52875,6 +52939,7 @@ func (q *Queries) ListDataUpstreamsByApp(ctx context.Context, db DBTX, arg ListD
 	rows, err := db.Query(ctx, listDataUpstreamsByApp,
 		arg.AppID,
 		arg.CursorDeploymentScope,
+		arg.CursorScope,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.PageLimit,
@@ -52902,6 +52967,10 @@ func (q *Queries) ListDataUpstreamsByApp(ctx context.Context, db DBTX, arg ListD
 			&i.LastProbedAt,
 			&i.LastSeenAt,
 			&i.CreatedAt,
+			&i.CircuitBreakerEnabled,
+			&i.CircuitBreakerFailureThreshold,
+			&i.CircuitBreakerMinSamples,
+			&i.CircuitBreakerOpenSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -54262,7 +54331,9 @@ SELECT
 FROM data_upstreams u
 LEFT JOIN data_upstream_probes p
     ON p.host_redacted_hash = u.host_redacted_hash
+   AND p.port = u.port
    AND p.sampled_at >= $1
+   AND u.last_probed_at IS NOT NULL
 WHERE u.circuit_breaker_enabled
 GROUP BY u.app_id, u.host_redacted_hash, u.host, u.port,
     u.circuit_breaker_failure_threshold, u.circuit_breaker_min_samples,
@@ -54285,6 +54356,8 @@ type ListEgressCircuitCandidatesRow struct {
 // ADR-570: replay actual recent probe history after restart. Keep unprobed
 // opted-in upstreams as NULL samples so retirement differs from no evidence.
 // Collapse region verdicts sharing one probe timestamp conservatively.
+// An upstream the prober never reached has no samples here: see
+// StampDataUpstreamProbeSuccess.
 func (q *Queries) ListEgressCircuitCandidates(ctx context.Context, db DBTX, sampledAt pgtype.Timestamptz) ([]ListEgressCircuitCandidatesRow, error) {
 	rows, err := db.Query(ctx, listEgressCircuitCandidates, sampledAt)
 	if err != nil {
@@ -64484,6 +64557,24 @@ func (q *Queries) LockAppEnvironmentSecretReferenceScope(ctx context.Context, db
 	var i LockAppEnvironmentSecretReferenceScopeRow
 	err := row.Scan(&i.ID, &i.ProjectID)
 	return i, err
+}
+
+const lockAppForDataUpstreams = `-- name: LockAppForDataUpstreams :one
+SELECT id FROM apps WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE
+`
+
+type LockAppForDataUpstreamsParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// Serializes the per-app upstream and breaker counts with the write that
+// follows them.
+func (q *Queries) LockAppForDataUpstreams(ctx context.Context, db DBTX, arg LockAppForDataUpstreamsParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockAppForDataUpstreams, arg.ID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockAppHealthAccount = `-- name: LockAppHealthAccount :exec
@@ -87702,16 +87793,8 @@ const pruneDataUpstreamProbesOlderThan = `-- name: PruneDataUpstreamProbesOlderT
 DELETE FROM data_upstream_probes WHERE sampled_at < $1
 `
 
-// Retention purge. The meterd cron calls this
-// hourly with `cutoff = now() - interval '30 days'`
-// (matches the §12 prom_retention_days:15 floor +
-// a 2× safety margin). The partition pruning on
-// sampled_at makes this O(affected partitions),
-// not O(table size). The PR-C partition creator
-// DROPs whole partitions for ranges entirely older
-// than cutoff; this query handles the partial-
-// partition tail (rows in the default partition or
-// the current month that are older than cutoff).
+// Retention purge, hourly from meterd (api.UpstreamProbeRetention). Samples
+// all live in the default partition: meterd's login has no DDL to add others.
 func (q *Queries) PruneDataUpstreamProbesOlderThan(ctx context.Context, db DBTX, sampledAt pgtype.Timestamptz) error {
 	_, err := db.Exec(ctx, pruneDataUpstreamProbesOlderThan, sampledAt)
 	return err
@@ -121610,6 +121693,34 @@ func (q *Queries) StampCustomerOperationExecutionAttempt(ctx context.Context, db
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const stampDataUpstreamProbeSuccess = `-- name: StampDataUpstreamProbeSuccess :exec
+UPDATE data_upstreams
+SET last_rtt_ms = $1::integer, last_probed_at = $2::timestamptz
+WHERE host_redacted_hash = $3 AND port = $4
+  AND (last_probed_at IS NULL OR last_probed_at < $2::timestamptz)
+`
+
+type StampDataUpstreamProbeSuccessParams struct {
+	RttMs            int32
+	SampledAt        pgtype.Timestamptz
+	HostRedactedHash string
+	Port             int32
+}
+
+// The last successful sample, kept on every upstream row naming the target.
+// An upstream that never had one is not reachable from the prober (a database
+// that only accepts the app's address, say), so its failures prove nothing
+// and never open a circuit.
+func (q *Queries) StampDataUpstreamProbeSuccess(ctx context.Context, db DBTX, arg StampDataUpstreamProbeSuccessParams) error {
+	_, err := db.Exec(ctx, stampDataUpstreamProbeSuccess,
+		arg.RttMs,
+		arg.SampledAt,
+		arg.HostRedactedHash,
+		arg.Port,
+	)
+	return err
 }
 
 const stampDeadLetterEventReplay = `-- name: StampDeadLetterEventReplay :exec

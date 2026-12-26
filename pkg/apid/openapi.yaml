@@ -45857,6 +45857,15 @@ paths:
     get:
       tags: [upstreams]
       operationId: listAppDataUpstreams
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Lists only the upstreams of one variable scope. Omitted or
+            `__all__` lists every scope. `count` always covers the whole app.
       summary: List data upstreams on an app.
       description: |
         Returns every captured (host_redacted_hash, kind, port) tuple
