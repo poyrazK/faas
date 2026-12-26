@@ -312,3 +312,51 @@ func TestCheckDelivery(t *testing.T) {
 		t.Fatalf("a delivered check is due: %v", err)
 	}
 }
+
+// A newer commit with the same package goes on with the suite that runs: it
+// starts no other, and what the suite costs counts once.
+func TestPullRequestCheckMovesToANewerCommit(t *testing.T) {
+	r := newCheckRig(t)
+	change := agentcontexts.PullRequestPackage{Before: r.pkg("a\n"), After: r.pkg("b\n")}
+	first := r.push(c1, change)
+	r.exec(startSuites)
+	r.exec(`INSERT INTO agent_context_runs (account_id, run_key, source, cost_millicents)
+		SELECT $1, run_key, 'header', 3000 FROM agent_context_suite_trials WHERE n = 1`, acct)
+	r.advance()
+	second := r.push(c2, change)
+	if second.ID == first.ID || second.Commit != c2 || second.State != api.AgentContextCheckRunning {
+		t.Fatalf("second = %+v", second)
+	}
+	old, err := r.s.Check(context.Background(), acct, "shop", first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.want(old, api.AgentContextCheckCancelled, "Continued on a newer commit")
+	r.advance() // 3000 on both checks is one suite's cost, below the limit of 5000.
+	if c := r.latest(); c.State != api.AgentContextCheckRunning || c.CostMillicents != 3000 {
+		t.Fatalf("after the move = %+v", c)
+	}
+	if n := r.count(`SELECT count(*) FROM agent_context_suites WHERE NOT cancel_requested`); n != 1 {
+		t.Fatalf("%d suites run", n)
+	}
+	r.exec(halfPass)
+	r.advance()
+	if c := r.latest(); c.ID != second.ID || c.Conclusion != api.AgentContextCheckFailure {
+		t.Fatalf("verdict = %+v", c)
+	}
+	if n := r.count(`SELECT count(*) FROM agent_context_packages`); n != 0 {
+		t.Fatalf("%d scratch packages left", n)
+	}
+}
+
+// Every running check is looked at, however many there are.
+func TestAdvanceChecksLooksAtEveryCheck(t *testing.T) {
+	r := newCheckRig(t)
+	const n = 2*api.AgentContextCheckBatch + 1
+	r.exec(`INSERT INTO agent_context_checks (account_id, package, installation_id, repository, pr_number, commit_sha, scratch_package_id, suite_id, title, summary)
+		SELECT $1, 'other', 7, 'acme/shop', i, $2, gen_random_uuid(), gen_random_uuid(), 't', 's' FROM generate_series(1, $3) i`, acct, c1, n)
+	r.advance()
+	if left := r.count(`SELECT count(*) FROM agent_context_checks WHERE state = 'running'`); left != 0 {
+		t.Fatalf("%d of %d checks were not looked at", left, n)
+	}
+}

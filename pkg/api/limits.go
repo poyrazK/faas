@@ -15260,7 +15260,7 @@ const (
 	// Checks on pull requests that change a package (amendment 11): the
 	// suites they may start per account and day, the model cost allowed for
 	// one pull request, how many checks a list shows and how long finished
-	// ones are kept, how many a worker looks at per tick, and how often a
+	// ones are kept, how many a worker reads at once, and how often a
 	// result GitHub refused is sent again.
 	AgentContextChecksPerDay                  = 20
 	AgentContextCheckMaxCostMinMillicents     = 1_000

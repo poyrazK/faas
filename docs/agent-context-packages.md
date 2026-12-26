@@ -191,7 +191,8 @@ both success rates, tokens and cost.
 - `gregale agent package git checks show shop` lists the checks. Add a
   check's ID to see its trials. `checks off` turns them off.
 - A new push that changes the package again cancels the check that runs. One
-  that leaves the package as it was gets the same result without a new run.
+  that leaves the package as it was goes on with the running check, or gets
+  the same result, without a new run.
 - `--max-cost` is the model cost in USD that all checks of one pull request
   may use together (default 2). At the limit the check stops with a neutral
   result. Only model calls through the Gregale AI gateway are counted, so

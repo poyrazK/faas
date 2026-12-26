@@ -151,7 +151,7 @@ func (p PullRequestPackage) digest(suite api.AgentContextSuiteRequest) (string, 
 // RequestCheck brings the check of a pull request to the commit w names. It
 // does nothing when the package has no checks or the commit has one. A newer
 // commit replaces a check that runs, unless the package is the same: then the
-// verdict is given again without running anything.
+// suite goes on for the newer commit, or its verdict is given again.
 func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPackage) error {
 	return s.write(ctx, w.AccountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		held, err := s.q.HeldPullRequestSync(ctx, tx, sqlc.HeldPullRequestSyncParams{AccountID: acct, Name: w.Source.Package,
@@ -181,6 +181,9 @@ func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPa
 		if last.CommitSha == w.Commit && last.InputsDigest == inputs && last.Conclusion != api.AgentContextCheckCancelled {
 			return nil
 		}
+		if last.State == api.AgentContextCheckRunning && last.InputsDigest == inputs {
+			return s.moveCheck(ctx, tx, last, w.Commit, settings.MaxCostMillicents)
+		}
 		if err := s.cancelChecks(ctx, tx, acct, src.Name, w.PullRequest, "A newer commit or new check settings replaced this check."); err != nil {
 			return err
 		}
@@ -191,6 +194,27 @@ func (s *Store) RequestCheck(ctx context.Context, w GitSyncWork, p PullRequestPa
 		}
 		return s.q.InsertCheck(ctx, tx, c)
 	})
+}
+
+// errCheckEnded is a check that got its verdict while a commit was taking it
+// over. The sync is tried again and finds the verdict.
+var errCheckEnded = errors.New("agentcontexts: the pull request check ended while a newer commit took it over")
+
+// moveCheck lets the suite of a running check go on for a newer commit with
+// the same package. The older commit's check ends, because GitHub shows a
+// check only on the commit it was made for.
+func (s *Store) moveCheck(ctx context.Context, tx pgx.Tx, c sqlc.AgentContextCheck, commit string, maxCost int64) error {
+	t := agentcontext.CheckEnded(c.Package, "Continued on a newer commit", "A newer commit has the same package, so its check goes on with this evaluation.")
+	n, err := s.q.FinishCheck(ctx, tx, sqlc.FinishCheckParams{ID: c.ID, Conclusion: api.AgentContextCheckCancelled, Title: t.Title, Summary: t.Summary})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errCheckEnded
+	}
+	return s.q.InsertCheck(ctx, tx, sqlc.InsertCheckParams{AccountID: c.AccountID, Package: c.Package, InstallationID: c.InstallationID,
+		Repository: c.Repository, PrNumber: c.PrNumber, CommitSha: commit, InputsDigest: c.InputsDigest, MaxCostMillicents: maxCost,
+		ScratchPackageID: c.ScratchPackageID, SuiteID: c.SuiteID, State: c.State, Title: c.Title, Summary: c.Summary})
 }
 
 // fillCheck decides what a new check says: a verdict at once, or a suite.
@@ -314,14 +338,20 @@ func (s *Store) AdvanceChecks(ctx context.Context) error {
 	if err := s.q.RefreshCheckCosts(ctx, s.pool); err != nil {
 		return fmt.Errorf("add up check costs: %w", err)
 	}
-	rows, err := s.q.RunningChecks(ctx, s.pool, api.AgentContextCheckBatch)
-	if err != nil {
-		return err
-	}
 	var errs []error
-	for _, c := range rows {
-		if err := s.advanceCheck(ctx, c); err != nil {
-			errs = append(errs, fmt.Errorf("check %s: %w", idString(c.ID), err))
+	for after := (pgtype.UUID{Valid: true}); ; {
+		rows, err := s.q.RunningChecks(ctx, s.pool, sqlc.RunningChecksParams{After: after, Lim: api.AgentContextCheckBatch})
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		for _, c := range rows {
+			if err := s.advanceCheck(ctx, c); err != nil {
+				errs = append(errs, fmt.Errorf("check %s: %w", idString(c.ID), err))
+			}
+			after = c.ID
+		}
+		if len(rows) < api.AgentContextCheckBatch {
+			break
 		}
 	}
 	return errors.Join(append(errs, s.deleteCheckPackages(ctx))...)

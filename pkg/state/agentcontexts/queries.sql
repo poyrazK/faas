@@ -971,11 +971,14 @@ ORDER BY created_at DESC LIMIT 1;
 
 -- name: ChecksCost :one
 -- What the pull request's checks have cost so far, open suites included.
-SELECT COALESCE(sum(c.cost_millicents), 0)::bigint FROM agent_context_checks c
-WHERE c.account_id = @account_id AND c.package = @package AND c.pr_number = @pr_number;
+-- A suite that moved to a newer commit is on the check of each.
+SELECT COALESCE(sum(s.cost), 0)::bigint FROM (
+  SELECT max(c.cost_millicents) AS cost FROM agent_context_checks c
+  WHERE c.account_id = @account_id AND c.package = @package AND c.pr_number = @pr_number
+  GROUP BY COALESCE(c.suite_id, c.id)) s;
 
 -- name: CountCheckSuitesSince :one
-SELECT count(*)::int FROM agent_context_checks WHERE account_id = @account_id AND suite_id IS NOT NULL AND created_at >= @since::timestamptz;
+SELECT count(DISTINCT suite_id)::int FROM agent_context_checks WHERE account_id = @account_id AND suite_id IS NOT NULL AND created_at >= @since::timestamptz;
 
 -- name: RefreshCheckCosts :exec
 -- The model cost of every check whose scratch package still exists.
@@ -991,7 +994,9 @@ FROM (
 WHERE c.id = u.id AND c.cost_millicents < u.cost;
 
 -- name: RunningChecks :many
-SELECT * FROM agent_context_checks WHERE state = 'running' ORDER BY created_at LIMIT @lim;
+-- One page of every account's running checks, after the ID the last one ended
+-- with.
+SELECT * FROM agent_context_checks WHERE state = 'running' AND id > @after ORDER BY id LIMIT @lim;
 
 -- name: RunningChecksOf :many
 -- A package's running checks; pr_number 0 means those of every pull request.

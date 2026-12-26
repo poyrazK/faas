@@ -319,8 +319,10 @@ func (q *Queries) CheckWithInputs(ctx context.Context, db DBTX, arg CheckWithInp
 }
 
 const checksCost = `-- name: ChecksCost :one
-SELECT COALESCE(sum(c.cost_millicents), 0)::bigint FROM agent_context_checks c
-WHERE c.account_id = $1 AND c.package = $2 AND c.pr_number = $3
+SELECT COALESCE(sum(s.cost), 0)::bigint FROM (
+  SELECT max(c.cost_millicents) AS cost FROM agent_context_checks c
+  WHERE c.account_id = $1 AND c.package = $2 AND c.pr_number = $3
+  GROUP BY COALESCE(c.suite_id, c.id)) s
 `
 
 type ChecksCostParams struct {
@@ -330,6 +332,7 @@ type ChecksCostParams struct {
 }
 
 // What the pull request's checks have cost so far, open suites included.
+// A suite that moved to a newer commit is on the check of each.
 func (q *Queries) ChecksCost(ctx context.Context, db DBTX, arg ChecksCostParams) (int64, error) {
 	row := db.QueryRow(ctx, checksCost, arg.AccountID, arg.Package, arg.PrNumber)
 	var column_1 int64
@@ -734,7 +737,7 @@ func (q *Queries) ContextVersionByNumber(ctx context.Context, db DBTX, arg Conte
 }
 
 const countCheckSuitesSince = `-- name: CountCheckSuitesSince :one
-SELECT count(*)::int FROM agent_context_checks WHERE account_id = $1 AND suite_id IS NOT NULL AND created_at >= $2::timestamptz
+SELECT count(DISTINCT suite_id)::int FROM agent_context_checks WHERE account_id = $1 AND suite_id IS NOT NULL AND created_at >= $2::timestamptz
 `
 
 type CountCheckSuitesSinceParams struct {
@@ -4601,11 +4604,18 @@ func (q *Queries) RunTurns(ctx context.Context, db DBTX, arg RunTurnsParams) ([]
 }
 
 const runningChecks = `-- name: RunningChecks :many
-SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE state = 'running' ORDER BY created_at LIMIT $1
+SELECT id, account_id, package, installation_id, repository, pr_number, commit_sha, inputs_digest, scratch_package_id, suite_id, state, conclusion, title, summary, result, max_cost_millicents, cost_millicents, created_at, finished_at, seq, delivered_seq, check_run_id, delivery_attempts, deliver_after FROM agent_context_checks WHERE state = 'running' AND id > $1 ORDER BY id LIMIT $2
 `
 
-func (q *Queries) RunningChecks(ctx context.Context, db DBTX, lim int32) ([]AgentContextCheck, error) {
-	rows, err := db.Query(ctx, runningChecks, lim)
+type RunningChecksParams struct {
+	After pgtype.UUID
+	Lim   int32
+}
+
+// One page of every account's running checks, after the ID the last one ended
+// with.
+func (q *Queries) RunningChecks(ctx context.Context, db DBTX, arg RunningChecksParams) ([]AgentContextCheck, error) {
+	rows, err := db.Query(ctx, runningChecks, arg.After, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
