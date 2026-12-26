@@ -1,4 +1,4 @@
--- filename: 20261225223155300_agent_runs_unsuccessful_idx.sql
+-- filename: 20261226001755300_agent_runs_unsuccessful_idx.sql
 -- migration-compat: expand
 -- ADR-20261225110748 step 1: the agent_run_failures alert counts an agent's
 -- failed runs by when they finished, and the schedule check reads how a
