@@ -580,10 +580,12 @@ gregale sandbox session network update $SANDBOX_ID \
 | `db.example.com:5432` | the same names, port 5432 only |
 | `203.0.113.0/24` or `203.0.113.7` | that range (an address is a `/32`), ports 80 and 443 |
 | `203.0.113.0/24:22` | that range, port 22 only |
+| `203.0.113.7:3478/udp` | that one address, UDP port 3478 only |
 
 - **One port per rule.** Write one rule per port. A rule with a port does not open 80 or 443 too; add the bare rule for those.
 - **Ports.** Any TCP port but mail (25, 465, 587, 2525) and DNS (53, 853), which stays on Gregale's resolver.
 - **Ranges.** Public IPv4 only, no wider than `/16`. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges are refused, as are Gregale's own. Range traffic is not checked against DNS: every host in the range is reachable on that port. Gregale shows ranges canonically (`203.0.113.7` becomes `203.0.113.7/32`).
+- **UDP.** `203.0.113.7:3478/udp` opens one UDP port of one public address, for a TURN server, a game server or a metrics collector of yours. Names and ranges cannot open UDP, so HTTP/3 to websites stays off and clients use HTTP/2. A policy takes 20 UDP rules, and a session sends at most 1,000 UDP packets a second to all of them together; more are dropped.
 - **Deny.** `deny` takes names and ranges, without a port, and closes them on every port.
 - **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.

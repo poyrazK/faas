@@ -164,7 +164,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// vmmd, schedd and agentd apply them.
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
-		EgressIPv6:         strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
+		// ADR-20261226104500: address:port/udp, once every vmmd renders it.
+		EgressUDPRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_UDP_RULES")) == "1",
+		EgressIPv6:     strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
 		// with their charge but not offered until the operator turns this on.
 		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",

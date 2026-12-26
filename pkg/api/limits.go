@@ -14002,6 +14002,13 @@ var (
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
 	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxEgressUDPRulesMax bounds the rules that open UDP in one policy,
+	// on the plans with SandboxEgressAddressRules (ADR-20261226104500).
+	// SandboxEgressUDPPacketsPerSec and SandboxEgressUDPBurstPackets bound
+	// the packets a session sends to all of them together; more are dropped.
+	SandboxEgressUDPRulesMax      = 20
+	SandboxEgressUDPPacketsPerSec = 1000
+	SandboxEgressUDPBurstPackets  = 2000
 	// SandboxStaticEgressShared says whether a plan's sessions may ask for
 	// static_egress "shared", the published pool of the compute nodes' own
 	// addresses (ADR-20261220090000 §1). Included in paid plans; Free keeps
