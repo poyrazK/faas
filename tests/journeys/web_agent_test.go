@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,7 +26,8 @@ type webAgentJourney struct {
 // TestWebAgent is a developer putting an agent on their site
 // (ADR-20261223163000): one `gregale agent create` gives them a capped,
 // public chat page and a script tag, a token from their backend signs a
-// visitor in, and `gregale agent update` finds nothing to do. The Anthropic
+// visitor in, `gregale agent update` finds nothing to do, and `gregale agent
+// knowledge import` reads pages of a real site into its files. The Anthropic
 // key is a stand-in, so the agent answers with its plain error.
 //
 // With GREGALE_E2E_WEB_AGENT_INTEGRATION, an Anthropic integration with a
@@ -52,6 +54,7 @@ func TestWebAgent(t *testing.T) {
 	s.check("visitor_sees_a_plain_error", j.plainError)
 	s.check("signed_in_visitor", j.signedIn)
 	s.check("update_finds_nothing", j.update)
+	s.check("learns_a_site", j.learn)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -159,6 +162,29 @@ func (j *webAgentJourney) update(t *testing.T) {
 		if paths, ok := field(doc, list).([]any); !ok || len(paths) != 0 {
 			t.Errorf("%s should be empty for a new agent: %s", list, compact(doc))
 		}
+	}
+}
+
+// learn reads a few pages of the public docs, then refreshes them.
+func (j *webAgentJourney) learn(t *testing.T) {
+	const docs = "https://gregale.dev/docs"
+	first := object(t, j.tg.ok(t, 4*time.Minute, "agent", "knowledge", "import", docs, "--max-pages", "5", "--path", j.dir).stdout)
+	sites, _ := field(first, "sites").([]any)
+	if len(sites) != 1 {
+		t.Fatalf("one site was read: %s", compact(first))
+	}
+	site, _ := sites[0].(map[string]any)
+	added, _ := site["added"].([]any)
+	if len(added) != 5 {
+		t.Fatalf("five pages should be new: %s", compact(first))
+	}
+	page, err := os.ReadFile(filepath.Join(j.dir, "knowledge", "site", fmt.Sprint(added[0])))
+	if err != nil || !strings.HasPrefix(string(page), "# ") || !strings.Contains(string(page), "\nURL: "+docs) {
+		t.Fatalf("a page file holds its title, address and text: %v\n%.300s", err, page)
+	}
+	again := object(t, j.tg.ok(t, 4*time.Minute, "agent", "knowledge", "import", "--max-pages", "5", "--path", j.dir).stdout)
+	if sites, _ = field(again, "sites").([]any); len(sites) != 1 {
+		t.Fatalf("a refresh reads the same site: %s", compact(again))
 	}
 }
 

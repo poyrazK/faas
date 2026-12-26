@@ -56,6 +56,8 @@ type customer struct {
 	acct     state.Account
 	tenantID string
 	store    Store
+	// agent is the agent the request names, if any.
+	agent string
 }
 
 func (s *Service) customer(w http.ResponseWriter, r *http.Request, acct state.Account) (customer, bool) {
@@ -65,7 +67,7 @@ func (s *Service) customer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	store, ok := s.offers(w, acct)
 	w.Header().Set("Cache-Control", "private, no-store")
-	return customer{s: s, w: w, r: r, acct: acct, tenantID: tenantID, store: store}, ok
+	return customer{s: s, w: w, r: r, acct: acct, tenantID: tenantID, store: store, agent: r.PathValue("agent")}, ok
 }
 
 func (c customer) write(status int, v any) { httpkit.WriteJSON(c.w, status, v) }
@@ -94,13 +96,29 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 		c.fail(r.Context(), "customer_agent.list", err)
 		return
 	}
+	connected, err := s.connected(r.Context(), acct.ID, c.tenantID)
+	if err != nil {
+		c.fail(r.Context(), "customer_agent.list", err)
+		return
+	}
 	out := api.CustomerAgentList{Items: make([]api.CustomerAgent, 0, len(list))}
 	for _, a := range list {
 		item := api.CustomerAgent{Agent: a.AgentName, Title: a.Title, Description: a.Description,
 			Pricing: customerPricing(a), ModelKey: a.ModelKey, CanStart: a.CanStart,
-			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent}
+			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent,
+			TrialRunsLeft: a.TrialRunsLeft}
 		if a.InputSchema != "" {
 			item.InputSchema = json.RawMessage(a.InputSchema)
+		}
+		needs, err := a.OfferConnections()
+		if err != nil {
+			c.fail(r.Context(), "customer_agent.list", err)
+			return
+		}
+		for _, need := range needs {
+			if !connected.covers(need) {
+				item.NeedsConnections = append(item.NeedsConnections, need.Provider)
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -438,7 +456,7 @@ func customerRunState(state, outcome string) string {
 
 func customerRunJSON(run agentstore.CustomerRun) api.CustomerAgentRun {
 	out := api.CustomerAgentRun{ID: run.ID, Agent: run.AgentName, Title: run.Title, State: customerRunState(run.State, run.OutcomeCode),
-		StartedByCustomer: run.CustomerStarted, Inputs: run.Inputs, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
+		StartedByCustomer: run.CustomerStarted, Scheduled: run.Scheduled, Inputs: run.Inputs, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
 		QueuedAt: run.QueuedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 	if ch := run.Charge; ch != nil {
 		out.Charge = &api.CustomerAgentRunCharge{AmountMillicents: ch.AmountMillicents, Reason: ch.Reason, Waived: ch.Waived}
@@ -511,6 +529,10 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 		return api.NewProblem(status, code, title, detail)
 	}
 	switch {
+	case errors.Is(err, agentstore.ErrScheduleNotFound):
+		return refuse(http.StatusNotFound, api.CodeAgentScheduleNotFound, "Schedule not found", "you have no such schedule")
+	case errors.Is(err, agentstore.ErrEmailNotFound):
+		return refuse(http.StatusNotFound, api.CodeAgentEmailNotFound, "No email address", "you set no address for run emails")
 	case errors.Is(err, agentstore.ErrBeforeNotFound):
 		return api.ErrValidation("before must be the next_before of an earlier page")
 	case errors.Is(err, agentstore.ErrApprovalNotFound):
@@ -534,11 +556,12 @@ func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 	var account *agentstore.LimitError
 	var input *agentstore.CustomerInputError
 	var key *agentstore.CustomerKeyError
+	var connection *agentstore.CustomerConnectionError
 	switch {
 	case errors.As(err, &limit):
 		p := api.ErrAgentCustomerLimit(limit.Limit, limit.Max, limit.Observed)
 		if limit.Limit == agentstore.CustomerLimitAgentPerDay || limit.Limit == agentstore.CustomerLimitAgentConcurrent {
-			p.UpgradeURL = c.s.Host.UpgradeLink(ctx, c.acct.ID, c.tenantID)
+			p.UpgradeURL = c.upgradeLink(ctx)
 		}
 		return p
 	case errors.As(err, &account), errors.Is(err, agentstore.ErrCustomerShareFull):
@@ -549,9 +572,12 @@ func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 	case errors.As(err, &key):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Model key required",
 			"the agent runs on your own model key; store one for "+strings.Join(key.Providers, ", ")+" first")
+	case errors.As(err, &connection):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentConnectionRequired, "Account connection required",
+			"the agent works on your account at "+providerNames(connection.Providers)+"; connect it on your agents page first")
 	case errors.Is(err, agentstore.ErrPlanExcludesAgent):
 		p := api.NewProblem(http.StatusForbidden, api.CodeAgentNotInPlan, "Agent not in your plan", "your plan does not include this agent")
-		p.UpgradeURL = c.s.Host.UpgradeLink(ctx, c.acct.ID, c.tenantID)
+		p.UpgradeURL = c.upgradeLink(ctx)
 		return p
 	case errors.Is(err, agentstore.ErrCustomerStartsPaused):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentStartsPaused, "Agent runs paused", "new runs are paused; runs already started continue")
@@ -561,10 +587,18 @@ func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Account not active", "your account is suspended")
 	case errors.Is(err, agentstore.ErrCustomerStartOff), errors.Is(err, agentstore.ErrOfferNotFound):
 		return offerNotFound()
-	case errors.Is(err, agentstore.ErrNotFound) && c.r.PathValue("agent") != "":
+	case errors.Is(err, agentstore.ErrNotFound) && c.agent != "":
 		return offerNotFound()
 	}
 	return c.unavailable(err)
+}
+
+// upgradeLink is empty for a scheduled run: nobody is there to follow it.
+func (c customer) upgradeLink(ctx context.Context) string {
+	if c.r == nil {
+		return ""
+	}
+	return c.s.Host.UpgradeLink(ctx, c.acct.ID, c.tenantID)
 }
 
 func offerNotFound() *api.Problem {
@@ -584,6 +618,6 @@ func (c customer) unavailable(err error) *api.Problem {
 		return nil
 	}
 	c.s.Host.Log().Warn("agent offers: a customer could not start an agent", "account_id", c.acct.ID, "tenant_id", c.tenantID,
-		"agent", c.r.PathValue("agent"), "err", err)
+		"agent", c.agent, "err", err)
 	return api.NewProblem(http.StatusConflict, api.CodeAgentUnavailable, "Agent unavailable", "the agent cannot run as it is set up now; contact whoever sells it to you")
 }

@@ -32,6 +32,8 @@ class ProjectReleaseStartApp:
     bucket_bindings: list[str] | Unset = UNSET
     """Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are
     not copied."""
+    secret_syncs: list[str] | Unset = UNSET
+    """Sources of the secret syncs that write the production secrets after the start."""
     replaced_variables: list[str] | Unset = UNSET
     """Names of the unused production variables the start replaces or removes."""
     replaced_secrets: list[str] | Unset = UNSET
@@ -59,6 +61,10 @@ class ProjectReleaseStartApp:
         if not isinstance(self.bucket_bindings, Unset):
             bucket_bindings = self.bucket_bindings
 
+        secret_syncs: list[str] | Unset = UNSET
+        if not isinstance(self.secret_syncs, Unset):
+            secret_syncs = self.secret_syncs
+
         replaced_variables: list[str] | Unset = UNSET
         if not isinstance(self.replaced_variables, Unset):
             replaced_variables = self.replaced_variables
@@ -83,6 +89,8 @@ class ProjectReleaseStartApp:
             field_dict["postgres_bindings"] = postgres_bindings
         if bucket_bindings is not UNSET:
             field_dict["bucket_bindings"] = bucket_bindings
+        if secret_syncs is not UNSET:
+            field_dict["secret_syncs"] = secret_syncs
         if replaced_variables is not UNSET:
             field_dict["replaced_variables"] = replaced_variables
         if replaced_secrets is not UNSET:
@@ -112,6 +120,8 @@ class ProjectReleaseStartApp:
 
         bucket_bindings = cast(list[str], d.pop("bucket_bindings", UNSET))
 
+        secret_syncs = cast(list[str], d.pop("secret_syncs", UNSET))
+
         replaced_variables = cast(list[str], d.pop("replaced_variables", UNSET))
 
         replaced_secrets = cast(list[str], d.pop("replaced_secrets", UNSET))
@@ -124,6 +134,7 @@ class ProjectReleaseStartApp:
             deployment_id=deployment_id,
             postgres_bindings=postgres_bindings,
             bucket_bindings=bucket_bindings,
+            secret_syncs=secret_syncs,
             replaced_variables=replaced_variables,
             replaced_secrets=replaced_secrets,
         )

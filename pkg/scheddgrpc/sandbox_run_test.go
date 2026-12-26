@@ -4,6 +4,7 @@ package scheddgrpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -191,6 +192,8 @@ func TestRunSandboxStatusCodes(t *testing.T) {
 		// ADR-20261202083459 §3: agentd ends the session on the Problem's code;
 		// an older agentd reads FailedPrecondition and ends it too.
 		{"egress proxy unavailable", &fakeSandboxRunner{err: api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "x", "no gateway")}, codes.FailedPrecondition},
+		// Not Unavailable, which agentd leaves for a reattach.
+		{"VM ended", &fakeSandboxRunner{err: fmt.Errorf("on node n1: %w", sched.ErrSandboxVMEnded)}, codes.NotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream, err := sandboxScheddClient(t, tc.runner).RunSandbox(context.Background())

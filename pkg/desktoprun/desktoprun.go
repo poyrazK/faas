@@ -87,17 +87,17 @@ type Input struct {
 }
 
 // system and tools are the run's prompt and tools: a desktop's, or a
-// browser's text view's.
+// browser view's.
 func (in Input) system() string {
-	if in.View == api.SandboxBrowserRunViewText {
-		return browserSystem(in.Confirm)
+	if in.View != "" {
+		return browserSystem(in.View, in.Confirm, in.Typed)
 	}
 	return System(in.Typed)
 }
 
 func (in Input) tools() []any {
-	if in.View == api.SandboxBrowserRunViewText {
-		return browserToolList()
+	if in.View != "" {
+		return browserToolList(in.View, in.Typed)
 	}
 	return Tools(in.Typed)
 }
@@ -128,8 +128,12 @@ func System(typed []TypedCredential) string {
 	if len(typed) == 0 {
 		return prompt
 	}
+	return prompt + typedCredentialList(typed)
+}
+
+// typedCredentialList names the credentials, their sites and what each is.
+func typedCredentialList(typed []TypedCredential) string {
 	var b strings.Builder
-	b.WriteString(prompt)
 	b.WriteString("\n\nTyped credentials you may enter with type_secret (you never see their values):")
 	for _, t := range typed {
 		kind := "secret"
@@ -202,15 +206,20 @@ func toolResults(results []Result) []any {
 	return blocks
 }
 
-// Tools is the request's tools: the toolset, request_help, and type_secret
-// when the session has typed credentials.
-func Tools(typed []TypedCredential) []any {
+// toolset is the computer toolset's tools entry.
+func toolset() map[string]any {
 	configs := map[string]any{}
 	for _, m := range DisabledMembers {
 		configs[m] = map[string]bool{"enabled": false}
 	}
+	return map[string]any{"type": ToolsetType, "configs": configs}
+}
+
+// Tools is the request's tools: the toolset, request_help, and type_secret
+// when the session has typed credentials.
+func Tools(typed []TypedCredential) []any {
 	tools := []any{
-		map[string]any{"type": ToolsetType, "configs": configs},
+		toolset(),
 		map[string]any{"name": ToolRequestHelp, "strict": true,
 			"description": "Ask a person to take over the desktop's live view for a sign-in, a verification code, a CAPTCHA or a confirmation. " +
 				"The run pauses until they hand the desktop back; you then get a screenshot.",

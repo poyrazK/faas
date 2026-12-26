@@ -159,7 +159,7 @@ export function createIssueReporter(options: IssueReporterOptions) {
     function framesFor(value: Error): FailureEvent['frames'] {
       const frames: FailureEvent['frames'] = [];
       for (const line of (value.stack ?? '').split('\n').slice(1)) {
-        const match = line.match(/^\s*at\s+(?:(.*?)\s+\()?(.+?):(\d+):(\d+)\)?$/);
+        const match = line.match(/^\s*at\s+(?:(.*?)\s+\(|async\s+)?(.+?):(\d+):(\d+)\)?$/);
         if (match) {
           const generated = { file: match[2]!, function: match[1] ?? '<anonymous>',
             line: Number(match[3]), ...(serverSymbolication ? { column: Number(match[4]) } : {}),

@@ -1429,6 +1429,21 @@ A client watches at most 8 channels at once; a refused channel reports
 `remove()` change the channel set on a live connection, plus per-channel
 `onSubscriptionError` and connection-level `onConnectionChange` hooks.
 
+## A hosted agent in React
+
+`@gregale/sdk-node/agent/react` (React 18+) puts an agent made with
+`gregale agent create` on a page, and lets it use your components:
+
+```tsx
+import { GregaleAgent, useAgentTool } from '@gregale/sdk-node/agent/react';
+
+useAgentTool('add_to_cart', { description: "Add a product to the visitor's cart.", input: { sku: "The product's SKU" } }, ({ sku }) => add(sku));
+
+<GregaleAgent src="https://<your-app-url>" label="Ask us" />
+```
+
+See https://gregale.dev/docs/add-agent-to-site.
+
 ## Transactional operation handlers
 
 Customer Operations HTTP definitions explicitly enable

@@ -32,6 +32,10 @@ const (
 	// unbindTimeout bounds the wait for logins to be revoked. Those not done
 	// by then are already marked and are revoked in the background.
 	unbindTimeout = 8 * time.Second
+	// syncWait bounds the wait for a secret sync that runs just when the
+	// release is published. A run takes a few seconds.
+	syncWait      = 5 * time.Second
+	syncRetry     = 500 * time.Millisecond
 	checkParallel = 8
 )
 
@@ -127,6 +131,11 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 				view.BucketBindings = append(view.BucketBindings, b.Prefix)
 			}
 		}
+		for _, y := range item.Syncs {
+			if !y.Production {
+				view.SecretSyncs = append(view.SecretSyncs, y.Source)
+			}
+		}
 		if replace {
 			view.ReplacedVariables, view.ReplacedSecrets = item.ChangedVariables, item.ChangedSecrets
 		}
@@ -153,8 +162,8 @@ func checkable(app state.App) bool {
 
 var connectionNames = map[string]string{
 	"managed_secret": "a managed secret",
-	"secret_group":   "a secret group", "secret_sync": "a secret sync", "operations": "operations",
-	"mcp_readiness": "an MCP readiness policy", "binding_policy": "an enforced binding policy",
+	"operations":     "operations",
+	"mcp_readiness":  "an MCP readiness policy", "binding_policy": "an enforced binding policy",
 }
 
 func blockers(start state.ProjectReleaseStart, limits api.Limits, replace bool) []api.ProjectReleaseStartBlocker {
@@ -200,6 +209,11 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 	}
 	postgresBlockers(app, limits, add)
 	bucketBlockers(app, add)
+	for _, y := range app.Syncs {
+		if y.Production {
+			add("production_sync_exists", app.Slug, "the secret sync %s from %s writes production, which no deployment reads today; delete it first and let the one that serves production move there", y.ID, y.Source)
+		}
+	}
 	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
 		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
 	}
@@ -271,7 +285,34 @@ func bucketKeyBlockers(start state.ProjectReleaseStart, add func(code, app, form
 
 func changedProblem() *api.Problem {
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed",
-		"an app, value or deployment changed after the plan; production still serves as before. Plan again")
+		"an app, value or deployment changed after the plan, or a secret sync is running; production still serves as before. Plan again")
+}
+
+// syncRunning names a secret sync that is running, or answers "".
+func syncRunning(start state.ProjectReleaseStart) string {
+	for _, app := range start.Apps {
+		for _, y := range app.Syncs {
+			if y.Running {
+				return y.ID
+			}
+		}
+	}
+	return ""
+}
+
+// publish makes the release current. A secret sync's run refuses it, so when
+// that is all that changed since the plan it waits for the run to end.
+func (s Service) publish(ctx context.Context, project state.Project, preview Preview, members []state.ProjectReleaseMember) (state.ProjectReleaseSet, error) {
+	for deadline := time.Now().Add(syncWait); ; {
+		release, err := s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
+		if !errors.Is(err, state.ErrConflict) || !time.Now().Before(deadline) {
+			return release, err
+		}
+		now, readErr := s.Starts.ProjectReleaseStart(ctx, project.AccountID, project.ID)
+		if readErr != nil || now.Hash != preview.Start.Hash || now.ActiveReleaseID != "" || syncRunning(now) == "" || !sleep(ctx, syncRetry) {
+			return release, err
+		}
+	}
 }
 
 // Apply runs a ready preview. Until the final transaction production keeps
@@ -281,6 +322,10 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 		if problem := s.Steps.Admit(ctx, preview.apps[item.AppID]); problem != nil {
 			return state.ProjectReleaseSet{}, problem
 		}
+	}
+	if id := syncRunning(preview.Start); id != "" {
+		return state.ProjectReleaseSet{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "Secret sync running",
+			"the secret sync "+id+" is running and nothing was changed; start again when it is done, usually in a few seconds")
 	}
 	copied, err := s.Starts.CopyProjectReleaseStartValues(ctx, project.AccountID, project.ID, preview.Start, preview.Replace)
 	if errors.Is(err, state.ErrConflict) {
@@ -298,7 +343,7 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 	}
 	if problem == nil {
 		var release state.ProjectReleaseSet
-		release, err = s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
+		release, err = s.publish(ctx, project, preview, members)
 		if err == nil {
 			return release, nil
 		}

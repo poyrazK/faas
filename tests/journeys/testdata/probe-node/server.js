@@ -558,12 +558,22 @@ const server = http.createServer((req, res) => {
       }
       return json(res, 200, { retained_mb: retainedMB(), vm_mb: vmMB(), version });
     }
-    case "/release":
+    case "/release": {
       retained = [];
-      collect();
       // buffers_mb is what the engine still holds, so a journey can tell
-      // freed memory from memory only dropped.
-      return json(res, 200, { retained_mb: 0, buffers_mb: Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024)), vm_mb: vmMB(), version });
+      // freed memory from memory only dropped. The engine can free a block
+      // shortly after a collection, so wait up to 2 s for it.
+      const deadline = Date.now() + 2000;
+      const answer = () => {
+        collect();
+        const held = Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024));
+        if (held > 8 && Date.now() < deadline) {
+          return setTimeout(answer, 50);
+        }
+        json(res, 200, { retained_mb: 0, buffers_mb: held, vm_mb: vmMB(), version });
+      };
+      return answer();
+    }
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).
