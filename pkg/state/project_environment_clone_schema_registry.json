@@ -27019,7 +27019,8 @@
       "had_content",
       "inputs_cleared",
       "run_id",
-      "untrusted"
+      "untrusted",
+      "version"
     ],
     "kind": "operational"
   },
