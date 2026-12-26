@@ -47,7 +47,7 @@ func TestBlockers(t *testing.T) {
 		{name: "not deployed", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 0 }), want: []string{"not_deployed"}},
 		{name: "split traffic", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 2 }), want: []string{"rollout_in_progress"}},
 		{name: "no pin window", start: ready(func(a *state.ProjectReleaseStartApp) { a.RetentionSeconds = 0 }), want: []string{"retention_required"}},
-		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"secret_sync", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"operations", "mcp_readiness"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
 		{name: "database", start: database("", 2)},
 		{name: "platform database login", start: database(state.ReleaseStartBindingAccess, 2), want: []string{"connection_not_supported"}},
 		{name: "database timeouts", start: database(state.ReleaseStartBindingTimeouts, 2), want: []string{"connection_not_supported"}},
@@ -65,6 +65,12 @@ func TestBlockers(t *testing.T) {
 		{name: "no room for two bucket keys", start: buckets(api.MaxObjectS3CredentialsPerBucket-1, state.ProjectReleaseStartBucket{SourceID: "b"}, state.ProjectReleaseStartBucket{SourceID: "c"}), want: []string{"bucket_key_limit"}},
 		{name: "no new bucket key at the limit", start: buckets(api.MaxObjectS3CredentialsPerBucket, state.ProjectReleaseStartBucket{SourceID: "b", ProductionID: "p"})},
 		{name: "production bucket of the same name", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketClashes = []string{"assets"} }), want: []string{"production_bucket_exists"}},
+		{name: "secret sync", start: ready(func(a *state.ProjectReleaseStartApp) {
+			a.Syncs = []state.ProjectReleaseStartSync{{ID: "y", Running: true}}
+		})},
+		{name: "production secret sync", start: ready(func(a *state.ProjectReleaseStartApp) {
+			a.Syncs = []state.ProjectReleaseStartSync{{ID: "y", Production: true}}
+		}), want: []string{"production_sync_exists"}},
 		{name: "buckets being cloned", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketsCloning = true }), want: []string{"environment_clone_running"}},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
@@ -123,6 +129,8 @@ type startStore struct {
 	discardErr                    error
 	discarded                     []string
 	discardedKeys                 []state.ProjectReleaseStartBucketKey
+	copies, publishes             int
+	publish                       func() error
 }
 
 func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
@@ -130,10 +138,15 @@ func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state
 }
 
 func (s *startStore) CopyProjectReleaseStartValues(context.Context, string, string, state.ProjectReleaseStart, bool) (state.ProjectReleaseStartCopy, error) {
+	s.copies++
 	return state.ProjectReleaseStartCopy{}, nil
 }
 
 func (s *startStore) PublishFirstProjectRelease(context.Context, string, string, string, int, []state.ProjectReleaseMember) (state.ProjectReleaseSet, error) {
+	s.publishes++
+	if s.publish != nil {
+		return state.ProjectReleaseSet{ID: "release"}, s.publish()
+	}
 	return state.ProjectReleaseSet{}, state.ErrConflict
 }
 
@@ -229,4 +242,47 @@ func TestFailedStartBindings(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A running secret sync stops a start before it changes anything; one that
+// starts meanwhile is waited for, but only for a while.
+func TestStartDuringASecretSyncRun(t *testing.T) {
+	start := func(running bool) state.ProjectReleaseStart {
+		return state.ProjectReleaseStart{Hash: "h", Apps: []state.ProjectReleaseStartApp{{AppID: "a", Slug: "api",
+			Syncs: []state.ProjectReleaseStartSync{{ID: "sync-1", Source: "doppler:shop/prd", Running: running}}}}}
+	}
+	t.Run("before", func(t *testing.T) {
+		store := &startStore{start: start(true)}
+		if _, _, problem := bindingStart(t.Context(), t, store, nil); problem == nil || !strings.Contains(problem.Detail, "sync-1") || store.copies != 0 {
+			t.Fatalf("problem %+v after %d copies, want a refusal that names the sync and no copy", problem, store.copies)
+		}
+	})
+	for _, tc := range []struct {
+		name          string
+		runs, publish int // publications the run refuses, and how many are made
+		changed, ok   bool
+	}{
+		{name: "ends", runs: 3, publish: 4, ok: true},
+		{name: "keeps running", runs: 1000, publish: 11},
+		{name: "plan changed", runs: 1000, publish: 1, changed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := &startStore{start: start(true)}
+				if tc.changed {
+					store.start.Hash = "other"
+				}
+				store.publish = func() error {
+					if store.publishes <= tc.runs {
+						return state.ErrConflict
+					}
+					return nil
+				}
+				_, err := Service{Starts: store}.publish(t.Context(), state.Project{}, Preview{Start: start(false)}, nil)
+				if (err == nil) != tc.ok || store.publishes != tc.publish {
+					t.Fatalf("publish = %v after %d tries, want ok %v after %d", err, store.publishes, tc.ok, tc.publish)
+				}
+			})
+		})
+	}
 }
