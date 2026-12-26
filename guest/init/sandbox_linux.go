@@ -72,7 +72,6 @@ func runSandboxGuest(log *slog.Logger) error {
 	if os.Getpid() == 1 {
 		runner.reap = startSandboxReaper().wait
 	}
-	recordsForkPoints.Store(true)
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
@@ -220,6 +219,7 @@ func (r *sandboxReaper) loop() {
 		if err != nil || pid <= 0 {
 			continue
 		}
+		lastProgramExit.Store(time.Now().UnixNano())
 		r.deliver(pid, exitFromStatus(status, &usage))
 	}
 }

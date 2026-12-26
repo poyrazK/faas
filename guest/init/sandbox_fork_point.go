@@ -51,34 +51,43 @@ const (
 
 // clockBeforeRestore is the wall clock, in Unix nanoseconds, that the last
 // restore's resume hook found: the capture's, and what the guest ran since.
-// It is less forkPointMargin when a program that could write ran then.
 var clockBeforeRestore atomic.Int64
 
-// recordsForkPoints is set in a guest that serves a sandbox session; other
-// guests' restores need not look for programs.
-var recordsForkPoints atomic.Bool
+// lastProgramExit is the wall clock, in Unix nanoseconds, at which PID 1
+// last reaped a process.
+var lastProgramExit atomic.Int64
 
-// noteRestoreClock keeps the clock a restore is about to step to host. busy
-// is whether a program ran; it is asked here, and not when the fork point is
-// taken, because one that wrote may have ended by then.
-func noteRestoreClock(before time.Time, host int64, busy bool) {
-	if busy {
-		before = before.Add(-forkPointMargin)
-	}
+// noteRestoreClock keeps the clock a restore is about to step to host. The
+// host waits a few seconds for the whole resume hook, and a restored guest
+// is slow until its memory is read back, so this does no more than that.
+func noteRestoreClock(before time.Time, host int64) {
 	// Files written from now on are dated host or later.
 	clockBeforeRestore.Store(min(before.UnixNano(), host-1))
 }
 
 // captureClock answers a time the capture was not before.
-func captureClock() (time.Time, bool) {
+func captureClock() (time.Time, bool) { return captureClockIn("/proc") }
+
+// captureClockIn is less forkPointMargin when a program that could write ran
+// before the resume hook: it, or the parent that reaped it, runs still or was
+// reaped by PID 1 since.
+func captureClockIn(proc string) (time.Time, bool) {
 	ns := clockBeforeRestore.Load()
-	return time.Unix(0, ns), ns != 0
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	clock := time.Unix(0, ns)
+	// The exits are read last, for a program that ends during the scan.
+	if otherProcesses(proc) || lastProgramExit.Load() > ns {
+		clock = clock.Add(-forkPointMargin)
+	}
+	return clock, true
 }
 
 // otherProcesses reports whether anything but this process and the kernel's
 // threads runs. It reads only what the kernel keeps: a program's command line
 // is in its own memory, which a restored guest may have to fetch from the
-// snapshot's disk while the host waits for the resume hook.
+// snapshot's disk.
 func otherProcesses(proc string) bool {
 	entries, err := os.ReadDir(proc) //nolint:forbidigo // procfs
 	if err != nil {
