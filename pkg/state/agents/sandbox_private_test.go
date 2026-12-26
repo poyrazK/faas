@@ -204,7 +204,7 @@ func TestSandboxPrivateAppsOfTenantsAndOrganizations(t *testing.T) {
 	}
 	resolve := func(sb agents.Sandbox, app string) agents.SandboxPrivateTarget {
 		t.Helper()
-		placePrivate(t, pool, sb.ID, "node", sb.ID)
+		placePrivate(t, pool, sb.ID, "node", sb.ID) //nolint:contextcheck // the helper uses the test's own context.
 		got, err := s.ResolveSandboxPrivate(ctx, agents.SandboxPrivateDial{SandboxID: sb.ID, AccountID: account, NodeID: "node", Instance: sb.ID, App: app, Environment: "default"})
 		if err != nil {
 			t.Fatal(err)
@@ -303,9 +303,9 @@ func TestSandboxPrivateCallers(t *testing.T) {
 		}
 	}
 	for name, f := range map[string]func() (agents.SandboxCallerTarget, error){
-		"environment not let in":  func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "staging", second.ID) },
-		"app not let in":          func() (agents.SandboxCallerTarget, error) { return dial(companyAppID, "default", first.ID) },
-		"neither name nor adress": func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "default", nil) },
+		"environment not let in":   func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "staging", second.ID) },
+		"app not let in":           func() (agents.SandboxCallerTarget, error) { return dial(companyAppID, "default", first.ID) },
+		"neither name nor address": func() (agents.SandboxCallerTarget, error) { return dial(privateAppID, "default", nil) },
 	} {
 		if got, err := f(); !errors.Is(err, agents.ErrNotFound) {
 			t.Errorf("%s: %+v, %v", name, got, err)

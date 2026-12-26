@@ -70,9 +70,9 @@ func TestSandboxTenantCallerAndTargetEnvironments(t *testing.T) {
 	}{
 		{api.UpdateAppRequest{}, http.StatusOK, nil, []string{"production"}, nil},
 		{api.UpdateAppRequest{SandboxTargetEnvironments: list("staging", "production")}, http.StatusOK, nil, []string{"production"}, []string{"production", "staging"}},
-		{api.UpdateAppRequest{SandboxCallerEnvironments: list("staging"), TenantSandboxCallerEnvironments: list()}, http.StatusOK, []string{"staging"}, nil, []string{"production", "staging"}},
+		{api.UpdateAppRequest{SandboxCallerEnvironments: list("staging"), TenantSandboxCallerEnvironments: &[]string{}}, http.StatusOK, []string{"staging"}, nil, []string{"production", "staging"}},
 		{api.UpdateAppRequest{SandboxTargetEnvironments: list("Not Valid")}, http.StatusBadRequest, []string{"staging"}, nil, []string{"production", "staging"}},
-		{api.UpdateAppRequest{SandboxTargetEnvironments: list()}, http.StatusOK, []string{"staging"}, nil, nil},
+		{api.UpdateAppRequest{SandboxTargetEnvironments: &[]string{}}, http.StatusOK, []string{"staging"}, nil, nil},
 	} {
 		if rec := e.Do(t, http.MethodPatch, "/v1/apps/orders", tc.req, nil); rec.Code != tc.status {
 			t.Fatalf("patch: %d %s", rec.Code, rec.Body)
