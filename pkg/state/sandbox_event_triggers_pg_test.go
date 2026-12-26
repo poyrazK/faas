@@ -5,6 +5,7 @@ package state_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -90,6 +91,18 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	session(bare, `{}`)
 	setState("sandbox_sessions", bare, "ready")
 
+	// ADR-20261224200000 §2: a new end to warn about publishes once; the same
+	// end again, or clearing it, publishes nothing.
+	exec(`CREATE TRIGGER expiring AFTER UPDATE OF expiring_at ON pg_temp.sandbox_sessions FOR EACH ROW
+		WHEN (NEW.expiring_at IS NOT NULL AND NEW.expiring_at IS DISTINCT FROM OLD.expiring_at) EXECUTE FUNCTION publish_sandbox_expiring_event()`)
+	warn := func(at any) {
+		exec(`UPDATE pg_temp.sandbox_sessions SET name = 'reviewer', expiring_at = $2, expiring_reason = 'lifetime' WHERE id = $1`, box, at)
+	}
+	ends := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	warn(ends) // sandbox.expiring
+	warn(ends) // nothing
+	warn(nil)  // nothing
+
 	exec(`INSERT INTO pg_temp.sandbox_jobs (id, account_id, sandbox_id, state, progress) VALUES ($1, $2, $3, 'running',
 		'{"exit_code": 3, "failure": {"phase": "run", "code": "exit_nonzero", "message": "secret failure"}, "logs": {"tail": "secret log"}}')`, job, acct.ID, box)
 	setState("sandbox_jobs", job, "failed")    // sandbox.job.finished
@@ -146,6 +159,11 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 			if _, ok := data["signal"]; ok {
 				t.Fatalf("job event carries a signal it never had: %s", work.Payload)
 			}
+		case api.SandboxEventExpiring:
+			at, parseErr := time.Parse(time.RFC3339, fmt.Sprint(data["expires_at"]))
+			if data["name"] != "reviewer" || data["reason"] != "lifetime" || parseErr != nil || !at.Equal(ends) {
+				t.Fatalf("expiring event facts: %s", work.Payload)
+			}
 		case api.SandboxEventEnded:
 			if data["state"] != "expired" || data["outcome_code"] != "ttl_elapsed" {
 				t.Fatalf("ended event facts: %s", work.Payload)
@@ -156,7 +174,7 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	}
 	sort.Strings(types)
 	want := []string{
-		"sandbox.action.finished", "sandbox.ended", "sandbox.job.finished", "sandbox.paused",
+		"sandbox.action.finished", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.paused",
 		"sandbox.ready", "sandbox.ready", "sandbox.recording.finished", "sandbox.resumed",
 	}
 	if strings.Join(types, ",") != strings.Join(want, ",") {

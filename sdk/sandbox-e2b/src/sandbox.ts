@@ -41,6 +41,12 @@ export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: 
 
 export type SandboxOpts = ConnectionOpts & {
   /**
+   * Gregale only: names the session among the account's open ones (1-63
+   * lowercase letters, digits and inner hyphens). A taken name is refused;
+   * Sandbox.getOrCreate returns the session that has it instead.
+   */
+  name?: string;
+  /**
    * A preset (codex, opencode, claude-code, code-interpreter for runCode),
    * "base" for the default preset,
    * or the name of a template built with `gregale sandbox template publish`.
@@ -253,6 +259,8 @@ export type SandboxInfo = {
   state: SandboxState;
   cpuCount: number;
   memoryMB: number;
+  /** Gregale only: the session's name, when it has one. */
+  name?: string;
 };
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
@@ -269,6 +277,7 @@ function info(view: SandboxView): SandboxInfo {
     state: view.state === 'frozen' || PAUSED.has(view.state) ? 'paused' : 'running',
     cpuCount: view.vcpu || Math.max(1, Math.round(view.ram_mb / 1024)),
     memoryMB: view.ram_mb,
+    name: view.name || undefined,
   };
 }
 
@@ -373,19 +382,42 @@ export class Sandbox {
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    const opts = sandboxOpts(a, b);
+    return (await Sandbox.#open(this, sandboxOpts(a, b), false)) as InstanceType<S>;
+  }
+
+  /**
+   * Gregale only: the account's open session named `name`, or a new one with
+   * these options when there is none. Two calls at once get the same session.
+   * The options shape only a new session: an open one is returned as it is,
+   * resumed first when it is paused.
+   */
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+    if (!name) throw new InvalidArgumentError('getOrCreate needs a name');
+    return (await Sandbox.#open(this, { ...sandboxOpts(a, b), name }, true)) as InstanceType<S>;
+  }
+
+  static async #open(cls: typeof Sandbox, opts: SandboxOpts, getOrCreate: boolean): Promise<Sandbox> {
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: createBody(opts),
+        json: { ...createBody(opts), get_or_create: getOrCreate || undefined },
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
     } catch (err) {
-      throw toSandboxError(err, 'Sandbox.create');
+      throw toSandboxError(err, getOrCreate ? 'Sandbox.getOrCreate' : 'Sandbox.create');
     }
-    const sandbox = new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>;
+    const conn = new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs });
+    const sandbox = new cls(conn, opts.portVisibility);
+    if (view.reused) {
+      // Someone else's work may be in it: a failure here never closes it.
+      await resumeIfPaused(conn, opts.signal);
+      await conn.waitReady({ signal: opts.signal });
+      return sandbox;
+    }
     try {
       await sandbox.#start(opts);
     } catch (err) {
@@ -503,6 +535,14 @@ export class Sandbox {
   /** Changes the idle time before the session freezes. */
   async setTimeout(timeoutMs: number): Promise<void> {
     await this.#conn.control('PATCH', '', { json: { idle_timeout_s: Math.ceil(timeoutMs / 1000) } });
+  }
+
+  /**
+   * Gregale only: moves the session's end to `lifetimeMs` after its start,
+   * within the plan's longest. A persistent session has no lifetime.
+   */
+  async setLifetime(lifetimeMs: number): Promise<void> {
+    await this.#conn.control('PATCH', '', { json: { lifetime_s: Math.ceil(lifetimeMs / 1000) } });
   }
 
   /**
@@ -981,15 +1021,29 @@ export type SandboxNetworkUpdate = {
   /** live: the running session applied it; next_start: it applies when the session next starts. */
   applied: 'live' | 'next_start';
   network: { mode: string; allow?: string[]; deny?: string[] };
-  credentials: { env: string; hosts: string[]; source: string; placeholder: string }[];
+  credentials: { use?: string; env?: string; hosts: string[]; source: string; placeholder?: string }[];
 };
 
 /** One brokered credential (ADR-20261208174206 §1). */
 export type SandboxCredential = {
-  /** The guest variable that holds the placeholder. */
-  env: string;
+  /**
+   * broker (the default) puts a placeholder in `env`. npm sends a registry
+   * token with package reads; hosts defaults to registry.npmjs.org. model
+   * gives the session one AI gateway integration, with an access token as
+   * the value. forward sends the requests `allow` names to your own HTTPS
+   * `url`, with placeholders and never a value.
+   */
+  use?: 'broker' | 'npm' | 'model' | 'forward';
+  /** The guest variable that holds the placeholder (broker only). */
+  env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
-  hosts: string[];
+  hosts?: string[];
+  /** The only requests let through to `hosts`; another one gets a 403. */
+  allow?: SandboxCredentialRule[];
+  /** The AI integration's id (model only). */
+  integration?: string;
+  /** Where forwarded requests go (forward only). */
+  url?: string;
   /** A secret group value; give this or value. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
@@ -998,6 +1052,17 @@ export type SandboxCredential = {
   headers?: string[];
   /** Query parameters the placeholder is swapped in. */
   query?: string[];
+};
+
+/** One kind of request a credential allows; every part that is set must match. */
+export type SandboxCredentialRule = {
+  /** HTTP methods in capitals. */
+  methods?: string[];
+  /** Absolute paths; `*` is one segment and a final `**` is the rest. */
+  paths?: string[];
+  /** Query parameters and headers that must be sent with exactly this value. */
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
 };
 
 /**
@@ -1051,6 +1116,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
   }
   return {
     ...source,
+    name: opts.name || undefined,
     ram_mb: opts.ramMb,
     network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined, allow: opts.allow?.length ? opts.allow : undefined, deny: opts.deny?.length ? opts.deny : undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,

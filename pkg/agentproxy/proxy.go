@@ -157,6 +157,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 		rec.Egress = reg.Egress
 	}
+	if dst.Port() == 80 && reg.Broker.Guards(host) {
+		return OutcomeBrokerPlainHTTP
+	}
 	if dst.Port() == 443 && reg.Broker.Brokers(host) {
 		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
 	}

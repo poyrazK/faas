@@ -124,8 +124,10 @@ SDK) from their public registries.
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
   measured running time, its cost, and live CPU, memory, network
   and disk.
-- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed` and
-  `ended` to account webhooks and the event bus.
+- **Names.** Name a session and get it back by name, or create it if it is
+  gone. See [Name a session](sandbox-migration.md#name-a-session).
+- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed`,
+  `expiring` and `ended` to account webhooks and the event bus.
 
 ## Run a sandbox job
 

@@ -221,14 +221,34 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * network 'web' unless network is 'registries'.
    */
   credentials?: (GregaleSandboxCredential | GregaleTypedCredential)[];
+  /**
+   * A name the account's other open sessions do not have
+   * (ADR-20261224200000 §1); free again once this session closes.
+   */
+  name?: string;
 }
+
+/** One kind of request a credential allows (ADR-20261224200000 §3); every part given must match. */
+export type GregaleSandboxCredentialRule = {
+  methods?: string[];
+  /** Absolute paths: `*` is one segment, a final `**` is the rest. */
+  paths?: string[];
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+};
 
 /** One brokered credential (ADR-20261208174206 §1). */
 export type GregaleSandboxCredential = {
-  /** The guest variable that holds the placeholder. */
-  env: string;
+  /**
+   * What the credential is for: a header or query value when omitted, a
+   * package registry's reads (`npm`), one AI integration (`model`), or
+   * requests sent on to your own service (`forward`) (ADR-20261224200000).
+   */
+  use?: 'npm' | 'model' | 'forward';
+  /** The guest variable that holds the placeholder; needed without use. */
+  env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
-  hosts: string[];
+  hosts?: string[];
   /** A secret group value; give this or value. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
@@ -237,6 +257,12 @@ export type GregaleSandboxCredential = {
   headers?: string[];
   /** Query parameters the placeholder is swapped in. */
   query?: string[];
+  /** Only these requests may go to the hosts; any other gets a 403. */
+  allow?: GregaleSandboxCredentialRule[];
+  /** use 'model': the AI integration's ID. */
+  integration?: string;
+  /** use 'forward': your service's https URL. It gets the placeholder, never the value. */
+  url?: string;
 };
 
 /**
@@ -654,6 +680,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
     labels: options.labels,
+    name: options.name,
     tenant: options.tenant,
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,

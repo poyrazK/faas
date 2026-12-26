@@ -1,0 +1,76 @@
+# ADR-20261224200000 · Sandbox names, expiry warnings, credential rules, model and npm credentials, request forwarding
+
+- **Status:** proposed (owner decisions, 2026-12-24: names "Per account, reusable"; a request no rule allows "Refuse with a clear 403"; extend "Up to the plan's cap"; forwarding "Placeholder only")
+- **Date:** 2026-12-24
+- **Builds on:** ADR-20261027090013 (sandbox sessions), ADR-20261210083328 (sandbox events), ADR-20261208174206 (credential brokering), ADR-20261202083459 §1 (customer egress proxies)
+
+## Context
+
+A comparison with Vercel Sandbox (2026-12-24) found six things customers of a sandbox service expect and Gregale lacks. A client must store a session's id to find it again. Nothing says a session is about to end. A brokered credential opens everything its token opens on its hosts. An agent in a sandbox needs a model key and an npm token arranged by hand. A company cannot see or approve the requests an agent makes.
+
+Changing a live session's lifetime within the plan already exists: `PATCH /v1/sandboxes/{id}` with `lifetime_s`. It is unchanged.
+
+## Decision
+
+### 1. Names
+
+- `POST /v1/sandboxes` takes `name`: 1-63 lowercase letters, digits and inner hyphens. `GET /v1/sandboxes?name=` finds it.
+- A name is unique among the account's **open** sessions: those that have not ended and were not asked to close. Closing a session frees its name at once, before its VM is gone.
+- `get_or_create: true` answers `200` with the open session of the name and a fresh token, or creates it with `201`. The request's other fields shape only a new session; an existing one is returned as it is. A paused session is returned paused, and its next call resumes it.
+- Without `get_or_create` a taken name is `409 sandbox_name_taken`.
+- The lookup and the insert share the account's lock, so two creates at once make one session.
+- A session of another platform tenant is never returned: the name is taken. A session linked to an app, or with an OIDC identity (ADR-20261223213000), needs the access its `GET` needs, because the answer carries its token; stored idempotent answers are kept apart by that access. A request that names an identity is never answered with a session that has another one, or none: the name is taken.
+- A batch, a fork and a start from a checkpoint take no name.
+
+### 2. `sandbox.expiring`
+
+- agentd publishes it when an ephemeral session's end is `SandboxExpiringWarnSec` (60 s) away, or half the idle timeout when that is shorter. The end is the lifetime, or the idle timeout when that comes first; `reason` says which (`lifetime` or `idle`), and `expires_at` when.
+- It is published once per end. A call, or a longer lifetime, moves the end, and the new one is warned about again.
+- Persistent sessions pause rather than end, and are not warned about.
+- It reaches the bus and account webhooks as the other sandbox events do. Delivery is not guaranteed before the end.
+
+### 3. Request rules on a credential
+
+- A brokered credential takes `allow`, up to 16 rules of `methods`, `paths`, `query` and `headers`. Every part a rule sets must match. A path is matched one decoded segment at a time: `*` is one whole segment and a final `**` the rest.
+- A host is *ruled* when a credential for it has rules. A request to a ruled host goes out when a rule allows it, or when another credential of the host has no rules. A request that carries a ruled credential's placeholder goes out only when that credential's own rules allow it.
+- Any other request is answered by the proxy: `403` with code `sandbox_request_not_allowed`, naming the request and what the credential's rules allow. It never repeats the query or a value.
+- On a ruled host the proxy also refuses what a server could read as another request: empty, dot or doubly encoded segments, backslashes, an encoded slash under a wildcard, and method or URL override headers. Port 80 to such a host is closed.
+- Rules guard what the credential's hosts are asked by name. They do not inspect bodies (a GraphQL `POST` is one path) and do not replace the session's domain rules.
+
+### 4. npm tokens (`use: npm`)
+
+- The proxy adds `Authorization: Bearer <token>` to `GET` and `HEAD` requests to the registry that carry none. The guest gets no variable, no `.npmrc` and no placeholder, so npm, pnpm, yarn and bun work unchanged.
+- Other methods go out without the token: `npm audit` works, and nothing in the sandbox can publish.
+- `hosts` defaults to `registry.npmjs.org`. Another registry also needs the project's own `@scope:registry=` line, which holds no secret.
+
+### 5. Model access (`use: model`)
+
+- The credential names one AI integration of the account and an AI gateway access token (ADR-1431), from a secret group or inline. apid checks that the integration is the account's, enabled and an AI one.
+- The session gets the provider SDK's base URL and key variables (`OPENAI_*`, `ANTHROPIC_*`, else `GREGALE_AI_<PROVIDER>_*`); the key is a placeholder. The token goes only to `ai.gregale.dev/i/<integration>/`, by an implied rule.
+- The customer's provider key stays in the AI gateway, whose caps, logs and guardrails apply. Models Gregale supplies itself are out of scope here.
+- apid does not mint the token: an app holds at most 20 live ones, fewer than an account's sessions.
+
+### 6. Forwards (`use: forward`)
+
+- Requests to `hosts` that `allow` names (all of them without it) go to the customer's own HTTPS `url` instead. `allow` takes methods and paths only, since the sandbox controls its query and headers.
+- The service gets the request as the sandbox sent it: **placeholders, never a value**. The proxy adds `Gregale-Forward-Authorization: Bearer <the forward's value>`, `Gregale-Forward-Host` and `Gregale-Forward-Sandbox-Id`, and drops any the sandbox sent.
+- Its answer is the sandbox's answer. A service that cannot be reached is a `502`; the request never falls back to the host.
+- The service's name is resolved at each dial and must be a public address, on port 443, within the account's egress policy. A session with an egress proxy reaches it through that proxy.
+- A path-matched forward cannot be dodged: a path another server could read differently is refused as in §3.
+- An agent cannot ask for a forward through MCP or `gregale_sandbox`.
+
+### 7. Rollout and version skew
+
+- Names and `sandbox.expiring` need no switch: they are apid, agentd and Postgres only. An older agentd warns of nothing.
+- §3-§6 need `FAAS_SANDBOX_CREDENTIAL_RULES=1` on apid, off by default, with `FAAS_SANDBOX_CREDENTIALS`. Turn it on once every agentproxyd and vmmd runs the release.
+- An older node must not run such a session with its rules dropped. The sealed set, and vmmd's registration with agentproxyd, start with a marker (`requires: request_rules`) that has no placeholder. An older vmmd or agentproxyd refuses the set because of it, and the session fails closed with `credential_broker_unsupported`.
+
+## Consequences
+
+- An account can hold a session by name, but a session's name is not a hostname and is not a lock: two clients that get one session share it.
+- A credential with rules turns a host the sandbox could freely ask into one it cannot. That is the owner's choice over letting the request out without the credential.
+- An agent that uses `GET` for a change the server accepts on `GET` is not stopped by a method rule.
+
+## Verification
+
+Unit tests cover the store, the handlers, the proxy (over real TLS and HTTP/2) and vmmd's opening of the set. Before the switch goes on: `test-metal` with a ruled host, a private npm package, a model call and a forward on a native node.

@@ -269,6 +269,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261226041355100_sandbox_names_and_expiring.sql", "20261226041355400_sandbox_names_open_index.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

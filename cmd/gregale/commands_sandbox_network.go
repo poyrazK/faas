@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow RULE]... [--deny RULE]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow RULE]... [--deny RULE]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
@@ -39,7 +39,7 @@ func sandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.Sa
 		req.Credentials = &c
 	}
 	if req.Network == nil && req.Credentials == nil {
-		return req, "give --allow, --deny, --clear-rules, --credential, --credential-value or --clear-credentials"
+		return req, "give --allow, --deny, --clear-rules, a credential flag or --clear-credentials"
 	}
 	return req, ""
 }
@@ -53,6 +53,10 @@ func cmdSandboxSessionNetwork(args []string) int {
 	clearRules := fs.Bool("clear-rules", false, "drop the session's own rules, keeping the account's policy")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials")
+	var npmCredentialArgs, modelArgs multiFlag
+	fs.Var(&npmCredentialArgs, "npm-credential", "npm installs private packages with this secret group token: GROUP/KEY[@REGISTRY_HOST] (repeatable)")
+	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
+	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
 	clearCreds := fs.Bool("clear-credentials", false, "remove every brokered credential")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -68,6 +72,14 @@ func cmdSandboxSessionNetwork(args []string) int {
 			printCommandValidation(os.Stderr, "%v\n", err)
 			return 1
 		}
+	}
+	extra, err := sandboxExtraCredentials(npmCredentialArgs, modelArgs, *credentialsFile, os.Stdin)
+	if err == nil {
+		creds, err = allSandboxCredentials(creds, extra)
+	}
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
 	}
 	req, problem := sandboxNetworkRequest(allow, deny, *clearRules, creds, *clearCreds)
 	if problem != "" {

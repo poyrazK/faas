@@ -92,7 +92,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	req.Header.Set("X-Api-Key", testPlaceholder)
 	req.Header.Set("X-Other", testPlaceholder)
 	req.Header.Set("Cookie", "a="+testPlaceholder2)
-	n, used := b.rewrite(req, "api.example.com")
+	n, used := rewrite(req, b.credentialsFor("api.example.com"))
 	if n != 3 || len(used) == 0 {
 		t.Fatalf("swaps = %d, used = %d", n, len(used))
 	}
@@ -115,7 +115,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	// git over HTTPS: Basic x-access-token:<placeholder>.
 	req = httptest.NewRequest(http.MethodGet, "https://api.example.com/", nil)
 	req.SetBasicAuth("x-access-token", testPlaceholder)
-	if n, _ := b.rewrite(req, "api.example.com"); n != 1 {
+	if n, _ := rewrite(req, b.credentialsFor("api.example.com")); n != 1 {
 		t.Fatalf("basic swaps = %d", n)
 	}
 	if u, p, ok := req.BasicAuth(); !ok || u != "x-access-token" || p != testValue {
@@ -125,7 +125,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	// Another host: nothing moves.
 	req = httptest.NewRequest(http.MethodGet, "https://evil.example.org/", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	if n, _ := b.rewrite(req, "evil.example.org"); n != 0 || req.Header.Get("Authorization") != "Bearer "+testPlaceholder {
+	if n, _ := rewrite(req, b.credentialsFor("evil.example.org")); n != 0 || req.Header.Get("Authorization") != "Bearer "+testPlaceholder {
 		t.Errorf("another host swapped %d: %q", n, req.Header.Get("Authorization"))
 	}
 	// A *. host matches below its parent only.
@@ -136,9 +136,12 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 
 // brokerHarness runs the proxy for one registered VM whose session brokers
 // testBrokerSpec, in front of an HTTPS upstream that answers what it saw.
-func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+func brokerHarness(t *testing.T, mutate ...func(*BrokerSpec)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
 	t.Helper()
 	spec := testBrokerSpec(t)
+	for _, m := range mutate {
+		m(&spec)
+	}
 	broker, err := NewBroker(spec, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +160,9 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 		w.Header().Set("X-Echo", r.Header.Get("Authorization"))
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
-			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto})
+			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto,
+			"path": r.URL.EscapedPath(), "fwd_auth": r.Header.Get(ForwardAuthorizationHeader), "fwd_host": r.Header.Get(ForwardHostHeader),
+			"fwd_sandbox": r.Header.Get(ForwardSandboxHeader), "fwd_other": r.Header.Get("Gregale-Forward-Other")})
 		// A trailer echoes it too, after the body.
 		w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 	}))
@@ -182,6 +187,9 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 		Dial: func(ctx context.Context, _ netip.Addr, _ netip.AddrPort) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upAddr)
+		},
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.35")}, nil
 		},
 		PeekTimeout: 2 * time.Second, UpstreamRoots: upRoots, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
 	p.Configure(Caps{PerVM: 16, PerAccountDomain: 16, PerDomainFleet: 16})
@@ -349,7 +357,7 @@ func TestScrubResponseCatchesEncodedForms(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/v1?key="+testPlaceholder, nil)
 	req.SetBasicAuth("x-access-token", testPlaceholder)
-	_, used := b.rewrite(req, "api.example.com")
+	_, used := rewrite(req, b.credentialsFor("api.example.com"))
 	h := http.Header{}
 	h.Set("Location", "https://api.example.com/v1/?"+req.URL.RawQuery)
 	h.Set("X-Path", "/keys/"+url.PathEscape("ab/cd+ef=="))

@@ -66,6 +66,9 @@ type SandboxStore interface {
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
+	// WarnSandboxExpiring publishes sandbox.expiring once per end
+	// (ADR-20261224200000 §2).
+	WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error
 	// Persistent sessions (ADR-20261122132055).
 	BeginSandboxPause(ctx context.Context, id, token string) error
 	CancelSandboxPause(ctx context.Context, id, token string, frozen bool) error
@@ -417,6 +420,8 @@ type session struct {
 	inFlight     int
 	lastActivity time.Time
 	lease        agentstore.SandboxLease
+	// warnedEnd is the end sandbox.expiring was last published for.
+	warnedEnd time.Time
 	// end is the decided terminal state and outcome, once there is one.
 	end *sessionEnd
 	// persists maps each workspace persist's request to the snapshot
@@ -1171,6 +1176,9 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			}
 			continue
 		}
+		if ready {
+			s.warnExpiring(ctx, ss, now, idle, lease)
+		}
 		switch {
 		case !now.Before(lease.ExpiresAt):
 			if ss.decide(agentstore.SandboxExpired, sandboxOutcomeLifetime, "the session reached its lifetime") {
@@ -1184,6 +1192,47 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			sendFreeze()
 		}
 	}
+}
+
+// warnExpiring publishes sandbox.expiring once an ephemeral session's end is
+// near (ADR-20261224200000 §2): its lifetime, or its idle timeout when that
+// comes first. A call or a longer lifetime moves the end, which is then
+// warned about again.
+func (s *Sandboxes) warnExpiring(ctx context.Context, ss *session, now time.Time, idle time.Duration, lease agentstore.SandboxLease) {
+	at, reason := expiringEnd(now, idle, lease)
+	if at.IsZero() {
+		return
+	}
+	ss.mu.Lock()
+	// The idle end is recomputed from a clock each tick, so the same end is
+	// one within a second of it.
+	known := ss.end != nil || at.Sub(ss.warnedEnd).Abs() < time.Second
+	ss.mu.Unlock()
+	if known {
+		return
+	}
+	if err := s.store.WarnSandboxExpiring(ctx, ss.claim.ID, ss.claim.LeaseToken, reason, at); err != nil {
+		// The next tick tries again; the session's end does not wait for it.
+		s.log.Warn("agentd: warn of a sandbox's end", "sandbox_id", ss.claim.ID, "err", err)
+		return
+	}
+	ss.mu.Lock()
+	ss.warnedEnd = at
+	ss.mu.Unlock()
+}
+
+// expiringEnd is the session's next end and why, or a zero time while it is
+// further off than the warning.
+func expiringEnd(now time.Time, idle time.Duration, lease agentstore.SandboxLease) (time.Time, string) {
+	const warn = api.SandboxExpiringWarnSec * time.Second
+	at, reason, ahead := lease.ExpiresAt, sandboxOutcomeLifetime, warn
+	if t := lease.IdleTimeout; t > 0 && now.Add(t-idle).Before(at) {
+		at, reason, ahead = now.Add(t-idle), sandboxOutcomeIdle, min(warn, t/2)
+	}
+	if left := at.Sub(now); left <= 0 || left > ahead {
+		return time.Time{}, ""
+	}
+	return at, reason
 }
 
 // pauseTimeout is how long agentd waits for a pause: longer for a session

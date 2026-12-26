@@ -1149,7 +1149,8 @@ gregale mcp serve --transport stdio --tools core,sandbox --allow-writes
 A typical loop:
 
 1. `gregale_create_sandbox` starts a session and waits up to 20 seconds for it
-   to be ready.
+   to be ready. With `name` and `get_or_create` it returns the account's open
+   session of that name instead, if there is one.
    To import source from a connected GitHub repository, give `checkout` with
    `repository` (`owner/name`) and optionally `ref` and `installation_id`.
    The receipt includes the resolved commit and `checkout.workdir`. The workspace

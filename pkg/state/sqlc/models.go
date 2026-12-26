@@ -22821,7 +22821,10 @@ type SandboxSession struct {
 	LifetimeSec              pgtype.Int4
 	IdentityName             pgtype.Text
 	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
-	PauseDiskOnly bool
+	PauseDiskOnly  bool
+	Name           pgtype.Text
+	ExpiringAt     pgtype.Timestamptz
+	ExpiringReason pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

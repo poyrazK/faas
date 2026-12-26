@@ -30,8 +30,12 @@ type ConnRecord struct {
 	ProxyStatus int
 	// Brokered marks a connection the proxy terminated to swap credentials
 	// (ADR-20261208174206 §3); Swaps is how many placeholders it swapped.
-	Brokered  bool
-	Swaps     int64
+	Brokered bool
+	Swaps    int64
+	// Forwarded and Refused count the requests sent to the customer's own
+	// service and refused by a rule (ADR-20261224200000 §3, §6).
+	Forwarded int64
+	Refused   int64
 	BytesUp   int64 // VM to destination
 	BytesDown int64 // destination to VM
 	Outcome   string
@@ -62,7 +66,8 @@ func logConn(ctx context.Context, log *slog.Logger, rec *ConnRecord, end time.Ti
 		attrs = append(attrs, slog.String("via_proxy", rec.Via))
 	}
 	if rec.Brokered {
-		attrs = append(attrs, slog.Bool("brokered", true), slog.Int64("swaps", rec.Swaps))
+		attrs = append(attrs, slog.Bool("brokered", true), slog.Int64("swaps", rec.Swaps),
+			slog.Int64("forwarded", rec.Forwarded), slog.Int64("refused", rec.Refused))
 	}
 	if rec.ProxyStatus != 0 {
 		attrs = append(attrs, slog.Int("proxy_status", rec.ProxyStatus))

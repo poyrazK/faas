@@ -80,6 +80,7 @@ const (
 	SandboxEventPaused                 = "sandbox.paused"
 	SandboxEventResumed                = "sandbox.resumed"
 	SandboxEventEnded                  = "sandbox.ended"
+	SandboxEventExpiring               = "sandbox.expiring"
 	SandboxEventJobFinished            = "sandbox.job.finished"
 	SandboxEventActionFinished         = "sandbox.action.finished"
 	SandboxEventRecordingFinished      = "sandbox.recording.finished"

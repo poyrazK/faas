@@ -104,6 +104,7 @@ def _info(view: Dict[str, Any]) -> SandboxInfo:
         state=SandboxState.PAUSED if view.get("state") == "frozen" or view.get("state") in PAUSED else SandboxState.RUNNING,
         cpu_count=int(view.get("vcpu") or 0) or max(1, round(ram / 1024)),
         memory_mb=ram,
+        name=view.get("name") or None,
     )
 
 
@@ -272,10 +273,14 @@ class Sandbox:
         request_rules: Optional[List[Dict[str, Any]]] = None,
         block_resource_types: Optional[List[str]] = None,
         storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
+        name: Optional[str] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
+        _get_or_create: bool = False,
     ) -> None:
+        # True when get_or_create returned a session that was already open.
+        self._reused = False
         self._port_visibility = port_visibility
         self._ports: Dict[int, Dict[str, Any]] = {}
         if _conn is not None:
@@ -353,12 +358,21 @@ class Sandbox:
         # the session sees placeholders, never the stored password.
         body["registry_credentials"] = registry_credentials or None
         body["max_actions"] = max_actions or None
+        # ADR-20261224200000 §1: a name is unique among the open sessions.
+        body["name"] = name or None
+        body["get_or_create"] = True if _get_or_create else None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
         except ApiError as err:
-            raise to_sandbox_error(err, "Sandbox.create") from err
+            raise to_sandbox_error(err, "Sandbox.get_or_create" if _get_or_create else "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
+        if view.get("reused"):
+            # Someone else's work may be in it: a failure never closes it.
+            self._reused = True
+            _resume_if_paused(self._conn)
+            self._conn.wait_ready()
+            return
         try:
             self._start(envs, ports, storage_state)
         except BaseException:
@@ -402,6 +416,19 @@ class Sandbox:
         pause() stops it and connect() resumes it; it has no lifetime.
         """
         return cls(template, **opts)
+
+    @classmethod
+    def get_or_create(cls, name: str, template: Optional[str] = None, **opts: Any) -> "Sandbox":
+        """Gregale only: the account's open session named name, or a new one.
+
+        Two calls at once get the same session. create's options shape only a
+        new session: an open one is returned as it is, resumed first when it
+        is paused. A name is 1-63 lowercase letters, digits and inner
+        hyphens, and is free again once its session is closed.
+        """
+        if not name:
+            raise InvalidArgumentException("get_or_create needs a name")
+        return cls(template, name=name, _get_or_create=True, **opts)
 
     @classmethod
     def create_many(
@@ -540,6 +567,11 @@ class Sandbox:
         cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_timeout(timeout)
 
     set_timeout = _ClassOrInstance(_set_timeout, _set_timeout_by_id)
+
+    def set_lifetime(self, lifetime: float) -> None:
+        """Gregale only: moves the session's end to lifetime seconds after its
+        start, within the plan's longest. A persistent session has none."""
+        self._conn.control("PATCH", "", json_body={"lifetime_s": math.ceil(lifetime)})
 
     def run_code(self, code: str, **opts: Any) -> Execution:
         """Runs code in a code context's Jupyter kernel.

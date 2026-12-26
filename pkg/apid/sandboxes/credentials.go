@@ -99,6 +99,14 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.typedCredentialsAllowed(creds, a); prob != nil {
 		return prob
 	}
+	uses, prob := h.brokeredUses(ctx, acct, creds)
+	if prob != nil {
+		return prob
+	}
+	creds = make([]api.SandboxCredential, 0, len(uses))
+	for _, u := range uses {
+		creds = append(creds, u.SandboxCredential)
+	}
 	if a.NetworkMode != api.SandboxNetworkWeb && a.NetworkMode != api.SandboxNetworkRegistries {
 		return api.ErrValidation("credentials need network.mode web or registries: a session without a network has nowhere to send them")
 	}
@@ -136,6 +144,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
 		return prob
 	}
+	if prob := h.forwardsAllowed(ctx, acct, uses, a); prob != nil {
+		return prob
+	}
 	if caller.Check {
 		return nil
 	}
@@ -152,7 +163,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		sealed.CACertPEM, sealed.CAKeyPEM = caCert, caKey
 	}
 	views := make([]api.SandboxCredentialView, 0, len(creds))
-	for _, c := range creds {
+	for i, c := range creds {
 		if c.Typed() {
 			tc, view, prob := h.sealTypedCredential(ctx, acct, c, set, caller.By)
 			if prob != nil {
@@ -166,9 +177,17 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		if err != nil {
 			return api.ErrCapacity("could not draw a credential placeholder")
 		}
-		sc := api.SandboxSealedCredential{Env: c.Env, Placeholder: ph, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query}
-		view := api.SandboxCredentialView{Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
+		sc := api.SandboxSealedCredential{Env: c.Env, Placeholder: ph, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query,
+			Allow: c.Allow, URL: c.URL, Vars: uses[i].vars}
+		view := api.SandboxCredentialView{Allow: c.Allow, URL: c.URL, Integration: c.Integration, Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
 			Source: api.SandboxCredentialSourceInline}
+		switch c.Use {
+		case api.SandboxCredentialUseNPM, api.SandboxCredentialUseForward:
+			// The guest gets no placeholder for these.
+			sc.Use, view.Use, view.Placeholder = c.Use, c.Use, ""
+		case api.SandboxCredentialUseModel:
+			view.Use = c.Use
+		}
 		if c.Secret != nil {
 			if h.SealGroupCredential == nil {
 				return api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
@@ -192,6 +211,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		return prob
 	}
 	sealed.Credentials, views = append(sealed.Credentials, regSealed...), append(views, regViews...)
+	if sealedNeedRequestRules(sealed.Credentials) {
+		sealed.Credentials = append([]api.SandboxSealedCredential{{Requires: api.SandboxRequestRulesFeature}}, sealed.Credentials...)
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

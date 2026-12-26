@@ -992,6 +992,17 @@ test('browser storage state: load on create, load, export', async () => {
   assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });
 
+test('a name, request rules and credential uses go in the create request', async () => {
+  const { fake, client } = setup();
+  const credentials = [
+    { env: 'GITHUB_TOKEN', hosts: ['api.github.com'], secret: { group: 'ci', key: 'GH' }, allow: [{ methods: ['GET'], paths: ['/repos/acme/**'] }] },
+    { use: 'npm' as const, secret: { group: 'ci', key: 'NPM' } },
+  ];
+  await client.create({ options: { name: 'reviewer', credentials } });
+  assert.equal(fake.created?.name, 'reviewer');
+  assert.deepEqual(fake.created?.credentials, credentials);
+});
+
 test('brokered credentials go in the create request and imply web', async () => {
   const { fake, client } = setup();
   const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];

@@ -46,6 +46,10 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, api.ErrValidation("checkpoint is not a batch_create option; start N sessions from a checkpoint with POST /v1/sandbox-checkpoints/{id}/start {count}"))
 		return
 	}
+	if body.Name != "" || body.GetOrCreate {
+		api.WriteProblem(w, api.ErrValidation("name and get_or_create are not batch_create options: a name is one session's; create named sessions one at a time"))
+		return
+	}
 	if prob := batchCount(acct.Plan, body.Count); prob != nil {
 		api.WriteProblem(w, prob)
 		return

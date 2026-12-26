@@ -50,7 +50,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 
 ## Options
 
-`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `tenant`, `snapshotId`, `browserProfile` (`{ name, mode? }`: start the browser on a saved profile; `read_write` by default), `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `name` (unique among the account's open sessions), `credentials` (brokered; `allow` limits the requests, `use` is `npm`, `model` or `forward`), `tenant`, `snapshotId`, `browserProfile` (`{ name, mode? }`: start the browser on a saved profile; `read_write` by default), `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
 
 ## Not supported yet
 
