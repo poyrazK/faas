@@ -25264,6 +25264,30 @@ const (
 	CustomerMarginAlertMaxListed = 5
 )
 
+// Customer outreach emails (ADR-20261224150000). A customer gets at most one
+// in CustomerOutreachInterval and one per trigger in
+// CustomerOutreachTriggerInterval; an ending trial ignores the first. A
+// message not sent within CustomerOutreachDraftTTL expires, and finished ones
+// are kept CustomerOutreachHistoryDays. A send is tried at most
+// CustomerOutreachMaxAttempts times, each under a CustomerOutreachLease. An
+// owner's own title and body are bounded so the stop link still fits the
+// Auth app's notify limits.
+const (
+	CustomerOutreachInterval        = 7 * 24 * time.Hour
+	CustomerOutreachTriggerInterval = 30 * 24 * time.Hour
+	CustomerOutreachDraftTTL        = 7 * 24 * time.Hour
+	CustomerOutreachHistoryDays     = 400
+	CustomerOutreachMaxAttempts     = 5
+	CustomerOutreachLease           = 2 * time.Minute
+	CustomerOutreachMaxTitleChars   = 150
+	CustomerOutreachMaxBodyBytes    = 3000
+	// The Auth app's notify limit for a body, stop link included, and what
+	// is kept free of it for a plan link and the stop link.
+	CustomerOutreachMaxMessageBytes = 4000
+	CustomerOutreachMaxLinkBytes    = 400
+	CustomerOutreachMaxSealedBytes  = 16<<10 + SealedHybridOverheadBytes
+)
+
 // A tenant plan rename is refused while an enabled flag rule names the plan
 // (ADR-20261217171317 §1): apid scans the latest configuration of at most
 // FlagsMaxEnvironmentsScanned environments of the account and names at most

@@ -63,8 +63,8 @@ func UpgradeSignal(rows []state.PlatformTenantRefusal) api.CustomerUpgradeSignal
 	return out
 }
 
-// upgradeSince is the first UTC day of the signal window.
-func upgradeSince(now time.Time) time.Time {
+// UpgradeSince is the first UTC day of the signal window.
+func UpgradeSince(now time.Time) time.Time {
 	return now.UTC().AddDate(0, 0, 1-api.UpgradeSignalWindowDays)
 }
 
@@ -102,7 +102,7 @@ func (s *Service) PublishUpgradeSignals(ctx context.Context, acct state.Account,
 	if !ok {
 		return 0, nil
 	}
-	refusals, err := store.PlatformTenantUpgradeRefusals(ctx, acct.ID, "", upgradeSince(now), now)
+	refusals, err := store.PlatformTenantUpgradeRefusals(ctx, acct.ID, "", UpgradeSince(now), now)
 	if err != nil || len(refusals) == 0 {
 		return 0, err
 	}
@@ -138,7 +138,7 @@ func (g *gather) upgradeSignal() {
 	if !ok || !g.s.Host.UpgradeSignalsEnabled(g.r, g.acct) {
 		return
 	}
-	refusals, err := store.PlatformTenantUpgradeRefusals(g.ctx, g.acct.ID, g.in.Tenant.ID, upgradeSince(g.in.Now), g.in.Now)
+	refusals, err := store.PlatformTenantUpgradeRefusals(g.ctx, g.acct.ID, g.in.Tenant.ID, UpgradeSince(g.in.Now), g.in.Now)
 	if err != nil {
 		g.missing(PartUpgradeSignal, err)
 		return
@@ -160,7 +160,7 @@ func (l *lister) upgrades() {
 	if !ok || !l.in.UpgradeOn {
 		return
 	}
-	refusals, err := store.PlatformTenantUpgradeRefusals(l.ctx, l.acct.ID, "", upgradeSince(l.out.AsOf), l.out.AsOf)
+	refusals, err := store.PlatformTenantUpgradeRefusals(l.ctx, l.acct.ID, "", UpgradeSince(l.out.AsOf), l.out.AsOf)
 	if err != nil {
 		l.missing(PartUpgradeSignal, err)
 		return
