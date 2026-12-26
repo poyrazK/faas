@@ -64,7 +64,10 @@ func (c *Client) VerifyOAuth(ctx context.Context) error {
 	if len(body) > 64<<10 || json.Unmarshal(body, &metadata) != nil {
 		return fmt.Errorf("invalid protected-resource metadata")
 	}
-	if metadata.Resource != resource || len(metadata.Servers) == 0 {
+	// Consumer keys come from the server's owner, so an api-key server
+	// advertises no authorization server.
+	apiKey := c.ExpectedAuth != nil && c.ExpectedAuth.Mode == AuthAPIKey
+	if metadata.Resource != resource || len(metadata.Servers) == 0 && !apiKey {
 		return fmt.Errorf("protected-resource metadata must identify this endpoint and an authorization server")
 	}
 	for _, issuer := range metadata.Servers {
@@ -80,7 +83,7 @@ func (c *Client) VerifyOAuth(ctx context.Context) error {
 				found = true
 			}
 		}
-		if !found {
+		if !found && !apiKey {
 			return fmt.Errorf("resource metadata does not advertise the configured issuer")
 		}
 		for _, scope := range expected.Scopes {
