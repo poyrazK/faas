@@ -86,8 +86,6 @@ func TestTailAnalyticsAndMetrics(t *testing.T) {
 func TestRequestAnalyticsCountsExactly(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	// A minute before the app exists, so before any of its requests.
-	beforeApp := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
 	slug, base := tg.deployProbe(t, "counts")
 	const (
 		n       = 30
@@ -202,29 +200,56 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 			t.Fatalf("the series adds up to %d requests answering %s over %d buckets; the journey sent %d", total, status, len(points), n)
 		}
 	})
-	// The window right after the traffic is quiet, and its previous period
-	// holds all of it. That period starts before the app existed: analytics
-	// leave out a comparison that starts in the first minutes of an app's own
-	// traffic, because they cannot rule out a request they missed there.
-	s.check("previous_period_and_completeness", func(t *testing.T) {
-		from := first.Add(span)
-		until := from.Add(from.Sub(beforeApp))
+	// window reads [from, until) once it has passed; the traffic is over, so
+	// it holds none of the journey's requests.
+	window := func(t *testing.T, from, until time.Time, args ...string) map[string]any {
+		t.Helper()
 		if wait := time.Until(until.Add(5 * time.Second)); wait > 0 {
 			time.Sleep(wait)
 		}
+		doc := analyticsDoc(t, tg, slug, append([]string{"--since", from.Format(time.RFC3339), "--until", until.Format(time.RFC3339), "--status", status}, args...)...)
+		if got := int(num(doc, "requests")); got != 0 {
+			t.Fatalf("the quiet window counts %d requests answering %s", got, status)
+		}
+		return doc
+	}
+	// Short, so a gateway restart elsewhere in the run seldom falls in it.
+	s.check("completeness", func(t *testing.T) {
+		from := first.Add(span)
 		eventually(t, "a quiet window that reads complete", 6*time.Minute, 15*time.Second, func() (bool, string) {
-			doc := analyticsDoc(t, tg, slug, "--since", from.Format(time.RFC3339), "--until", until.Format(time.RFC3339), "--status", status, "--compare")
-			if got := int(num(doc, "requests")); got != 0 {
-				t.Fatalf("the quiet window counts %d requests answering %s", got, status)
-			}
-			if got := int(num(doc, "previous.requests")); got != n {
-				t.Fatalf("the previous period counts %d requests answering %s; the journey sent %d: %s (omitted %s)",
-					got, status, n, compact(field(doc, "previous")), compact(field(doc, "omitted")))
-			}
+			doc := window(t, from, from.Add(span))
 			complete, known := field(doc, "telemetry_complete").(bool)
 			return known && complete, fmt.Sprintf("complete=%v known=%v reasons=%s", complete, known, compact(field(doc, "telemetry_gaps")))
 		})
 	})
+	// The previous period holds all of the traffic and starts before the app
+	// was deployed: analytics leave out a comparison that starts in the first
+	// minutes of an app's own traffic, because they cannot rule out a request
+	// they missed there.
+	s.check("previous_period", func(t *testing.T) {
+		from := first.Add(span)
+		before := deployedAt(t, tg, slug).Truncate(time.Minute).Add(-time.Minute)
+		doc := window(t, from, from.Add(from.Sub(before)), "--compare")
+		if got := int(num(doc, "previous.requests")); got != n {
+			t.Fatalf("the previous period counts %d requests answering %s; the journey sent %d: %s (omitted %s)",
+				got, status, n, compact(field(doc, "previous")), compact(field(doc, "omitted")))
+		}
+	})
+}
+
+// deployedAt is when the app's newest deployment was submitted. It is later
+// than any wait for an app or deploy slot, and earlier than the app's traffic.
+func deployedAt(t *testing.T, tg *target, slug string) time.Time {
+	t.Helper()
+	docs, err := tg.cliJSON("release", "list", "--app", slug, "--limit", "1")
+	if err != nil || len(docs) == 0 {
+		t.Fatalf("list the releases of %s: %d documents, %v", slug, len(docs), err)
+	}
+	created, err := time.Parse(time.RFC3339, str(field(docs[0], "items.0"), "created_at"))
+	if err != nil {
+		t.Fatalf("release of %s: created_at: %v", slug, err)
+	}
+	return created.UTC()
 }
 
 // analyticsDoc reads `gregale metric requests` for an app. It skips the check
