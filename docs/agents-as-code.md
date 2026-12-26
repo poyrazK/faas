@@ -6,6 +6,15 @@ app's production release, and goes back when you roll the release back.
 
 Agents as code must be enabled for your account.
 
+## Start from an example
+
+```sh
+gregale init --template pr-reviewer --path ./agents
+```
+
+This writes a pull request reviewer with two test cases and an agent that reads
+a page every week. Its `README.md` lists the few commands to deploy it.
+
 ## Declare an agent
 
 ```yaml
@@ -373,6 +382,18 @@ gregale deploy
 ```
 
 Runs keep the current version until that deployment is live.
+
+## What it costs
+
+Every run is billed the same way, whether a trigger, `agent dev`,
+`agent replay` or a test case started it:
+
+- **Running time**, by the memory the run uses. It draws on your plan's included
+  GB-hours first. See [the rate](plans.md#sandbox-running-time).
+- **Model calls**, billed by your model provider. `budget_usd` limits them for
+  each run.
+
+A release runs the test cases of each agent it changes, once per version.
 
 ## Limits
 
