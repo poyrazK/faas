@@ -200,7 +200,7 @@ draft version, never a live one:
 
 ```sh
 gregale agent package proposals create shop --run task-42 --correction 'Never use alert(); use Dialog.'
-gregale agent package proposals open shop <proposal id>
+gregale agent package proposals submit shop <proposal id>
 ```
 
 If the package follows a branch, `open` puts the change into your
