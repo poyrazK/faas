@@ -25004,6 +25004,10 @@ const (
 	CustomerOutreachLease           = 2 * time.Minute
 	CustomerOutreachMaxTitleChars   = 150
 	CustomerOutreachMaxBodyBytes    = 3000
+	// The Auth app's notify limit for a body, stop link included, and what
+	// is kept free of it for a plan link and the stop link.
+	CustomerOutreachMaxMessageBytes = 4000
+	CustomerOutreachMaxLinkBytes    = 400
 	CustomerOutreachMaxSealedBytes  = 16<<10 + SealedHybridOverheadBytes
 )
 

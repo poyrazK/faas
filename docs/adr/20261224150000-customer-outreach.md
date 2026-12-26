@@ -34,7 +34,10 @@ An upgrade signal that no plan fixes sends nothing: a link would not help.
 `upgrade` needs the `upgrade-signals` capability and `health_drop` needs
 `customer-health`; without it the trigger reports that it is unavailable.
 
-When several fire, the first in the table's order is used.
+When several fire, the first in the table's order that is not off is used,
+even while §4 holds it back: a customer with an overdue statement is not sold
+a bigger plan instead. A suspended tenant is told only of an overdue
+statement. A customer that cannot be mailed (§2) gets no draft.
 
 ### 2. Gregale sends it, through the owner's Auth app (owner decision 2)
 
@@ -88,7 +91,9 @@ turned on.
 
 Each trigger has a built-in title and body. The owner can replace either with
 its own, using `{{customer}}`, `{{plan}}`, `{{link}}` and `{{date}}` where the
-trigger has them. The stop link is always added.
+trigger has them. The stop link is always added. A customer that cannot
+choose a plan itself has no link: an ending trial then asks it to get in
+touch, also in place of an owner's text that uses `{{link}}`.
 
 `health_drop` never mentions a score: it asks whether something is wrong.
 The upgrade link in a message opens for `CustomerOutreachLinkTTL` (7 days)

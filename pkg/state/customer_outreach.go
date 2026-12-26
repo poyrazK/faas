@@ -104,9 +104,11 @@ type CustomerOutreachKey struct {
 // CustomerOutreachTarget is where a tenant's mail goes: the organization it
 // is in a linked Auth app. KeySealed is empty when that app has no key.
 type CustomerOutreachTarget struct {
-	AppID     string
-	OrgID     string
-	KeySealed []byte
+	CustomerName string
+	Suspended    bool
+	AppID        string
+	OrgID        string
+	KeySealed    []byte
 }
 
 // CustomerOutreachDraftMessage is a message to create. ExpiresAt must be
@@ -355,7 +357,8 @@ func (s *PgStore) CustomerOutreachTargets(ctx context.Context, accountID, tenant
 		return nil, fmt.Errorf("customer outreach targets: %w", err)
 	}
 	for _, r := range rows {
-		out[issueID(r.TenantID)] = CustomerOutreachTarget{AppID: issueID(r.AppID), OrgID: issueID(r.OrgID), KeySealed: r.KeySealed}
+		out[issueID(r.TenantID)] = CustomerOutreachTarget{CustomerName: r.TenantName, Suspended: r.Suspended,
+			AppID: issueID(r.AppID), OrgID: issueID(r.OrgID), KeySealed: r.KeySealed}
 	}
 	return out, nil
 }

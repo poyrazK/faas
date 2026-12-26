@@ -749,8 +749,10 @@ func (q *Queries) ListCustomerOutreachSettings(ctx context.Context, db DBTX, acc
 }
 
 const listCustomerOutreachTargets = `-- name: ListCustomerOutreachTargets :many
-SELECT DISTINCT ON (o.platform_tenant_id) o.platform_tenant_id AS tenant_id, o.app_id, o.org_id, k.key_sealed
+SELECT DISTINCT ON (o.platform_tenant_id) o.platform_tenant_id AS tenant_id, t.name AS tenant_name,
+       (t.status = 'suspended')::boolean AS suspended, o.app_id, o.org_id, k.key_sealed
 FROM auth_customer_orgs o
+JOIN platform_tenants t ON t.id = o.platform_tenant_id AND t.account_id = o.account_id
 JOIN auth_customer_links l ON l.app_id = o.app_id AND l.account_id = o.account_id
 JOIN apps a ON a.id = o.app_id AND a.account_id = o.account_id AND a.status <> 'deleted'
 LEFT JOIN customer_outreach_keys k ON k.app_id = o.app_id AND k.account_id = o.account_id
@@ -767,10 +769,12 @@ type ListCustomerOutreachTargetsParams struct {
 }
 
 type ListCustomerOutreachTargetsRow struct {
-	TenantID  pgtype.UUID
-	AppID     pgtype.UUID
-	OrgID     pgtype.UUID
-	KeySealed []byte
+	TenantID   pgtype.UUID
+	TenantName string
+	Suspended  bool
+	AppID      pgtype.UUID
+	OrgID      pgtype.UUID
+	KeySealed  []byte
 }
 
 // The Auth organization each tenant is, of an app still linked. One with a
@@ -787,6 +791,8 @@ func (q *Queries) ListCustomerOutreachTargets(ctx context.Context, db DBTX, arg 
 		var i ListCustomerOutreachTargetsRow
 		if err := rows.Scan(
 			&i.TenantID,
+			&i.TenantName,
+			&i.Suspended,
 			&i.AppID,
 			&i.OrgID,
 			&i.KeySealed,

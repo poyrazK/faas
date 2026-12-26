@@ -1470,6 +1470,17 @@
       ]
     },
     {
+      "id": "customer-outreach",
+      "name": "Customer outreach",
+      "category": "account",
+      "description": "Email customers when a trial ends, a statement is overdue, their plan is too small or their health drops, through your Gregale Auth app, as drafts to approve or automatically.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
+      "parent": "customer-360"
+    },
+    {
       "id": "customer-health",
       "name": "Customer health score",
       "category": "account",
