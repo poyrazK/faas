@@ -1126,7 +1126,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
@@ -1767,6 +1767,26 @@ gregale release diff v42 --against v41 --app my-api --around-cutover --json
 Covers code, config keys, packages, runtime settings and the release command.
 
 With --rollback-impact, the positional release is expected to serve all traffic and the comparison baseline is the rollback target. The check is read-only.
+
+### release report
+
+Show how often releases go out, how many failed and how fast they were taken back
+
+`gregale release report [--app <SLUG>] [--days <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | report on one app (default: every app of the account) |  |
+| `--days <N>` | days to report, 1 to 90 (default 30) |  |
+
+Examples:
+
+```sh
+gregale release report
+gregale release report --app my-api --days 14
+```
+
+A failed release was rolled back, or aborted after it took traffic.
 
 ### release timeline
 
@@ -5824,7 +5844,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
