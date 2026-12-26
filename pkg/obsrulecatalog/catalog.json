@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "418600b501587237691c8092292459a0e22372f44d0b77e8388516e25c0c5997",
+      "revision": "989b608dc32e58652826228cf6bf45d61ad85cc7ee4192de5b97c2ad81ae7826",
       "files": [
         "faas.rules.yml"
       ],
@@ -3598,6 +3598,19 @@
           }
         },
         {
+          "id": "6c9a05dc4a1781d284512e0779289a4088c10044efc303c25cd7930ad11a98fd",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasDaemonNotScraped",
+          "definition": {
+            "expression_hash": "36b89255ad2196cb1d737fa07b1b40af42cd2a786346dd3dbf409455fbc2d35b",
+            "labels_hash": "e050a744b304f39566e6774c7305927a0c8f82210daf7db3d37b49281f32bef7",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "60159a454bbfcdcc725feda98c3709a973ca2bc20e623c106411e91137c88d6a"
+          }
+        },
+        {
           "id": "6cc05a1674875eea0848e1724e3405f4c657dc8e21a459ec7efbb65bd7c65534",
           "file_name": "faas.rules.yml",
           "group_name": "outbound_webhook_delivery",
@@ -6575,6 +6588,19 @@
           }
         },
         {
+          "id": "cf50b07eb855f19afc213c664d378c7d1a38de7e323d01ba630b4337a6928720",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasAgentdDown",
+          "definition": {
+            "expression_hash": "c3f1f0d94ba9ab45f14dd363604252d67109ffd96e94ef54070bb443fa56eab3",
+            "labels_hash": "558be8abf887d2c685756289f8ff17670c568ee129ddb72d78b2055af6ace9f8",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "f6ca8bf2b8ae936627bc060de3b40f57afea6552297e1824d2dae04b3063b895"
+          }
+        },
+        {
           "id": "d0c9140ab3a0864b76d2b1d5d8a0ef3b6bc08c2de71db572b6cc7693ca4d1300",
           "file_name": "faas.rules.yml",
           "group_name": "secretd",
@@ -8112,7 +8138,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "cc78389aa6e5b617d121d7643e900bc78da89bfda16c37789c3ce0abc6ccb8f1",
+      "revision": "eefda1f92ab55a5e279d32254d96a4d7b03ed0d038a6bae3c55b93d1fcf30b5f",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -11827,6 +11853,19 @@
           }
         },
         {
+          "id": "6c9a05dc4a1781d284512e0779289a4088c10044efc303c25cd7930ad11a98fd",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasDaemonNotScraped",
+          "definition": {
+            "expression_hash": "36b89255ad2196cb1d737fa07b1b40af42cd2a786346dd3dbf409455fbc2d35b",
+            "labels_hash": "e050a744b304f39566e6774c7305927a0c8f82210daf7db3d37b49281f32bef7",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "60159a454bbfcdcc725feda98c3709a973ca2bc20e623c106411e91137c88d6a"
+          }
+        },
+        {
           "id": "6cc05a1674875eea0848e1724e3405f4c657dc8e21a459ec7efbb65bd7c65534",
           "file_name": "faas.rules.yml",
           "group_name": "outbound_webhook_delivery",
@@ -14957,6 +14996,19 @@
             "for_seconds": 3600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "37ce04eaf75a6f2c0d2585015bee5d8101edbda9159bbc8920afce1a418c006d"
+          }
+        },
+        {
+          "id": "cf50b07eb855f19afc213c664d378c7d1a38de7e323d01ba630b4337a6928720",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasAgentdDown",
+          "definition": {
+            "expression_hash": "c3f1f0d94ba9ab45f14dd363604252d67109ffd96e94ef54070bb443fa56eab3",
+            "labels_hash": "558be8abf887d2c685756289f8ff17670c568ee129ddb72d78b2055af6ace9f8",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "f6ca8bf2b8ae936627bc060de3b40f57afea6552297e1824d2dae04b3063b895"
           }
         },
         {

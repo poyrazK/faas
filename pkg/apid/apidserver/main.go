@@ -115,6 +115,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/trace"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -1850,6 +1851,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureFeatureFlags(*cfg, deps.getenv); err != nil {
 		return err
 	}
+	if srv.browserSigner, err = webbotauth.FromEnv(deps.getenv); err != nil {
+		// Only the key directory needs it; the API serves without.
+		log.Error("apid: browser signing key unavailable", "err", err)
+	}
 	if err := srv.configureWorkloadTrust(*cfg, deps.getenv); err != nil {
 		return err
 	}
@@ -2683,6 +2688,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		go srv.sandboxAPI.RunBrowserBatches(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)

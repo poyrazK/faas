@@ -26,6 +26,8 @@ type Metrics struct {
 	drills          *prometheus.CounterVec
 	drillLastOK     *prometheus.GaugeVec
 	upgrades        *prometheus.CounterVec
+	// upgradeNoBackup counts upgrades that ended without a base backup.
+	upgradeNoBackup prometheus.Counter
 	catalog         *catalogCollector
 }
 
@@ -91,13 +93,17 @@ func NewMetrics(reg prometheus.Registerer, prefix string) *Metrics {
 			Name: prefix + "_database_restore_drill_last_ok_timestamp_seconds",
 			Help: "When a database node's last restore drill passed (0: none since its drills began). Only nodes with drills report.",
 		}, []string{"node"}),
+		upgradeNoBackup: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: prefix + "_database_upgrades_without_backup_total",
+			Help: "In-place major upgrades that ended ok but whose first base backup on the new major failed; nothing after the upgrade restores until the backup sweep stores one.",
+		}),
 		upgrades: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: prefix + "_database_upgrades_total",
 			Help: "In-place major upgrades by result: ok, refused (pg_upgrade's check refused the cluster, which stays on its major), failed (the database needs a restore).",
 		}, []string{"result"}),
 		catalog: newCatalogCollector(prefix),
 	}
-	reg.MustRegister(m.failovers, m.standbyDrops, m.standbyResumes, m.moves, m.storage, m.stale, m.staleRestart, m.standbyRestarts, m.drills, m.drillLastOK, m.upgrades, m.catalog)
+	reg.MustRegister(m.failovers, m.standbyDrops, m.standbyResumes, m.moves, m.storage, m.stale, m.staleRestart, m.standbyRestarts, m.drills, m.drillLastOK, m.upgrades, m.upgradeNoBackup, m.catalog)
 	return m
 }
 
@@ -184,6 +190,12 @@ func (m *Metrics) restartedStale(err error) {
 func (m *Metrics) upgraded(result string) {
 	if m != nil {
 		m.upgrades.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *Metrics) upgradeUnprotected() {
+	if m != nil {
+		m.upgradeNoBackup.Inc()
 	}
 }
 

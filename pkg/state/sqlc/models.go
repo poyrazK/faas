@@ -597,6 +597,26 @@ type AgentContextDigestKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261218233807 amendment 13: vectors of context file chunks and search queries, one signed byte per dimension; lines holds each chunk's first and last line. apid requests, outboundd fills.
+type AgentContextEmbedding struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Sha256        string
+	AccountID     pgtype.UUID
+	Query         string
+	State         string
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ErrorCode     string
+	Dimensions    int32
+	Lines         []int32
+	Vectors       []byte
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.
 type AgentContextEvaluation struct {
 	ID                 pgtype.UUID
@@ -790,6 +810,15 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSemanticSearch struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
@@ -22312,6 +22341,25 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261226090000 browser runs saved to repeat; apid inserts, replaces and deletes rows.
+type SandboxBrowserRecipe struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Revision      int32
+	Goal          string
+	StartUrl      string
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.
 type SandboxBrowserRecording struct {
 	ID                pgtype.UUID
@@ -22346,6 +22394,48 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 	// ADR-20261201081510 amendment 1: the stored archive is encrypted to its session's record_recipient (object storage_key.age); bytes and sha256 stay the archive's own.
 	Sealed bool
+}
+
+// ADR-20261226110000 browser runs started from a list of inputs or by a schedule; apid owns every column.
+type SandboxBrowserRunBatch struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	Schedule     string
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	CancelledAt  pgtype.Timestamptz
+}
+
+// ADR-20261226110000 one browser run of a batch; its result is on the run.
+type SandboxBrowserRunBatchItem struct {
+	BatchID     pgtype.UUID
+	N           int32
+	Inputs      []byte
+	State       string
+	SessionID   pgtype.UUID
+	RunID       pgtype.UUID
+	ErrorCode   string
+	ErrorDetail string
+}
+
+// ADR-20261226110000 browser runs started by cron; apid owns every column.
+type SandboxBrowserRunSchedule struct {
+	AccountID    pgtype.UUID
+	Name         string
+	Cron         string
+	Timezone     string
+	Paused       bool
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	TryAt        pgtype.Timestamptz
+	LastError    string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type SandboxCachePolicy struct {
@@ -22462,6 +22552,12 @@ type SandboxDesktopRun struct {
 	Confirm          pgtype.Text
 	StartUrl         pgtype.Text
 	ClosesSession    bool
+	Recipe           pgtype.Text
+	RecipeRevision   pgtype.Int4
+	Replay           []byte
+	SkipAnswer       bool
+	ReplayStopStep   pgtype.Int4
+	ReplayStopReason pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
@@ -22976,7 +23072,8 @@ type SandboxSession struct {
 	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
 	RecordRecipient pgtype.Text
 	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
-	RecordKeySealed []byte
+	RecordKeySealed       []byte
+	BrowserSignedRequests bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
