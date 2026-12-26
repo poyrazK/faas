@@ -173,7 +173,7 @@ Gregale therefore publishes a third preset, `claude-code` (`claude -p`), with th
   - directories, files and symlinks are kept.
 
   A mismatch fails the run with `checkout`, an oversized tree with `checkout_too_large`.
-- **Deviations.** Prompt, event and step files stay inline on the vsock request (≤ 2 MiB); only the checkout is on the input drive. The tree lives in drive1's free space until runs get a plan-sized scratch drive.
+- **Deviations.** Prompt, event and step files stay inline on the vsock request (≤ 2 MiB); only the checkout is on the input drive. The tree lives on drive1 (amendment 3 sizes it).
 - **Gating.** agentd prepares checkouts only with `FAAS_AGENTD_CHECKOUTS=1`; otherwise such runs fail with `checkout_failed`.
 
 ### 4. Durable intent and state machine
@@ -734,3 +734,37 @@ could be cut off mid-work, and what it had already written was then dropped.
 run starts without the files. An older guest does not set the deadline
 variable; until every node runs the new one, the prompt names a variable that
 can be empty, and the limit in words still holds.
+
+## Amendment 3 (2026-12-26): the run's disk
+
+**Problem.** A run's only writable disk was the agent layer's 512 MB, with
+about 32,000 inodes. Plans allow a checkout of 1 GiB and 200,000 entries, so a
+large repository failed with `checkout` and no reason.
+
+**Decision: the disk.**
+- Every run gets a disk of `AgentRunDiskMB` (4 GiB), on every plan. That is
+  room for the largest checkout and its files' inodes, and about as much again
+  for the work. The checkout limits stay per plan.
+- vmmd sparse-extends the VM's own copy of drive1 before the boot, as it does
+  for sandbox sessions. The stored layer stays 512 MB and only written blocks
+  use host disk.
+- guest-init grows the filesystem before it reports `agent-ready`. A preset
+  snapshot therefore holds the grown disk, and a restore needs no extra step.
+- A snapshot captured with a smaller disk is not restored. The run cold boots
+  and schedd captures the preset again.
+- An agent with an image of its own gets `AgentImageLayerMaxMB` on top, since
+  the image fills part of the same drive.
+- The disk is not billed. Runs are billed for memory and CPU, as before.
+- Nothing reserves the space. A node below `sandbox_node_min_free_disk_gb`
+  refuses the run for capacity, cold boot or restore, and agentd queues it
+  again.
+- A drive staged into the jail's tmpfs (no reflink) keeps the layer's size,
+  because its bytes would be host memory.
+
+**Decision: the reason.** A checkout past the limits, or one that fills the
+disk, fails with `checkout_too_large`. The run's outcome message has its size
+and the limits. guest-init counts the rest of the archive without writing it,
+up to four times the limits. Other checkout failures also say why.
+
+**Order of release.** No request field changes. With an older guest-init the
+run keeps 512 MB; with an older vmmd there is nothing to grow.
