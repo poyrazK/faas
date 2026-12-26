@@ -273,8 +273,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
 		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
-		"20261226110113100_agent_offer_files_chat.sql", "20261226110113200_agent_offer_files_chat_validate.sql",
-		"20261226110113300_agent_customer_webhooks.sql", "20261226110113400_agent_customer_webhooks_validate.sql",
+		"20261226171218100_agent_offer_files_chat.sql", "20261226171218200_agent_offer_files_chat_validate.sql",
+		"20261226171218300_agent_customer_webhooks.sql", "20261226171218400_agent_customer_webhooks_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

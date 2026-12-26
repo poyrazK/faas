@@ -122,7 +122,7 @@ const (
 	FailureOutputLimit   = "output_limit"   // output/ holds more files or bytes than the request allows
 	// FailureCheckout: the input drive does not hold the requested checkout,
 	// or it could not be unpacked. FailureCheckoutTooLarge: it unpacks past
-	// the run's limits.
+	// the run's limits, or does not fit on the run's disk.
 	FailureCheckout         = "checkout"
 	FailureCheckoutTooLarge = "checkout_too_large"
 	// FailureContext: the context drives could not be mounted or overlaid.

@@ -28,6 +28,12 @@ func (s *Store) QueuedRunNudges(ctx context.Context, log *slog.Logger) (<-chan s
 	return out, nil
 }
 
+// RunCancelNudges streams the ids of started runs asked to cancel, until ctx
+// ends. A full buffer drops one: the run's lease renewal catches up.
+func (s *Store) RunCancelNudges(ctx context.Context, log *slog.Logger) (<-chan string, error) {
+	return s.SandboxActionNudges(ctx, db.NotifyAgentRunCancelRequested, log)
+}
+
 // ConversationNudges streams the ids of conversations that got a message or
 // a reply, until ctx ends. A full buffer drops one: a stream's poll catches
 // up.

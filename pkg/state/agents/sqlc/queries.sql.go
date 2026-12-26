@@ -25423,6 +25423,16 @@ func (q *Queries) NotifyAgentConversationReply(ctx context.Context, db DBTX, run
 	return err
 }
 
+const notifyAgentRunCancelRequested = `-- name: NotifyAgentRunCancelRequested :exec
+SELECT pg_notify('agent_run_cancel_requested', $1::text)
+`
+
+// Amendment 2: wakes the agentd that drives the run to stop it at commit.
+func (q *Queries) NotifyAgentRunCancelRequested(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, notifyAgentRunCancelRequested, runID)
+	return err
+}
+
 const notifyAgentRunQueued = `-- name: NotifyAgentRunQueued :exec
 SELECT pg_notify('agent_run_queued', '')
 `

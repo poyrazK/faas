@@ -1,4 +1,4 @@
--- filename: 20261226110113100_agent_offer_files_chat.sql
+-- filename: 20261226171218100_agent_offer_files_chat.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 9: customers send files and hold
 -- conversations with an offered agent, and an app's gregale.yaml sets its
