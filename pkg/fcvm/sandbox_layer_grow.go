@@ -24,8 +24,8 @@ func sandboxLayerBytes(plan api.Plan, volume string) int64 {
 	return int64(api.SandboxWorkspaceMaxMB[plan.PlanIndex()]) << 20
 }
 
-// ErrSandboxDiskLow refuses a sandbox session whose drive1 would be extended
-// on a filesystem below the operator's free-disk floor
+// ErrSandboxDiskLow refuses a sandbox session or an agent run whose drive1
+// would be extended on a filesystem below the operator's free-disk floor
 // (sandbox_node_min_free_disk_gb); vmmd answers it as a capacity refusal so
 // schedd tries again.
 var ErrSandboxDiskLow = errors.New("fcvm: the node's sandbox disk is below its free-space floor")
@@ -78,6 +78,26 @@ func growStagedDrive(root, name string, size, minFree int64) (bool, error) {
 		return false, fmt.Errorf("vmm: grow %s to %d bytes: %w", name, size, err)
 	}
 	return grown, nil
+}
+
+// errAgentDiskOutdated means a preset snapshot holds a smaller disk than runs
+// now get. The run cold boots, and schedd captures the preset again.
+var errAgentDiskOutdated = errors.New("fcvm: the preset snapshot was captured with a smaller run disk")
+
+// checkRestoredAgentDisk checks an agent run's staged drive1 before its
+// snapshot loads (ADR-20261027090010 amendment 3). A capture holds the drive
+// at full size, so one that staging had to grow is outdated: the restored
+// guest would not see the added space. A full-size drive never met
+// growStagedDrive's free-disk floor, so it does here.
+func checkRestoredAgentDisk(root string, grown bool, minFree int64) error {
+	if grown {
+		return errAgentDiskOutdated
+	}
+	err := checkDiskBackedFloor(filepath.Join(root, layerImageName), minFree)
+	if err != nil && !errors.Is(err, ErrSandboxDiskLow) {
+		return fmt.Errorf("free space under %s: %w", layerImageName, err)
+	}
+	return err
 }
 
 // sandboxLayerRescanner has Firecracker re-read a running VM's drive1 size,

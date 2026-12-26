@@ -47,6 +47,7 @@ const (
 	CredentialColumnSlackOAuthState  credhash.Tag = "issue_slack_oauth_flows.state_hash"
 	CredentialColumnLinearOAuthState credhash.Tag = "issue_tracker_linear_oauth_flows.state_hash"
 	CredentialColumnEmailUnsubscribe credhash.Tag = "product_control_email_deliveries.unsubscribe_hash"
+	credTagOutreachStop              credhash.Tag = "customer_outreach_messages.stop_token_hash"
 
 	// CredentialColumnConsumerKey and CredentialColumnForkToken are checked
 	// by gatewayd-internal, which loads the row itself and asks apid whether
