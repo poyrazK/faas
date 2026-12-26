@@ -1764,6 +1764,13 @@ and goes on once they hand back (or fails after 30 minutes). It ends
 adds each model turn's note and actions. While a run works, the session's
 other desktop actions are refused.
 
+`gregale_start_sandbox_browser_run` does the same for a website in one call
+(ADR-20261223230500; off until the platform enables it): give it a `start_url`,
+a `goal`, an `integration_id` and a `model`. It opens a browser session, and
+closes it when the run ends. Read and cancel it with the two run tools above,
+by the run's `sandbox_id`. `view: "screenshots"` has the model work from the
+picture, `credentials` name stored logins it may type and never sees.
+
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
 its noVNC preview port (6080 to use it, 6081 to watch);
@@ -1807,7 +1814,7 @@ with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 An agent's harness does not need to poll these sessions. Sessions publish
 `sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
 browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
-and `sandbox.recording.finished`, to the account's event bus and to account
+and `sandbox.recording.finished`, and hosted runs `sandbox.run.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
 `gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
 to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,

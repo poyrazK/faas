@@ -1212,6 +1212,9 @@ const (
 	CodeReleaseNotesModel = "release_notes_model_required"
 	// CodeReleaseNotesSummaryLimit means the account's daily summaries are used.
 	CodeReleaseNotesSummaryLimit = "release_notes_summary_limit"
+	// CodeReleaseIngressMismatch means a canary or traffic split would serve
+	// two releases whose public traffic enters through different workloads.
+	CodeReleaseIngressMismatch = "release_ingress_mismatch"
 	// CodeReleaseApprovalSelf means the deployer tried to approve their own
 	// release while the policy does not allow self-approval.
 	CodeReleaseApprovalSelf = "release_approval_self"

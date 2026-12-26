@@ -83,6 +83,7 @@ const (
 	SandboxEventJobFinished            = "sandbox.job.finished"
 	SandboxEventActionFinished         = "sandbox.action.finished"
 	SandboxEventRecordingFinished      = "sandbox.recording.finished"
+	SandboxEventRunFinished            = "sandbox.run.finished"
 	SandboxEventPipelineFinished       = "sandbox.pipeline.finished"
 	SandboxEventPipelineSuperseded     = "sandbox.pipeline.superseded"
 	SandboxEventStageRetryScheduled    = "sandbox.stage.retry_scheduled"

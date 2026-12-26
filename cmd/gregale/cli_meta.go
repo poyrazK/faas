@@ -3722,6 +3722,10 @@ var cliCommands = []cliCommand{
 				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
 				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
 			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},
@@ -6072,7 +6076,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
@@ -6648,11 +6652,13 @@ var cliCommands = []cliCommand{
 					{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
 					{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
 				}, Examples: []string{"gregale agent package proposals create frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
-				{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
+				{Name: "proposals", Short: "List, show, promote or discard a package's proposals, or open one as a pull request", Subcommands: []cliSub{
 					{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},
 				// ADR-20261218233807 §7.1–7.2.
 				{Name: "evaluate", Short: "Replay a candidate version on real injected turns and judge it against live", Positionals: []string{"<name>"}, Flags: []cliFlag{
@@ -6999,6 +7005,33 @@ var cliCommands = []cliCommand{
 					Examples: []string{"gregale sandbox browser proxies add office --accept-aup < proxy-url.txt",
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy that no running session uses", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261223230500: goals in one call.
+			{Name: "run", Short: "Give a web page a goal for a model and print its answer", Positionals: []string{"<url>"},
+				Notes: []string{"Gregale opens a browser session on the page and closes it when the run ends.",
+					"The model is called through one of the account's Anthropic or OpenAI AI gateway integrations; the provider bills that integration's account, and its budgets and guardrails apply.",
+					"For a payment, a code, a CAPTCHA or a sign-in without a --type-credential it asks a person: the command says how to open the browser, and the run goes on once they hand it back, or fails after 30 minutes."},
+				Flags: []cliFlag{
+					{Name: "goal", Short: "what the run is to get done on the site, in words", Value: "TEXT"},
+					{Name: "integration", Short: "the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "model", Short: "the model (such as claude-sonnet-5-5)", Value: "MODEL"},
+					{Name: "view", Short: "what the model works from: text (default) or screenshots, for a model that takes the computer toolset", Value: "VIEW", ClosedSet: []string{"text", "screenshots"}},
+					{Name: "confirm", Short: "ask (default) has a person confirm steps that are hard to undo; never lets the goal decide", Value: "RULE", ClosedSet: []string{"ask", "never"}},
+					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)", Value: "JSON"},
+					{Name: "max-steps", Short: "the model turns the run may take, 1-100 (default 40)", Value: "N"},
+					{Name: "profile", Short: "start signed in from this saved browser profile", Value: "NAME"},
+					{Name: "profile-mode", Short: "read_write (default) or read_only", Value: "MODE", ClosedSet: []string{"read_write", "read_only"}},
+					{Name: "type-credential", Short: "a login the run may type and never sees, from a secret group (repeatable)", Value: "NAME=GROUP/KEY@SITES[:totp]"},
+					{Name: "type-credential-value", Short: "a login the run may type and never sees, from the local variable ENV (repeatable)", Value: "NAME=ENV@SITES[:totp]"},
+					{Name: "device", Short: "the browser's device preset (gregale sandbox browser devices list)", Value: "NAME"},
+					{Name: "record", Short: "record the session", Bool: true},
+					{Name: "lifetime", Short: "end the run and its session after this long (default: the plan's longest)", Value: "DURATION"},
+					{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+					{Name: "no-wait", Short: "print the queued run and return", Bool: true},
+				}, Examples: []string{"gregale sandbox browser run https://shop.example.com --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Find the cheapest blue mug and its price\""}},
+			{Name: "runs", Short: "Read or cancel a browser run", Subcommands: []cliSub{
+				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
+				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
 			// ADR-20261206083500 §5: the browser's network and console capture.
 			{Name: "requests", Short: "List recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},
