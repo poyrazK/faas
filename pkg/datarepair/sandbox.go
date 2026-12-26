@@ -36,6 +36,8 @@ type DockerRehearser struct {
 	Image        string
 	CheckSQL     string
 	Checks       []Check
+	// ExcludeTables: see SnapshotExporter.
+	ExcludeTables []string
 }
 
 // RehearsalError exposes only a fixed stage, never subprocess output or DSNs.
@@ -47,12 +49,14 @@ func (e *RehearsalError) Error() string {
 func (e *RehearsalError) Unwrap() error { return ErrUnavailable }
 
 type boundedBuffer struct {
-	data  bytes.Buffer
-	limit int
+	data     bytes.Buffer
+	limit    int
+	exceeded bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if len(p) > b.limit-b.data.Len() {
+		b.exceeded = true
 		return 0, errors.New("output bound exceeded")
 	}
 	return b.data.Write(p)
@@ -77,7 +81,7 @@ func (r DockerRehearser) docker(ctx context.Context, input io.Reader, args ...st
 }
 
 func (r DockerRehearser) snapshot(ctx context.Context) ([]byte, string, error) {
-	return (SnapshotExporter{SourceURL: r.SourceURL, DumpBinary: r.DumpBinary}).snapshot(ctx)
+	return (SnapshotExporter{SourceURL: r.SourceURL, DumpBinary: r.DumpBinary, ExcludeTables: r.ExcludeTables}).snapshot(ctx)
 }
 
 func (r SnapshotExporter) snapshot(ctx context.Context) ([]byte, string, error) {
@@ -95,13 +99,25 @@ func (r SnapshotExporter) snapshot(ctx context.Context) ([]byte, string, error) 
 	if parseErr != nil {
 		return nil, "", &RehearsalError{Stage: "snapshot connection qualification"}
 	}
+	readSource := r.readSource
+	if readSource == nil {
+		readSource = readSnapshotSource
+	}
+	source, err := readSource(ctx, cfg, r.ExcludeTables)
+	if err != nil {
+		return nil, "", err
+	}
 	binary := r.DumpBinary
 	if binary == "" {
 		binary = "pg_dump"
 	}
 	// Preserve database encoding, locale/provider and database-level settings,
 	// rather than silently testing under the image's default database locale.
-	cmd := exec.CommandContext(ctx, binary, "--no-owner", "--no-acl", "--format=plain", "--create", "--clean", "--if-exists")
+	args := []string{"--no-owner", "--no-acl", "--format=plain", "--create", "--clean", "--if-exists"}
+	for _, table := range source.excluded {
+		args = append(args, "--exclude-table="+table)
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
 	// PGDATABASE is a database name, not a connection-string transport. Keep all
 	// credentials in libpq's process environment, never in argv or the sandbox.
 	hosts, ports := []string{cfg.Host}, []string{strconv.Itoa(int(cfg.Port))}
@@ -120,9 +136,15 @@ func (r SnapshotExporter) snapshot(ctx context.Context) ([]byte, string, error) 
 		}
 	}
 	out := &boundedBuffer{limit: api.DataRepairMaxSnapshotBytes}
+	if _, err := out.Write([]byte(source.roles)); err != nil {
+		return nil, "", &RehearsalError{Stage: "snapshot role inventory"}
+	}
 	cmd.Stdout = out
 	cmd.Stderr = &boundedBuffer{limit: api.DataRepairMaxRequestBytes}
 	if err := cmd.Run(); err != nil {
+		if out.exceeded {
+			return nil, "", &RehearsalError{Stage: fmt.Sprintf("snapshot export: the database dump is larger than %d MiB; leave out unrelated tables with --snapshot-exclude-tables", api.DataRepairMaxSnapshotBytes>>20)}
+		}
 		return nil, "", &RehearsalError{Stage: "snapshot export"}
 	}
 	return out.Bytes(), cfg.Database, nil

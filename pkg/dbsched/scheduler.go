@@ -165,6 +165,9 @@ type Config struct {
 	BackupInterval time.Duration
 	// BackupTimeout bounds one base backup.
 	BackupTimeout time.Duration
+	// UpgradeBackupRetry is the wait before an upgrade tries its base backup
+	// again (default 5s).
+	UpgradeBackupRetry time.Duration
 	// RestoreTimeout bounds one point-in-time restore attempt.
 	RestoreTimeout time.Duration
 	// RestoreLease is how long a restore's or a bootstrap's lease lasts
@@ -274,8 +277,11 @@ type Scheduler struct {
 	// moveWG tracks operators' moves running in the background.
 	moveWG sync.WaitGroup
 	// upgrades are the major upgrades this process runs, by database id.
-	upgrades  sync.Map // database id -> *upgradeRun
-	upgradeWG sync.WaitGroup
+	upgrades sync.Map // database id -> *upgradeRun
+	// awaitingBackup: database id -> until when an upgraded database without a
+	// base backup is kept from idling out.
+	awaitingBackup sync.Map
+	upgradeWG      sync.WaitGroup
 }
 
 // nodeEvents is a per-node broadcast: wait returns a channel the next
@@ -333,6 +339,9 @@ func New(store Store, vmm VMM, cfg Config, log *slog.Logger) *Scheduler {
 	}
 	if cfg.BackupTimeout <= 0 {
 		cfg.BackupTimeout = time.Hour
+	}
+	if cfg.UpgradeBackupRetry <= 0 {
+		cfg.UpgradeBackupRetry = 5 * time.Second
 	}
 	if cfg.RestoreTimeout <= 0 {
 		cfg.RestoreTimeout = 2 * time.Hour
@@ -615,8 +624,8 @@ func (s *Scheduler) bootstrap(ctx context.Context, node Node, vm VM) (string, er
 // takeBackup runs one base backup on a running database and records it.
 // It reports whether a backup was stored.
 func (s *Scheduler) takeBackup(ctx context.Context, node Node, id string) bool {
-	at, ok := s.baseBackup(ctx, node, id)
-	if !ok {
+	at, err := s.baseBackup(ctx, node, id)
+	if err != nil {
 		return false
 	}
 	if err := s.store.RecordBackup(context.WithoutCancel(ctx), id, at); err != nil {
@@ -625,21 +634,28 @@ func (s *Scheduler) takeBackup(ctx context.Context, node Node, id string) bool {
 	return true
 }
 
+var (
+	errArchiveOff   = errors.New("dbsched: the node archives nothing")
+	errBackupFailed = errors.New("dbsched: base backup failed")
+)
+
 // baseBackup runs one base backup on a running database and reports when
-// it was stored; the caller records it.
-func (s *Scheduler) baseBackup(ctx context.Context, node Node, id string) (time.Time, bool) {
+// it was stored; the caller records it. errArchiveOff: the node archives
+// nothing.
+func (s *Scheduler) baseBackup(ctx context.Context, node Node, id string) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.BackupTimeout)
 	defer cancel()
 	resp, err := s.vmm.Control(ctx, node, id, dbguest.Request{Op: dbguest.OpBaseBackup})
 	if err == nil && resp.Error == dbguest.ErrCodeArchiveOff {
-		return time.Time{}, false
+		return time.Time{}, errArchiveOff
 	}
 	if err != nil || resp.Error != "" || resp.Backup == "" {
-		s.log.Warn("dbsched: base backup failed", "database_id", id, "err", errors.Join(err, guestError(resp)))
-		return time.Time{}, false
+		err = errors.Join(errBackupFailed, err, guestError(resp))
+		s.log.Warn("dbsched: base backup failed", "database_id", id, "err", err)
+		return time.Time{}, err
 	}
 	s.log.Info("dbsched: base backup stored", "database_id", id, "backup", resp.Backup)
-	return s.now(), true
+	return s.now(), nil
 }
 
 // BackupDue backs up, one at a time, running databases whose last base
@@ -1139,7 +1155,7 @@ func (s *Scheduler) ParkIdle(ctx context.Context) (int, error) {
 	cutoff := s.now().Add(-s.cfg.IdleTimeout)
 	parked := 0
 	for _, vm := range running {
-		if vm.AlwaysOn || vm.LastActiveAt.After(cutoff) {
+		if vm.AlwaysOn || vm.LastActiveAt.After(cutoff) || s.awaitsUpgradeBackup(vm) {
 			continue
 		}
 		if s.importing(ctx, vm) {
