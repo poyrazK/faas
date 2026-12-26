@@ -30602,6 +30602,28 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_embeddings",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "dimensions",
+      "error_code",
+      "integration_id",
+      "kind",
+      "lines",
+      "model",
+      "query",
+      "sha256",
+      "state",
+      "updated_at",
+      "used_at",
+      "vectors"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_context_evaluation_items",
     "columns": [
       "base_cost_millicents",
@@ -30809,6 +30831,18 @@
       "state",
       "timeout_seconds",
       "trials"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_semantic_search",
+    "columns": [
+      "account_id",
+      "created_at",
+      "integration_id",
+      "model",
+      "package_id",
+      "updated_at"
     ],
     "kind": "operational"
   },

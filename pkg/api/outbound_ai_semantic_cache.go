@@ -27,6 +27,10 @@ var OutboundAISemanticCacheEmbeddingProviders = []string{OutboundAIProviderOpenA
 
 var outboundAIEmbeddingModelPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
 
+// ValidOutboundAIEmbeddingModel reports whether s can name an embedding
+// model.
+func ValidOutboundAIEmbeddingModel(s string) bool { return outboundAIEmbeddingModelPattern.MatchString(s) }
+
 // Threshold is the similarity a hit needs, in basis points.
 func (c OutboundAISemanticCache) Threshold() int {
 	if c.ThresholdBasisPoints == 0 {

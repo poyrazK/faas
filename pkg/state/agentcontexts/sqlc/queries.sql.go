@@ -886,6 +886,18 @@ func (q *Queries) DeletePackage(ctx context.Context, db DBTX, id pgtype.UUID) er
 	return err
 }
 
+const deleteSemanticSearch = `-- name: DeleteSemanticSearch :execrows
+DELETE FROM agent_context_semantic_search WHERE package_id = $1
+`
+
+func (q *Queries) DeleteSemanticSearch(ctx context.Context, db DBTX, packageID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, deleteSemanticSearch, packageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUnreferencedBlobs = `-- name: DeleteUnreferencedBlobs :exec
 DELETE FROM agent_context_blobs b
 WHERE b.account_id = $1 AND b.sha256 = ANY($2::text[])
@@ -1012,6 +1024,67 @@ func (q *Queries) DraftedProposals(ctx context.Context, db DBTX, lim int32) ([]D
 			&i.UpdatedAt,
 			&i.PackageName,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const embeddingIntegration = `-- name: EmbeddingIntegration :one
+
+SELECT coalesce(ai_provider, '')::text AS provider FROM outbound_integrations WHERE id = $1 AND account_id = $2
+`
+
+type EmbeddingIntegrationParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// ADR-20261218233807 amendment 13: search by meaning.
+func (q *Queries) EmbeddingIntegration(ctx context.Context, db DBTX, arg EmbeddingIntegrationParams) (string, error) {
+	row := db.QueryRow(ctx, embeddingIntegration, arg.ID, arg.AccountID)
+	var provider string
+	err := row.Scan(&provider)
+	return provider, err
+}
+
+const embeddingStates = `-- name: EmbeddingStates :many
+SELECT sha256, state, error_code FROM agent_context_embeddings
+WHERE integration_id = $1 AND model = $2 AND kind = $3 AND sha256 = ANY($4::text[])
+`
+
+type EmbeddingStatesParams struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Shas          []string
+}
+
+type EmbeddingStatesRow struct {
+	Sha256    string
+	State     string
+	ErrorCode string
+}
+
+func (q *Queries) EmbeddingStates(ctx context.Context, db DBTX, arg EmbeddingStatesParams) ([]EmbeddingStatesRow, error) {
+	rows, err := db.Query(ctx, embeddingStates,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Kind,
+		arg.Shas,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EmbeddingStatesRow{}
+	for rows.Next() {
+		var i EmbeddingStatesRow
+		if err := rows.Scan(&i.Sha256, &i.State, &i.ErrorCode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1192,6 +1265,49 @@ func (q *Queries) FailImageBuild(ctx context.Context, db DBTX, arg FailImageBuil
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const fileVectors = `-- name: FileVectors :many
+SELECT sha256, dimensions, lines, vectors FROM agent_context_embeddings
+WHERE integration_id = $1 AND model = $2 AND kind = 'file' AND state = 'done' AND sha256 = ANY($3::text[])
+`
+
+type FileVectorsParams struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Shas          []string
+}
+
+type FileVectorsRow struct {
+	Sha256     string
+	Dimensions int32
+	Lines      []int32
+	Vectors    []byte
+}
+
+func (q *Queries) FileVectors(ctx context.Context, db DBTX, arg FileVectorsParams) ([]FileVectorsRow, error) {
+	rows, err := db.Query(ctx, fileVectors, arg.IntegrationID, arg.Model, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FileVectorsRow{}
+	for rows.Next() {
+		var i FileVectorsRow
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.Dimensions,
+			&i.Lines,
+			&i.Vectors,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishDraft = `-- name: FinishDraft :exec
@@ -1666,6 +1782,24 @@ func (q *Queries) GetRun(ctx context.Context, db DBTX, arg GetRunParams) (GetRun
 		&i.Score,
 		&i.Note,
 		&i.RecordedAt,
+	)
+	return i, err
+}
+
+const getSemanticSearch = `-- name: GetSemanticSearch :one
+SELECT package_id, account_id, integration_id, model, created_at, updated_at FROM agent_context_semantic_search WHERE package_id = $1
+`
+
+func (q *Queries) GetSemanticSearch(ctx context.Context, db DBTX, packageID pgtype.UUID) (AgentContextSemanticSearch, error) {
+	row := db.QueryRow(ctx, getSemanticSearch, packageID)
+	var i AgentContextSemanticSearch
+	err := row.Scan(
+		&i.PackageID,
+		&i.AccountID,
+		&i.IntegrationID,
+		&i.Model,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -3289,6 +3423,15 @@ func (q *Queries) NextEventSeq(ctx context.Context, db DBTX, arg NextEventSeqPar
 	return event_count, err
 }
 
+const notifyEmbedding = `-- name: NotifyEmbedding :exec
+SELECT pg_notify('agent_context_embedding', $1::text)
+`
+
+func (q *Queries) NotifyEmbedding(ctx context.Context, db DBTX, kind string) error {
+	_, err := db.Exec(ctx, notifyEmbedding, kind)
+	return err
+}
+
 const openBuild = `-- name: OpenBuild :one
 SELECT id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at FROM agent_context_builds WHERE context_id = $1 AND state IN ('pending', 'resolving')
 `
@@ -3556,6 +3699,52 @@ func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVer
 	return items, nil
 }
 
+const putSemanticSearch = `-- name: PutSemanticSearch :exec
+INSERT INTO agent_context_semantic_search (package_id, account_id, integration_id, model)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (package_id) DO UPDATE SET integration_id = excluded.integration_id, model = excluded.model, updated_at = now()
+`
+
+type PutSemanticSearchParams struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+}
+
+func (q *Queries) PutSemanticSearch(ctx context.Context, db DBTX, arg PutSemanticSearchParams) error {
+	_, err := db.Exec(ctx, putSemanticSearch,
+		arg.PackageID,
+		arg.AccountID,
+		arg.IntegrationID,
+		arg.Model,
+	)
+	return err
+}
+
+const queryVector = `-- name: QueryVector :one
+SELECT state, vectors FROM agent_context_embeddings
+WHERE integration_id = $1 AND model = $2 AND kind = 'query' AND sha256 = $3
+`
+
+type QueryVectorParams struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Sha256        string
+}
+
+type QueryVectorRow struct {
+	State   string
+	Vectors []byte
+}
+
+func (q *Queries) QueryVector(ctx context.Context, db DBTX, arg QueryVectorParams) (QueryVectorRow, error) {
+	row := db.QueryRow(ctx, queryVector, arg.IntegrationID, arg.Model, arg.Sha256)
+	var i QueryVectorRow
+	err := row.Scan(&i.State, &i.Vectors)
+	return i, err
+}
+
 const readPaths = `-- name: ReadPaths :many
 SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = $1 AND kind = 'read'
 `
@@ -3744,6 +3933,45 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	var i RecordTurnRow
 	err := row.Scan(&i.TurnCount, &i.Stored)
 	return i, err
+}
+
+const requestEmbeddings = `-- name: RequestEmbeddings :execrows
+INSERT INTO agent_context_embeddings AS e (integration_id, model, kind, sha256, account_id, query)
+SELECT $1, $2, $3, sha, $4, $5 FROM unnest($6::text[]) AS sha
+ON CONFLICT (integration_id, model, kind, sha256) DO UPDATE SET used_at = now(),
+  state = CASE WHEN e.state = 'failed' THEN 'pending' ELSE e.state END,
+  attempts = CASE WHEN e.state = 'failed' THEN 0 ELSE e.attempts END,
+  updated_at = CASE WHEN e.state = 'failed' THEN now() ELSE e.updated_at END
+WHERE (e.state = 'failed' AND e.updated_at < now() - make_interval(secs => $7::int))
+   OR (e.state = 'done' AND e.used_at < now() - interval '1 day')
+`
+
+type RequestEmbeddingsParams struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	AccountID     pgtype.UUID
+	Query         string
+	Shas          []string
+	RetrySeconds  int32
+}
+
+// Asks for texts that have no vector, again for one that failed long enough
+// ago, and notes once a day that a vector is still used.
+func (q *Queries) RequestEmbeddings(ctx context.Context, db DBTX, arg RequestEmbeddingsParams) (int64, error) {
+	result, err := db.Exec(ctx, requestEmbeddings,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Kind,
+		arg.AccountID,
+		arg.Query,
+		arg.Shas,
+		arg.RetrySeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requestGitSync = `-- name: RequestGitSync :execrows
@@ -4148,6 +4376,30 @@ func (q *Queries) SaveSuiteTrial(ctx context.Context, db DBTX, arg SaveSuiteTria
 	return result.RowsAffected(), nil
 }
 
+const semanticSearchByName = `-- name: SemanticSearchByName :one
+SELECT s.package_id, s.account_id, s.integration_id, s.model, s.created_at, s.updated_at FROM agent_context_semantic_search s JOIN agent_context_packages p ON p.id = s.package_id
+WHERE p.account_id = $1 AND p.name = $2
+`
+
+type SemanticSearchByNameParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) SemanticSearchByName(ctx context.Context, db DBTX, arg SemanticSearchByNameParams) (AgentContextSemanticSearch, error) {
+	row := db.QueryRow(ctx, semanticSearchByName, arg.AccountID, arg.Name)
+	var i AgentContextSemanticSearch
+	err := row.Scan(
+		&i.PackageID,
+		&i.AccountID,
+		&i.IntegrationID,
+		&i.Model,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setProposalStatus = `-- name: SetProposalStatus :one
 UPDATE agent_context_proposals
 SET status = $1, version = coalesce($2, version), error_code = $3, updated_at = now()
@@ -4345,6 +4597,28 @@ DELETE FROM agent_context_builds WHERE finished_at < $1::timestamptz
 
 func (q *Queries) SweepBuilds(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
 	result, err := db.Exec(ctx, sweepBuilds, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepEmbeddings = `-- name: SweepEmbeddings :execrows
+DELETE FROM agent_context_embeddings e USING (
+  SELECT integration_id, model, kind, sha256 FROM agent_context_embeddings
+  WHERE used_at < CASE kind WHEN 'query' THEN $1::timestamptz ELSE $2::timestamptz END
+  ORDER BY used_at LIMIT $3 FOR UPDATE SKIP LOCKED) old
+WHERE e.integration_id = old.integration_id AND e.model = old.model AND e.kind = old.kind AND e.sha256 = old.sha256
+`
+
+type SweepEmbeddingsParams struct {
+	QueryCutoff pgtype.Timestamptz
+	FileCutoff  pgtype.Timestamptz
+	Batch       int32
+}
+
+func (q *Queries) SweepEmbeddings(ctx context.Context, db DBTX, arg SweepEmbeddingsParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepEmbeddings, arg.QueryCutoff, arg.FileCutoff, arg.Batch)
 	if err != nil {
 		return 0, err
 	}

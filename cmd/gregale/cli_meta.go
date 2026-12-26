@@ -6619,10 +6619,21 @@ var cliCommands = []cliCommand{
 				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
-				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+				{Name: "search", Short: "Search a version's resolution by keyword, and by meaning if it is on", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 					{Name: "limit", Short: "most hits to show", Value: "N"},
+					{Name: "keyword", Short: "use keywords only", Bool: true},
 				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
+				// ADR-20261218233807 amendment 13.
+				{Name: "semantic", Short: "Search a package by meaning, with your own AI integration", Subcommands: []cliSub{
+					{Name: "enable", Short: "Turn it on and index the live version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "integration", Short: "the ID of an OpenAI or Gemini integration", Value: "INTEGRATION_ID", Req: true},
+						{Name: "model", Short: "the embedding model", Value: "MODEL", Req: true},
+					}, Notes: []string{"The package's files and its searches are sent to that provider, on your key."},
+						Examples: []string{"gregale agent package semantic enable shop --integration 6f1c... --model text-embedding-3-small"}},
+					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
+					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
+				}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},

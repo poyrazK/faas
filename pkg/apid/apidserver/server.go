@@ -4621,8 +4621,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/suites/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CancelSuite)))))
 	// Amendment 10: a package that follows a branch.
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutGitSource)))))
+	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutSemanticSearch)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetGitSource)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetSemanticSearch)))))
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/git", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DeleteGitSource)))))
+	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/semantic-search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DeleteSemanticSearch)))))
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/git/sync", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SyncGitSource)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutCanary)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Canary)))))
