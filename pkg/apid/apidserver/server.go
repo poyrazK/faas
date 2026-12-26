@@ -64,6 +64,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/mcpcontract"
 	"github.com/onebox-faas/faas/pkg/apid/mcplisting"
+	"github.com/onebox-faas/faas/pkg/apid/outreach"
 	"github.com/onebox-faas/faas/pkg/apid/receivers"
 	"github.com/onebox-faas/faas/pkg/apid/sales"
 	"github.com/onebox-faas/faas/pkg/apid/staticegress"
@@ -313,6 +314,7 @@ type server struct {
 	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
 	agentOffers          agentoffers.Service       // ADR-20261222164500 slice 2; Host wired in newServer
 	customers            customers.Service         // ADR-20261209093623; Host wired in newServer
+	outreach             outreach.Service          // ADR-20261224150000; Host wired in newServer
 	authCustomers        authcustomers.Service     // ADR-20261209093623 slice 2; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
@@ -2136,6 +2138,7 @@ func newServerWithDeps(
 	s.tenantPlans.Host = tenantPlansHost{s}
 	s.agentOffers.Host = agentOffersHost{s}
 	s.customers.Host = customersHost{s}
+	s.outreach.Host = outreachHost{s}
 	s.authCustomers.Host = authCustomersHost{s}
 	s.serviceMap.Host = serviceMapHost{s}
 	s.serviceMap.Released = func(r *http.Request, acct state.Account) bool {
