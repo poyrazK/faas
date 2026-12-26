@@ -13,6 +13,8 @@ type AgentTest struct {
 	Name   string            `json:"name"`
 	Inputs json.RawMessage   `json:"inputs,omitempty"`
 	Expect []AgentTestExpect `json:"expect,omitempty"`
+	// Checkout is the commit the case's run starts from.
+	Checkout *AgentCheckout `json:"checkout,omitempty"`
 	// AllowTools are the agent's tools that act, or that wait for an
 	// approval, which this case may use. Every other one is refused.
 	AllowTools []string `json:"allow_tools,omitempty"`

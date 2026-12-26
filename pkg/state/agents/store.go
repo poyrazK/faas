@@ -61,6 +61,9 @@ var (
 	// ErrDeliveryTargetMissing means the version declares a delivery the run
 	// gives no destination for.
 	ErrDeliveryTargetMissing = errors.New("agents: the run has no destination for a declared delivery")
+	// ErrDeliveryCheckoutMissing means the version opens a pull request with
+	// the run's changes, and the run has no checkout to change.
+	ErrDeliveryCheckoutMissing = errors.New("agents: the run has no checkout for a declared pull request")
 	// ErrBucketNotFound means a version declares a bucket delivery to a
 	// bucket the account does not have.
 	ErrBucketNotFound = errors.New("agents: no such bucket for the delivery")
@@ -174,12 +177,18 @@ type VersionSpec struct {
 	// Tests run before a deployment that pins the version is released
 	// (ADR-20261223120000 §5). Only a deploy sets them.
 	Tests []api.AgentTest `json:",omitempty"`
+	// Rollout has the version take only a share of the runs at first
+	// (ADR-20261223120000 §11). Only a deploy sets it.
+	Rollout *api.AgentRolloutSettings `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// ResultSchema is the JSON Schema a run's result must match
+	// (ADR-20261224190100); nil: any object, or none.
+	ResultSchema json.RawMessage `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -282,8 +291,15 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FollowUp continues the last run of the same version about the same
+	// GitHub target and commit, if its workspace is kept
+	// (ADR-20261225190000). Without one the run starts afresh.
+	FollowUp bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
+	// AIBudgetMillicents caps the run's model spend in place of its
+	// version's cap; 0 keeps that.
+	AIBudgetMillicents int64
 	// Workflow links a run an automation's agent step admitted to its step.
 	Workflow *WorkflowLink
 	// Callback links a run gregale_run admitted to the thread and tool call
@@ -295,6 +311,8 @@ type Admission struct {
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
 	Limits   AdmitLimits
+	// versionFixed: neither the app's release nor a rollout chose the version.
+	versionFixed bool
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -314,6 +332,8 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
+	// Wait is how long the step waits for the run.
+	Wait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -471,6 +491,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var rollout []byte
+	if spec.Rollout != nil {
+		if rollout, err = json.Marshal(spec.Rollout); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -482,7 +508,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -682,16 +708,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
-		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		offer, choice, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
 			return err
 		}
-		if a.Customer != nil {
-			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
-				return err
-			}
-		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
+		id, err = s.admitChosen(ctx, tx, a, agent.ID, choice, offer)
 		return err
 	})
 	if err != nil {
@@ -705,6 +726,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 // inserts the run with its links. The run is charged under offer; an offer
 // of revision 0 charges nothing.
 func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
+	if a.Customer != nil {
+		if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
@@ -800,8 +826,11 @@ func (s *Store) resolveCheckout(ctx context.Context, tx pgx.Tx, accountID string
 // comments at admission, as for checkouts.
 func (s *Store) resolveDeliveryTargets(ctx context.Context, tx pgx.Tx, a *Admission, v Version) error {
 	for _, d := range v.Deliveries {
-		if d.Type == api.AgentDeliveryGitHubComment && a.GitHub == nil {
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) && a.GitHub == nil {
 			return ErrDeliveryTargetMissing
+		}
+		if d.Type == api.AgentDeliveryGitHubPullRequest && a.Checkout == nil {
+			return ErrDeliveryCheckoutMissing
 		}
 	}
 	if a.GitHub == nil {
@@ -844,7 +873,8 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		AccountID: a.AccountID, AgentID: agentID, AgentVersion: int32(version.Version), TenantID: optText(a.TenantID),
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
-		OfferRevision: optInt(offer.Revision), CustomerStarted: a.Customer != nil,
+		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -859,6 +889,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
+		params.WorkflowWaitSeconds = pgtype.Float8{Float64: w.Wait.Seconds(), Valid: w.Wait > 0}
 	}
 	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
 	if err != nil {
@@ -868,10 +899,26 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
+	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
+		return "", fmt.Errorf("announce queued run: %w", err)
+	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
+		trial, err := s.trialRun(ctx, tx, a.TenantID, offer)
+		if err != nil {
+			return "", err
+		}
+		if trial {
+			maxRun = 0
+		}
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
+	}
+	if a.Customer != nil {
+		if err := s.q.QueueAgentRunNotice(ctx, tx, sqlc.QueueAgentRunNoticeParams{RunID: id, AccountID: a.AccountID, TenantID: a.TenantID,
+			Scheduled: a.Customer.Scheduled}); err != nil {
+			return "", fmt.Errorf("queue run notice: %w", err)
 		}
 	}
 	return id, nil
@@ -883,6 +930,13 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 func (s *Store) checkAdmission(ctx context.Context, tx pgx.Tx, a Admission, v Version) error {
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return err
+	}
+	// ADR-20261214155209 amendment 4: a run's VM is billed, so an account at
+	// its spend cap starts none, whichever path asked for it.
+	if reached, ok, err := s.spendCapReachedIn(ctx, tx, a.AccountID); err != nil {
+		return err
+	} else if ok {
+		return &SpendCapError{CapCents: reached.CapCents, ObservedCents: reached.ObservedCents}
 	}
 	if v.TimeoutSec > a.Limits.TimeoutMaxSec {
 		return &LimitError{Limit: "AgentRunTimeoutMaxSec", Max: a.Limits.TimeoutMaxSec, Observed: v.TimeoutSec}
@@ -962,24 +1016,7 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 	if !isUUID(id) {
 		return Run{}, ErrNotFound
 	}
-	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
-		n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("cancel queued run: %w", err)
-		}
-		if n > 0 {
-			// A queued run that is cancelled ends here, not in agentd.
-			return s.notifyFinished(ctx, tx, accountID, id)
-		}
-		n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("request run cancel: %w", err)
-		}
-		if n > 0 {
-			return nil
-		}
-		return errNoTransition
-	})
+	err := s.locked(ctx, accountID, func(tx pgx.Tx) error { return s.cancelRun(ctx, tx, accountID, id) })
 	if err != nil && !errors.Is(err, errNoTransition) {
 		return Run{}, err
 	}
@@ -991,6 +1028,27 @@ func (s *Store) CancelRun(ctx context.Context, accountID, id string) (Run, error
 		return run, ErrFinished
 	}
 	return run, nil
+}
+
+// cancelRun is CancelRun under the account's lock; errNoTransition means the
+// run had ended.
+func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) error {
+	n, err := s.q.CancelQueuedAgentRun(ctx, tx, sqlc.CancelQueuedAgentRunParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("cancel queued run: %w", err)
+	}
+	if n > 0 {
+		// A queued run that is cancelled ends here, not in agentd.
+		return s.notifyFinished(ctx, tx, accountID, id)
+	}
+	n, err = s.q.RequestAgentRunCancel(ctx, tx, sqlc.RequestAgentRunCancelParams{RunID: id, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("request run cancel: %w", err)
+	}
+	if n == 0 {
+		return errNoTransition
+	}
+	return nil
 }
 
 // errNoTransition ends a cancel transaction that changed nothing.
@@ -1066,7 +1124,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ResultSchema: row.ResultSchema,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil

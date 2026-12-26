@@ -131,7 +131,8 @@ Gregale Agents runs, from agentd's `/metrics` (the `agentd` scrape job, on
 only with `faas_agentd_managed`). The **Agent runs** row shows the queue
 (`agent_run_queue_depth`, `agent_run_queue_oldest_seconds`, max over
 replicas), runs finished by terminal state (`agent_runs_total`), requeues by
-gRPC cause (`agent_run_requeues_total`), the p95 of each start stage
+gRPC cause (`agent_run_requeues_total`), runs restarted after their machine
+was lost (`agent_run_restarts_total`), the p95 of each start stage
 (`agent_run_start_seconds`: queue, input, place, boot) and run duration from
 placement (`agent_run_duration_seconds`). The **Deliveries** row shows
 deliveries ended, attempts by result and attempt latency

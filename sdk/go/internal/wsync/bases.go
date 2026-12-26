@@ -48,6 +48,8 @@ type Bases struct {
 	dir string
 	// packed is where the packs hold each content; nil until read.
 	packed map[string]packedBase
+	// from is another pair's store, read for what this one does not hold.
+	from *Bases
 }
 
 type packedBase struct {
@@ -72,8 +74,19 @@ func OpenBases(statePath string) *Bases {
 	return &Bases{dir: strings.TrimSuffix(statePath, ".json") + basesExt}
 }
 
+// Inherit makes Get answer from the store beside the base file at statePath
+// too, for a session started from the one that store belongs to.
+func (b *Bases) Inherit(statePath string) { b.from = OpenBases(statePath) }
+
 // Get answers the text whose SHA-256 is hash.
 func (b *Bases) Get(hash string) ([]byte, bool) {
+	if data, ok := b.get(hash); ok || b.from == nil {
+		return data, ok
+	}
+	return b.from.Get(hash)
+}
+
+func (b *Bases) get(hash string) ([]byte, bool) {
 	if b.dir == "" || !ValidHash(hash) {
 		return nil, false
 	}

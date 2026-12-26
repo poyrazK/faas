@@ -39,6 +39,7 @@ type sandboxAPI struct {
 	// one with sandbox_volume_version_behind (ADR-20261209094558 amendment 1).
 	resumes      []api.ResumeSandboxRequest
 	refuseResume bool
+	pauses       []api.PauseSandboxRequest
 	dataAuth     []string
 	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
@@ -49,6 +50,8 @@ type sandboxAPI struct {
 	actions      []api.SandboxActionRequest
 	actionAnswer func(req api.SandboxActionRequest) api.SandboxActionResult
 	shot         []byte
+	// syncRoutes, when set, serves the workspace sync routes.
+	syncRoutes func(w http.ResponseWriter, r *http.Request, id string)
 }
 
 func newSandboxAPI() *sandboxAPI {
@@ -79,6 +82,14 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	id, op, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	if op != "" {
 		op = "/" + op
+	}
+	if f.syncRoutes != nil && slices.Contains([]string{"/files:manifest", "/files:fetch", "/files:sync"}, op) {
+		if r.Header.Get("Authorization") != "Bearer "+testSessionToken {
+			http.NotFound(w, r)
+			return
+		}
+		f.syncRoutes(w, r, id)
+		return
 	}
 	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:range" || op == "/files:search" || op == "/files:edit" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
 	if data || op == "/stack" || strings.HasPrefix(op, "/stack/") || op == "/events" || op == "/services" || strings.HasPrefix(op, "/services/") || op == "/workspace:baseline" || op == "/workspace:diff" || op == "/workspace:restore" || op == "/workspace:apply" || op == "/workspace:undo" || op == "/workspace:plan" {
@@ -177,6 +188,13 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
 			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
+	case op == "/pause":
+		var req api.PauseSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.pauses = append(f.pauses, req)
+		sb := f.session(id)
+		sb.State = "pausing"
+		_ = json.NewEncoder(w).Encode(sb)
 	case op == "/resume":
 		var req api.ResumeSandboxRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -193,6 +211,9 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.exposed = append(f.exposed, req)
 		port := api.SandboxPort{Port: req.Port, Visibility: req.Visibility, URL: "https://3000-" + id + ".preview.test"}
+		if req.AllowedIPs != nil {
+			port.AllowedIPs = *req.AllowedIPs
+		}
 		if req.Visibility == "private" {
 			expires := time.Now().Add(time.Hour)
 			port.PreviewToken, port.PreviewTokenExpiresAt = "preview-token-fixture", &expires
@@ -523,6 +544,13 @@ func TestSandboxSessionLoopKeepsTheSessionTokenInTheServer(t *testing.T) {
 	port := callTool(t, ctx, cs, "gregale_expose_sandbox_port", map[string]any{"sandbox_id": "sbx-new", "port": 3000}, false)
 	if stringField(t, port, "visibility") != "private" || stringField(t, port, "preview_token") != "preview-token-fixture" {
 		t.Fatalf("port = %v", port)
+	}
+	if len(f.exposed) != 1 || f.exposed[0].AllowedIPs != nil {
+		t.Fatalf("exposed %+v; a call without allowed_ips must keep the port's list", f.exposed)
+	}
+	port = callTool(t, ctx, cs, "gregale_expose_sandbox_port", map[string]any{"sandbox_id": "sbx-new", "port": 3000, "allowed_ips": []string{"203.0.113.0/24"}}, false)
+	if string(port["allowed_ips"]) != `["203.0.113.0/24"]` {
+		t.Fatalf("restricted port = %v", port)
 	}
 	if ports := callTool(t, ctx, cs, "gregale_list_sandbox_ports", map[string]any{"sandbox_id": "sbx-new"}, false); strings.Contains(string(ports["items"]), "preview-token-fixture") {
 		t.Fatalf("port list repeats the preview token: %v", ports)
@@ -917,6 +945,18 @@ func TestSandboxFileRangeTool(t *testing.T) {
 	}
 	if len(f.execs) != 0 || len(f.dataAuth) != 6 {
 		t.Fatalf("got %d execs, %d data calls", len(f.execs), len(f.dataAuth))
+	}
+}
+
+// gregale_pause_sandbox passes its mode on (ADR-20261224185300).
+func TestPauseSandboxMode(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	callTool(t, ctx, cs, "gregale_pause_sandbox", map[string]any{"sandbox_id": "sbx-ready"}, false)
+	callTool(t, ctx, cs, "gregale_pause_sandbox", map[string]any{"sandbox_id": "sbx-ready", "mode": "filesystem"}, false)
+	callTool(t, ctx, cs, "gregale_pause_sandbox", map[string]any{"sandbox_id": "sbx-ready", "mode": "disk"}, true)
+	if len(f.pauses) != 2 || f.pauses[0].Mode != "" || f.pauses[1].Mode != api.SandboxPauseFilesystem {
+		t.Fatalf("pauses = %+v", f.pauses)
 	}
 }
 

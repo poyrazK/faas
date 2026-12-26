@@ -19,6 +19,8 @@ type SandboxPipelinePlan struct {
 	Check     api.SandboxPipelineCheck      `json:"check"`
 	Pins      map[string]SandboxPipelinePin `json:"pins"`
 	Signature string                        `json:"signature"`
+	// Source is set when GitHub or a schedule started the run.
+	Source *SandboxPipelineSource `json:"source,omitempty"`
 }
 
 type SandboxPipelinePin struct {

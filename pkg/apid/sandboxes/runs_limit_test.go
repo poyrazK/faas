@@ -18,7 +18,7 @@ func TestCreateRunRefusesAccountAtActiveCap(t *testing.T) {
 		t.Run(string(plan), func(t *testing.T) {
 			limit := api.SandboxDesktopRunsActiveMax[plan.PlanIndex()]
 			busy := &agentstore.SandboxDesktopRunsBusyError{Active: limit}
-			p := (&sandboxes.Handler{}).CreateRunProblem(state.Account{Plan: plan}, fmt.Errorf("create: %w", busy))
+			p := (&sandboxes.Handler{}).CreateRunProblem(state.Account{Plan: plan}, agentstore.Sandbox{DesktopResolution: "1280x800"}, fmt.Errorf("create: %w", busy))
 			if p.Status != http.StatusTooManyRequests || p.Code != api.CodeAgentLimit {
 				t.Fatalf("problem = %d %q, want 429 %q", p.Status, p.Code, api.CodeAgentLimit)
 			}

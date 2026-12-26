@@ -663,6 +663,18 @@ func (s *PgStore) JobPublishImageMaterialization(ctx context.Context, id, source
 		return Job{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	job, err := publishJobImageTx(ctx, tx, id, sourceRef, owner, attempt, resolvedDigest, storageKey)
+	if err != nil {
+		return Job{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Job{}, err
+	}
+	return job, nil
+}
+
+// publishJobImageTx marks the claimed job's image ready at storageKey.
+func publishJobImageTx(ctx context.Context, tx pgx.Tx, id, sourceRef, owner string, attempt int, resolvedDigest, storageKey string) (Job, error) {
 	row := tx.QueryRow(ctx,
 		`update jobs set
 		   image_materialization_status = 'ready',
@@ -694,9 +706,6 @@ func (s *PgStore) JobPublishImageMaterialization(ctx context.Context, id, source
 		return Job{}, ErrConflict
 	}
 	if err != nil {
-		return Job{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return Job{}, err
 	}
 	return job, nil

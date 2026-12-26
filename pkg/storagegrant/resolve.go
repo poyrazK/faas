@@ -35,11 +35,16 @@ const (
 	// ClassBuildOutput keys (a build's SBOM) are created by the node
 	// running that build.
 	ClassBuildOutput Class = "build_output"
+	// ClassSharedImage keys are prepared copies of public images
+	// (ADR-20261225133000): every node may read one, and only the node
+	// building it may create it.
+	ClassSharedImage Class = "shared_image"
 	// ClassUnknown keys are refused.
 	ClassUnknown Class = "unknown"
 )
 
-// Subject is what owns a key. ID is a deployment, account or job ID;
+// Subject is what owns a key. ID is a deployment, account, job or shared
+// image ID;
 // it is empty for platform keys.
 type Subject struct {
 	Class Class
@@ -95,6 +100,9 @@ func Resolve(key string) Subject {
 		name, ok := strings.CutSuffix(rest, ".ext4")
 		if !ok {
 			return unknown
+		}
+		if id, ok := strings.CutPrefix(name, "shared-"); ok && canonicalUUID(id) {
+			return Subject{Class: ClassSharedImage, ID: id}
 		}
 		job, artifact, attempt := strings.Cut(name, "__")
 		if canonicalUUID(job) && (!attempt || canonicalUUID(artifact)) {

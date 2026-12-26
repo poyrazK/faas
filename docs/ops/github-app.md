@@ -76,6 +76,11 @@ eligible saved rollout. It confirms the sender's current repository Maintain
 or Admin access with GitHub. The existing Issues write permission lets the
 App update its reply.
 
+The same event starts agents that have a `github: comment` trigger
+(ADR-20261225190000), from `@gregale <agent> <request>` on an open pull request.
+githubd checks with GitHub that the author can push to the repository, which
+needs `FAAS_GITHUBD_AUTOMATION_EVENTS=1` and no further permission.
+
 ## Permissions
 
 | Permission | Access | Used for |
@@ -97,6 +102,12 @@ and have each participating installation owner accept the update. Publishing
 a patch that touches `.github/workflows` also requires **Workflows** write
 access. Review and publication of a fix already pushed to GitHub only need
 **Pull requests** write access beyond the baseline permissions.
+
+Hosted agents (ADR-20261224190100) need the same: **Pull requests** write for
+`github_review`, and **Contents** write as well for `github_pull_request`.
+`github_check` and `github_comment` work with the baseline. An agent never
+changes `.github/workflows`, so it does not need **Workflows**. Without a
+permission the delivery fails and names it.
 
 ## Connect GitHub URLs
 

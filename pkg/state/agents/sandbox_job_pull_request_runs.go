@@ -2,7 +2,9 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -36,6 +38,11 @@ const (
 	SandboxJobPullRequestRunLimit          = "SandboxJobPullRequestRunsWaitingMax"
 	SandboxJobPullRequestGitHubUnavailable = "github_unavailable"
 	SandboxJobPullRequestNoCapacity        = "no_capacity"
+	SandboxJobPullRequestBranchDeleted     = "branch_deleted"
+
+	SandboxJobEventPullRequest = "pull_request"
+	SandboxJobEventPush        = "push"
+	SandboxJobEventSchedule    = "schedule"
 )
 
 // repeatablePullRequestReasons stopped a run before it tested the commit, so a
@@ -44,6 +51,7 @@ var repeatablePullRequestReasons = []string{
 	SandboxJobPullRequestSuperseded, SandboxJobPullRequestClosed, SandboxJobPullRequestDraft, SandboxJobPullRequestBaseBranch,
 	SandboxJobPullRequestTriggerRemoved, SandboxJobPullRequestDisabled, SandboxJobPullRequestDefinitionSecrets,
 	SandboxJobPullRequestRunLimit, SandboxJobPullRequestGitHubUnavailable, SandboxJobPullRequestNoCapacity,
+	SandboxJobPullRequestBranchDeleted,
 }
 
 // SandboxJobPullRequestEvent is a verified delivery for an account's
@@ -57,12 +65,15 @@ type SandboxJobPullRequestEvent struct {
 	HeadSHA        string
 	BaseBranch     string
 	Fork           bool
+	// PushBranch is the branch of a push, which has no pull request Number.
+	PushBranch string
 	// Start is false for events that only end runs, such as a closed one.
 	Start bool
 }
 
 // SandboxJobPullRequestLink ties a job to the pull request run that started
-// it. The number separates its cache from every branch's.
+// it. The number separates its cache from every branch's. A push or a schedule has none, and
+// shares the cache of its Branch.
 type SandboxJobPullRequestLink struct {
 	RunID               string `json:"run_id"`
 	Number              int64  `json:"number"`
@@ -71,6 +82,7 @@ type SandboxJobPullRequestLink struct {
 	// BaseBranch names the cache a job may read, never write, when its pull
 	// request has none yet.
 	BaseBranch string `json:"base_branch,omitempty"`
+	Branch     string `json:"branch,omitempty"`
 }
 
 // Key holds spaces, which reserves it outside the public idempotency-key
@@ -83,14 +95,21 @@ func (l SandboxJobPullRequestLink) Key() string {
 	return key
 }
 
-// SandboxJobPullRequestRun is one trigger's claimed run for one head commit.
+// SandboxJobPullRequestRun is one trigger's claimed run for one head commit of
+// a pull request, or of a Branch that was pushed or is on a schedule.
 type SandboxJobPullRequestRun struct {
 	SandboxJobPullRequestLink
-	AccountID, Definition     string
-	Repository                string
-	RepositoryID              int64
-	InstallationID            int64
-	HeadSHA                   string
+	Event                 string
+	AccountID, Definition string
+	Repository            string
+	RepositoryID          int64
+	InstallationID        int64
+	HeadSHA               string
+	// Matrix is the combination this run tests, or empty.
+	Matrix string
+	// Workflow is the stored workflow this run starts instead of one job, and
+	// WorkflowRunID the run it started.
+	Workflow, WorkflowRunID   string
 	State, Reason, StopReason string
 	JobID                     string
 	// Recheck asks a running run to read its pull request again.
@@ -106,42 +125,83 @@ type SandboxJobPullRequestRun struct {
 func (s *Store) RecordSandboxJobPullRequest(ctx context.Context, account string, e SandboxJobPullRequestEvent) error {
 	return s.locked(ctx, account, func(tx pgx.Tx) error {
 		if err := s.q.RecheckSandboxJobPullRequestRuns(ctx, tx, sqlc.RecheckSandboxJobPullRequestRunsParams{
-			AccountID: account, RepositoryID: e.RepositoryID, PullNumber: e.Number,
+			AccountID: account, RepositoryID: e.RepositoryID, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA,
 		}); err != nil {
 			return err
 		}
 		if !e.Start {
 			return nil
 		}
-		names, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
-			AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
-		})
-		if err != nil || len(names) == 0 {
+		event, triggers, err := s.matchSandboxJobTriggers(ctx, tx, account, e)
+		if err != nil || len(triggers) == 0 {
 			return err
 		}
 		waiting, err := s.q.CountWaitingSandboxJobPullRequestRuns(ctx, tx, account)
 		if err != nil {
 			return err
 		}
-		for _, name := range names {
-			var result, reason string
-			switch {
-			case e.Fork:
-				result, reason = SandboxJobPullRequestActionRequired, SandboxJobPullRequestFork
-			case int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax:
-				result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
-			default:
-				waiting++
-			}
-			if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
-				AccountID: account, Name: name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
-				PullNumber: e.Number, HeadSha: e.HeadSHA, Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
-			}); err != nil {
-				return err
+		for _, trigger := range triggers {
+			for _, combination := range trigger.combinations {
+				var result, reason string
+				switch {
+				case e.Fork:
+					result, reason = SandboxJobPullRequestActionRequired, SandboxJobPullRequestFork
+				case int(waiting) >= api.SandboxJobPullRequestRunsWaitingMax:
+					result, reason = SandboxJobPullRequestFailure, SandboxJobPullRequestRunLimit
+				default:
+					waiting++
+				}
+				if err := s.q.RecordSandboxJobPullRequestRun(ctx, tx, sqlc.RecordSandboxJobPullRequestRunParams{
+					AccountID: account, Name: trigger.name, Repository: e.Repository, RepositoryID: e.RepositoryID, InstallationID: e.InstallationID,
+					Event: event, PullNumber: e.Number, Branch: e.PushBranch, HeadSha: e.HeadSHA, Matrix: combination, Workflow: trigger.workflow,
+					Result: result, Reason: reason, Repeatable: repeatablePullRequestReasons,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	})
+}
+
+// sandboxJobTriggerMatch is a trigger an event starts, with its matrix
+// combinations, or one empty one.
+type sandboxJobTriggerMatch struct {
+	name, workflow string
+	combinations   []string
+}
+
+func matchedSandboxJobTrigger(name, workflow string, raw []byte) (sandboxJobTriggerMatch, error) {
+	var matrix api.SandboxJobMatrix
+	if err := json.Unmarshal(raw, &matrix); err != nil {
+		return sandboxJobTriggerMatch{}, fmt.Errorf("decode sandbox job trigger matrix: %w", err)
+	}
+	return sandboxJobTriggerMatch{name: name, workflow: workflow, combinations: matrix.Combinations()}, nil
+}
+
+func (s *Store) matchSandboxJobTriggers(ctx context.Context, tx pgx.Tx, account string, e SandboxJobPullRequestEvent) (string, []sandboxJobTriggerMatch, error) {
+	var out []sandboxJobTriggerMatch
+	add := func(name, workflow string, matrix []byte) error {
+		match, err := matchedSandboxJobTrigger(name, workflow, matrix)
+		out = append(out, match)
+		return err
+	}
+	if e.PushBranch != "" {
+		rows, err := s.q.MatchSandboxJobPushTriggers(ctx, tx, sqlc.MatchSandboxJobPushTriggersParams{
+			AccountID: account, RepositoryID: e.RepositoryID, Branch: e.PushBranch,
+		})
+		for _, row := range rows {
+			err = errors.Join(err, add(row.Name, row.Workflow, row.Matrix))
+		}
+		return SandboxJobEventPush, out, err
+	}
+	rows, err := s.q.MatchSandboxJobPullRequestTriggers(ctx, tx, sqlc.MatchSandboxJobPullRequestTriggersParams{
+		AccountID: account, RepositoryID: e.RepositoryID, BaseBranch: e.BaseBranch,
+	})
+	for _, row := range rows {
+		err = errors.Join(err, add(row.Name, row.Workflow, row.Matrix))
+	}
+	return SandboxJobEventPullRequest, out, err
 }
 
 // SandboxJobPullRequestRerun is a verified request from GitHub to run a commit
@@ -201,9 +261,9 @@ func (s *Store) ClaimSandboxJobPullRequestRun(ctx context.Context) (SandboxJobPu
 		return SandboxJobPullRequestRun{}, err
 	}
 	return SandboxJobPullRequestRun{
-		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
-		AccountID:                 row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
-		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
+		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation), InfrastructureRetry: int(row.InfrastructureRetry)},
+		Event:                     row.Event, AccountID: row.AccountID, Definition: row.Name, Repository: row.Repository, RepositoryID: row.RepositoryID,
+		InstallationID: row.InstallationID, HeadSHA: row.HeadSha, Matrix: row.Matrix, Workflow: row.Workflow, WorkflowRunID: row.WorkflowRunID, State: row.State, Reason: row.Reason, StopReason: row.StopReason,
 		JobID: row.JobID, Recheck: row.Recheck, Attempts: int(row.Attempts), Age: time.Duration(row.AgeSeconds) * time.Second, claim: row.Claim,
 	}, nil
 }
@@ -244,7 +304,8 @@ func (s *Store) StopSandboxJobPullRequestRun(ctx context.Context, run SandboxJob
 }
 
 // ReplaceSandboxJobPullRequestRuns stops the trigger's other live runs for the
-// pull request and reports how many have yet to finish.
+// pull request or branch and reports how many have yet to finish. A push only
+// stops runs that wait.
 func (s *Store) ReplaceSandboxJobPullRequestRuns(ctx context.Context, run SandboxJobPullRequestRun) (int, error) {
 	live, err := s.q.ReplaceSandboxJobPullRequestRuns(ctx, s.pool, sqlc.ReplaceSandboxJobPullRequestRunsParams{ID: run.RunID, Claim: run.claim})
 	return int(live), err

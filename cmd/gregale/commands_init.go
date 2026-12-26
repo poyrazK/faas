@@ -512,6 +512,8 @@ func docsURLForTemplate(name string) string {
 		return "https://gregale.dev/docs/durable-entity-development"
 	case "web-agent":
 		return "https://gregale.dev/docs/deploy-ai-agent#put-an-agent-on-your-website"
+	case "agent-seller-node":
+		return "https://gregale.dev/docs/sell-agents"
 	case "flags-node":
 		return "https://gregale.dev/docs/flags"
 	case "web-watch":

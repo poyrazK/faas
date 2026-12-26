@@ -56,9 +56,11 @@ func (q *Queries) Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Cu
 
 const customer360AccountAgentRuns = `-- name: Customer360AccountAgentRuns :many
 SELECT r.tenant_id::uuid AS platform_tenant_id, count(*)::bigint AS runs,
-       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents
+       COALESCE(sum(s.spent_millicents) FILTER (WHERE o.model_key IS DISTINCT FROM 'customer'), 0)::bigint AS ai_cost_millicents,
+       COALESCE(sum(u.billable_mb_ms), 0)::bigint AS billable_mb_ms
 FROM agent_runs r
 LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
+LEFT JOIN agent_run_usage u ON u.run_id = r.id
 LEFT JOIN agent_offer_revisions o ON o.agent_id = r.agent_id AND o.revision = r.offer_revision
 WHERE r.account_id = $1 AND r.tenant_id IS NOT NULL
   AND r.finished_at >= $2::timestamptz AND r.finished_at < $3::timestamptz
@@ -75,10 +77,11 @@ type Customer360AccountAgentRunsRow struct {
 	PlatformTenantID pgtype.UUID
 	Runs             int64
 	AiCostMillicents int64
+	BillableMbMs     int64
 }
 
-// Every tenant's finished hosted agent runs and their model spend over the
-// window, for the ranked list (ADR-20261222164500).
+// Every tenant's finished hosted agent runs, their model spend and their
+// measured memory-time over the window, for the ranked list (ADR-20261222164500).
 func (q *Queries) Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg Customer360AccountAgentRunsParams) ([]Customer360AccountAgentRunsRow, error) {
 	rows, err := db.Query(ctx, customer360AccountAgentRuns, arg.AccountID, arg.Since, arg.Until)
 	if err != nil {
@@ -88,7 +91,12 @@ func (q *Queries) Customer360AccountAgentRuns(ctx context.Context, db DBTX, arg 
 	items := []Customer360AccountAgentRunsRow{}
 	for rows.Next() {
 		var i Customer360AccountAgentRunsRow
-		if err := rows.Scan(&i.PlatformTenantID, &i.Runs, &i.AiCostMillicents); err != nil {
+		if err := rows.Scan(
+			&i.PlatformTenantID,
+			&i.Runs,
+			&i.AiCostMillicents,
+			&i.BillableMbMs,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

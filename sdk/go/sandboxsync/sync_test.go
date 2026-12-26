@@ -596,8 +596,9 @@ func TestSyncTwoWayConflictsAndKeepBoth(t *testing.T) {
 		t.Fatalf("a conflict must change nothing: %+v %v", res, err)
 	}
 
+	wantVersion := res.Conflicts[0].Remote
 	res, err = c.Sync(ctx, sandboxID, local, Options{StateDir: state, OnConflict: OnConflictKeepBoth, DryRun: true})
-	want := []PlannedOp{{"pull", "put", "src/a.go.remote-conflict"}, {"push", "put", "src/a.go"}, {"push", "put", "src/a.go.remote-conflict"}}
+	want := []PlannedOp{{Side: "pull", Op: "put", Path: "src/a.go.remote-conflict", Version: wantVersion}, {Side: "push", Op: "put", Path: "src/a.go"}, {Side: "push", Op: "put", Path: "src/a.go.remote-conflict"}}
 	if err != nil || !reflect.DeepEqual(res.Planned, want) || exists(local, "src/a.go.remote-conflict") {
 		t.Fatalf("dry run: %+v %v", res.Planned, err)
 	}

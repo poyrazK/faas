@@ -306,7 +306,7 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   listed in `unshared_apps` and left out. AI gateway calls attributed to the
   customer add their cost on top (`cost.compute_cost_millicents` and
   `cost.ai_cost_millicents` split the total; method
-  `app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3`).
+  `app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_plus_agent_compute_v4`).
   **Margin** is revenue minus cost, shown only when both are in the same
   currency. To hear about customers that cost more than they pay, see
   [negative margin alerts](alerts.md#negative-margin-alerts).

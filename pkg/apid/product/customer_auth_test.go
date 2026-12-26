@@ -1,9 +1,11 @@
 package product
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -241,5 +243,64 @@ func TestProductCustomerAuthRejectsRedirectsAndOversizeResponses(t *testing.T) {
 				t.Fatalf("unsafe auth response accepted: %v", err)
 			}
 		})
+	}
+}
+
+// A read of the Auth app that fails in transit or at a gateway is asked
+// once more; a write, or an answer the Auth app itself gave, is not. Each
+// failure is logged without the caller's credential.
+func TestProductCustomerAuthRetriesOneRead(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for _, tc := range []struct {
+		name, method, first string
+		calls               int32
+		ok                  bool
+	}{
+		{"gateway error on a read", http.MethodGet, "503", 2, true},
+		{"dropped connection on a read", http.MethodGet, "drop", 2, true},
+		{"auth app error on a read", http.MethodGet, "500", 1, false},
+		{"gateway error on a write", http.MethodPost, "503", 1, false},
+		{"gateway error that says when to come back", http.MethodGet, "503 later", 1, false},
+		{"an answer a caller can cause", http.MethodGet, "409", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) > 1 {
+					_, _ = w.Write([]byte(`{"organizations":[]}`))
+					return
+				}
+				switch tc.first {
+				case "drop":
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+				case "500":
+					w.WriteHeader(http.StatusInternalServerError)
+				case "409":
+					w.WriteHeader(http.StatusConflict)
+				case "503 later":
+					w.Header().Set("Retry-After", "30")
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			defer upstream.Close()
+			s := Service{AuthClient: upstream.Client()}
+			var out map[string]any
+			err := s.authCall(t.Context(), customerRealm{origin: upstream.URL, authApp: state.App{Slug: "product-auth"}}, tc.method, "/authz/v1/orgs", "private-secret", nil, &out)
+			var failure customerAuthFailure
+			if tc.ok != (err == nil) || !tc.ok && (!errors.As(err, &failure) || failure.status != 503) || calls.Load() != tc.calls {
+				t.Fatalf("err = %v after %d calls; want ok=%v after %d", err, calls.Load(), tc.ok, tc.calls)
+			}
+		})
+	}
+	if text := logged.String(); !strings.Contains(text, "product auth app call failed") || !strings.Contains(text, "upstream_status=503") || strings.Contains(text, "upstream_status=409") || strings.Contains(text, "private-secret") {
+		t.Fatalf("failures logged as %q; want each with its upstream status and no credential", text)
 	}
 }

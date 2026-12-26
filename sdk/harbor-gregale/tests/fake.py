@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+#: The guest folders the fake keeps apart from this machine's.
+ROOTS = ("workspace", "logs", "app", "solution", "tests")
 ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
 
 
@@ -36,7 +38,7 @@ def js(status, body):
 class FakeGregale:
     def __init__(self, root: Path):
         self.root = root
-        for name in ("workspace", "logs", "app"):
+        for name in ROOTS:
             (root / name).mkdir()
         self.created, self.deleted, self.execs, self.killed = [], 0, [], []
         self.cap_s = 3600
@@ -47,7 +49,7 @@ class FakeGregale:
         self.commands = {}
 
     def local(self, text):
-        for name in ("workspace", "logs", "app"):
+        for name in ROOTS:
             text = text.replace(f"/{name}", f"{self.root}/{name}")
         return text
 
@@ -63,7 +65,8 @@ class FakeGregale:
         if argv[0] == "/bin/sh":  # as another user: this machine has none to switch to
             argv = ["/bin/bash", "-c", argv[5]]
         cwd = self.local(body["workdir"])
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", **(body.get("env") or {})}
+        # Paths inside uploaded scripts are not rewritten; those scripts use $GUEST.
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GUEST": str(self.root), **(body.get("env") or {})}
         proc = subprocess.Popen([self.local(a) for a in argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         handle = f"c{len(self.commands)}"
         self.commands[handle] = proc

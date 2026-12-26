@@ -8,6 +8,7 @@ const agent = new ToolLoopAgent({
   model: anthropic('claude-opus-5-6'),
   instructions: 'Use run_code whenever the answer needs exact computation.',
   stopWhen: isStepCount(10),
+  maxOutputTokens: 16_000,
   tools: {
     [name]: tool({
       description,

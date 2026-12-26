@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -34,7 +35,8 @@ func (h *Handler) RunJobs(ctx context.Context) {
 		go h.runWorkflowStages(ctx)
 	}
 	if _, ok := h.Jobs.(pullRequestRunStore); ok && h.JobPullRequest != nil {
-		go h.runPullRequestJobs(ctx)
+		go h.runPullRequestJobs(ctx, "process sandbox job pull request run", h.ProcessPullRequestRun)
+		go h.runPullRequestJobs(ctx, "process sandbox job schedule", h.ProcessJobSchedule)
 	}
 	for range 3 {
 		go h.runJobLoop(ctx, h.Jobs.ClaimSandboxJob, false)
@@ -269,6 +271,10 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 	if prob != nil {
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
+	}
+	if values := api.SandboxJobMatrixValues(job.Request.Matrix); len(values) > 0 {
+		maps.Copy(values, env)
+		env = values
 	}
 	guard := pendingRetryBudget(job, timeout)
 	command, timeoutMS, ok := h.nextJobCommand(job, timeout)

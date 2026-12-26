@@ -6,6 +6,7 @@ name: durable-entity-go
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     # Only this suite's own code; ci.yml runs it nightly and on dispatch.
     paths:
       - 'cmd/gregale/durable_entity_project*'
@@ -26,6 +27,7 @@ concurrency:
 
 jobs:
   go-source-workflow:
+    if: github.event.pull_request.draft != true
     env:
       GOMEMLIMIT: 3GiB
       GOGC: '50'

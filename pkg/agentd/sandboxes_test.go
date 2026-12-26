@@ -224,6 +224,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		time.Sleep(50 * time.Millisecond)
 		return status.Error(codes.Unavailable, "vmmd went away")
 	}
+	if script == "vm-ended" {
+		time.Sleep(50 * time.Millisecond)
+		return status.Error(codes.NotFound, "the session's VM is no longer running on its node")
+	}
 	switch script {
 	case "task":
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_TaskDone{TaskDone: &scheddpb.SandboxRunTaskDone{
@@ -238,6 +242,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if script == "recording-segments" {
+		if err := f.recordingSegments(stream); err != nil {
 			return err
 		}
 	}
@@ -313,6 +322,13 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				f.mu.Lock()
 				f.volumeBackups = append(f.volumeBackups, volumeBackup)
 				f.mu.Unlock()
+			}
+			if frame.GetPause().GetDiskOnly() && script != "pause-keeps-memory" {
+				// A filesystem pause (ADR-20261224185300); one whose guest
+				// could not sync, or an older node's, keeps the memory below.
+				return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
+					StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
+					PauseMs: 200, VolumeBackupId: volumeBackup, DiskOnly: true}}})
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
@@ -519,6 +535,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 		{"reject", agentstore.SandboxFailed, "rejected"},
 		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
+		{"vm-ended", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
 			_, store := openStore(t)

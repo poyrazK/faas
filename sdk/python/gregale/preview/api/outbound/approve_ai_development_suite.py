@@ -96,8 +96,7 @@ def sync_detailed(
 ) -> Response[AIDevelopmentSuite | Problem]:
     """Pin an immutable version of reviewed synthetic cases.
 
-     Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -132,8 +131,7 @@ def sync(
 ) -> AIDevelopmentSuite | Problem | None:
     """Pin an immutable version of reviewed synthetic cases.
 
-     Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -163,8 +161,7 @@ async def asyncio_detailed(
 ) -> Response[AIDevelopmentSuite | Problem]:
     """Pin an immutable version of reviewed synthetic cases.
 
-     Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -197,8 +194,7 @@ async def asyncio(
 ) -> AIDevelopmentSuite | Problem | None:
     """Pin an immutable version of reviewed synthetic cases.
 
-     Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

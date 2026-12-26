@@ -77,6 +77,9 @@ for (const [file, anthropicBase] of Object.entries(examples)) {
     assert.match(offered, /run_code/);
     assert.match(offered, /no network/);
     assert.match(JSON.stringify(modelRequests[1]), /5050/);
+    // Unset, the AI SDK asks for the model's longest answer, which an AI
+    // gateway budget reserves and refuses.
+    if (anthropicBase) assert.deepEqual(modelRequests.map((body) => body.max_tokens), [16_000, 16_000]);
   });
 }
 

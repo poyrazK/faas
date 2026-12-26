@@ -5,6 +5,7 @@ package secretpg_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,25 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	}
 	if ok, err := store.NodeBuildsDeployment(ctx, dep.ID, node.Name, time.Now().Add(time.Hour)); err != nil || ok {
 		t.Errorf("a build started before the window = %v, %v", ok, err)
+	}
+
+	// A shared image is written only while the node that reserved it builds it.
+	shared, err := st.SharedImageLayerReserve(ctx, state.SharedImageIdentity{Repository: "registry.example/tool",
+		Digest: "sha256:" + strings.Repeat("a", 64), Plan: api.PlanPro, Format: 1, GuestInitDigest: "sha256:v1"}, node.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeBuildsSharedImage(ctx, shared.ID, node.Name); err != nil || !ok {
+		t.Errorf("reserved shared image = %v, %v", ok, err)
+	}
+	if ok, err := store.NodeBuildsSharedImage(ctx, shared.ID, other.Name); err != nil || ok {
+		t.Errorf("another node's shared image = %v, %v", ok, err)
+	}
+	if err := st.SharedImageLayerPublish(ctx, shared); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeBuildsSharedImage(ctx, shared.ID, node.Name); err != nil || ok {
+		t.Errorf("published shared image = %v, %v", ok, err)
 	}
 
 	// Malformed ids place nothing.

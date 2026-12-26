@@ -21,6 +21,7 @@ import (
 // over their relative range and export the same result as CSV.
 func TestSavedInsightsLifecycle(t *testing.T) {
 	e, token, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).SeedPlatformFlag(platformflags.SavedInsights, platformflags.Definition{})
 	base := "/v1/projects/flags-events/environments/production/insights/saved"
 	orders := api.SavedInsightRequest{Key: "orders", Kind: "events", Events: &api.InsightEventsQuery{Event: "order", Measure: "value"}}
 

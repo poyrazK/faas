@@ -14,10 +14,10 @@
 the client generated from `sdk/openapi.yaml` and the helpers for those
 capabilities (`createClient`, legacy `FaaSClient`, error sentinels, idempotency, SSE, webhook and
 service-caller verification, release context). The `./browser`,
-`./secrets/runtime` and `./workflows` subpaths are part of it too.
+`./secrets/runtime`, `./queues/runtime` and `./workflows` subpaths are part of it too.
 
 Preview and internal capabilities (realtime, durable entities, operations,
-events, queues, object storage, managed Postgres, disposable runs, issues,
+events, object storage, managed Postgres, disposable runs, issues,
 commit and data repair, and more) are in `@gregale/sdk-node/preview`, which
 re-exports the whole SDK, and its subpaths such as
 `@gregale/sdk-node/preview/operations` or
@@ -1428,6 +1428,21 @@ A client watches at most 8 channels at once; a refused channel reports
 `consumeRealtimeChannels` also takes a `controller` callback whose `add()` and
 `remove()` change the channel set on a live connection, plus per-channel
 `onSubscriptionError` and connection-level `onConnectionChange` hooks.
+
+## A hosted agent in React
+
+`@gregale/sdk-node/agent/react` (React 18+) puts an agent made with
+`gregale agent create` on a page, and lets it use your components:
+
+```tsx
+import { GregaleAgent, useAgentTool } from '@gregale/sdk-node/agent/react';
+
+useAgentTool('add_to_cart', { description: "Add a product to the visitor's cart.", input: { sku: "The product's SKU" } }, ({ sku }) => add(sku));
+
+<GregaleAgent src="https://<your-app-url>" label="Ask us" />
+```
+
+See https://gregale.dev/docs/add-agent-to-site.
 
 ## Transactional operation handlers
 

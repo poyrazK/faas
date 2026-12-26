@@ -588,7 +588,11 @@ func (s *server) releaseApprovalState(ctx context.Context, app state.App, d stat
 			return nil, api.ReleaseApprovalStatus{}, fmt.Errorf("list release approvals: %w", err)
 		}
 	}
-	return &policy, approval.Status(&policy, app, d, decisions, now), nil
+	status, err := approval.StatusFromStore(ctx, s.store, &policy, app, d, decisions, now)
+	if err != nil {
+		return nil, api.ReleaseApprovalStatus{}, err
+	}
+	return &policy, status, nil
 }
 
 // releaseApprovalTrafficProblem refuses more traffic for a release that

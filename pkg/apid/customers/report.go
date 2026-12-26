@@ -73,8 +73,9 @@ func Build(in Inputs) api.Customer360Response {
 	}
 	if out.Agents = agentRuns(in); out.Agents != nil {
 		out.Cost.AgentAICostMillicents = out.Agents.AICostMillicents
+		out.Cost.AgentComputeCostMillicents = out.Agents.ComputeCostMillicents
 		if out.Cost.Currency == out.Agents.Currency {
-			out.Cost.CostMillicents += out.Agents.AICostMillicents
+			out.Cost.CostMillicents += out.Agents.AICostMillicents + out.Agents.ComputeCostMillicents
 		}
 	}
 	if out.Billing.Currency != "" && out.Billing.Currency == out.Cost.Currency {
@@ -186,19 +187,24 @@ func agentRuns(in Inputs) *api.Customer360Agents {
 		return nil
 	}
 	out := &api.Customer360Agents{Currency: api.BillingCurrency, Usage: make([]api.Customer360AgentUsage, 0, len(in.Agents))}
+	var computeMBMS int64
 	for _, a := range in.Agents {
 		failed := a.Runs - a.Succeeded - a.Cancelled
 		out.Usage = append(out.Usage, api.Customer360AgentUsage{AgentID: a.AgentID, AgentName: a.AgentName, Runs: a.Runs,
 			Succeeded: a.Succeeded, Failed: failed, Cancelled: a.Cancelled, ModelCalls: a.ModelCalls,
 			AICostMillicents: a.AICostMillicents, UnsuccessfulAICostMillicents: a.UnsuccessfulAICostMillicents,
-			RevenueMillicents: a.ChargedMillicents, ComputeMBMS: a.BillableMBMS})
+			RevenueMillicents: a.ChargedMillicents, ComputeMBMS: a.BillableMBMS,
+			ComputeCostMillicents: api.AgentRunComputeCostMillicents(a.BillableMBMS)})
 		out.Runs += a.Runs
 		out.Succeeded += a.Succeeded
 		out.Failed += failed
 		out.Cancelled += a.Cancelled
 		out.AICostMillicents += a.AICostMillicents
 		out.RevenueMillicents += a.ChargedMillicents
+		computeMBMS += a.BillableMBMS
 	}
+	// Priced as one sum, so the report and the ranked list agree.
+	out.ComputeCostMillicents = api.AgentRunComputeCostMillicents(computeMBMS)
 	return out
 }
 

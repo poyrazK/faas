@@ -19,7 +19,7 @@ func TestSandboxSyncTool(t *testing.T) {
 	dir := t.TempDir()
 	var mu sync.Mutex
 	var calls [][]string
-	conflict, bulk := false, false
+	conflict, bulk, ran := false, false, false
 	cli := func(_ context.Context, args []string, _ []byte) (LocalCLIResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -30,6 +30,9 @@ func TestSandboxSyncTool(t *testing.T) {
 		}
 		if slices.Contains(args, "--show-conflicts") {
 			return LocalCLIResult{Stdout: []byte(`{"conflicts":[{"path":"main.go","remote":"f:bb","places":[{"local":"mine","remote":"theirs"}]}]}`)}, nil
+		}
+		if ran {
+			return LocalCLIResult{ExitCode: 2, Stdout: []byte(`{"sandbox_id":"sbx-1","command":{"exit_code":2,"stderr":"1 failed"},"changed":[{"side":"pull","op":"put","path":"a.go"}],"after":{"applied":true}}`)}, nil
 		}
 		if args[2] == "undo" {
 			return LocalCLIResult{Stdout: []byte(`{"restored":1}`)}, nil
@@ -65,6 +68,26 @@ func TestSandboxSyncTool(t *testing.T) {
 		"resolved": []map[string]string{{"path": "main.go", "remote": "f:bb"}}}, false)
 	if last := calls[len(calls)-1]; !slices.Equal(last[len(last)-2:], []string{"--resolved", "f:bb=main.go"}) {
 		t.Fatalf("resolved args = %v", last)
+	}
+	callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "diff": true}, false)
+	if last := calls[len(calls)-1]; last[len(last)-1] != "--diff" {
+		t.Fatalf("diff args = %v", last)
+	}
+	callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir,
+		"only": []map[string]string{{"path": "main.go", "version": "f:bb"}, {"path": "src"}}}, false)
+	if last := calls[len(calls)-1]; !slices.Equal(last[len(last)-2:], []string{"--only=f:bb=main.go", "--only=src"}) {
+		t.Fatalf("only args = %v", last)
+	}
+	// A failing program is an answer: its exit code, output and files.
+	ran = true
+	out = callTool(t, ctx, cs, sandboxSyncTool, map[string]any{"sandbox_id": "sbx-1", "path": dir, "shell": "npm test", "timeout_seconds": 60}, false)
+	if want := []string{"sandbox", "session", "sync", "sbx-1", dir, "--timeout", "60s", "--", "/bin/sh", "-c", "npm test"}; !slices.Equal(calls[len(calls)-1], want) || !strings.Contains(string(out["command"]), `"exit_code":2`) {
+		t.Fatalf("run = %v with %v", out, calls[len(calls)-1])
+	}
+	ran = false
+	for _, bad := range []map[string]any{{"shell": "x", "command": []string{"y"}}, {"shell": "x", "dry_run": true}, {"shell": "x", "diff": true}, {"shell": "x", "only": []map[string]string{{"path": "a"}}}, {"shell": "x", "direction": "push"}, {"timeout_seconds": 5}, {"shell": "x", "timeout_seconds": 3601}} {
+		bad["sandbox_id"], bad["path"] = "sbx-1", dir
+		callTool(t, ctx, cs, sandboxSyncTool, bad, true)
 	}
 	if !listedTools(t, ctx, cs)[sandboxSyncUndoTool] {
 		t.Fatal("the undo tool is not listed")

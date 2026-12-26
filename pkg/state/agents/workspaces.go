@@ -103,6 +103,29 @@ func (c continued) apply(a *Admission) error {
 	return nil
 }
 
+// followUp turns a follow-up into the continuation of the last run it can go
+// on from. A run of another version or commit is left alone: its workspace
+// holds files the new run's checkout does not have.
+func (s *Store) followUp(ctx context.Context, tx pgx.Tx, a *Admission, agentID string, version int) error {
+	if !a.FollowUp || a.ContinueFrom != "" || a.GitHub == nil || a.Checkout == nil {
+		return nil
+	}
+	id, err := s.q.LastAgentRunToFollowUp(ctx, tx, sqlc.LastAgentRunToFollowUpParams{AccountID: a.AccountID, AgentID: agentID,
+		AgentVersion: int32(version), TenantID: optText(a.TenantID), Repository: a.GitHub.Repository, Number: a.GitHub.Number, Commit: a.Checkout.Commit})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find the run to follow up: %w", err)
+	}
+	from, err := s.continued(ctx, tx, a.AccountID, agentID, id)
+	if err != nil {
+		return err
+	}
+	a.ContinueFrom = id
+	return from.apply(a)
+}
+
 func (s *Store) linkContinuation(ctx context.Context, tx pgx.Tx, a Admission, runID string) error {
 	if a.ContinueFrom == "" {
 		return nil
@@ -146,17 +169,20 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		}
 		return nil
 	}
-	n, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
-		SizeBytes: w.Bytes, HasSession: w.Session})
+	conversationID, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
+		SizeBytes: w.Bytes, HasSession: w.Session, ConversationRetentionDays: api.AgentConversationRetentionDays})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("keep run workspace: it was not reserved")
+	}
 	if err != nil {
 		return fmt.Errorf("keep run workspace: %w", err)
-	}
-	if n != 1 {
-		return errors.New("keep run workspace: it was not reserved")
 	}
 	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
 	if err != nil {
 		return fmt.Errorf("read plan: %w", err)
+	}
+	if conversationID != "" {
+		return s.recordConversationWorkspace(ctx, tx, accountID, conversationID, runID, api.Plan(plan))
 	}
 	kept := 0
 	if p := api.Plan(plan); p.Valid() {

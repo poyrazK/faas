@@ -288,7 +288,9 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now)
+	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
+		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now, anonymous)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
 		return
@@ -299,7 +301,8 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{Scope: key.Scope(), Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment,
-		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source})
+		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source,
+		Anonymous: anonymous, AnonymousQuota: api.Plan(acct.Plan).AnonymousEventsPerMonth()})
 	if err != nil {
 		s.log.Error("analytics events ingest", "err", err, "environment", key.EnvironmentID)
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
@@ -464,7 +467,7 @@ func analyticsIngestOriginProblem(w http.ResponseWriter, r *http.Request, key st
 
 // analyticsIngestEvents resolves customer references, drops reserved and
 // invalid events and returns the rest with the invalid count.
-func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []api.IngestEvent, now time.Time) ([]state.FlagConversionEvent, int, error) {
+func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []api.IngestEvent, now time.Time, anonymous bool) ([]state.FlagConversionEvent, int, error) {
 	refs := []string{}
 	for _, e := range in {
 		if e.CustomerID == "" && e.CustomerRef != "" {
@@ -490,6 +493,6 @@ func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []a
 		}
 		flat = append(flat, ev)
 	}
-	events, invalid := validFlagEvents(flat, now)
+	events, invalid := validFlagEvents(flat, now, anonymous)
 	return events, invalid, nil
 }

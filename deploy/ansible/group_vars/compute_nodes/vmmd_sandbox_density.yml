@@ -41,9 +41,14 @@ vmmd_sandbox_freeze_drop_caches: true
 
 # vmmd_prepared_sandbox_networks (ADR-149 amendment 2026-12-21): registries-
 # and web-mode sandbox sessions claim prepared networks rendered for their
-# mode instead of building one inline. Off until measured; turning it on is
-# the owner's call.
-vmmd_prepared_sandbox_networks: false
+# mode instead of building one inline. On production 2026-12-25 that build took
+# 34-37 ms p50, overlapping the VM's launch, and every session missed the
+# cache. Sessions share the spares with apps, and a full pool drops its oldest
+# spare for a policy that has none. Apps, registries sessions and web sessions
+# each have a policy per plan, so the pool holds twelve (3 x 4 plans) instead
+# of the default four: sessions then do not push the apps' spares out.
+vmmd_prepared_sandbox_networks: true
+vmmd_prepared_networks: 12
 
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
@@ -59,9 +64,13 @@ vmmd_sandbox_cpu_slice: true
 # session VM shares a CPU core only with sessions of the same account, never
 # with an app, a daemon or another account's session. Costs nothing on an
 # idle node; on a node full of busy one-vCPU sessions of different accounts
-# it halves their CPU throughput. Sessions pick it up when they start. Off
-# until measured on a canary node; turning it on is the owner's call.
-vmmd_sandbox_core_scheduling: false
+# it halves their CPU throughput. Sessions pick it up when they start. On for
+# the nodes listed here, by the name compute_nodes stores. 2026-12-25: bhs-3
+# first (owner), measured at light load with no cost above the noise. Add
+# bhs-2.faas once bhs-3 has run it under real sessions.
+vmmd_sandbox_core_scheduling_nodes:
+  - bhs-3.faas
+vmmd_sandbox_core_scheduling: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_sandbox_core_scheduling_nodes }}"
 
 # vmmd_agent_runs (ADR-20261027090010): vmmd serves the RunAgent RPC that
 # starts agent runs and sandbox sessions; off, it refuses them with

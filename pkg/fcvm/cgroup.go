@@ -356,7 +356,7 @@ func widenSnapshotMemoryCgroup(l Lease) (func() error, error) {
 	// for, so it widens and comes back with it.
 	high, highSet := readMemoryHigh(scope)
 	if highSet {
-		if err := writeMemoryHighAt(scope, (int64(snapshotLimit)-vmMemoryHighGapMB)<<20); err != nil {
+		if err := writeMemoryHighAt(scope, int64(snapshotLimit-api.AppVMHeadroomMB(l.MemoryMaxMiB))<<20); err != nil {
 			return nil, errors.Join(fmt.Errorf("fcvm: widen snapshot memory.high for %s: %w", l.Instance, err),
 				writeMemoryMaxAt(scope, original))
 		}

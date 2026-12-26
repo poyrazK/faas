@@ -245,7 +245,7 @@ func (e *Engine) parkZeroTrafficSibling(ctx context.Context, appID, requested st
 			return v
 		}
 		dep, depErr := e.store.DeploymentByID(ctx, deploymentID)
-		v := depErr != nil || dep.Status != state.DeployLive || dep.TrafficPercent != 0 || dep.EffectiveMinInstances() > 0
+		v := depErr != nil || dep.Status != state.DeployLive || dep.TrafficPercent != 0 || dep.InCanaryAudienceStage() || dep.EffectiveMinInstances() > 0
 		routed[deploymentID] = v
 		return v
 	}

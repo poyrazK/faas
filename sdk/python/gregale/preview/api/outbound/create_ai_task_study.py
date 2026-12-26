@@ -95,8 +95,7 @@ def sync_detailed(
 ) -> Response[AITaskStudy | Problem]:
     """Pin a pair of routes and thresholds for one task type.
 
-     Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -130,8 +129,7 @@ def sync(
 ) -> AITaskStudy | Problem | None:
     """Pin a pair of routes and thresholds for one task type.
 
-     Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -160,8 +158,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskStudy | Problem]:
     """Pin a pair of routes and thresholds for one task type.
 
-     Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -193,8 +190,7 @@ async def asyncio(
 ) -> AITaskStudy | Problem | None:
     """Pin a pair of routes and thresholds for one task type.
 
-     Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write
-    scope.
+     Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

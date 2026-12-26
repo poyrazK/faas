@@ -30,6 +30,15 @@ node claude.mjs "What is the 200th prime, and what do its digits add up to?"
 change its `model` line to use another provider. Model calls and runs are billed
 by their providers.
 
+To keep the provider key on Gregale's [AI gateway](../../docs/ai-gateway.md#outside-gregale),
+use an AI access token as the API key and set the base URL:
+
+| File | Base URL |
+| --- | --- |
+| `claude.mjs` | `ANTHROPIC_BASE_URL=https://ai.gregale.dev/i/<integration-id>` |
+| `openai.mjs` | `OPENAI_BASE_URL=https://ai.gregale.dev/i/<integration-id>/v1` |
+| `vercel-ai.mjs` | `ANTHROPIC_BASE_URL=https://ai.gregale.dev/i/<integration-id>/v1` |
+
 `npm test` runs all three SDKs against a local fake server. It needs no key and
 makes no billed call.
 

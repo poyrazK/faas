@@ -6,13 +6,14 @@ VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(month)::date)
 ON CONFLICT (account_id, month) DO NOTHING;
 
 -- name: LockFlagEventUsage :one
-SELECT accepted, dropped FROM flag_event_usage
+SELECT accepted, accepted_anonymous FROM flag_event_usage
 WHERE account_id = sqlc.arg(account_id)::uuid AND month = sqlc.arg(month)::date
 FOR UPDATE;
 
 -- name: AddFlagEventUsage :one
 UPDATE flag_event_usage
-SET accepted = accepted + sqlc.arg(accepted)::bigint, dropped = dropped + sqlc.arg(dropped)::bigint
+SET accepted = accepted + sqlc.arg(accepted)::bigint, dropped = dropped + sqlc.arg(dropped)::bigint,
+    accepted_anonymous = accepted_anonymous + sqlc.arg(accepted_anonymous)::bigint
 WHERE account_id = sqlc.arg(account_id)::uuid AND month = sqlc.arg(month)::date
 RETURNING accepted, dropped;
 

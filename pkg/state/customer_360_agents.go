@@ -39,10 +39,12 @@ type Customer360AgentRuns struct {
 	ChargedMillicents int64
 }
 
-// Customer360AgentTotals is one tenant's finished runs and model spend.
+// Customer360AgentTotals is one tenant's finished runs, their model spend and
+// their measured memory-time.
 type Customer360AgentTotals struct {
 	Runs             int64
 	AICostMillicents int64
+	BillableMBMS     int64
 }
 
 var _ Customer360AgentStore = (*PgStore)(nil)
@@ -77,7 +79,7 @@ func (s *PgStore) Customer360AccountAgentRuns(ctx context.Context, accountID str
 	}
 	out := make(map[string]Customer360AgentTotals, len(rows))
 	for _, r := range rows {
-		out[issueID(r.PlatformTenantID)] = Customer360AgentTotals{Runs: r.Runs, AICostMillicents: r.AiCostMillicents}
+		out[issueID(r.PlatformTenantID)] = Customer360AgentTotals{Runs: r.Runs, AICostMillicents: r.AiCostMillicents, BillableMBMS: r.BillableMbMs}
 	}
 	return out, nil
 }

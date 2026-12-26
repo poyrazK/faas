@@ -92,8 +92,9 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 			continue
 		}
 		e.AgentRuns, e.AgentAICostMillicents = totals.Runs, totals.AICostMillicents
+		e.AgentComputeCostMillicents = api.AgentRunComputeCostMillicents(totals.BillableMBMS)
 		if e.CostCurrency == api.BillingCurrency {
-			e.CostMillicents += totals.AICostMillicents
+			e.CostMillicents += totals.AICostMillicents + e.AgentComputeCostMillicents
 		}
 	}
 	for _, r := range in.Revenue {

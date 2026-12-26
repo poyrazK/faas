@@ -260,6 +260,17 @@ vmmd's switch and the session path do not change.
   - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 2 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
 - The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
 
+## Amendment 2026-12-25: the tunnel's checks run beside the network build
+
+**Context.** A session with egress waited for the tunnel's checks, its registration and its host rules before vmmd started anything else. Production spends 35 ms (p50) and 53 ms (p95) before the network build, and those steps are part of it. The namespace build already runs beside the jail's staging, and the VMM joins it before the jailer starts.
+
+**Decision.** vmmd runs the same steps beside the namespace build, and the VMM joins both.
+
+- **Still before the boot.** No VMM process exists until the address is registered and the rules are installed, so no guest code runs without them.
+- **Still fails closed.** A refused tunnel starts no VM, does not fall back to a cold boot, and keeps its own error. The undo runs only after both have ended.
+- **Order kept elsewhere.** A wake under native recovery, or on a VMM that does not join its network, still runs them first.
+- vmmd logs their time as the phase `agent_egress`. It overlaps the other phases, so it is not part of their sum.
+
 ## Rejected alternatives
 
 - **A dedicated gateway host now.** That is the stronger isolation, and the owner chose speed. It remains a manifest change.

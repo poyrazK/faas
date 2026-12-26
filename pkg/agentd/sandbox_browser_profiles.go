@@ -39,7 +39,8 @@ type browserProfileStore interface {
 	CompleteBrowserProfileSave(ctx context.Context, saveID, sandboxID string, bytes int64, sha256 string, sealedKey []byte) error
 	DropBrowserProfileSave(ctx context.Context, saveID string) error
 	SweepableBrowserProfileSaves(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableArchive, error)
-	MarkIdleBrowserProfiles(ctx context.Context, idleDays [4]int) (int64, error)
+	WarnIdleBrowserProfiles(ctx context.Context) (int64, error)
+	MarkIdleBrowserProfiles(ctx context.Context) (int64, error)
 	SweepableBrowserProfiles(ctx context.Context, limit int) ([]agentstore.SweepableArchive, error)
 	DeleteSweptBrowserProfile(ctx context.Context, profileID string) error
 }
@@ -219,19 +220,6 @@ func deleteSealedArchive(ctx context.Context, backend storage.StorageBackend, ke
 	return errors.Join(errs...)
 }
 
-// browserProfileIdleDays is each plan's idle days; a plan without profiles
-// (0) keeps a downgraded account's profiles for the downgrade grace, so a
-// downgrade never deletes recently used profiles at once.
-func browserProfileIdleDays() [4]int {
-	days := api.SandboxBrowserProfileIdleDays
-	for i, d := range days {
-		if d <= 0 {
-			days[i] = api.SandboxBrowserProfileDowngradeGraceDays
-		}
-	}
-	return days
-}
-
 // sweepBrowserProfiles deletes replaced generations, unused reservations,
 // and profiles asked to be deleted or idle that no live session holds. An
 // archive that cannot be deleted keeps its row for the next sweep.
@@ -241,7 +229,12 @@ func (s *Sandboxes) sweepBrowserProfiles(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if _, err := store.MarkIdleBrowserProfiles(ctx, browserProfileIdleDays()); err != nil {
+	// A profile is warned about first and deleted only once that notice is
+	// SandboxBrowserProfileExpiryNoticeDays old (§2 amendment 1).
+	if _, err := store.WarnIdleBrowserProfiles(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := store.MarkIdleBrowserProfiles(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	saves, err := store.SweepableBrowserProfileSaves(ctx, time.Duration(api.SandboxSnapshotPendingSec)*time.Second, snapshotSweepBatch)

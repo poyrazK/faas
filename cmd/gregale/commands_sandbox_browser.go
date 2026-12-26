@@ -165,10 +165,19 @@ func cmdSandboxBrowserProfileList(args []string) int {
 		if p.InUseBy != "" {
 			holder = p.InUseBy
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
-			p.LastUsedAt.Local().Format(time.DateOnly), holder)
+		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  deleted if unused %-10s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
+			p.LastUsedAt.Local().Format(time.DateOnly), profileExpiry(p), holder)
 	}
 	return 0
+}
+
+// profileExpiry is the day an unused profile is deleted, or "-" while a
+// session holds it.
+func profileExpiry(p api.SandboxBrowserProfile) string {
+	if p.ExpiresAt == nil {
+		return "-"
+	}
+	return p.ExpiresAt.Local().Format(time.DateOnly)
 }
 
 // cmdSandboxBrowserProfileCreate creates an organization's empty profile;

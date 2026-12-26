@@ -37,11 +37,13 @@ from .filesystem import (
     WriteInfo,
 )
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
+from .syncrun import RunSyncedResult
 from .syncwatch import SyncWatch
 from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
 from .volume import Volume
 from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
+from .wsync import Selected as SyncSelected
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -86,6 +88,7 @@ __all__ = [
     "Pty",
     "PtySize",
     "RateLimitException",
+    "RunSyncedResult",
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
@@ -103,6 +106,7 @@ __all__ = [
     "SyncConflictException",
     "SyncPlannedOp",
     "SyncResult",
+    "SyncSelected",
     "SyncSide",
     "SyncWatch",
     "CheckpointInfo",

@@ -80,8 +80,9 @@ their own, even in `allow` mode:
 
 - it can still read: snapshots, screenshots, scrolling, files in a sandbox,
   `web_fetch` and `gregale_browse`;
-- a call that acts, such as a click, typed text, a navigation or a sandbox
-  command, waits for your approval.
+- a call that acts, such as a click, typed text, a navigation, a sandbox
+  command, or opening a browser session that accepts every dialog, waits for
+  your approval.
 
 A run counts as having read outside content after any web, browser or
 desktop result, or after it opens a sandbox with `network: web`. A run
@@ -181,6 +182,23 @@ Content is deleted after 7 days, even when the timeline stays longer. Each side
 of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
 events continue without content, and `content_dropped` counts them.
 
+## When a run's machine is lost
+
+If the machine under a run fails, Gregale starts the run again from the beginning,
+once, after about 30 seconds and on another machine when there is one. The run keeps its ID, `attempt` becomes 2,
+and its timeline shows a second `queued` event with the `reason`. It gets its full
+timeout again. Both attempts share its model spend cap and its tool call budget.
+
+This happens only if the run cannot have changed anything outside its machine. A
+run that has clicked in a browser, run a sandbox command, called a connection's tool
+that you have not marked read-only, or made a model call with a remote MCP server
+fails with `transport_failed` or `lease_lost` instead, and you decide whether to start
+it again. So does a workflow step's run when a whole new attempt no longer fits in the
+step's timeout.
+
+A run that ends by itself, times out or runs out of memory is not started again.
+To pick it up from its files, continue it.
+
 ## Results of a run that did not succeed
 
 When partial results are available, a run that failed, timed out or was cancelled
@@ -211,6 +229,8 @@ The same happens with a preset when the earlier run ended before it called a mod
 
 - `continue_from` needs a `prompt`. The version, tenant, checkout and GitHub
   target come from the earlier run, and so do its inputs unless you send new ones.
+- If the earlier run ended with `budget_exhausted`, send a larger
+  `ai_budget_millicents` too. It is the new run's own cap.
 - The earlier run must have ended; how does not matter. It can be continued more
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.

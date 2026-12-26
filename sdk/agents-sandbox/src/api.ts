@@ -39,6 +39,8 @@ export type SandboxPortView = {
   /** The port's public TCP port and its host:port, when it holds one. */
   tcp_public_port?: number;
   tcp_address?: string;
+  /** The only client addresses the port answers, when it is restricted. */
+  allowed_ips?: string[];
 };
 
 /** An RFC 7807 problem from the API. */

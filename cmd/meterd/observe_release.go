@@ -176,6 +176,17 @@ func (r *observeRelease) flagNotifications(ctx context.Context, n state.FlagNoti
 	return r.allows("flag-notifications", platformflags.Subject{AccountID: n.AccountID, Plan: string(owner.plan), OrgID: orgID})
 }
 
+// agentSchedules reports whether the email about an app's scheduled agents is
+// still sent: the app's owner is live and has hosted agents. A failed read
+// skips the agent for this pass; the next one looks again, so nothing is lost.
+func (r *observeRelease) agentSchedules(ctx context.Context, accountID, appID string) bool {
+	owner, err := r.owner(ctx, accountID, appID)
+	if err != nil || !owner.live {
+		return false
+	}
+	return r.allows("agents", platformflags.Subject{AccountID: accountID, Plan: string(owner.plan), OrgID: owner.orgID})
+}
+
 // allows decides a capability's flag for subject. A hand-written flag no
 // operator has written yet falls back, in apid, to an environment gate meterd
 // cannot read; apid already checked it when the rule or check was created, so

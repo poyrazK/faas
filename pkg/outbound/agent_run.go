@@ -1,8 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -45,6 +48,101 @@ type AgentRunSpendLedger interface {
 	SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error
 	// ReleaseAgentRunSpend drops a reservation that never settled.
 	ReleaseAgentRunSpend(ctx context.Context, leaseID string) error
+	// MarkAgentRunActed records a call that can act at the provider. live is
+	// false when the run no longer runs under the identity's lease.
+	MarkAgentRunActed(ctx context.Context, run AgentRunIdentity) (live bool, err error)
+}
+
+// noteAgentRunAction marks the run before a model call that can act outside
+// it leaves the gateway, and refuses the call when it cannot.
+func (h *Handler) noteAgentRunAction(ctx context.Context, w http.ResponseWriter, run AgentRunIdentity, acts bool) bool {
+	if !acts {
+		return true
+	}
+	live, err := h.AgentRunSpend.MarkAgentRunActed(ctx, run)
+	if err != nil {
+		writeProblem(w, http.StatusServiceUnavailable, "outbound_agent_run_authorization_unavailable", "Agent run outbound authorization is unavailable", "1")
+		return false
+	}
+	if !live {
+		writeProblem(w, http.StatusForbidden, "outbound_agent_run_not_authorized", "This agent run is not authorized for the outbound integration", "")
+		return false
+	}
+	return true
+}
+
+// modelCallActs reports whether a run's provider call may do more than
+// answer (ADR-20261224110000): the provider can call an MCP server itself,
+// run a stored prompt with tools of its own, or change what the account
+// keeps there. A body the gateway did not read may do any of these.
+func modelCallActs(r *http.Request, plan *aiCallPlan, ai *aiRequest, deferred bool) bool {
+	if deferred { // a batch or a realtime session: its tools are not in this request
+		return true
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return false
+	}
+	if plan == nil || plan.unmetered {
+		return true
+	}
+	if !plan.endpoint.metered() {
+		return !aiWriteOnlyAsks(plan.path)
+	}
+	if ai == nil {
+		return plan.hasBody
+	}
+	return bodyActs(ai.body)
+}
+
+// aiWriteOnlyAsks reports a free write (aiWriteFree) that changes nothing at
+// the provider: it counts tokens, moderates or polls. The others upload,
+// cancel, or edit what the account keeps there.
+func aiWriteOnlyAsks(path string) bool {
+	switch _, verb := modelAndVerb(path); verb {
+	case "countTokens", "computeTokens", "fetchPredictOperation":
+		return true
+	}
+	return matchesAnySegments(apiSegments(path), [][]string{{"moderations"}, {"responses", "input_tokens"},
+		{"messages", "count_tokens"}, {"model", "*", "count-tokens"}})
+}
+
+// bodyActs looks for what lets the provider do more than answer: MCP
+// servers, OpenAI's stored prompts and conversations, which a call extends,
+// and Gemini's cached content, which can hold tools the call does not show.
+func bodyActs(body []byte) bool {
+	var call map[string]json.RawMessage
+	if json.Unmarshal(body, &call) != nil {
+		return true
+	}
+	if anySet(call, "mcp_servers", "mcpServers", "conversation", "cachedContent", "cached_content") {
+		return true
+	}
+	// OpenAI's stored prompt is an object; a completion's prompt is text.
+	if bytes.HasPrefix(call["prompt"], []byte("{")) {
+		return true
+	}
+	raw, ok := call["tools"]
+	if !ok || string(raw) == "null" {
+		return false
+	}
+	var tools []map[string]json.RawMessage
+	if json.Unmarshal(raw, &tools) != nil {
+		return true
+	}
+	for _, tool := range tools {
+		if anySet(tool, "mcp_servers", "mcpServers") || bytes.HasPrefix(tool["type"], []byte(`"mcp`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// anySet reports that object gives one of keys a value.
+func anySet(object map[string]json.RawMessage, keys ...string) bool {
+	return slices.ContainsFunc(keys, func(key string) bool {
+		raw, ok := object[key]
+		return ok && string(raw) != "null" && string(raw) != "[]" && string(raw) != `""`
+	})
 }
 
 // authorizeAgentRun checks the run's lease and grant for this integration,

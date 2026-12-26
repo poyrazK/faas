@@ -533,6 +533,12 @@ func (p *Progression) circuitBreakerReady(ctx context.Context, row CanaryRow, st
 	}
 	elapsed := now.Sub(row.CanaryStepStarted)
 	beforeTimer := elapsed < stage.Duration
+	if stage.Audience != nil && observation.HasStable && decision.Action != CircuitBreakerAbort {
+		if beforeTimer {
+			return true, nil
+		}
+		return p.audienceStageReady(ctx, row, decision, observation, gateResults, since, now, stats)
+	}
 	switch decision.Action {
 	case CircuitBreakerAdvance:
 		rule := circuitBreakerRule(decision)

@@ -3465,6 +3465,21 @@ func ErrAdmissionRefused(observedCents, capCents int64) *Problem {
 		WithDocs(docsBase + "/billing#spend-cap")
 }
 
+// ErrSandboxSpendCapReached refuses a new or resumed sandbox session, or a
+// new agent run, for an account whose month reached its spend cap
+// (ADR-20261214155209 amendment 4). It carries ErrAdmissionRefused's code,
+// status and limit fields, so a client handles both alike.
+func ErrSandboxSpendCapReached(observedCents, capCents int64) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodeAdmissionRefused,
+		"Spend cap reached",
+		fmt.Sprintf(
+			"Current-month overage is %d cents; configured cap is %d cents. "+
+				"Raise the cap (`gregale billing spend-cap`) to start sandboxes and agent runs again, or wait for next month.",
+			observedCents, capCents)).
+		WithLimit(capCents, observedCents).
+		WithDocs(docsBase + "/billing#spend-cap")
+}
+
 // ErrAccountSuspended is the shared execution-boundary response for an
 // account whose lifecycle forbids new or existing workload capacity. Past-due
 // accounts remain active during their grace period; callers use Account.Active
@@ -5146,7 +5161,7 @@ func ErrPlanEventSubscriptionQuota(plan Plan, scope string, limit, observed int)
 		fmt.Sprintf("%s plan caps enabled event subscriptions at %d for %s; this deploy would leave %d. Remove event_triggers from gregale.yaml to add others.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
-		WithDocs(docsBase + "/events#subscription-limits")
+		WithDocs(docsBase + "/events#subscription-limits-and-removal")
 }
 
 // ErrEventSubscriptionFilterTooLarge is the 422 for an event_triggers filter

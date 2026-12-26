@@ -98,7 +98,7 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Record one immutable terminal event.
 
-     Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.
+     Record one immutable terminal event. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -138,7 +138,7 @@ def sync(
 ) -> Any | Problem | None:
     """Record one immutable terminal event.
 
-     Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.
+     Record one immutable terminal event. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -173,7 +173,7 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Record one immutable terminal event.
 
-     Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.
+     Record one immutable terminal event. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -211,7 +211,7 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Record one immutable terminal event.
 
-     Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.
+     Record one immutable terminal event. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

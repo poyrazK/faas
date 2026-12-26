@@ -360,12 +360,12 @@ func (d *sandboxDev) runCommand(ctx context.Context) int {
 func followSandboxDevCommand(ctx context.Context, session *sandboxSessionConnection, handle string, opts *sandboxLogOptions) (int, error) {
 	failed := 0
 	for {
-		at := *opts
+		stdout, stderr := opts.stdoutOffset, opts.stderrOffset
 		code, err := readSandboxLogs(ctx, session, handle, opts)
 		if err == nil || ctx.Err() != nil {
 			return code, err
 		}
-		if at != *opts {
+		if stdout != opts.stdoutOffset || stderr != opts.stderrOffset {
 			failed = 0
 		}
 		var apiErr *api.APIError

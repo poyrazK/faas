@@ -1,0 +1,19 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { AITaskCIEvidence } from './AITaskCIEvidence.js';
+import type { AITaskConfig } from './AITaskConfig.js';
+/**
+ * Arms, split and stop rules of a task rollout.
+ */
+export type AITaskRolloutConfig = (AITaskConfig & {
+  deployment_id: string;
+  prompt_id: string;
+  prompt_version: number;
+  enrollment_minutes: number;
+  success_rule: string;
+  comparison_id?: string;
+  ci?: AITaskCIEvidence;
+});
+

@@ -10,6 +10,33 @@ import (
 // run Checks again. It is not published as a platform event.
 const GitHubCheckRerunEventType = "check.rerequested"
 
+// GitHubPushEventType is the type githubd gives a push to a branch. Like a
+// re-run it only reaches sandbox jobs and is not published.
+const GitHubPushEventType = "push"
+
+// GitHubPushEvent names a branch's new head commit.
+type GitHubPushEvent struct {
+	InstallationID int64                 `json:"installation_id"`
+	Repository     GitHubEventRepository `json:"repository"`
+	Branch         string                `json:"branch"`
+	HeadSHA        string                `json:"head_sha"`
+}
+
+func (e GitHubPushEvent) Validate() error {
+	invalid := func(why string) error { return fmt.Errorf("%w: %s", ErrGitHubEventInvalid, why) }
+	switch {
+	case e.InstallationID <= 0:
+		return invalid("installation_id is required")
+	case !validAgentRepository(e.Repository.FullName) || e.Repository.ID <= 0:
+		return invalid("repository needs an ID and owner/name")
+	case e.Branch == "" || !gitHubEventText(e.Branch, gitHubEventNameMaxBytes):
+		return invalid(fmt.Sprintf("branch must be UTF-8 text of at most %d bytes", gitHubEventNameMaxBytes))
+	case !agentCommit.MatchString(e.HeadSHA):
+		return invalid("head_sha must be a full commit SHA")
+	}
+	return nil
+}
+
 // GitHubCheckRerunEvent asks to run a commit's sandbox jobs again
 // (ADR-20261223224611 §3): one Check's, or without RunID all of them.
 type GitHubCheckRerunEvent struct {

@@ -29,8 +29,8 @@ func newPullRequestRuns(t *testing.T, definitions ...string) *pullRequestRuns {
 		if _, err := f.PutSandboxJobDefinition(t.Context(), account, name, api.CreateSandboxJobRequest{Command: []string{"make", name}}); err != nil {
 			t.Fatal(err)
 		}
-		trigger := api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
-		if err := f.PutSandboxJobPullRequestTrigger(t.Context(), account, name, triggerRepositoryID, trigger, 32); err != nil {
+		trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}
+		if err := f.PutSandboxJobTrigger(t.Context(), account, name, triggerRepositoryID, trigger, 32); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -348,4 +348,105 @@ func TestSandboxJobPullRequestRerunLimit(t *testing.T) {
 	if ci, lint := f.outcome("ci", a), f.outcome("lint", a); ci != "waiting/-//1" || lint != "done/failure/SandboxJobPullRequestRunsWaitingMax/1" {
 		t.Fatalf("runs are %s and %s", ci, lint)
 	}
+}
+
+func TestSandboxJobPushRuns(t *testing.T) {
+	f := newPullRequestRuns(t, "ci", "lint")
+	ctx, a, b, c := t.Context(), pullRequestSHA("a"), pullRequestSHA("b"), pullRequestSHA("c")
+	trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, PushBranches: []string{"main", "next"}, SkipPullRequests: true}
+	f.ok(f.PutSandboxJobTrigger(ctx, account, "ci", triggerRepositoryID, trigger, 32))
+	push := func(sha, branch string) {
+		f.record(sha, func(e *agents.SandboxJobPullRequestEvent) { e.Number, e.BaseBranch, e.PushBranch = 0, "", branch })
+	}
+	push(a, "topic")
+	if n := f.count(); n != 0 {
+		t.Fatalf("%d runs for a branch no trigger names", n)
+	}
+	f.record(a, nil)
+	if n := f.count(); n != 1 {
+		t.Fatalf("a pull request made %d runs, want only lint's", n)
+	}
+	_, err := f.pool.Exec(ctx, `DELETE FROM sandbox_job_pull_request_runs`)
+	f.ok(err)
+
+	// One commit on two branches is two runs.
+	push(a, "next")
+	push(a, "main")
+	push(a, "main")
+	if n := f.count(); n != 2 {
+		t.Fatalf("%d runs, want one per branch", n)
+	}
+	next, main := f.claim(), f.claim()
+	if next.Branch != "next" {
+		next, main = main, next
+	}
+	if main.Branch != "main" || main.Number != 0 || main.HeadSHA != a {
+		t.Fatalf("claimed %+v", main)
+	}
+	job := f.start(main)
+
+	// A newer push waits for the job, however long it takes, and replaces only
+	// what has not started.
+	push(b, "main")
+	second := f.claim()
+	push(c, "main")
+	third := f.claim()
+	_, err = f.pool.Exec(ctx, `UPDATE sandbox_job_pull_request_runs SET recorded_at=now()-interval '2 hours' WHERE id=$1`, third.RunID)
+	f.ok(err)
+	if live, err := f.ReplaceSandboxJobPullRequestRuns(ctx, third); err != nil || live != 2 {
+		t.Fatalf("%d live runs %v, want the job and the older push", live, err)
+	}
+	f.ok(f.DelaySandboxJobPullRequestRun(ctx, second, time.Minute, ""))
+	if stopped := f.claimAfter(second.RunID); stopped.StopReason != agents.SandboxJobPullRequestSuperseded {
+		t.Fatalf("the older push is %+v", stopped)
+	} else {
+		f.ok(f.FinishSandboxJobPullRequestRun(ctx, stopped, agents.SandboxJobPullRequestCancelled, stopped.StopReason))
+	}
+	if live, err := f.ReplaceSandboxJobPullRequestRuns(ctx, third); err != nil || live != 1 {
+		t.Fatalf("%d live runs %v, want the job", live, err)
+	}
+	f.ok(f.DelaySandboxJobPullRequestRun(ctx, third, 0, ""))
+	if waited := f.claimAfter(third.RunID); waited.Age > time.Minute {
+		t.Fatalf("waiting for the job counted %s against the run", waited.Age)
+	}
+	f.endJob(job, api.SandboxJobSucceeded)
+	ended := f.claimAfter(main.RunID)
+	if ended.StopReason != "" {
+		t.Fatalf("a push stopped the running job: %+v", ended)
+	}
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, ended, agents.SandboxJobPullRequestSuccess, ""))
+
+	// A commit pushed back while its run stops runs after all.
+	d := pullRequestSHA("d")
+	push(d, "main")
+	fourth := f.claimNamed(d)
+	if live, err := f.ReplaceSandboxJobPullRequestRuns(ctx, fourth); err != nil || live != 1 {
+		t.Fatalf("%d live runs %v, want the waiting push", live, err)
+	}
+	push(c, "main")
+	stopping := f.claimAfter(third.RunID)
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, stopping, agents.SandboxJobPullRequestCancelled, stopping.StopReason))
+	if got := f.outcome("ci", c); got != "waiting/-//1" {
+		t.Fatalf("the commit pushed back is %s", got)
+	}
+}
+
+// claimNamed claims the run of a commit now.
+func (f *pullRequestRuns) claimNamed(sha string) agents.SandboxJobPullRequestRun {
+	f.t.Helper()
+	var id string
+	f.ok(f.pool.QueryRow(f.t.Context(), `SELECT id FROM sandbox_job_pull_request_runs WHERE head_sha=$1`, sha).Scan(&id))
+	return f.claimAfter(id)
+}
+
+// claimAfter claims one named run now.
+func (f *pullRequestRuns) claimAfter(id string) agents.SandboxJobPullRequestRun {
+	f.t.Helper()
+	_, err := f.pool.Exec(f.t.Context(), `UPDATE sandbox_job_pull_request_runs SET next_at=CASE WHEN id=$1 THEN now() ELSE now()+interval '1 hour' END`, id)
+	f.ok(err)
+	run := f.claim()
+	if run.RunID != id {
+		f.t.Fatalf("claimed %s, want %s", run.RunID, id)
+	}
+	return run
 }

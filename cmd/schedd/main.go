@@ -1971,6 +1971,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}).
 		WithSandboxEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
 			return engine.StopSandboxForEgressAbuse(ctx, agentstore.New(pool), row.InstanceID, reason, observed, limit)
+		}).
+		// ADR-20261214155209 amendment 5: a sandbox VM's transmitted bytes
+		// count as its account's egress; apid meters what is recorded here.
+		WithSandboxEgressUsageHandler(func(ctx context.Context, u instancestats.SandboxEgressUsage) error {
+			_, err := agentstore.New(pool).RecordSandboxEgress(ctx, agentstore.SandboxEgressReading{SandboxID: u.SandboxID, NodeID: u.NodeID,
+				TxBytes: u.TxBytes, InternalTxBytes: u.InternalTxBytes, ObservedAt: u.ObservedAt})
+			return err
 		})
 	// ADR-20261112120603: config load already validated the mode.
 	if mode, _ := sched.ParseCPUAbuseMode(cfg.CPUAbuseMode); mode != sched.CPUAbuseOff && mode != "" {

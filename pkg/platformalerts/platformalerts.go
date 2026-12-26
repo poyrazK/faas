@@ -120,6 +120,9 @@ func (w *Worker) Tick(ctx context.Context) {
 		if err := w.DetectFailingChecks(ctx); err != nil && ctx.Err() == nil {
 			w.log().Warn("platform alerts: failing check detection failed", "err", err)
 		}
+		if err := w.DetectFailedRollbacks(ctx); err != nil && ctx.Err() == nil {
+			w.log().Warn("platform alerts: failed rollback detection failed", "err", err)
+		}
 	}
 	if err := w.SendDue(ctx); err != nil && ctx.Err() == nil {
 		w.log().Warn("platform alerts: send failed", "err", err)
@@ -421,15 +424,20 @@ func message(n state.PlatformAlertNotice, app state.App, dashboardURL string) (s
 			fmt.Fprintf(&b, "Last run: status %d %s\n", d.LastStatus, d.LastError)
 		}
 		fmt.Fprintf(&b, "\nFind out why:\n  gregale debug status %s\n  gregale logs %s --since 30m\n\n", app.Slug, app.Slug)
-		fmt.Fprintf(&b, "Gregale sends this at most once a day per check, and not for a check with its own alert rule:\n  gregale alert add --app %s --metric synthetic_check_consecutive_failures --synthetic-check %s ...\n", app.Slug, n.SubjectID)
+		fmt.Fprintf(&b, "Gregale sends this at most once a day per check, and not for a check with its own consecutive-failures rule:\n  gregale alert add --app %s --metric synthetic_check_consecutive_failures --synthetic-check %s ...\n", app.Slug, n.SubjectID)
 	case state.PlatformAlertSLOBurn:
 		var d sloBurnDetail
 		_ = json.Unmarshal(n.Detail, &d)
+		if d.WindowDays <= 0 {
+			d.WindowDays = 30
+		}
 		subject = fmt.Sprintf("Gregale: SLO %s on %s is burning its error budget %.0fx too fast", d.Name, app.Slug, d.BurnRate)
-		fmt.Fprintf(&b, "The SLO %s (objective %.2f%%) on %s is spending its error budget %.1f times faster than it can sustain. At this rate a 30-day budget is gone in about %s.\n\n",
-			d.Name, d.Objective, app.Slug, d.BurnRate, budgetLeft(d.BurnRate))
+		fmt.Fprintf(&b, "The SLO %s (objective %.2f%%) on %s is spending its error budget %.1f times faster than it can sustain. At this rate its %d-day budget is gone in about %s.\n\n",
+			d.Name, d.Objective, app.Slug, d.BurnRate, d.WindowDays, budgetLeft(d.BurnRate, d.WindowDays))
 		fmt.Fprintf(&b, "Find out why:\n  gregale debug status %s\n  gregale logs %s --since 1h --level error\n\n", app.Slug, app.Slug)
-		fmt.Fprintf(&b, "Gregale sends this at most once a day per SLO, and not for an SLO with its own alert rule:\n  gregale alert add --app %s --metric slo_budget_burn --slo %s ...\n", app.Slug, n.SubjectID)
+		fmt.Fprintf(&b, "Gregale sends this at most once a day per SLO, and not for an SLO with its own burn rule:\n  gregale alert add --app %s --metric slo_budget_burn --slo %s ...\n", app.Slug, n.SubjectID)
+	case state.PlatformAlertRollbackFailed:
+		subject = rollbackFailedMessage(&b, n, app)
 	default:
 		return "", "", false
 	}

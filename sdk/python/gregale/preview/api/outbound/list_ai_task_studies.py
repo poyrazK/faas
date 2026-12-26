@@ -87,7 +87,7 @@ def sync_detailed(
 ) -> Response[AITaskStudyList | Problem]:
     """List the active studies for this app.
 
-     List the active studies for this app. Private pilot. Requires MFA and read scope.
+     List the active studies for this app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -118,7 +118,7 @@ def sync(
 ) -> AITaskStudyList | Problem | None:
     """List the active studies for this app.
 
-     List the active studies for this app. Private pilot. Requires MFA and read scope.
+     List the active studies for this app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskStudyList | Problem]:
     """List the active studies for this app.
 
-     List the active studies for this app. Private pilot. Requires MFA and read scope.
+     List the active studies for this app. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -173,7 +173,7 @@ async def asyncio(
 ) -> AITaskStudyList | Problem | None:
     """List the active studies for this app.
 
-     List the active studies for this app. Private pilot. Requires MFA and read scope.
+     List the active studies for this app. Requires MFA and read scope.
 
     Args:
         slug (str):
