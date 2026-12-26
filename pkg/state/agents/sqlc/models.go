@@ -225,6 +225,43 @@ type AgentConversationToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentCustomerEmail struct {
+	TenantID         pgtype.UUID
+	AccountID        pgtype.UUID
+	Email            string
+	Runs             string
+	ConfirmSha256    pgtype.Text
+	ConfirmExpiresAt pgtype.Timestamptz
+	ConfirmedAt      pgtype.Timestamptz
+	StopToken        pgtype.Text
+	CountDay         pgtype.Date
+	ConfirmsSent     int32
+	NoticesSent      int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerSchedule struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	TenantID     pgtype.UUID
+	AgentID      pgtype.UUID
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	DueAt        pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	LastRunID    pgtype.UUID
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type AgentCustomerSetting struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -713,6 +750,8 @@ type AgentOfferRevision struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 	CreatedAt                  pgtype.Timestamptz
 }
 
@@ -983,6 +1022,7 @@ type AgentRunCharge struct {
 type AgentRunChargeQueue struct {
 	RunID         pgtype.UUID
 	MaxMillicents int64
+	Trial         bool
 }
 
 type AgentRunChargeWaiver struct {
@@ -1031,6 +1071,15 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunNotice struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Attempts  int32
+	NextAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 type AgentRunOutput struct {
@@ -2490,6 +2539,14 @@ type StoredWorkflow struct {
 	Name      string
 	Draft     []byte
 	Published []byte
+}
+
+type TenantConnection struct {
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Provider         string
+	Scopes           []string
+	State            string
 }
 
 type UsageMinute struct {
