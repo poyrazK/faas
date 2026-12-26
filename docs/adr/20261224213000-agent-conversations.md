@@ -137,3 +137,15 @@ saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around
 
 With both, the same test took 1.5–1.7 s for a Claude Code turn and 0.6–0.7 s for the script
 (medians of three runs), about 20 ms of either outside the VM.
+
+## Amendment 2 (2026-12-26): a stop takes effect at once
+
+On production (rc.423) a stopped turn's VM ran for another 10 s: agentd read a requested
+cancel only when it renewed the run's lease, every third of its 30 s. The user waited, and
+the harness could go on calling its model.
+
+Asking a started run to cancel now sends `agent_run_cancel_requested` with the run's id, in
+the transaction that records the request. The agentd that drives the run renews its lease
+at once, sees the request and stops the run, also while it still prepares the run's
+checkout. The renewal stays the fallback, for a lost notification and for an apid that does
+not send it yet. It applies to every agent run, not only to turns.
