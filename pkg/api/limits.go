@@ -13465,6 +13465,21 @@ const (
 	AgentCustomerEmailConfirmsPerDay       = 5
 	AgentCustomerEmailConfirmsPerSellerDay = 200
 	AgentCustomerEmailConfirmTTLSec        = 24 * 3600
+	// One upload a customer sends along with a run or a conversation holds at
+	// most FilesMax files of FileBytesMax together. It is deleted FileTTLSec
+	// after its last use, or with its conversation. FileBytesPerTenant bounds
+	// what one customer has stored.
+	AgentCustomerFilesMax                 = 10
+	AgentCustomerFileBytesMax       int64 = 25 << 20
+	AgentCustomerFileBytesPerTenant int64 = 250 << 20
+	AgentCustomerFileTTLSec               = 24 * 3600
+	AgentCustomerFileNameMaxBytes         = 200
+	// AgentCustomerUploadsPerMinute bounds one customer's uploads on one
+	// control-plane host.
+	AgentCustomerUploadsPerMinute = 10
+	// AgentCustomerConversationsMax bounds the open conversations one customer
+	// holds itself.
+	AgentCustomerConversationsMax = 50
 	// AgentSellerPageLogoMaxBytes and ...MaxPixels bound the logo on the page.
 	AgentSellerPageLogoMaxBytes  = 256 << 10
 	AgentSellerPageLogoMaxPixels = 2048
@@ -13495,6 +13510,10 @@ var (
 	// AgentCustomerStartsPerTenantPerDay caps the runs one platform tenant
 	// starts itself per UTC day; a tenant plan can lower it per agent.
 	AgentCustomerStartsPerTenantPerDay = [4]int{0, 50, 500, 5_000}
+
+	// AgentCustomerFileBytesPerAccount caps what all of an account's
+	// customers have stored for their runs.
+	AgentCustomerFileBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
 
 	// AgentsPerManifest caps the agents one gregale.yaml declares
 	// (ADR-20261223120000).

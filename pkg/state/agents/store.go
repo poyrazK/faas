@@ -180,6 +180,9 @@ type VersionSpec struct {
 	// Rollout has the version take only a share of the runs at first
 	// (ADR-20261223120000 §11). Only a deploy sets it.
 	Rollout *api.AgentRolloutSettings `json:",omitempty"`
+	// Offer sells the agent to platform tenants while its app has the version
+	// released (ADR-20261222164500 amendment 9). Only a deploy sets it.
+	Offer *OfferSpec `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
@@ -259,13 +262,16 @@ type AdmitLimits struct {
 	QueuedMax     int
 	TimeoutMaxSec int
 	RAMMBMax      int
+	// CustomerStartsPerDay is how many runs one tenant starts itself.
+	CustomerStartsPerDay int
 }
 
 // PlanLimits are plan's admission limits, from pkg/api/limits.go.
 func PlanLimits(plan api.Plan) AdmitLimits {
 	idx := plan.PlanIndex()
 	return AdmitLimits{RunsPerDay: api.AgentRunsPerDay[idx], QueuedMax: api.AgentRunQueuedPerAccount[idx],
-		TimeoutMaxSec: api.AgentRunTimeoutMaxSec[idx], RAMMBMax: api.AgentRunRAMMBMax[idx]}
+		TimeoutMaxSec: api.AgentRunTimeoutMaxSec[idx], RAMMBMax: api.AgentRunRAMMBMax[idx],
+		CustomerStartsPerDay: api.AgentCustomerStartsPerTenantPerDay[idx]}
 }
 
 // Admission is a run to admit.
@@ -282,7 +288,8 @@ type Admission struct {
 	Prompt       *string
 	Inputs       json.RawMessage
 	Checkout     *Checkout
-	// Source is a dev run's working files; only AdmitDevRun takes one.
+	// Source is a dev run's working files, which only AdmitDevRun takes, or
+	// what a customer sent along, which admission fills in.
 	Source *RunSource
 	// Context is the agent context whose drives the run's VM gets.
 	Context *RunContext
@@ -497,6 +504,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
 		}
 	}
+	var offer []byte
+	if spec.Offer != nil {
+		if offer, err = json.Marshal(spec.Offer); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode offer: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -508,7 +521,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -730,6 +743,10 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 		if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
 			return "", err
 		}
+		var err error
+		if a.Source, err = s.customerSource(ctx, tx, a, offer); err != nil {
+			return "", err
+		}
 	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
@@ -915,7 +932,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 			return "", fmt.Errorf("queue agent run charge: %w", err)
 		}
 	}
-	if a.Customer != nil {
+	if a.Customer != nil && !a.Customer.Chat {
 		if err := s.q.QueueAgentRunNotice(ctx, tx, sqlc.QueueAgentRunNoticeParams{RunID: id, AccountID: a.AccountID, TenantID: a.TenantID,
 			Scheduled: a.Customer.Scheduled}); err != nil {
 			return "", fmt.Errorf("queue run notice: %w", err)

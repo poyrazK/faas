@@ -101,6 +101,9 @@ func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared 
 			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
 				return err
 			}
+			if err := s.checkDeployedOffer(ctx, tx, t.AccountID, agent.ID, d.Spec.Offer, pins[d.Name]); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

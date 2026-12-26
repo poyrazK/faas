@@ -84,25 +84,36 @@ const CustomerDedupeKeyMaxLen = api.AgentRunDedupeKeyMaxLen - len(customerDedupe
 
 // CustomerStart marks a run its tenant starts itself.
 type CustomerStart struct {
-	StartsPerDay int
 	// CheckInputs checks the run's inputs against the schema of the offer
-	// revision it is admitted under.
+	// revision it is admitted under; nil when they were checked before.
 	CheckInputs func(schema string) error
-	// Scheduled: one of the tenant's schedules starts the run.
-	Scheduled bool
+	// FilesID is the upload the run gets, if any.
+	FilesID string
+	// Scheduled: one of the tenant's schedules starts the run. Chat: it
+	// answers a message of the tenant's conversation.
+	Scheduled, Chat bool
+}
+
+// NewCustomerRun is a run a tenant starts itself.
+type NewCustomerRun struct {
+	Agent, DedupeKey string
+	Inputs           json.RawMessage
+	// FilesID is one of the tenant's uploads; empty for none.
+	FilesID     string
+	CheckInputs func(schema string) error
 }
 
 // AdmitCustomerRun admits a run a tenant starts with its own token. The
-// customer names the agent, its inputs and a dedupe key; everything else
+// customer names the agent, its inputs, files and a dedupe key; everything else
 // comes from the offer. The inputs are untrusted, so the run starts tainted.
-func (s *Store) AdmitCustomerRun(ctx context.Context, accountID, tenantID, agent, dedupeKey string, inputs json.RawMessage, plan api.Plan,
-	checkInputs func(schema string) error) (CustomerRun, bool, error) {
+func (s *Store) AdmitCustomerRun(ctx context.Context, accountID, tenantID string, in NewCustomerRun, plan api.Plan) (CustomerRun, bool, error) {
+	dedupeKey := in.DedupeKey
 	if dedupeKey != "" {
 		dedupeKey = customerDedupePrefix + dedupeKey
 	}
-	run, existing, err := s.AdmitRun(ctx, Admission{AccountID: accountID, Agent: agent, TenantID: tenantID, Trigger: "api",
-		DedupeKey: dedupeKey, Inputs: inputs, InputUntrusted: true, Limits: PlanLimits(plan),
-		Customer: &CustomerStart{StartsPerDay: api.AgentCustomerStartsPerTenantPerDay[plan.PlanIndex()], CheckInputs: checkInputs}})
+	run, existing, err := s.AdmitRun(ctx, Admission{AccountID: accountID, Agent: in.Agent, TenantID: tenantID, Trigger: "api",
+		DedupeKey: dedupeKey, Inputs: in.Inputs, InputUntrusted: true, Limits: PlanLimits(plan),
+		Customer: &CustomerStart{CheckInputs: in.CheckInputs, FilesID: in.FilesID}})
 	if err != nil {
 		return CustomerRun{}, false, err
 	}
@@ -116,6 +127,9 @@ func (s *Store) AdmitCustomerRun(ctx context.Context, accountID, tenantID, agent
 func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, number int) error {
 	if offer.Revision == 0 || !offer.CustomerStart || offer.InputSchema == "" {
 		return ErrCustomerStartOff
+	}
+	if a.Customer.Chat && !offer.Chat {
+		return ErrCustomerChatOff
 	}
 	plan, err := s.q.GetCustomerPlanAgent(ctx, tx, sqlc.GetCustomerPlanAgentParams{AgentID: offer.AgentID, AccountID: a.AccountID, TenantID: a.TenantID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -131,8 +145,10 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if settings.StartsPaused {
 		return ErrCustomerStartsPaused
 	}
-	if err := a.Customer.CheckInputs(offer.InputSchema); err != nil {
-		return err
+	if a.Customer.CheckInputs != nil {
+		if err := a.Customer.CheckInputs(offer.InputSchema); err != nil {
+			return err
+		}
 	}
 	version, err := s.version(ctx, tx, a.AccountID, offer.AgentID, number)
 	if err != nil {
@@ -207,7 +223,7 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 	}{
 		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid},
 		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid},
-		{CustomerLimitStartsPerDay, a.Customer.StartsPerDay, int(load.TenantToday), true},
+		{CustomerLimitStartsPerDay, a.Limits.CustomerStartsPerDay, int(load.TenantToday), true},
 	} {
 		if l.applies && l.count >= l.max {
 			return &CustomerLimitError{Limit: l.name, Max: int64(l.max), Observed: int64(l.count) + 1}
@@ -335,7 +351,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
 			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
-			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections)}})
+			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat}})
 	}
 	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
 		return nil, err
@@ -388,7 +404,11 @@ type CustomerRun struct {
 	DedupeKey       string
 	Inputs          json.RawMessage
 	// Scheduled: one of the tenant's schedules started it.
-	Scheduled         bool
+	Scheduled bool
+	// ConversationID is the tenant's open conversation the run answered in.
+	ConversationID string
+	// Files are what the tenant sent along, until they are deleted.
+	Files             []SentFile
 	CancelRequestedAt *time.Time
 	QueuedAt          time.Time
 	StartedAt         *time.Time
@@ -420,7 +440,7 @@ func (s *Store) CustomerRun(ctx context.Context, accountID, tenantID, runID stri
 	if err != nil {
 		return CustomerRun{}, fmt.Errorf("read the tenant's run: %w", err)
 	}
-	return customerRunFrom(row), nil
+	return customerRunFrom(row)
 }
 
 // CustomerRuns lists up to limit of a tenant's runs of sold agents, newest
@@ -440,7 +460,11 @@ func (s *Store) CustomerRuns(ctx context.Context, accountID, tenantID, agent, be
 	}
 	out := make([]CustomerRun, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, customerRunFrom(sqlc.GetCustomerAgentRunRow(row)))
+		run, err := customerRunFrom(sqlc.GetCustomerAgentRunRow(row))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, run)
 	}
 	return out, nil
 }
@@ -496,11 +520,15 @@ func (s *Store) DecideCustomerApproval(ctx context.Context, accountID, tenantID,
 	return Approval{}, ErrApprovalNotFound
 }
 
-func customerRunFrom(row sqlc.GetCustomerAgentRunRow) CustomerRun {
+func customerRunFrom(row sqlc.GetCustomerAgentRunRow) (CustomerRun, error) {
 	run := CustomerRun{ID: row.ID, AgentName: row.AgentName, Title: row.Title, State: row.State, OutcomeCode: row.OutcomeCode.String,
 		CustomerStarted: row.CustomerStarted, CancelRequestedAt: optTime(row.CancelRequestedAt), QueuedAt: row.QueuedAt.Time,
-		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt)}
+		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt), ConversationID: row.ConversationID}
 	if row.CustomerStarted {
+		var err error
+		if run.Files, err = sentFiles(row.Files); err != nil {
+			return CustomerRun{}, err
+		}
 		run.Inputs = row.Inputs
 		run.DedupeKey, _ = strings.CutPrefix(row.DedupeKey.String, customerDedupePrefix)
 		if run.Scheduled = strings.HasPrefix(row.DedupeKey.String, scheduleDedupePrefix); run.Scheduled {
@@ -510,7 +538,7 @@ func customerRunFrom(row sqlc.GetCustomerAgentRunRow) CustomerRun {
 	if row.ChargeReason.Valid {
 		run.Charge = &CustomerRunCharge{AmountMillicents: row.ChargeMillicents.Int64, Reason: row.ChargeReason.String, Waived: row.ChargeWaived}
 	}
-	return run
+	return run, nil
 }
 
 // needsGitHubTarget reports a version whose runs must name an issue, a pull

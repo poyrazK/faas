@@ -41,6 +41,13 @@ func AgentModelOfficialOrigin(provider, origin string) bool {
 	return u.Scheme == "https" && u.User == nil && strings.EqualFold(u.Host, host) && (path == "" || path == "/v1")
 }
 
+// Whether a customer sends files along with a run or a conversation.
+const (
+	AgentOfferFilesNone     = "none"
+	AgentOfferFilesOptional = "optional"
+	AgentOfferFilesRequired = "required"
+)
+
 // Agent offer problem and warning codes.
 const (
 	CodeAgentOfferNotFound      = "agent_offer_not_found"
@@ -101,6 +108,12 @@ type AgentOfferRequest struct {
 	// Connections are the accounts at a provider the agent works on. A
 	// customer connects them before it starts the agent.
 	Connections []AgentOfferConnection `json:"connections,omitempty"`
+	// Files is none (the default), optional or required: whether a customer
+	// sends files along, which the run finds in /input/repo.
+	Files string `json:"files,omitempty"`
+	// Chat lets customers hold conversations with the agent. Each message is
+	// one run, and is charged as one.
+	Chat bool `json:"chat,omitempty"`
 }
 
 // AgentOfferConnection is one provider account an offered agent needs, and
@@ -133,10 +146,15 @@ type AgentOffer struct {
 	CustomerStart    bool                   `json:"customer_start"`
 	TrialRuns        int                    `json:"trial_runs"`
 	Connections      []AgentOfferConnection `json:"connections,omitempty"`
-	Revision         int                    `json:"revision"`
-	CreatedAt        time.Time              `json:"created_at"`
-	RevisedAt        time.Time              `json:"revised_at"`
-	Warnings         []AgentOfferWarning    `json:"warnings,omitempty"`
+	Files            string                 `json:"files"`
+	Chat             bool                   `json:"chat"`
+	// ManagedVersion is the released agent version whose gregale.yaml sets
+	// the offer; absent for an offer made through the API.
+	ManagedVersion *int                `json:"managed_version,omitempty"`
+	Revision       int                 `json:"revision"`
+	CreatedAt      time.Time           `json:"created_at"`
+	RevisedAt      time.Time           `json:"revised_at"`
+	Warnings       []AgentOfferWarning `json:"warnings,omitempty"`
 }
 
 type AgentOfferWarning struct {

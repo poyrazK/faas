@@ -267,7 +267,7 @@ func (s *Service) runDueSchedule(ctx context.Context, store Store, d agentstore.
 // scheduleOutcome starts the run of a due schedule and decides what is next.
 func (s *Service) scheduleOutcome(ctx context.Context, store Store, d agentstore.DueSchedule, now, next time.Time) agentstore.ScheduleOutcome {
 	failures := d.Failures
-	switch last := customerRunState(d.LastRunState, d.LastRunOutcome); last {
+	switch last := agentstore.CustomerRunState(d.LastRunState, d.LastRunOutcome); last {
 	case api.CustomerRunFailed, api.CustomerRunTimedOut:
 		failures++
 	case api.CustomerRunSucceeded:

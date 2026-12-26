@@ -58,9 +58,11 @@ type Claim struct {
 	Checkout *Checkout
 	// GitHub is the issue or pull request the run is about, if any.
 	GitHub *GitHubTarget
-	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
-	// these or a checkout.
-	Source *RunSource
+	// Source is a dev run's working files (ADR-20261223120000 §7), or the
+	// files a customer sent along, which CustomerFiles names. A run has these
+	// or a checkout.
+	Source        *RunSource
+	CustomerFiles []SentFile
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -507,7 +509,7 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
-	return nil
+	return s.announceCustomerRun(ctx, tx, accountID, run, payload)
 }
 
 // Reasons a run's attempt was lost (ADR-20261224110000).
@@ -695,6 +697,10 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
+	var err error
+	if c.CustomerFiles, err = sentFiles(row.CustomerFiles); err != nil {
+		return Claim{}, err
 	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String

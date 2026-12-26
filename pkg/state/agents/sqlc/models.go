@@ -193,6 +193,8 @@ type AgentConversation struct {
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
 	VersionFixed           bool
+	CustomerStarted        bool
+	CustomerFilesID        pgtype.UUID
 }
 
 type AgentConversationDraft struct {
@@ -239,6 +241,27 @@ type AgentCustomerEmail struct {
 	NoticesSent      int32
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerFile struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Sha256    string
+	Bytes     int64
+	Files     []byte
+	ReadyAt   pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+type AgentCustomerLimitEvent struct {
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	LimitName   string
+	Agent       string
+	PeriodStart pgtype.Date
+	CreatedAt   pgtype.Timestamptz
 }
 
 type AgentCustomerSchedule struct {
@@ -734,6 +757,7 @@ type AgentOffer struct {
 	LatestRevision int32
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	ManagedVersion pgtype.Int4
 }
 
 type AgentOfferRevision struct {
@@ -752,6 +776,8 @@ type AgentOfferRevision struct {
 	CustomerStart              bool
 	TrialRuns                  int32
 	Connections                []byte
+	Files                      string
+	Chat                       bool
 	CreatedAt                  pgtype.Timestamptz
 }
 
@@ -1207,6 +1233,7 @@ type AgentVersion struct {
 	Tests                 []byte
 	ResultSchema          []byte
 	Rollout               []byte
+	Offer                 []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -1253,11 +1280,12 @@ type App struct {
 }
 
 type AppWebhook struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	Scope       string
-	Enabled     bool
-	EventFilter []string
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	Scope            string
+	Enabled          bool
+	EventFilter      []string
+	PlatformTenantID pgtype.UUID
 }
 
 type AppWebhookDelivery struct {

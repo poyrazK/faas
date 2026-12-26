@@ -421,7 +421,7 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 			if data.State == agentstore.StateRunning || data.State == agentstore.StateDelivering {
 				continue
 			}
-			item.State = customerRunState(data.State, data.OutcomeCode)
+			item.State = agentstore.CustomerRunState(data.State, data.OutcomeCode)
 		case api.AgentRunEventCancelRequested:
 		case api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed:
 			if !mine[data.ApprovalID] {
@@ -436,26 +436,8 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 	return out
 }
 
-// customerRunState is a run's state in the customer's terms. A delivery to
-// the seller's own systems is no part of what the customer bought, so a run
-// whose only failure is one succeeded, as its charge says (§3).
-func customerRunState(state, outcome string) string {
-	switch state {
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
-		return api.CustomerRunRunning
-	case agentstore.StateFailed:
-		if outcome == "delivery_failed" || outcome == "delivery_outcome_unknown" {
-			return api.CustomerRunSucceeded
-		}
-		return api.CustomerRunFailed
-	case agentstore.StateOutOfMemory:
-		return api.CustomerRunFailed
-	}
-	return state
-}
-
 func customerRunJSON(run agentstore.CustomerRun) api.CustomerAgentRun {
-	out := api.CustomerAgentRun{ID: run.ID, Agent: run.AgentName, Title: run.Title, State: customerRunState(run.State, run.OutcomeCode),
+	out := api.CustomerAgentRun{ID: run.ID, Agent: run.AgentName, Title: run.Title, State: agentstore.CustomerRunState(run.State, run.OutcomeCode),
 		StartedByCustomer: run.CustomerStarted, Scheduled: run.Scheduled, Inputs: run.Inputs, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
 		QueuedAt: run.QueuedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 	if ch := run.Charge; ch != nil {
