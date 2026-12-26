@@ -226,7 +226,7 @@ SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS 
   (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
-    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
+    FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','verifying','delivering')) runs
  WHERE a.id=$1::text::uuid
 `
 
@@ -3200,6 +3200,23 @@ func (q *Queries) AgentRunBudgetStop(ctx context.Context, db DBTX, runID string)
 	return i, err
 }
 
+const agentRunCheckSkip = `-- name: AgentRunCheckSkip :one
+SELECT coalesce(outcome_checks_skip, '')::text AS reason FROM agent_runs
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type AgentRunCheckSkipParams struct {
+	RunID     string
+	AccountID string
+}
+
+func (q *Queries) AgentRunCheckSkip(ctx context.Context, db DBTX, arg AgentRunCheckSkipParams) (string, error) {
+	row := db.QueryRow(ctx, agentRunCheckSkip, arg.RunID, arg.AccountID)
+	var reason string
+	err := row.Scan(&reason)
+	return reason, err
+}
+
 const agentRunContextName = `-- name: AgentRunContextName :one
 SELECT c.name, coalesce(rc.requested_version, 0)::integer AS requested_version
  FROM agent_run_contexts rc JOIN agent_contexts c ON c.id=rc.context_id
@@ -3366,6 +3383,30 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 	var i AgentVersionPrivatePeakRow
 	err := row.Scan(&i.Runs, &i.PeakMb)
 	return i, err
+}
+
+const agentVersionReleased = `-- name: AgentVersionReleased :one
+
+SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=$1::text::uuid AND d.scope IN ('default','production')
+  AND d.status='live' AND d.traffic_percent>0 AND d.deleted_at IS NULL
+  AND (d.agents->>$2::text)::integer=$3::integer)::boolean AS released
+`
+
+type AgentVersionReleasedParams struct {
+	AppID   string
+	Name    string
+	Version int32
+}
+
+// Outcome checks (ADR-20261225110748). agentd inserts a finished run's checks
+// and moves the run; apid runs the due ones and writes only their verdict.
+// Whether a live production release of the app pins the agent's version. A
+// gradual rollout has two.
+func (q *Queries) AgentVersionReleased(ctx context.Context, db DBTX, arg AgentVersionReleasedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentVersionReleased, arg.AppID, arg.Name, arg.Version)
+	var released bool
+	err := row.Scan(&released)
+	return released, err
 }
 
 const agentVersionTests = `-- name: AgentVersionTests :one
@@ -4246,6 +4287,17 @@ func (q *Queries) CancelAgentMissionHandoffs(ctx context.Context, db DBTX, arg C
 		return nil, err
 	}
 	return items, nil
+}
+
+const cancelAgentRunOutcomeChecks = `-- name: CancelAgentRunOutcomeChecks :exec
+UPDATE agent_run_outcome_checks SET state='cancelled', code='cancelled', message=NULL, params=NULL, finished_at=now(),
+  lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE run_id=$1::text::uuid AND state='pending'
+`
+
+func (q *Queries) CancelAgentRunOutcomeChecks(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, cancelAgentRunOutcomeChecks, runID)
+	return err
 }
 
 const cancelPendingPostgresExport = `-- name: CancelPendingPostgresExport :exec
@@ -5331,6 +5383,91 @@ func (q *Queries) ClaimAgentPlatformReceipts(ctx context.Context, db DBTX, arg C
 			&i.IssuerRevision,
 			&i.EventID,
 			&i.EventBody,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimAgentRunOutcomeChecks = `-- name: ClaimAgentRunOutcomeChecks :many
+WITH held AS (
+ SELECT c.account_id, c.app_id, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
+), due AS (
+ SELECT c.id, c.account_id, c.next_attempt_at,
+   row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.id) AS target_rank
+  FROM agent_run_outcome_checks c
+  WHERE c.state='pending' AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
+   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id=c.account_id AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
+), ranked AS (
+ SELECT d.id, d.next_attempt_at, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.id)
+   + (SELECT count(*) FROM held h WHERE h.account_id=d.account_id) AS account_rank
+  FROM due d WHERE d.target_rank=1
+)
+UPDATE agent_run_outcome_checks c SET lease_token=$1::text, attempts=c.attempts+1, updated_at=now(),
+  lease_expires_at=now()+make_interval(secs => $2::float8)
+ FROM agent_runs r, agent_versions v
+ WHERE c.id IN (SELECT k.id FROM ranked k WHERE k.account_rank<=$3::integer
+    ORDER BY k.next_attempt_at, k.id LIMIT $4::integer)
+  AND r.id=c.run_id AND v.agent_id=r.agent_id AND v.version=r.agent_version
+ RETURNING c.id::text AS id,c.account_id::text AS account_id,c.run_id::text AS run_id,coalesce(c.app_id::text, '')::text AS app_id,c.kind,c.name,
+  c.attempts,(v.outcome_checks->c.ordinal::integer)::jsonb AS definition,coalesce(c.params, '[]')::jsonb AS params,
+  (now()>=c.deadline_at)::boolean AS last_try,extract(epoch FROM now()-c.created_at)::float8 AS open_seconds
+`
+
+type ClaimAgentRunOutcomeChecksParams struct {
+	LeaseToken string
+	TtlSeconds float64
+	PerAccount int32
+	MaxRows    int32
+}
+
+type ClaimAgentRunOutcomeChecksRow struct {
+	ID          string
+	AccountID   string
+	RunID       string
+	AppID       string
+	Kind        string
+	Name        string
+	Attempts    int32
+	Definition  []byte
+	Params      []byte
+	LastTry     bool
+	OpenSeconds float64
+}
+
+// Due checks, longest waiting first: at most per_account of one account at
+// once, and one per database, which runs one query at a time.
+func (q *Queries) ClaimAgentRunOutcomeChecks(ctx context.Context, db DBTX, arg ClaimAgentRunOutcomeChecksParams) ([]ClaimAgentRunOutcomeChecksRow, error) {
+	rows, err := db.Query(ctx, claimAgentRunOutcomeChecks,
+		arg.LeaseToken,
+		arg.TtlSeconds,
+		arg.PerAccount,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentRunOutcomeChecksRow{}
+	for rows.Next() {
+		var i ClaimAgentRunOutcomeChecksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.RunID,
+			&i.AppID,
+			&i.Kind,
+			&i.Name,
+			&i.Attempts,
+			&i.Definition,
+			&i.Params,
+			&i.LastTry,
+			&i.OpenSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -7119,7 +7256,7 @@ func (q *Queries) CountLiveAgentGitHubSubscriptions(ctx context.Context, db DBTX
 const countLiveAgentRuns = `-- name: CountLiveAgentRuns :one
 SELECT count(*)::integer FROM agent_runs
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid
- AND state IN ('queued','starting','running','delivering')
+ AND state IN ('queued','starting','running','verifying','delivering')
 `
 
 type CountLiveAgentRunsParams struct {
@@ -7755,7 +7892,7 @@ SELECT
   (SELECT count(*) FROM agent_runs r WHERE r.tenant_id=$1::text::uuid AND r.offer_revision IS NOT NULL AND r.customer_started
     AND r.agent_id=$2::text::uuid AND r.queued_at>=date_trunc('day', now(), 'UTC'))::integer AS agent_today,
   (SELECT count(*) FROM agent_runs r WHERE r.account_id=$3::text::uuid AND r.tenant_id=$1::text::uuid AND r.customer_started
-    AND r.agent_id=$2::text::uuid AND r.state IN ('queued','starting','running','delivering'))::integer AS agent_unfinished,
+    AND r.agent_id=$2::text::uuid AND r.state IN ('queued','starting','running','verifying','delivering'))::integer AS agent_unfinished,
   (SELECT count(*) FROM agent_runs r WHERE r.account_id=$3::text::uuid AND r.customer_started AND r.state='queued')::integer AS account_queued,
   (SELECT count(*) FROM agent_runs r WHERE r.account_id=$3::text::uuid AND r.customer_started
     AND r.queued_at>=date_trunc('day', now(), 'UTC'))::integer AS account_today,
@@ -8618,6 +8755,23 @@ func (q *Queries) DeploymentAgentVersion(ctx context.Context, db DBTX, arg Deplo
 	return version, err
 }
 
+const deploymentIsProduction = `-- name: DeploymentIsProduction :one
+SELECT (scope IN ('default','production'))::boolean AS production FROM deployments
+ WHERE id=$1::text::uuid AND app_id=$2::text::uuid
+`
+
+type DeploymentIsProductionParams struct {
+	DeploymentID string
+	AppID        string
+}
+
+func (q *Queries) DeploymentIsProduction(ctx context.Context, db DBTX, arg DeploymentIsProductionParams) (bool, error) {
+	row := db.QueryRow(ctx, deploymentIsProduction, arg.DeploymentID, arg.AppID)
+	var production bool
+	err := row.Scan(&production)
+	return production, err
+}
+
 const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
 UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
   inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
@@ -8883,6 +9037,43 @@ func (q *Queries) EndAgentDeliveryAttempt(ctx context.Context, db DBTX, arg EndA
 		arg.ExternalID,
 		arg.ExternalUrl,
 		arg.DeliveryID,
+		arg.LeaseToken,
+	)
+	var run_id string
+	err := row.Scan(&run_id)
+	return run_id, err
+}
+
+const endAgentRunOutcomeCheckTry = `-- name: EndAgentRunOutcomeCheckTry :one
+UPDATE agent_run_outcome_checks SET state=$1::text, code=$2::text, message=$3::text,
+  next_attempt_at=CASE WHEN now()<deadline_at THEN least(now()+make_interval(secs => $4::float8), deadline_at)
+    ELSE now()+make_interval(secs => $4::float8) END,
+  params=CASE WHEN $1::text='pending' THEN params END,
+  finished_at=CASE WHEN $1::text='pending' THEN NULL ELSE now() END,
+  lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE id=$5::text::uuid AND lease_token=$6::text AND state='pending'
+ RETURNING run_id::text AS run_id
+`
+
+type EndAgentRunOutcomeCheckTryParams struct {
+	State        string
+	Code         pgtype.Text
+	Message      pgtype.Text
+	RetrySeconds float64
+	CheckID      string
+	LeaseToken   string
+}
+
+// Fenced on the try's lease: a worker that lost it changes nothing. A check
+// that stays pending is tried again after retry_seconds, and once more at
+// its deadline if that comes first.
+func (q *Queries) EndAgentRunOutcomeCheckTry(ctx context.Context, db DBTX, arg EndAgentRunOutcomeCheckTryParams) (string, error) {
+	row := db.QueryRow(ctx, endAgentRunOutcomeCheckTry,
+		arg.State,
+		arg.Code,
+		arg.Message,
+		arg.RetrySeconds,
+		arg.CheckID,
 		arg.LeaseToken,
 	)
 	var run_id string
@@ -9225,6 +9416,33 @@ type EnterAgentRunDeliveringParams struct {
 // The VM is gone; deliveries hold no lease on the run.
 func (q *Queries) EnterAgentRunDelivering(ctx context.Context, db DBTX, arg EnterAgentRunDeliveringParams) (int64, error) {
 	result, err := db.Exec(ctx, enterAgentRunDelivering,
+		arg.ExitCode,
+		arg.Signal,
+		arg.RunID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const enterAgentRunVerifying = `-- name: EnterAgentRunVerifying :execrows
+UPDATE agent_runs SET state='verifying', exit_code=$1::integer, signal=$2::integer,
+  lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text AND state IN ('starting','running')
+`
+
+type EnterAgentRunVerifyingParams struct {
+	ExitCode   pgtype.Int4
+	Signal     pgtype.Int4
+	RunID      string
+	LeaseToken string
+}
+
+// The VM is gone; checks hold no lease on the run.
+func (q *Queries) EnterAgentRunVerifying(ctx context.Context, db DBTX, arg EnterAgentRunVerifyingParams) (int64, error) {
+	result, err := db.Exec(ctx, enterAgentRunVerifying,
 		arg.ExitCode,
 		arg.Signal,
 		arg.RunID,
@@ -11379,10 +11597,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
-  w.expires_at AS workspace_expires_at
+  w.expires_at AS workspace_expires_at,coalesce(checks.status, '')::text AS outcome_check_status
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
+ LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(c.state='failed') THEN 'failed' WHEN bool_or(c.state='unavailable') THEN 'unavailable'
+    WHEN bool_or(c.state='pending') THEN 'pending' WHEN bool_or(c.state='cancelled') THEN 'cancelled' ELSE max(c.state) END AS status
+   FROM agent_run_outcome_checks c WHERE c.run_id=r.id AND NOT c.advisory) checks ON true
  WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
 `
 
@@ -11426,6 +11647,7 @@ type GetAgentRunRow struct {
 	WorkspaceBytes         pgtype.Int8
 	WorkspaceSession       pgtype.Bool
 	WorkspaceExpiresAt     pgtype.Timestamptz
+	OutcomeCheckStatus     string
 }
 
 func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParams) (GetAgentRunRow, error) {
@@ -11466,6 +11688,7 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 		&i.WorkspaceBytes,
 		&i.WorkspaceSession,
 		&i.WorkspaceExpiresAt,
+		&i.OutcomeCheckStatus,
 	)
 	return i, err
 }
@@ -11664,7 +11887,8 @@ func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID st
 
 const getAgentRunDeliveryPlan = `-- name: GetAgentRunDeliveryPlan :one
 
-SELECT v.deliveries,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
+SELECT v.deliveries,v.outcome_checks,r.outcome_checks_skip,r.inputs,r.started_at,
+  coalesce((SELECT a.app_id::text FROM agents a WHERE a.id=r.agent_id), '')::text AS app_id,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
   r.github_repository,r.github_number,r.github_installation_id,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id
  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
@@ -11678,6 +11902,11 @@ type GetAgentRunDeliveryPlanParams struct {
 
 type GetAgentRunDeliveryPlanRow struct {
 	Deliveries             []byte
+	OutcomeChecks          []byte
+	OutcomeChecksSkip      pgtype.Text
+	Inputs                 []byte
+	StartedAt              pgtype.Timestamptz
+	AppID                  string
 	TenantID               string
 	AgentID                string
 	GithubRepository       pgtype.Text
@@ -11695,6 +11924,11 @@ func (q *Queries) GetAgentRunDeliveryPlan(ctx context.Context, db DBTX, arg GetA
 	var i GetAgentRunDeliveryPlanRow
 	err := row.Scan(
 		&i.Deliveries,
+		&i.OutcomeChecks,
+		&i.OutcomeChecksSkip,
+		&i.Inputs,
+		&i.StartedAt,
+		&i.AppID,
 		&i.TenantID,
 		&i.AgentID,
 		&i.GithubRepository,
@@ -11886,7 +12120,7 @@ func (q *Queries) GetAgentRunUsage(ctx context.Context, db DBTX, arg GetAgentRun
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema,outcome_checks FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -11914,6 +12148,7 @@ type GetAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	ResultSchema          []byte
+	OutcomeChecks         []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -11937,6 +12172,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.ResultSchema,
+		&i.OutcomeChecks,
 	)
 	return i, err
 }
@@ -13488,6 +13724,24 @@ func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg G
 		&i.Startable,
 	)
 	return i, err
+}
+
+const giveUpAgentRunOutcomeChecks = `-- name: GiveUpAgentRunOutcomeChecks :execrows
+UPDATE agent_run_outcome_checks SET state='unavailable', code='database_unavailable',
+  message=CASE WHEN code='database_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
+  params=NULL, finished_at=now(),
+  lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+ WHERE state='pending' AND give_up_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<=now())
+`
+
+// Checks nobody could run in time, also when no apid is left to say so. A
+// try that is still running may finish.
+func (q *Queries) GiveUpAgentRunOutcomeChecks(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, giveUpAgentRunOutcomeChecks)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const grantedSandboxTools = `-- name: GrantedSandboxTools :many
@@ -15504,7 +15758,7 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents)
+  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents,outcome_checks_skip)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
@@ -15513,7 +15767,7 @@ INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedu
   now()+make_interval(secs=>$20::double precision),
   $21::boolean,$22::integer,$23::boolean,
   $24::text,$25::bigint,
-  $26::bigint)
+  $26::bigint,$27::text)
  RETURNING id::text AS id
 `
 
@@ -15544,6 +15798,7 @@ type InsertAgentRunParams struct {
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
 	RequestedAiBudgetMillicents pgtype.Int8
+	OutcomeChecksSkip           pgtype.Text
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -15574,6 +15829,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.SourceSha256,
 		arg.SourceBytes,
 		arg.RequestedAiBudgetMillicents,
+		arg.OutcomeChecksSkip,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -15748,6 +16004,52 @@ func (q *Queries) InsertAgentRunIssue(ctx context.Context, db DBTX, arg InsertAg
 	return err
 }
 
+const insertAgentRunOutcomeCheck = `-- name: InsertAgentRunOutcomeCheck :exec
+INSERT INTO agent_run_outcome_checks (account_id,run_id,ordinal,name,kind,advisory,app_id,target,params,state,deadline_at,give_up_at,code,message,finished_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::smallint,$4::text,$5::text,
+  $6::boolean,$7::text::uuid,$8::text,$9::jsonb,$10::text,
+  now()+make_interval(secs => $11::float8),
+  now()+make_interval(secs => $11::float8+$12::float8),
+  $13::text,$14::text,CASE WHEN $10::text='pending' THEN NULL ELSE now() END)
+`
+
+type InsertAgentRunOutcomeCheckParams struct {
+	AccountID          string
+	RunID              string
+	Ordinal            int16
+	Name               string
+	Kind               string
+	Advisory           bool
+	AppID              pgtype.Text
+	Target             string
+	Params             []byte
+	State              string
+	WithinSeconds      float64
+	UnavailableSeconds float64
+	Code               pgtype.Text
+	Message            pgtype.Text
+}
+
+func (q *Queries) InsertAgentRunOutcomeCheck(ctx context.Context, db DBTX, arg InsertAgentRunOutcomeCheckParams) error {
+	_, err := db.Exec(ctx, insertAgentRunOutcomeCheck,
+		arg.AccountID,
+		arg.RunID,
+		arg.Ordinal,
+		arg.Name,
+		arg.Kind,
+		arg.Advisory,
+		arg.AppID,
+		arg.Target,
+		arg.Params,
+		arg.State,
+		arg.WithinSeconds,
+		arg.UnavailableSeconds,
+		arg.Code,
+		arg.Message,
+	)
+	return err
+}
+
 const insertAgentRunOutputs = `-- name: InsertAgentRunOutputs :exec
 INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
  VALUES ($1::text::uuid, $2::text::uuid, $3::jsonb, $4::jsonb,
@@ -15805,15 +16107,15 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema,outcome_checks)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
   $14::boolean,$15::jsonb,$16::boolean,$17::boolean,
-  $18::text,$19::jsonb,$20::jsonb,$21::jsonb)
+  $18::text,$19::jsonb,$20::jsonb,$21::jsonb,$22::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema,outcome_checks
 `
 
 type InsertAgentVersionParams struct {
@@ -15838,6 +16140,7 @@ type InsertAgentVersionParams struct {
 	Triggers              []byte
 	Tests                 []byte
 	ResultSchema          []byte
+	OutcomeChecks         []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -15858,6 +16161,7 @@ type InsertAgentVersionRow struct {
 	RecordContent         bool
 	KeepWorkspace         bool
 	ResultSchema          []byte
+	OutcomeChecks         []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -15883,6 +16187,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.Triggers,
 		arg.Tests,
 		arg.ResultSchema,
+		arg.OutcomeChecks,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -15903,6 +16208,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.RecordContent,
 		&i.KeepWorkspace,
 		&i.ResultSchema,
+		&i.OutcomeChecks,
 	)
 	return i, err
 }
@@ -17435,6 +17741,33 @@ func (q *Queries) LastSuccessfulSandboxPipelinePlan(ctx context.Context, db DBTX
 	return plan, err
 }
 
+const leaveVerifyingAgentRun = `-- name: LeaveVerifyingAgentRun :execrows
+UPDATE agent_runs SET state=$1::text, outcome_code=$2::text, outcome_message=$3::text,
+  finished_at=CASE WHEN $1::text='delivering' THEN NULL ELSE now() END, updated_at=now()
+ WHERE id=$4::text::uuid AND state='verifying'
+`
+
+type LeaveVerifyingAgentRunParams struct {
+	State          string
+	OutcomeCode    pgtype.Text
+	OutcomeMessage pgtype.Text
+	RunID          string
+}
+
+// To delivering, or to the run's end.
+func (q *Queries) LeaveVerifyingAgentRun(ctx context.Context, db DBTX, arg LeaveVerifyingAgentRunParams) (int64, error) {
+	result, err := db.Exec(ctx, leaveVerifyingAgentRun,
+		arg.State,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.RunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listActiveAgents = `-- name: ListActiveAgents :many
 SELECT id::text AS id,name,description,state,latest_version,created_at,updated_at,coalesce(app_id::text,'')::text AS app_id FROM agents
  WHERE account_id=$1::text::uuid AND state='active' AND name>$2::text
@@ -18543,6 +18876,54 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 	return items, nil
 }
 
+const listAgentRunOutcomeChecks = `-- name: ListAgentRunOutcomeChecks :many
+SELECT name,advisory,state,attempts,code,message,finished_at FROM agent_run_outcome_checks
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid ORDER BY ordinal
+`
+
+type ListAgentRunOutcomeChecksParams struct {
+	RunID     string
+	AccountID string
+}
+
+type ListAgentRunOutcomeChecksRow struct {
+	Name       string
+	Advisory   bool
+	State      string
+	Attempts   int32
+	Code       pgtype.Text
+	Message    pgtype.Text
+	FinishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentRunOutcomeChecks(ctx context.Context, db DBTX, arg ListAgentRunOutcomeChecksParams) ([]ListAgentRunOutcomeChecksRow, error) {
+	rows, err := db.Query(ctx, listAgentRunOutcomeChecks, arg.RunID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunOutcomeChecksRow{}
+	for rows.Next() {
+		var i ListAgentRunOutcomeChecksRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Advisory,
+			&i.State,
+			&i.Attempts,
+			&i.Code,
+			&i.Message,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentRuns = `-- name: ListAgentRuns :many
 SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agent_version,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.trigger,r.dedupe_key,
   r.prompt,r.inputs,r.state,r.ram_mb,r.timeout_sec,r.attempt,r.cancel_requested_at,r.outcome_code,r.outcome_message,
@@ -18551,10 +18932,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
   coalesce(cont.from_run_id::text, '')::text AS continued_from,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
-  w.expires_at AS workspace_expires_at
+  w.expires_at AS workspace_expires_at,coalesce(checks.status, '')::text AS outcome_check_status
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
+ LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(c.state='failed') THEN 'failed' WHEN bool_or(c.state='unavailable') THEN 'unavailable'
+    WHEN bool_or(c.state='pending') THEN 'pending' WHEN bool_or(c.state='cancelled') THEN 'cancelled' ELSE max(c.state) END AS status
+   FROM agent_run_outcome_checks c WHERE c.run_id=r.id AND NOT c.advisory) checks ON true
  WHERE r.account_id=$1::text::uuid
  AND ($2::text::uuid IS NULL OR r.agent_id=$2::text::uuid)
  AND ($3::text IS NULL OR r.state=$3::text)
@@ -18617,6 +19001,7 @@ type ListAgentRunsRow struct {
 	WorkspaceBytes         pgtype.Int8
 	WorkspaceSession       pgtype.Bool
 	WorkspaceExpiresAt     pgtype.Timestamptz
+	OutcomeCheckStatus     string
 }
 
 // Newest first, keyset-paged on (queued_at, id).
@@ -18673,6 +19058,7 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.WorkspaceBytes,
 			&i.WorkspaceSession,
 			&i.WorkspaceExpiresAt,
+			&i.OutcomeCheckStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -18740,7 +19126,7 @@ WITH heads AS (
   WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
     WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
-          WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','delivering'))
+          WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','verifying','delivering'))
         < coalesce((SELECT ($3::integer[])[array_position($4::text[], a.plan)] FROM accounts a WHERE a.id=r.account_id), 0))
     AND (r.attempt=1 OR r.cancel_requested_at IS NOT NULL
          OR r.updated_at <= now()-make_interval(secs=>$5::double precision))
@@ -18748,7 +19134,7 @@ WITH heads AS (
 )
 SELECT h.account_id::text AS account_id FROM heads h
  CROSS JOIN LATERAL (SELECT count(*) AS started FROM agent_runs l
-  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','delivering')) live
+  WHERE l.account_id=h.account_id AND l.state IN ('starting','running','verifying','delivering')) live
  WHERE h.cancel_requested_at IS NOT NULL OR (
   (h.updated_at <= h.queued_at OR h.updated_at <= now()-make_interval(secs=>$1::double precision))
   AND NOT (EXISTS (SELECT 1 FROM accounts a WHERE a.id=h.account_id
@@ -19237,7 +19623,7 @@ const listEndedAgentConversations = `-- name: ListEndedAgentConversations :many
 SELECT c.id::text AS id, c.account_id::text AS account_id FROM agent_conversations c
  WHERE (c.expires_at < now() OR c.deleted_at IS NOT NULL)
  AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND r.state IN ('queued','starting','running','delivering'))
+   WHERE m.conversation_id=c.id AND m.role='user' AND r.state IN ('queued','starting','running','verifying','delivering'))
  ORDER BY c.expires_at LIMIT $1::integer
 `
 
@@ -21535,6 +21921,32 @@ func (q *Queries) ListSettleableAgentRuns(ctx context.Context, db DBTX, maxRows 
 	return items, nil
 }
 
+const listSettleableVerifyingAgentRuns = `-- name: ListSettleableVerifyingAgentRuns :many
+SELECT r.id::text AS id FROM agent_runs r WHERE r.state='verifying' AND (r.cancel_requested_at IS NOT NULL
+  OR NOT EXISTS (SELECT 1 FROM agent_run_outcome_checks c WHERE c.run_id=r.id AND c.state='pending' AND NOT c.advisory))
+ ORDER BY r.updated_at, r.id LIMIT $1::integer
+`
+
+func (q *Queries) ListSettleableVerifyingAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]string, error) {
+	rows, err := db.Query(ctx, listSettleableVerifyingAgentRuns, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSpendCapHeldAccountsWithRunningSandboxSessions = `-- name: ListSpendCapHeldAccountsWithRunningSandboxSessions :many
 SELECT DISTINCT sb.account_id::text AS account_id, h.cap_cents, h.observed_cents,
   coalesce(a.overage_cap_cents, o.overage_cap_cents, -1)::bigint AS stored_cap_cents,
@@ -22243,7 +22655,7 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, min(q.created_at)::ti
  FROM agent_conversation_messages q JOIN agent_conversations c ON c.id=q.conversation_id
  WHERE q.role='user' AND q.run_id IS NULL AND q.error_code IS NULL AND c.deleted_at IS NULL AND c.expires_at > now()
  AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m JOIN agent_runs r ON r.id=m.run_id
-   WHERE m.conversation_id=c.id AND m.role='user' AND r.state IN ('queued','starting','running','delivering'))
+   WHERE m.conversation_id=c.id AND m.role='user' AND r.state IN ('queued','starting','running','verifying','delivering'))
  GROUP BY c.id, c.account_id
  ORDER BY min(q.created_at), c.id LIMIT $1::integer
 `
@@ -22967,6 +23379,23 @@ func (q *Queries) LockSandboxTool(ctx context.Context, db DBTX, arg LockSandboxT
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockVerifyingAgentRun = `-- name: LockVerifyingAgentRun :one
+SELECT account_id::text AS account_id,(cancel_requested_at IS NOT NULL)::boolean AS cancel_requested FROM agent_runs
+ WHERE id=$1::text::uuid AND state='verifying' FOR UPDATE
+`
+
+type LockVerifyingAgentRunRow struct {
+	AccountID       string
+	CancelRequested bool
+}
+
+func (q *Queries) LockVerifyingAgentRun(ctx context.Context, db DBTX, runID string) (LockVerifyingAgentRunRow, error) {
+	row := db.QueryRow(ctx, lockVerifyingAgentRun, runID)
+	var i LockVerifyingAgentRunRow
+	err := row.Scan(&i.AccountID, &i.CancelRequested)
+	return i, err
 }
 
 const markAgentA2AAnswerDelivered = `-- name: MarkAgentA2AAnswerDelivered :exec
@@ -27431,7 +27860,7 @@ func (q *Queries) ReplaceSandboxToolGrant(ctx context.Context, db DBTX, arg Repl
 const requestAgentRunCancel = `-- name: RequestAgentRunCancel :execrows
 UPDATE agent_runs SET cancel_requested_at=coalesce(cancel_requested_at,now()), updated_at=now()
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid
- AND state IN ('starting','running','delivering')
+ AND state IN ('starting','running','verifying','delivering')
 `
 
 type RequestAgentRunCancelParams struct {
@@ -32672,6 +33101,38 @@ func (q *Queries) SummarizeAgentRunDeliveries(ctx context.Context, db DBTX, runI
 	return i, err
 }
 
+const summarizeAgentRunOutcomeChecks = `-- name: SummarizeAgentRunOutcomeChecks :one
+SELECT count(*) FILTER (WHERE state='pending')::integer AS open,
+  count(*) FILTER (WHERE state='failed')::integer AS failed,
+  count(*) FILTER (WHERE state='unavailable')::integer AS unavailable,
+  coalesce((array_agg(name || ': ' || coalesce(message, code, state) ORDER BY ordinal) FILTER (WHERE state='failed'))[1], '')::text AS failure,
+  coalesce((array_agg(name || ': ' || coalesce(message, code, state) ORDER BY ordinal) FILTER (WHERE state='unavailable'))[1], '')::text AS fault
+ FROM agent_run_outcome_checks WHERE run_id=$1::text::uuid AND NOT advisory
+`
+
+type SummarizeAgentRunOutcomeChecksRow struct {
+	Open        int32
+	Failed      int32
+	Unavailable int32
+	Failure     string
+	Fault       string
+}
+
+// What the required checks say. The first one that failed, or could not
+// run, names itself in the run's outcome.
+func (q *Queries) SummarizeAgentRunOutcomeChecks(ctx context.Context, db DBTX, runID string) (SummarizeAgentRunOutcomeChecksRow, error) {
+	row := db.QueryRow(ctx, summarizeAgentRunOutcomeChecks, runID)
+	var i SummarizeAgentRunOutcomeChecksRow
+	err := row.Scan(
+		&i.Open,
+		&i.Failed,
+		&i.Unavailable,
+		&i.Failure,
+		&i.Fault,
+	)
+	return i, err
+}
+
 const supersedeAgentDeliveries = `-- name: SupersedeAgentDeliveries :many
 UPDATE agent_deliveries d SET state='superseded', outcome_code='superseded',
   outcome_message='a later run''s delivery to the same destination replaced this one', finished_at=now(), updated_at=now()
@@ -33098,6 +33559,18 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || $1::text, 0))
 // an apid transaction that holds it and wants a run row cannot deadlock.
 func (q *Queries) TryLockAccountAgents(ctx context.Context, db DBTX, accountID string) (bool, error) {
 	row := db.QueryRow(ctx, tryLockAccountAgents, accountID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const tryLockAgentOutcomeCheckClaims = `-- name: TryLockAgentOutcomeCheckClaims :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-outcome-check-claims', 0))::boolean
+`
+
+// One apid claims at a time, so two cannot both take an account's last slot.
+func (q *Queries) TryLockAgentOutcomeCheckClaims(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockAgentOutcomeCheckClaims)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err

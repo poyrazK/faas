@@ -38,6 +38,10 @@ faas_agentd_partial_outputs: false
 # every node's schedd, vmmd and agent guest run a release that knows the
 # request fields.
 faas_agentd_run_results: false
+# ADR-20261225110748: a succeeded run waits in verifying until its outcome
+# checks have ended. Turn on only after every apid runs a release that runs the
+# checks; before that they are given up and the runs fail.
+faas_agentd_outcome_checks: false
 # ADR-20261225190100: a stopping agentd hands its running runs to the next one
 # instead of losing them. Turn on only after schedd runs a release that knows
 # the frames; before that a stopping agentd waits 10 seconds and loses them.

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+import type { HostedAgentRunOutcomeCheck } from './HostedAgentRunOutcomeCheck.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
@@ -30,7 +31,10 @@ export type HostedAgentRun = {
    * The agent context whose drives the run's VM gets, as name or name@version.
    */
   context?: string;
-  state: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
+  /**
+   * `verifying`: the agent finished, and Gregale waits for its outcome checks.
+   */
+  state: 'queued' | 'starting' | 'running' | 'verifying' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
   ram_mb?: number;
   timeout_sec: number;
   attempt: number;
@@ -46,5 +50,13 @@ export type HostedAgentRun = {
    */
   continued_from?: string;
   workspace?: HostedAgentRunWorkspace;
+  /**
+   * What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished.
+   */
+  outcome_check_status?: 'pending' | 'passed' | 'failed' | 'unavailable' | 'skipped' | 'cancelled';
+  /**
+   * The run's outcome checks. Only reading one run returns them.
+   */
+  outcome_checks?: Array<HostedAgentRunOutcomeCheck>;
 };
 

@@ -225,6 +225,10 @@ type AgentVersionSpec struct {
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only gregale.yaml declares them; a request that
+	// sets them is refused.
+	OutcomeChecks []AgentOutcomeCheck `json:"outcome_checks,omitempty"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -254,6 +258,9 @@ const (
 // long it may take, the Unix time it is stopped at, and what its model calls
 // may cost.
 const (
+	// AgentRunIDEnv names the run, so the agent can mark what it writes for
+	// an outcome check to find (ADR-20261225110748).
+	AgentRunIDEnv       = "GREGALE_RUN_ID"
 	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
 	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
 	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
@@ -627,7 +634,10 @@ type AgentRunFinishedWebhookPayload struct {
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
-	FinishedAt    time.Time          `json:"finished_at"`
+	// OutcomeChecks are the run's outcome checks. An advisory one may still
+	// be pending.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	FinishedAt    time.Time              `json:"finished_at"`
 }
 
 // AgentOutputFile is one output file's manifest entry.
@@ -683,6 +693,12 @@ type AgentRun struct {
 	Workspace     *AgentRunWorkspace `json:"workspace,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// OutcomeCheckStatus sums up the run's required outcome checks: passed,
+	// failed, unavailable, pending, skipped or cancelled. A run without any
+	// has none, so its success says only that the agent finished.
+	OutcomeCheckStatus string `json:"outcome_check_status,omitempty"`
+	// OutcomeChecks are the run's checks; only reading one run sets them.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).

@@ -399,8 +399,8 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 		item := api.CustomerAgentRunEvent{Seq: e.Seq, Type: e.Type, At: e.At}
 		switch e.Type {
 		case api.AgentRunEventState:
-			// running follows starting, which already reads as running.
-			if data.State == agentstore.StateRunning || data.State == agentstore.StateDelivering {
+			// These follow starting, which already reads as running.
+			if data.State == agentstore.StateRunning || data.State == agentstore.StateVerifying || data.State == agentstore.StateDelivering {
 				continue
 			}
 			item.State = customerRunState(data.State, data.OutcomeCode)
@@ -423,7 +423,7 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 // whose only failure is one succeeded, as its charge says (§3).
 func customerRunState(state, outcome string) string {
 	switch state {
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
+	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateVerifying, agentstore.StateDelivering:
 		return api.CustomerRunRunning
 	case agentstore.StateFailed:
 		if outcome == "delivery_failed" || outcome == "delivery_outcome_unknown" {

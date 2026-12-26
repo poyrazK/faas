@@ -40,6 +40,7 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	checks []api.AgentRunOutcomeCheck
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
 	// latest is the agent's latest version, as Agent answers it.

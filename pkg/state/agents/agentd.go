@@ -400,6 +400,9 @@ type Finish struct {
 	// DeliveriesOff marks a replica that cannot deliver: a succeeded run's
 	// declared deliveries fail at once instead of waiting their window.
 	DeliveriesOff bool
+	// OutcomeChecks runs the version's outcome checks (ADR-20261225110748).
+	// Without it a run that has any shows them skipped.
+	OutcomeChecks bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
 	// Reply is what the harness answered, when the run is a conversation's
@@ -412,7 +415,8 @@ type Finish struct {
 
 // FinishRun records a terminal state and the run's outputs in one
 // transaction, fenced on the lease. A run that succeeded and declares
-// deliveries moves to delivering instead, and ends with its deliveries.
+// outcome checks or deliveries moves to verifying or delivering instead, and
+// ends with those.
 func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f Finish) error {
 	if !terminalState(f.State) {
 		return fmt.Errorf("agents: %q is not a terminal state", f.State)
@@ -497,6 +501,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		}
 	}
 	if payload.Deliveries, err = s.runDeliveries(ctx, tx, accountID, runID); err != nil {
+		return err
+	}
+	if payload.OutcomeChecks, err = s.runOutcomeChecks(ctx, tx, accountID, runID); err != nil {
 		return err
 	}
 	body, err := json.Marshal(payload)

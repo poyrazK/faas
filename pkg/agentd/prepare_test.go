@@ -53,7 +53,7 @@ func TestPrepare(t *testing.T) {
 	}
 	image := claim
 	image.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "--task={prompt}"}}
-	if machine, req, err := prepare(image); err != nil || !maps.Equal(req.Env, map[string]string{"GREGALE_RUN_TIMEOUT_SEC": "120"}) || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
+	if machine, req, err := prepare(image); err != nil || !maps.Equal(req.Env, map[string]string{"GREGALE_RUN_ID": image.RunID, "GREGALE_RUN_TIMEOUT_SEC": "120"}) || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
 		t.Fatalf("image harness: %+v %+v %v", machine, req, err)
 	}
 	for name, mutate := range map[string]func(*agentstore.Claim){

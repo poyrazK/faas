@@ -3289,6 +3289,9 @@ from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
+from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -12738,6 +12741,9 @@ __all__ = (
     "HostedAgentRunEventType",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
+    "HostedAgentRunOutcomeCheck",
+    "HostedAgentRunOutcomeCheckState",
+    "HostedAgentRunOutcomeCheckStatus",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
     "HostedAgentRunWorkspace",

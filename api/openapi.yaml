@@ -74280,7 +74280,7 @@ paths:
       parameters:
         - { name: agent, in: query, schema: { type: string }, description: Only runs of this agent. }
         - { name: tenant, in: query, schema: { type: string, format: uuid }, description: Only runs for this tenant ID. }
-        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
         - { name: before, in: query, schema: { type: string, format: uuid }, description: Return runs older than this run ID (the previous page's cursor). }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Runs per page. }
       responses:
@@ -163335,7 +163335,7 @@ components:
         context:
           type: string
           description: The agent context whose drives the run's VM gets, as name or name@version.
-        state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
+        state: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory], description: "`verifying`: the agent finished, and Gregale waits for its outcome checks." }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }
         attempt: { type: integer }
@@ -163348,6 +163348,23 @@ components:
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        outcome_check_status: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled], description: "What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished." }
+        outcome_checks:
+          type: array
+          items: { $ref: '#/components/schemas/HostedAgentRunOutcomeCheck' }
+          description: The run's outcome checks. Only reading one run returns them.
+
+    HostedAgentRunOutcomeCheck:
+      description: One outcome check of a hosted run, declared in the agent's gregale.yaml.
+      type: object
+      required: [name, state, attempts]
+      properties:
+        name: { type: string }
+        state: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled] }
+        advisory: { type: boolean, description: "True when the check is only reported and never changes how the run ends. Absent otherwise." }
+        attempts: { type: integer, description: How often the check was tried. }
+        outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        finished_at: { type: string, format: date-time }
 
     HostedAgentRunWorkspace:
       description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.

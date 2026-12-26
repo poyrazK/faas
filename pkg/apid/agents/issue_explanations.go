@@ -275,7 +275,7 @@ func explanationJSON(run agentstore.IssueRun) api.IssueExplanation {
 	switch run.State {
 	case agentstore.StateQueued:
 		out.State = api.IssueExplanationQueued
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
+	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateVerifying, agentstore.StateDelivering:
 		out.State = api.IssueExplanationRunning
 	case agentstore.StateCancelled:
 		out.State = api.IssueExplanationCancelled

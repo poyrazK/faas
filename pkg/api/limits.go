@@ -13453,6 +13453,10 @@ var (
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
 	AgentTestsPerAgent = 10
 	AgentTestExpectMax = 20
+
+	// AgentOutcomeChecksMax caps the outcome checks one agent declares
+	// (ADR-20261225110748), by plan.
+	AgentOutcomeChecksMax = [4]int{0, 3, 10, 20}
 	// AgentTestAttempts is how often a case that could not run is started
 	// before it is reported as unavailable.
 	AgentTestAttempts = 3
@@ -15370,6 +15374,21 @@ const (
 	// AgentResultSchemaMaxBytes bounds a version's result_schema
 	// (ADR-20261224190100).
 	AgentResultSchemaMaxBytes = 32 << 10
+	// AgentOutcomeCheckWithinDefaultSec and AgentOutcomeCheckWithinMaxSec are
+	// how long a check may take to hold after its run ends.
+	AgentOutcomeCheckWithinDefaultSec = 60
+	AgentOutcomeCheckWithinMaxSec     = 900
+	// AgentOutcomeCheckUnavailableSec is how much longer Gregale tries a
+	// check it could not run before the run ends outcome_check_unavailable.
+	AgentOutcomeCheckUnavailableSec = 900
+	// AgentOutcomeCheckParamsMax and AgentOutcomeCheckParamMaxBytes bound the
+	// values one check binds.
+	AgentOutcomeCheckParamsMax     = 8
+	AgentOutcomeCheckParamMaxBytes = 1024
+	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
+	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
+	AgentOutcomeCheckWorkers           = 8
+	AgentOutcomeCheckWorkersPerAccount = 2
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -15407,9 +15426,10 @@ const (
 )
 
 // An agent step waits for its run (ADR-20261027090010 §9). The default covers the
-// longest plan run, the delivery window and a queue wait.
+// longest plan run, its outcome checks (ADR-20261225110748), the delivery
+// window and a queue wait.
 const (
-	WorkflowAgentStepDefaultTimeout = 90 * time.Minute
+	WorkflowAgentStepDefaultTimeout = 120 * time.Minute
 	WorkflowAgentStepMaxTimeout     = 24 * time.Hour
 )
 

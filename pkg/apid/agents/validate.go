@@ -38,7 +38,7 @@ var modelProviders = map[string]bool{api.AgentModelOpenAI: true, api.AgentModelA
 
 var runStates = map[string]bool{
 	agentstore.StateQueued: true, agentstore.StateStarting: true, agentstore.StateRunning: true,
-	agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
+	agentstore.StateVerifying: true, agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
 	agentstore.StateTimedOut: true, agentstore.StateOutOfMemory: true, agentstore.StateCancelled: true,
 }
 
@@ -64,6 +64,9 @@ func validDescription(d string) *api.Problem {
 func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first bool) (agentstore.VersionSpec, *api.Problem) {
 	if in.Harness.Image != "" {
 		return agentstore.VersionSpec{}, api.ErrValidation("harness.image cannot be set through the API; use harness.preset, or declare harness.build in gregale.yaml")
+	}
+	if len(in.OutcomeChecks) > 0 {
+		return agentstore.VersionSpec{}, api.ErrValidation("outcome_checks cannot be set through the API; declare them in gregale.yaml, and run `gregale agent adopt` to let an app manage an agent made through the API")
 	}
 	return h.versionSpec(in, plan, first)
 }

@@ -298,7 +298,7 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
-	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
+	a := Admission{AccountID: accountID, Version: version.Version, Trigger: "api", Conversation: true, TenantID: c.TenantID, Inputs: c.Inputs, Checkout: c.Checkout,
 		InputUntrusted: c.Untrusted || t.untrusted, Limits: limits}
 	// Every turn starts as tainted as the last one ended, also when it gets
 	// only the transcript (ADR-20261224213000 §7).
