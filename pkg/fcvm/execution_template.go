@@ -106,7 +106,7 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 		network, egress = api.SandboxNetworkWeb, executionTemplateEgress
 	}
 	inst, err = m.Wake(ctx, WakeRequest{
-		sandboxNetwork: network, sandboxEgressAllow: egress,
+		sandboxNetwork: network, sandboxEgressAllow: egress, sandboxEgressDeny: egress,
 		Instance: id, ExecutionOnly: true, executionTemplateOnly: true,
 		AccountID: c.AccountID, Plan: api.PlanScale, Runtime: c.Runtime,
 		BaseKey: c.BaseKey, LayerKey: c.LayerKey, VcpuCount: api.SizeVCPUs(c.MemoryMB),

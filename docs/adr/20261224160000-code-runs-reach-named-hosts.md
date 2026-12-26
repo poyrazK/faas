@@ -91,8 +91,8 @@ restored a template. The owner asked for faster starts on 2026-12-26.
 a network device. Allowlist runs restore only that one and plain runs only the
 networkless one.
 
-1. **Capture.** The guest boots like an allowlist run whose only name is
-   `template.invalid`, which never resolves, so it reaches nothing. Like every
+1. **Capture.** The guest boots like an allowlist run whose only name is also
+   denied, and deny wins, so it reaches nothing. Like every
    template it holds no caller byte (ADR-171). Its fixed address and MAC are the
    ones every guest has (ADR-009).
 2. **Restore.** Each run gets its own namespace, and its own names are the policy

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,8 +73,10 @@ func TestExecutionTemplateCaptureNetwork(t *testing.T) {
 			if inst == nil || !executionNetworkIs(inst, networked) {
 				t.Fatalf("networked %t: instance %+v", networked, inst)
 			}
-			if networked && !slices.Equal(inst.webAllow, executionTemplateEgress) {
-				t.Fatalf("capture policy = %v; an empty list would open every name", inst.webAllow)
+			for _, name := range []string{"example.com", "www.example.com", "example.org"} {
+				if web, ports := api.SandboxEgressNamePorts(inst.webAllow, inst.webDeny, name); networked && (web || len(ports) > 0) {
+					t.Fatalf("the capture's guest may reach %s", name)
+				}
 			}
 			if spec := vmm.coldBootSpecs[0]; spec.Networkless == networked {
 				t.Fatalf("networked %t: cold boot spec %+v", networked, spec)
@@ -88,8 +89,5 @@ func TestExecutionTemplateCaptureNetwork(t *testing.T) {
 		if !errors.Is(err, errCaptureObserved) || !seen {
 			t.Fatalf("networked %t: capture = %v, observed %t", networked, err, seen)
 		}
-	}
-	if web, ports := api.SandboxEgressNamePorts(executionTemplateEgress, nil, "example.com"); web || len(ports) > 0 {
-		t.Fatal("the capture policy opens a public name")
 	}
 }

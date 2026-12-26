@@ -14,11 +14,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// executionTemplateEgress is a networked template capture's whole policy. An
-// empty list would allow every public name, and this one never resolves
-// (RFC 6761), so the guest reaches nothing (amendment 1). Each Run restored
-// from the template gets a namespace of its own with its own names.
-var executionTemplateEgress = []string{"template.invalid"}
+// executionTemplateEgress is a networked template capture's policy, as both its
+// allow and its deny list (amendment 1). An empty allow list would open every
+// public name; with one, only that name is open, and the deny list closes it.
+// So the guest reaches nothing. Each Run restored from the template gets a
+// namespace of its own with its own names.
+var executionTemplateEgress = []string{"example.com"}
 
 // checkExecutionEgress refuses an allowlist wake that names no valid policy.
 func checkExecutionEgress(req ExecutionWakeRequest) error {
