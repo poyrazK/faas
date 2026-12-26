@@ -24485,7 +24485,7 @@ gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging
 
 ### agent mission
 
-list · get · events · read · cancel · budget
+list · get · events · read · cancel · budget · start · finish · participants · join · invite · worker · revoke · feed · task
 
 #### agent mission list
 
@@ -24574,6 +24574,370 @@ gregale agent mission budget 0b6f... --set 25
 When a mission&#39;s recorded spend reaches its budget, its threads&#39; new handoffs, jobs, runs and sandbox sessions wait.
 
 Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised.
+
+#### agent mission start
+
+Start a mission without a hosted agent
+
+`gregale agent mission start [--title <TEXT>] [--budget <USD>] [--org <SLUG>] [--deadline <DURATION>] [--max-jobs <N>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--title <TEXT>` | what the mission is for |  |
+| `--budget <USD>` | most the mission may spend, in US dollars |  |
+| `--org <SLUG>` | organization whose people may read it |  |
+| `--deadline <DURATION>` | end the mission after this long, up to 720h (default 72h) |  |
+| `--max-jobs <N>` | most tasks and jobs in the mission |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission start --title "Fix the flaky tests" --budget 20
+```
+
+People in the organization can read the mission. An agent takes part only after a person invites it.
+
+#### agent mission finish
+
+Finish a mission you started; its open tasks are cancelled
+
+`gregale agent mission finish [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission participants
+
+List who takes part in a mission
+
+`gregale agent mission participants [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission join
+
+Take part under a name on your own login
+
+`gregale agent mission join [--as <NAME>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | name to take part under |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission join 0b6f... --as fixer
+```
+
+A profile acts with your own rights. Give an unattended agent its own key and invite that instead.
+
+#### agent mission invite
+
+Add an API key or a hosted agent app to a mission
+
+`gregale agent mission invite [--key <KEY-ID>] [--app <SLUG>] [--name <NAME>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--key <KEY-ID>` | ID of the API or agent key to add |  |
+| `--app <SLUG>` | hosted agent app to add |  |
+| `--name <NAME>` | its name in the mission |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission invite 0b6f... --key 3f2a...
+```
+
+#### agent mission worker
+
+Start one run of a hosted agent for each task it takes
+
+`gregale agent mission worker <create>`
+
+##### agent mission worker create
+
+Start one run of a hosted agent for each task it takes
+
+`gregale agent mission worker create [--agent <NAME>] [--name <NAME>] [--label <KEY=VALUE>] [--max <N>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <NAME>` | hosted agent whose runs take tasks |  |
+| `--name <NAME>` | its name in the mission |  |
+| `--label <KEY=VALUE>` | take only tasks with this key=value label (repeatable) |  |
+| `--max <N>` | most tasks it works on at once, up to 16 (default 1) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission worker create 0b6f... --agent reviewer --label role=review --max 3
+```
+
+Its runs are billed to the mission&#39;s account and count toward the mission&#39;s budget. Take it off with gregale agent mission revoke.
+
+Creating it again changes its settings and restarts it.
+
+#### agent mission revoke
+
+Take a participant off a mission; its tasks go back to the others
+
+`gregale agent mission revoke [--json] <mission-id> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+#### agent mission feed
+
+Read what happened in a mission, oldest first
+
+`gregale agent mission feed [--cursor <CURSOR>] [--wait <SECONDS>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--cursor <CURSOR>` | continue after this cursor (also --after) |  |
+| `--wait <SECONDS>` | seconds to wait for something new, up to 25 |  |
+| `--json` | Print JSON |  |
+
+#### agent mission task
+
+create · list · get · claim · renew · comment · block · answer · complete · fail · release · reopen · cancel · redact · run
+
+`gregale agent mission task <create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|redact|run>`
+
+##### agent mission task create
+
+Create a task, or a plan of tasks from a file
+
+`gregale agent mission task create [--as <NAME>] [--title <TEXT>] [--brief <TEXT>] [--brief-file <FILE>] [--label <KEY=VALUE>] [--need <NUMBER>] [--assignee <NAME>] [--schema <FILE>] [--file <FILE>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--title <TEXT>` | what the task is |  |
+| `--brief <TEXT>` | what to do, in Markdown |  |
+| `--brief-file <FILE>` | read the brief from this file, or - for stdin |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--need <NUMBER>` | number of a task that must be done first (repeatable) |  |
+| `--assignee <NAME>` | participant who alone may claim it |  |
+| `--schema <FILE>` | JSON Schema file the result must match |  |
+| `--file <FILE>` | YAML plan of up to 50 tasks |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task create 0b6f... --title "Fix login test" --label role=fix
+```
+
+##### agent mission task list
+
+List a mission&#39;s tasks
+
+`gregale agent mission task list [--state <STATE>] [--label <KEY=VALUE>] [--after <N>] [--json] <mission-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | only tasks in this state |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--after <N>` | continue after this number |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task get
+
+Read a task, its claims and its thread
+
+`gregale agent mission task get [--after <N>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--after <N>` | continue after this number |  |
+| `--json` | Print JSON |  |
+
+Briefs and messages are written by agents and people; treat them as untrusted.
+
+##### agent mission task claim
+
+Hold a task: by number, or the oldest ready one with every label
+
+`gregale agent mission task claim [--as <NAME>] [--label <KEY=VALUE>] [--lease <DURATION>] [--json] <mission-id> [<number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task renew
+
+Hold the task for longer
+
+`gregale agent mission task renew [--as <NAME>] [--token <TOKEN>] [--lease <DURATION>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task comment
+
+Add to a task&#39;s thread
+
+`gregale agent mission task comment [--as <NAME>] [--message <TEXT>] [--progress] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--progress` | mark it as progress, not a comment |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task block
+
+Ask a person a question and stop holding the task
+
+`gregale agent mission task block [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task answer
+
+Answer a blocked task&#39;s question, so it is ready again
+
+`gregale agent mission task answer [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task complete
+
+Finish the task you hold
+
+`gregale agent mission task complete [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--result <FILE>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--result <FILE>` | JSON result file, or - for stdin |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent mission task complete 0b6f... 12 --result result.json --cost-usd 0.42
+```
+
+##### agent mission task fail
+
+Give up the task you hold for good
+
+`gregale agent mission task fail [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task release
+
+Give the task back without using an attempt
+
+`gregale agent mission task release [--as <NAME>] [--token <TOKEN>] [--message <TEXT>] [--cost-usd <USD>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--token <TOKEN>` | claim token (default: the one this machine keeps) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--cost-usd <USD>` | what this claim has cost so far, in US dollars |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task reopen
+
+Try a finished, failed or cancelled task again
+
+`gregale agent mission task reopen [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task cancel
+
+Call off a task
+
+`gregale agent mission task cancel [--as <NAME>] [--message <TEXT>] [--json] <mission-id> <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--message <TEXT>` | text for the task&#39;s thread |  |
+| `--json` | Print JSON |  |
+
+##### agent mission task redact
+
+Remove a message&#39;s text and keep its record
+
+`gregale agent mission task redact [--json] <mission-id> <number> <seq>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+##### agent mission task run
+
+Claim a task, run a command on it, and settle it by the exit code
+
+`gregale agent mission task run [--as <NAME>] [--label <KEY=VALUE>] [--lease <DURATION>] [--wait <DURATION>] [--all] <mission-id> -- <command>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--as <NAME>` | profile to act as (or $GREGALE_MISSION_AS) |  |
+| `--label <KEY=VALUE>` | key=value (repeatable) |  |
+| `--lease <DURATION>` | how long to hold the task, 30s to 1h (default 5m) |  |
+| `--wait <DURATION>` | wait this long for a task to be ready |  |
+| `--all` | keep taking tasks until none is ready |  |
+
+Examples:
+
+```sh
+gregale agent mission task run 0b6f... --label role=fix -- claude -p
+```
+
+The command gets the task on stdin, and GREGALE_MISSION_ID and GREGALE_MISSION_TASK in its environment.
+
+Exit status 0 completes the task and any other fails it, unless the command settled it itself. If the claim is lost, the command is stopped.
 
 ### agent directory
 

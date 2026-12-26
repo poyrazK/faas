@@ -42659,6 +42659,29 @@ CREATE TABLE public.agent_mission_parked_calls (
 
 
 --
+-- Name: agent_mission_participants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_participants (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    mission_id uuid NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    account_id uuid NOT NULL,
+    key_principal uuid,
+    app_id uuid,
+    added_by text DEFAULT ''::text NOT NULL,
+    joined_at timestamp with time zone NOT NULL,
+    removed_at timestamp with time zone,
+    CONSTRAINT agent_mission_participants_added_by_check CHECK ((char_length(added_by) <= 64)),
+    CONSTRAINT agent_mission_participants_check CHECK (((kind = 'key'::text) = (key_principal IS NOT NULL))),
+    CONSTRAINT agent_mission_participants_check1 CHECK (((kind = 'app'::text) = (app_id IS NOT NULL))),
+    CONSTRAINT agent_mission_participants_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'profile'::text, 'key'::text, 'app'::text, 'agent'::text]))),
+    CONSTRAINT agent_mission_participants_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9._-]{0,63}$'::text))
+);
+
+
+--
 -- Name: agent_mission_posts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42703,6 +42726,133 @@ CREATE TABLE public.agent_mission_subscriptions (
     CONSTRAINT agent_mission_subscriptions_check CHECK ((notified_seq <= due_seq)),
     CONSTRAINT agent_mission_subscriptions_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
     CONSTRAINT agent_mission_subscriptions_tool_call_id_check CHECK (((char_length(tool_call_id) >= 1) AND (char_length(tool_call_id) <= 512)))
+);
+
+
+--
+-- Name: agent_mission_task_claims; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_task_claims (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    claim_number integer NOT NULL,
+    participant_id uuid NOT NULL,
+    participant text NOT NULL,
+    claimed_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    outcome text DEFAULT ''::text NOT NULL,
+    reported_millicents bigint,
+    run_id uuid,
+    run_budget_millicents bigint,
+    run_open boolean DEFAULT false NOT NULL,
+    CONSTRAINT agent_mission_task_claims_check CHECK (((outcome = ''::text) = (ended_at IS NULL))),
+    CONSTRAINT agent_mission_task_claims_check1 CHECK ((((run_id IS NULL) = (run_budget_millicents IS NULL)) AND ((run_id IS NOT NULL) OR (NOT run_open)))),
+    CONSTRAINT agent_mission_task_claims_outcome_check CHECK ((outcome = ANY (ARRAY[''::text, 'done'::text, 'failed'::text, 'blocked'::text, 'released'::text, 'expired'::text, 'cancelled'::text, 'removed'::text]))),
+    CONSTRAINT agent_mission_task_claims_reported_millicents_check CHECK ((reported_millicents >= 0)),
+    CONSTRAINT agent_mission_task_claims_run_budget_millicents_check CHECK ((run_budget_millicents >= 1))
+);
+
+
+--
+-- Name: agent_mission_task_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_task_messages (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    number integer NOT NULL,
+    kind text NOT NULL,
+    state text DEFAULT ''::text NOT NULL,
+    author_id uuid,
+    author text NOT NULL,
+    author_kind text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    redacted_at timestamp with time zone,
+    redacted_by text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_mission_task_messages_author_kind_check CHECK ((author_kind = ANY (ARRAY['person'::text, 'profile'::text, 'key'::text, 'app'::text, 'agent'::text, 'platform'::text]))),
+    CONSTRAINT agent_mission_task_messages_body_check CHECK ((char_length(body) <= 10000)),
+    CONSTRAINT agent_mission_task_messages_check CHECK (((kind <> 'state'::text) OR (state <> ''::text))),
+    CONSTRAINT agent_mission_task_messages_check1 CHECK (((redacted_at IS NULL) OR (body = ''::text))),
+    CONSTRAINT agent_mission_task_messages_kind_check CHECK ((kind = ANY (ARRAY['comment'::text, 'progress'::text, 'question'::text, 'answer'::text, 'result'::text, 'state'::text]))),
+    CONSTRAINT agent_mission_task_messages_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_mission_task_messages_state_check CHECK ((state = ANY (ARRAY[''::text, 'waiting'::text, 'ready'::text, 'claimed'::text, 'blocked'::text, 'done'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: agent_mission_task_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_task_subscriptions (
+    mission_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    issuer_org text DEFAULT ''::text NOT NULL,
+    issuer_account text DEFAULT ''::text NOT NULL,
+    issuer_revision bigint DEFAULT 0 NOT NULL,
+    issued_at timestamp with time zone NOT NULL,
+    tool_call_id text NOT NULL,
+    states text[] NOT NULL,
+    labels text[] DEFAULT '{}'::text[] NOT NULL,
+    notified_seq bigint DEFAULT 0 NOT NULL,
+    due_seq bigint DEFAULT 0 NOT NULL,
+    due_task integer DEFAULT 0 NOT NULL,
+    due_state text DEFAULT ''::text NOT NULL,
+    next_attempt_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_mission_task_subscriptions_due_seq_check CHECK ((due_seq >= 0)),
+    CONSTRAINT agent_mission_task_subscriptions_due_state_check CHECK ((due_state = ANY (ARRAY[''::text, 'ready'::text, 'blocked'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_mission_task_subscriptions_due_task_check CHECK ((due_task >= 0)),
+    CONSTRAINT agent_mission_task_subscriptions_labels_check CHECK ((cardinality(labels) <= 8)),
+    CONSTRAINT agent_mission_task_subscriptions_notified_seq_check CHECK ((notified_seq >= 0)),
+    CONSTRAINT agent_mission_task_subscriptions_states_check CHECK ((((cardinality(states) >= 1) AND (cardinality(states) <= 5)) AND (states <@ ARRAY['ready'::text, 'blocked'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_mission_task_subscriptions_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT agent_mission_task_subscriptions_tool_call_id_check CHECK ((octet_length(tool_call_id) <= 512))
+);
+
+
+--
+-- Name: agent_mission_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_tasks (
+    mission_id uuid NOT NULL,
+    number integer NOT NULL,
+    title text NOT NULL,
+    brief text DEFAULT ''::text NOT NULL,
+    labels text[] DEFAULT '{}'::text[] NOT NULL,
+    needs integer[] DEFAULT '{}'::integer[] NOT NULL,
+    assignee_id uuid,
+    result_schema jsonb,
+    state text NOT NULL,
+    created_by uuid NOT NULL,
+    created_by_name text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claim_number integer DEFAULT 0 NOT NULL,
+    claimed_by uuid,
+    claim_hash bytea,
+    lease_until timestamp with time zone,
+    result jsonb,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_mission_tasks_attempts_check CHECK (((attempts >= 0) AND (attempts <= 5))),
+    CONSTRAINT agent_mission_tasks_brief_check CHECK ((octet_length(brief) <= 16384)),
+    CONSTRAINT agent_mission_tasks_check CHECK (((state = 'claimed'::text) = ((claimed_by IS NOT NULL) AND (claim_hash IS NOT NULL) AND (lease_until IS NOT NULL)))),
+    CONSTRAINT agent_mission_tasks_check1 CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_mission_tasks_claim_hash_check CHECK ((octet_length(claim_hash) = 32)),
+    CONSTRAINT agent_mission_tasks_claim_number_check CHECK ((claim_number >= 0)),
+    CONSTRAINT agent_mission_tasks_labels_check CHECK ((cardinality(labels) <= 8)),
+    CONSTRAINT agent_mission_tasks_needs_check CHECK ((cardinality(needs) <= 16)),
+    CONSTRAINT agent_mission_tasks_number_check CHECK (((number >= 1) AND (number <= 4096))),
+    CONSTRAINT agent_mission_tasks_result_check CHECK ((octet_length((result)::text) <= 65536)),
+    CONSTRAINT agent_mission_tasks_result_schema_check CHECK ((octet_length((result_schema)::text) <= 65536)),
+    CONSTRAINT agent_mission_tasks_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'ready'::text, 'claimed'::text, 'blocked'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_mission_tasks_title_check CHECK (((octet_length(title) >= 1) AND (octet_length(title) <= 200)))
 );
 
 
@@ -42783,6 +42933,27 @@ CREATE TABLE public.agent_mission_work (
 
 
 --
+-- Name: agent_mission_workers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_workers (
+    participant_id uuid NOT NULL,
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent text NOT NULL,
+    labels text[] DEFAULT '{}'::text[] NOT NULL,
+    max_runs integer NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    stopped_reason text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_mission_workers_agent_check CHECK (((char_length(agent) >= 1) AND (char_length(agent) <= 100))),
+    CONSTRAINT agent_mission_workers_labels_check CHECK ((cardinality(labels) <= 8)),
+    CONSTRAINT agent_mission_workers_max_runs_check CHECK (((max_runs >= 1) AND (max_runs <= 16))),
+    CONSTRAINT agent_mission_workers_stopped_reason_check CHECK ((char_length(stopped_reason) <= 500))
+);
+
+
+--
 -- Name: agent_missions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42790,9 +42961,9 @@ CREATE TABLE public.agent_missions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
     org_id uuid,
-    root_app_id uuid NOT NULL,
+    root_app_id uuid,
     root_app text NOT NULL,
-    root_endpoint uuid NOT NULL,
+    root_endpoint uuid,
     root_thread text NOT NULL,
     root_call text NOT NULL,
     root_org text DEFAULT ''::text NOT NULL,
@@ -42815,6 +42986,12 @@ CREATE TABLE public.agent_missions (
     topics integer DEFAULT 0 NOT NULL,
     a2a_consumer_id uuid,
     a2a_context_id text DEFAULT ''::text NOT NULL,
+    started_by uuid,
+    started_key uuid,
+    started_name text DEFAULT ''::text NOT NULL,
+    tasks integer DEFAULT 0 NOT NULL,
+    task_seq bigint DEFAULT 0 NOT NULL,
+    task_posts integer DEFAULT 0 NOT NULL,
     CONSTRAINT agent_missions_a2a_check CHECK ((((a2a_consumer_id IS NULL) AND (a2a_context_id = ''::text)) OR ((a2a_consumer_id IS NOT NULL) AND ((char_length(a2a_context_id) >= 1) AND (char_length(a2a_context_id) <= 128)) AND starts_with(root_thread, 'a2a-'::text)))),
     CONSTRAINT agent_missions_budget_cents_check CHECK (((budget_cents >= 1) AND (budget_cents <= 100000000))),
     CONSTRAINT agent_missions_check CHECK (((deadline_at > created_at) AND (deadline_at <= (created_at + '30 days'::interval)))),
@@ -42825,6 +43002,7 @@ CREATE TABLE public.agent_missions (
     CONSTRAINT agent_missions_max_threads_check CHECK (((max_threads >= 1) AND (max_threads <= 128))),
     CONSTRAINT agent_missions_posts_check CHECK (((posts >= 0) AND (posts <= 10000))),
     CONSTRAINT agent_missions_root_call_check CHECK (((char_length(root_call) >= 1) AND (char_length(root_call) <= 512))),
+    CONSTRAINT agent_missions_root_check CHECK ((((root_app_id IS NULL) = (root_endpoint IS NULL)) AND ((root_endpoint IS NOT NULL) OR (started_by IS NOT NULL)))),
     CONSTRAINT agent_missions_root_thread_check CHECK (((char_length(root_thread) >= 1) AND (char_length(root_thread) <= 64))),
     CONSTRAINT agent_missions_spent_millicents_check CHECK ((spent_millicents >= 0)),
     CONSTRAINT agent_missions_state_check CHECK ((state = ANY (ARRAY['open'::text, 'finished'::text, 'cancelled'::text, 'expired'::text]))),
@@ -86874,6 +87052,14 @@ ALTER TABLE ONLY public.agent_mission_parked_calls
 
 
 --
+-- Name: agent_mission_participants agent_mission_participants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_participants
+    ADD CONSTRAINT agent_mission_participants_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_mission_posts agent_mission_posts_endpoint_id_thread_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86895,6 +87081,38 @@ ALTER TABLE ONLY public.agent_mission_posts
 
 ALTER TABLE ONLY public.agent_mission_subscriptions
     ADD CONSTRAINT agent_mission_subscriptions_pkey PRIMARY KEY (mission_id, topic, endpoint_id, thread_id);
+
+
+--
+-- Name: agent_mission_task_claims agent_mission_task_claims_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_claims
+    ADD CONSTRAINT agent_mission_task_claims_pkey PRIMARY KEY (mission_id, number, claim_number);
+
+
+--
+-- Name: agent_mission_task_messages agent_mission_task_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_messages
+    ADD CONSTRAINT agent_mission_task_messages_pkey PRIMARY KEY (mission_id, seq);
+
+
+--
+-- Name: agent_mission_task_subscriptions agent_mission_task_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_subscriptions
+    ADD CONSTRAINT agent_mission_task_subscriptions_pkey PRIMARY KEY (mission_id, endpoint_id, thread_id);
+
+
+--
+-- Name: agent_mission_tasks agent_mission_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_tasks
+    ADD CONSTRAINT agent_mission_tasks_pkey PRIMARY KEY (mission_id, number);
 
 
 --
@@ -86927,6 +87145,14 @@ ALTER TABLE ONLY public.agent_mission_work
 
 ALTER TABLE ONLY public.agent_mission_work
     ADD CONSTRAINT agent_mission_work_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_mission_workers agent_mission_workers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_workers
+    ADD CONSTRAINT agent_mission_workers_pkey PRIMARY KEY (participant_id);
 
 
 --
@@ -107066,6 +107292,34 @@ CREATE INDEX agent_mission_parked_calls_mission_idx ON public.agent_mission_park
 
 
 --
+-- Name: agent_mission_participants_app_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_participants_app_key ON public.agent_mission_participants USING btree (app_id, mission_id) WHERE ((removed_at IS NULL) AND (kind = 'app'::text));
+
+
+--
+-- Name: agent_mission_participants_name_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_participants_name_key ON public.agent_mission_participants USING btree (mission_id, name) WHERE (removed_at IS NULL);
+
+
+--
+-- Name: agent_mission_participants_person_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_participants_person_key ON public.agent_mission_participants USING btree (mission_id, account_id) WHERE ((removed_at IS NULL) AND (kind = 'person'::text));
+
+
+--
+-- Name: agent_mission_participants_principal_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_participants_principal_key ON public.agent_mission_participants USING btree (key_principal, mission_id) WHERE ((removed_at IS NULL) AND (kind = 'key'::text));
+
+
+--
 -- Name: agent_mission_posts_topic_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107077,6 +107331,41 @@ CREATE INDEX agent_mission_posts_topic_idx ON public.agent_mission_posts USING b
 --
 
 CREATE INDEX agent_mission_subscriptions_due_idx ON public.agent_mission_subscriptions USING btree (next_attempt_at) WHERE (next_attempt_at IS NOT NULL);
+
+
+--
+-- Name: agent_mission_task_claims_open_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_task_claims_open_run_idx ON public.agent_mission_task_claims USING btree (claimed_at) WHERE run_open;
+
+
+--
+-- Name: agent_mission_task_claims_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_task_claims_run_idx ON public.agent_mission_task_claims USING btree (run_id) WHERE (run_id IS NOT NULL);
+
+
+--
+-- Name: agent_mission_task_messages_task_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_task_messages_task_idx ON public.agent_mission_task_messages USING btree (mission_id, number, seq);
+
+
+--
+-- Name: agent_mission_task_subscriptions_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_task_subscriptions_due_idx ON public.agent_mission_task_subscriptions USING btree (next_attempt_at) WHERE (next_attempt_at IS NOT NULL);
+
+
+--
+-- Name: agent_mission_tasks_lease_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_tasks_lease_idx ON public.agent_mission_tasks USING btree (lease_until) WHERE (state = 'claimed'::text);
 
 
 --
@@ -107115,6 +107404,20 @@ CREATE INDEX agent_mission_work_refs_idx ON public.agent_mission_work USING gin 
 
 
 --
+-- Name: agent_mission_workers_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_workers_due_idx ON public.agent_mission_workers USING btree (next_attempt_at) WHERE (stopped_reason = ''::text);
+
+
+--
+-- Name: agent_mission_workers_mission_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_workers_mission_idx ON public.agent_mission_workers USING btree (mission_id);
+
+
+--
 -- Name: agent_missions_a2a_open_context; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107147,6 +107450,13 @@ CREATE INDEX agent_missions_gc_idx ON public.agent_missions USING btree (finishe
 --
 
 CREATE INDEX agent_missions_open_idx ON public.agent_missions USING btree (account_id) WHERE (state = 'open'::text);
+
+
+--
+-- Name: agent_missions_org_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_missions_org_idx ON public.agent_missions USING btree (org_id, created_at DESC, id DESC) WHERE (org_id IS NOT NULL);
 
 
 --
@@ -133549,6 +133859,14 @@ ALTER TABLE ONLY public.agent_mission_parked_calls
 
 
 --
+-- Name: agent_mission_participants agent_mission_participants_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_participants
+    ADD CONSTRAINT agent_mission_participants_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_mission_posts agent_mission_posts_mission_id_topic_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -133562,6 +133880,38 @@ ALTER TABLE ONLY public.agent_mission_posts
 
 ALTER TABLE ONLY public.agent_mission_subscriptions
     ADD CONSTRAINT agent_mission_subscriptions_mission_id_topic_fkey FOREIGN KEY (mission_id, topic) REFERENCES public.agent_mission_topics(mission_id, name) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_task_claims agent_mission_task_claims_mission_id_number_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_claims
+    ADD CONSTRAINT agent_mission_task_claims_mission_id_number_fkey FOREIGN KEY (mission_id, number) REFERENCES public.agent_mission_tasks(mission_id, number) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_task_messages agent_mission_task_messages_mission_id_number_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_messages
+    ADD CONSTRAINT agent_mission_task_messages_mission_id_number_fkey FOREIGN KEY (mission_id, number) REFERENCES public.agent_mission_tasks(mission_id, number) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_task_subscriptions agent_mission_task_subscriptions_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_task_subscriptions
+    ADD CONSTRAINT agent_mission_task_subscriptions_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_tasks agent_mission_tasks_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_tasks
+    ADD CONSTRAINT agent_mission_tasks_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
 
 
 --
@@ -133618,6 +133968,22 @@ ALTER TABLE ONLY public.agent_mission_work
 
 ALTER TABLE ONLY public.agent_mission_work
     ADD CONSTRAINT agent_mission_work_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_workers agent_mission_workers_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_workers
+    ADD CONSTRAINT agent_mission_workers_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_workers agent_mission_workers_participant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_workers
+    ADD CONSTRAINT agent_mission_workers_participant_id_fkey FOREIGN KEY (participant_id) REFERENCES public.agent_mission_participants(id) ON DELETE CASCADE;
 
 
 --

@@ -103,6 +103,12 @@ const (
 	// AgentMissionChannel lists and runs the mission channel tools
 	// (ADR-20261218143724 §4) for the accounts it releases.
 	AgentMissionChannel = "agent_mission_channel"
+	// AgentMissionTasks lets a mission start without a hosted agent and
+	// gives it participants and tasks (ADR-20261225073835 slices 1 and 2).
+	AgentMissionTasks = "agent_mission_tasks"
+	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
+	// (ADR-20261225073835 slice 3).
+	AgentMissionWorkers = "agent_mission_workers"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -696,6 +702,26 @@ var catalog = []Spec{
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionTasks,
+		Label:       "Agent mission tasks",
+		Description: "Start a mission from the API or CLI without a hosted agent, add people, API keys and hosted apps to it, and give them numbered tasks to claim, discuss and settle (gregale agent mission start, join, invite, task). People in the mission's organization read it; an agent's key sees only missions it was added to. Agents report the cost of work outside Gregale, which counts toward the budget and is never billed. Needs agent_missions too. Off, the routes do not exist and missions are read per account; stored tasks are kept with their mission, and its cancel still ends them.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionWorkers,
+		Label:       "Hosted agents as mission workers",
+		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
 	},

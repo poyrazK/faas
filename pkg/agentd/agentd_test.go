@@ -83,6 +83,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
 			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
+		CREATE TABLE agent_missions (id uuid PRIMARY KEY);
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
@@ -232,6 +233,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261225073835: a run's claim reads the mission task it works on.
+		"20261226073758200_agent_mission_task_records.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",

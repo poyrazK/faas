@@ -36,6 +36,9 @@ const (
 	// agents in other accounts (slice 3c): reserved while open, charged
 	// once completed.
 	MissionCostOtherAccount = "other_account"
+	// MissionCostReported is what agents say their tasks cost outside
+	// Gregale (ADR-20261225073835 §6). App names the participant.
+	MissionCostReported = "reported"
 )
 
 // ErrMissionBudget refuses a budget out of range, or a change that does not raise it.
@@ -68,6 +71,16 @@ func (s *Store) missionCosts(ctx context.Context, db sqlc.DBTX, id, account pgty
 		c := saturatingAdd(r.Millicents, api.SandboxUsageEstimateMillicents(r.MbMs, api.OverageMillicentsPerGBHour))
 		out = append(out, MissionCost{App: r.App, Source: r.Source, Millicents: c})
 		total = saturatingAdd(total, c)
+	}
+	reported, err := s.q.AgentMissionReportedCosts(ctx, db, id)
+	if err != nil {
+		return nil, 0, fmt.Errorf("mission reported cost: %w", err)
+	}
+	for _, r := range reported {
+		if r.Millicents > 0 {
+			out = append(out, MissionCost{App: r.Participant, Source: MissionCostReported, Millicents: r.Millicents})
+			total = saturatingAdd(total, r.Millicents)
+		}
 	}
 	return out, total, nil
 }
@@ -129,7 +142,7 @@ func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total, c
 			return err
 		}
 		return s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: id, At: eventTime(now),
-			Kind: "budget_reached", App: after.RootApp, ThreadID: after.RootThread,
+			Kind: "budget_reached", App: after.RootApp, ThreadID: missionRow(after, now).RootThread,
 			Ref: fmt.Sprintf("%d/%d cents", committed/api.MillicentsPerCent, after.BudgetCents)})
 	})
 }
@@ -188,7 +201,7 @@ func (s *Store) RaiseAccountMissionBudget(ctx context.Context, accountID, id str
 			return err
 		}
 		if err := s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: m.ID, At: eventTime(now),
-			Kind: "budget_raised", App: m.RootApp, ThreadID: m.RootThread, Ref: fmt.Sprintf("%d->%d cents", m.BudgetCents, cents)}); err != nil {
+			Kind: "budget_raised", App: m.RootApp, ThreadID: missionRow(m, now).RootThread, Ref: fmt.Sprintf("%d->%d cents", m.BudgetCents, cents)}); err != nil {
 			return err
 		}
 		out, err = s.missionView(ctx, tx, raised, sqlc.AgentMissionThread{}, now)

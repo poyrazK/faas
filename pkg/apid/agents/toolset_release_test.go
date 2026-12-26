@@ -70,6 +70,9 @@ func TestAgentToolsetRelease(t *testing.T) {
 		if h.MissionsReleased == nil || h.MissionChannelReleased == nil {
 			off = append(off, "mission-channel")
 		}
+		if h.MissionsReleased == nil || h.MissionTaskToolsReleased == nil {
+			off = append(off, "mission-tasks")
+		}
 		if h.DirectoryReleased == nil {
 			off = append(off, "directory")
 		}

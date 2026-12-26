@@ -8,7 +8,7 @@
 {{else if index .Data "ID"}}
 <p>An agent mission has used its budget. Its agents' calls that would spend more wait for your decision.</p>
 {{with index .Data "Problem"}}<p role="alert">{{.}}</p>{{end}}
-<dl><dt>Mission</dt><dd>{{index .Data "Title"}} <small>(<code>{{index .Data "ID"}}</code>, started by <code>{{index .Data "RootApp"}}</code>)</small></dd>
+<dl><dt>Mission</dt><dd>{{index .Data "Title"}} <small>(<code>{{index .Data "ID"}}</code>, started by <code>{{index .Data "StartedBy"}}</code>)</small></dd>
 <dt>Spent</dt><dd><strong>{{index .Data "Spent"}}</strong> of a {{index .Data "Budget"}} budget</dd>
 <dt>Waiting calls</dt><dd>{{index .Data "WaitingCalls"}}</dd>
 <dt>Mission deadline</dt><dd>{{index .Data "Deadline"}}. Calls still waiting then answer that the mission is closed.</dd></dl>

@@ -64,6 +64,12 @@ var cliTreeVerbs = []string{
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
 	"search",
+	// `agent mission task`: whoever claims a task holds it for a lease, and
+	// renews, releases or blocks it with a question a person answers. redact
+	// removes a message's text (ADR-20261225073835).
+	"claim", "renew", "release", "block", "comment", "answer", "redact",
+	// `agent mission finish` is the tool gregale_finish_mission.
+	"finish",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
@@ -90,6 +96,8 @@ var cliTreeReadNouns = []string{
 	// `agent tests` shows a deployment's agent test cases; `agent test` runs
 	// them (ADR-20261223120000).
 	"tests",
+	// `agent mission participants` and `feed` (ADR-20261225073835).
+	"participants", "feed",
 }
 
 // Rule 6: hyphens only inside these compound words.
