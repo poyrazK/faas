@@ -67,7 +67,9 @@ func TestSyncSandboxGuestResumesAQuietPausedGuest(t *testing.T) {
 	}
 }
 
-func TestPauseSyncsAGuestThatWritesNamedVolumes(t *testing.T) {
+// adr: 20261209094558 §1.4 — a resume that cannot restore the capture's
+// memory cold boots on its drive, so every pause syncs the guest first.
+func TestPauseSyncsTheGuest(t *testing.T) {
 	writers := []namedVolumeWriter{{volumeID: "vol-a"}}
 	for _, tc := range []struct {
 		name    string
@@ -76,7 +78,7 @@ func TestPauseSyncsAGuestThatWritesNamedVolumes(t *testing.T) {
 		want    int
 	}{
 		{"writer", writers, nil, 1},
-		{"no named volume written", nil, nil, 0},
+		{"no named volume written", nil, nil, 1},
 		{"a failed sync still pauses", writers, errors.New("boom"), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,6 +114,33 @@ func TestFilesystemPauseSyncsOrKeepsTheMemory(t *testing.T) {
 				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10", DiskOnly: true})
 			if err != nil || refused != nil || paused.GetPaused().GetDiskOnly() != tc.diskOnly || (vmm.syncedAtPause == 1) != tc.diskOnly {
 				t.Fatalf("pause = %v, refused %v, err %v after %d syncs", paused, refused, err, vmm.syncedAtPause)
+			}
+		})
+	}
+}
+
+func (v *pausedGuestVMM) ForkSandbox(_ context.Context, f fcvm.SandboxFork) (fcvm.SandboxForked, error) {
+	v.syncedAtPause = v.synced
+	return fcvm.SandboxForked{SandboxPaused: fcvm.SandboxPaused{Snapshot: &fcvm.Snapshot{StorageKey: f.CaptureID}}}, nil
+}
+
+// adr: 20261209094558 §1.4 — a fork or checkpoint start may cold boot on the
+// capture's drive alone, so the capture syncs the guest first.
+func TestForkSyncsTheGuest(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		syncErr error
+		want    int
+	}{
+		{"synced", nil, 1},
+		{"a failed sync still captures", errors.New("boom"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vmm := &pausedGuestVMM{syncErr: tc.syncErr}
+			ev := New(vmm, nil, "1.17.0", nil).forkSandbox(t.Context(), "vm-a", &sandboxActivity{},
+				&vmmdpb.RunSandboxFork{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"})
+			if ev.GetForked() == nil || vmm.syncedAtPause != tc.want {
+				t.Fatalf("fork = %v after %d syncs, want %d", ev, vmm.syncedAtPause, tc.want)
 			}
 		})
 	}

@@ -360,9 +360,9 @@ type sandboxGuestSyncer interface {
 	SyncSandbox(ctx context.Context, instance string) error
 }
 
-// syncSandboxGuest flushes the guest's page cache to its drives, so a
-// requested or final version holds what the session wrote before it, and
-// reports whether it did. A frozen guest is thawed and a quiet-paused one
+// syncSandboxGuest flushes the guest's page cache to its drives, so a pause,
+// a fork capture or a named volume version holds on the drives what the
+// session wrote before it, and reports whether it did. A frozen guest is thawed and a quiet-paused one
 // (ADR-1151) resumed first: neither can run sync.
 func (s *Server) syncSandboxGuest(ctx context.Context, instance string, act *sandboxActivity) bool {
 	syncer, ok := s.vmm.(sandboxGuestSyncer)
@@ -373,15 +373,15 @@ func (s *Server) syncSandboxGuest(ctx context.Context, instance string, act *san
 	s.beginActivity(instance)
 	defer s.endActivity(instance)
 	if err := s.thawSandbox(ctx, instance, act); err != nil {
-		s.log.Warn("sandbox: thaw before a named volume version failed", "instance", instance, "err", err)
+		s.log.Warn("sandbox: thaw before a guest sync failed", "instance", instance, "err", err)
 		return false
 	}
 	if err := s.prepareGuest(ctx, instance); err != nil {
-		s.log.Warn("sandbox: resume before a named volume version failed", "instance", instance, "err", err)
+		s.log.Warn("sandbox: resume before a guest sync failed", "instance", instance, "err", err)
 		return false
 	}
 	if err := syncer.SyncSandbox(ctx, instance); err != nil {
-		s.log.Warn("sandbox: guest sync before a named volume version failed", "instance", instance, "err", err)
+		s.log.Warn("sandbox: guest sync before a capture failed", "instance", instance, "err", err)
 		return false
 	}
 	return true
