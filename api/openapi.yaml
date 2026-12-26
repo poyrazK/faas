@@ -163475,6 +163475,7 @@ components:
         cancel_requested_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        no_result: { type: boolean, description: "The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply." }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }

@@ -1142,6 +1142,9 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
         "=/v1/browser-runs"
       ],
       "cli": [
