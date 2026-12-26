@@ -43,7 +43,7 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 }
 
 func TestPullAgents(t *testing.T) {
-	client, dir := pullFixture(t, nil)
+	client, dir := pullFixture(t, func(a *api.Agent) { a.Version.KeepWorkspace = true })
 	manifest := filepath.Join(dir, "gregale.yaml")
 	if err := os.WriteFile(manifest, []byte("# our app\nhosting:\n  health: /up\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestPullAgents(t *testing.T) {
 		t.Fatalf("manifest: %v\n%s", err, body)
 	}
 	a := m.Agents[0]
-	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || a.Tools[api.AgentCapabilityBrowse] != "allow" {
+	if a.Models["openai"] != "main-openai" || a.Deliver[0].Bucket != "reports" || a.BudgetUSD != "0.50" || a.Timeout != "20m" || !a.KeepWorkspace || a.Tools[api.AgentCapabilityBrowse] != "allow" {
 		t.Fatalf("agent = %+v", a)
 	}
 	if err := resolveLocalAgents(dir, m); err != nil || m.Agents[0].PromptText != "Triage {{ .inputs }}\n" {
@@ -94,7 +94,6 @@ func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
 		"harness.build":  func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
 		"record_content": func(a *api.Agent) { a.Version.RecordContent = true },
-		"keep_workspace": func(a *api.Agent) { a.Version.KeepWorkspace = true },
 		"checkpoints":    func(a *api.Agent) { a.Version.Checkpoints = true },
 		"taint_mode":     func(a *api.Agent) { a.Version.CapabilityPolicy.TaintMode = "deny" },
 		"data":           func(a *api.Agent) { a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{} },

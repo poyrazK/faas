@@ -33,6 +33,9 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 	declared := make([]agentstore.DeployedAgent, 0, len(m.Agents))
 	for i := range m.Agents {
 		agent, prob := h.deployedAgent(&m.Agents[i], acct.Plan)
+		if prob == nil {
+			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
+		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
@@ -64,7 +67,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	}
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
-		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a)}
+		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a), KeepWorkspace: a.KeepWorkspace}
 	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}

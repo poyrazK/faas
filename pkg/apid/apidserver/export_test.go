@@ -3269,3 +3269,9 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
+
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget

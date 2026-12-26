@@ -97,6 +97,12 @@ has exited.
   their version says: deleting a conversation must delete all that its turns
   kept. The turn that fixes a refused result (ADR-20261224190100) is part of its
   run, so its model calls are steps like the others.
+- **A lost run that starts again** (ADR-20261224110000) offers the steps of its last
+  attempt only. The restart expires the lost attempt's; the next attempt writes the
+  same objects, so none is deleted before the run ends.
+- **A run handed to another agentd** (ADR-20261225190100) goes on taking checkpoints. The one
+  that stops first stores what arrived, for up to 5 s. If one was half sent or is not
+  stored by then, the run takes no more.
 
 ## Checked on metal
 

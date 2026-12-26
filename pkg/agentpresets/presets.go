@@ -50,7 +50,9 @@ type Preset struct {
 	Models map[string]string `json:"models"`
 	// Env is fixed environment every run of the preset gets, for example
 	// Claude Code's documented DISABLE_AUTOUPDATER: drive0 is read-only and
-	// a preset updates only by rebuilding agent-base.
+	// a preset updates only by rebuilding agent-base. Its
+	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC skips optional startup
+	// requests, which held every run back about 6 s (ADR-20261224213000 am. 1).
 	Env map[string]string `json:"env,omitempty"`
 	// DefaultRAMMB sizes a first run before size history exists (§5),
 	// lowered to the plan's AgentRunRAMMBMax.

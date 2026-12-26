@@ -157,6 +157,9 @@ type SandboxCapture struct {
 	VMStateBytes      int64
 	// HasBacking: the capture's backing identity was written (ADR-510).
 	HasBacking bool
+	// DiskOnly: the capture holds the private drive alone
+	// (ADR-20261224185300): it boots cold, and has no other object.
+	DiskOnly bool
 	// Remote: the shared store holds the whole capture (durability
 	// remote), so any node can restore it; otherwise only NodeID can.
 	Remote bool
@@ -195,6 +198,8 @@ type SandboxLease struct {
 	// waiting for them, because the account is held for abuse, suspended or
 	// waiting for deletion (ADR-20261224160500).
 	PauseCutsCalls bool
+	// PauseDiskOnly: that pause keeps the disk alone (ADR-20261224185300).
+	PauseDiskOnly bool
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
@@ -311,7 +316,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 	if row.State == SandboxResuming && row.CaptureID != "" {
 		resume = &SandboxCapture{ID: row.CaptureID, NodeID: row.CaptureNodeID, StorageKey: row.CaptureStorageKey,
 			VMStateStorageKey: row.CaptureVmstateStorageKey, FCVersion: row.CaptureFcVersion, MemBytes: row.CaptureMemBytes,
-			Remote: row.Durability == "remote", DeltaDepth: int(row.CaptureDeltaDepth)}
+			Remote: row.Durability == "remote", DeltaDepth: int(row.CaptureDeltaDepth), DiskOnly: row.CaptureDiskOnly}
 	}
 	volumeBackup, forkOf := row.VolumeBackupID, ""
 	if row.ForkCaptureID != "" {
@@ -319,7 +324,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		// forks, ADR-20261122132055 §3).
 		resume = &SandboxCapture{ID: row.CaptureID, NodeID: row.CaptureNodeID, StorageKey: row.CaptureStorageKey,
 			VMStateStorageKey: row.CaptureVmstateStorageKey, FCVersion: row.CaptureFcVersion, MemBytes: row.CaptureMemBytes,
-			Remote: row.CaptureUploaded}
+			Remote: row.CaptureUploaded, DiskOnly: row.CaptureDiskOnly}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
 	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, StaticEgress: row.StaticEgress,
@@ -356,7 +361,19 @@ func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instan
 // mark (ADR-20261214102716 §3): the restored browser holds the rules of the
 // capture's time.
 func (s *Store) MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error {
-	params := sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token}
+	return s.markSandboxReady(ctx, id, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token})
+}
+
+// MarkSandboxReadyWithNetwork is MarkSandboxReady that also records what
+// SetSandboxNetworkLive and MarkSandboxNetworkApplied would, in the same
+// write: a network change made as soon as the session is ready finds both.
+func (s *Store) MarkSandboxReadyWithNetwork(ctx context.Context, id, token, nodeID, instanceID string, boot SandboxNetworkBoot, revision int64) error {
+	return s.markSandboxReady(ctx, id, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token,
+		NetworkRecorded: true, NetworkLive: boot.Live, NetworkCredentials: boot.Live && boot.Credentials, NetworkIpv6: boot.IPv6,
+		NetworkRevision: revision})
+}
+
+func (s *Store) markSandboxReady(ctx context.Context, id string, params sqlc.MarkSandboxSessionReadyParams) error {
 	resynced := false
 	try := func(tx pgx.Tx) error {
 		row, err := s.q.MarkSandboxSessionReady(ctx, tx, params)
@@ -405,7 +422,7 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
-		PauseRequested: row.PauseRequested, PauseCutsCalls: row.PauseCutsCalls, ForkRequested: row.ForkRequested,
+		PauseRequested: row.PauseRequested, PauseDiskOnly: row.PauseDiskOnly, PauseCutsCalls: row.PauseCutsCalls, ForkRequested: row.ForkRequested,
 		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
 		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil
@@ -487,7 +504,7 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
 		CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
-		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase,
+		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase, DiskOnly: c.DiskOnly,
 		RetentionSeconds: retention.Seconds()})
 	return fenced(n, err, "mark session paused")
 }
@@ -502,7 +519,7 @@ func (s *Store) ConsumedSandboxCaptures(ctx context.Context, limit int) ([]Sandb
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, StorageKey: r.StorageKey, VMStateStorageKey: r.VmstateStorageKey,
-			HasBacking: r.HasBacking, CreatedAt: r.CreatedAt.Time.UTC()})
+			HasBacking: r.HasBacking, DiskOnly: r.DiskOnly, CreatedAt: r.CreatedAt.Time.UTC()})
 	}
 	return out, nil
 }
@@ -518,7 +535,7 @@ func (s *Store) NodeOnlySandboxCaptures(ctx context.Context, limit int) ([]Sandb
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
 			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID, HasVolume: r.HasVolume,
-			DeltaChainKeys: r.DeltaChainKeys})
+			DiskOnly: r.DiskOnly, DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }

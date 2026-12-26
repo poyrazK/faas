@@ -723,7 +723,7 @@ func openCustomerFile(path string) (*os.File, error) {
 
 // --- app scale / rename (called from cmdAppDispatch) ------------------------
 
-const appScaleUsage = "usage: gregale app scale <slug> [--interactive | --plan [--out PATH] [--postgres-pool-max N] | --apply PLAN.json --confirm] [--environment SLUG] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol http1|http2|grpc]"
+const appScaleUsage = "usage: gregale app scale <slug> [--interactive | --plan [--out PATH] [--postgres-pool-max N] | --apply PLAN.json --confirm] [--environment SLUG] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol http1|http2|grpc]"
 
 // cmdAppScale is the subcommand form of `gregale app <slug> scale ...`.
 // Uses the same fs.Visit pattern so 0 is distinguishable from "unset".
@@ -766,6 +766,7 @@ func cmdAppScale(slug string, args []string) int {
 	// FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS admits every account; apid
 	// answers an unlisted account as for an unknown field.
 	perInstanceConcurrency := fs.Int("per-instance-concurrency", 0, "requests one instance serves at once; the next request scales out (0 = the platform default)")
+	spareInstances := fs.Int("spare-instances", 0, "ready instances to keep above current demand while the app is serving; billed as running (Pro and Scale)")
 	idle := fs.Int("idle", 0, "update idle timeout (seconds)")
 	requestTimeout := fs.Int("request-timeout", 0, "per-app request timeout in seconds (0 = plan default, max 30)")
 	min := fs.Int("min", 0, "min instances kept warm (Pro/Scale only; 0 = scale to zero)")
@@ -868,7 +869,7 @@ func cmdAppScale(slug string, args []string) int {
 		v := *conc
 		req.MaxConcurrency = &v
 	}
-	if explicit["concurrency-overflow"] || explicit["max-queue-depth"] || setQueueWait || explicit["wake-max-queue-depth"] || explicit["wake-max-queue-wait-seconds"] || explicit["per-instance-concurrency"] {
+	if explicit["concurrency-overflow"] || explicit["max-queue-depth"] || setQueueWait || explicit["wake-max-queue-depth"] || explicit["wake-max-queue-wait-seconds"] || explicit["per-instance-concurrency"] || explicit["spare-instances"] {
 		if explicit["per-instance-concurrency"] && *perInstanceConcurrency < 0 {
 			return printErr("Invalid concurrency policy", errNegativePerInstanceConcurrency(*perInstanceConcurrency))
 		}
@@ -882,6 +883,9 @@ func cmdAppScale(slug string, args []string) int {
 		}
 		if explicit["per-instance-concurrency"] {
 			policy.PerInstanceConcurrency = *perInstanceConcurrency
+		}
+		if explicit["spare-instances"] {
+			policy.SpareInstances = *spareInstances
 		}
 		if explicit["min"] {
 			// The policy was copied from the app, so it holds the old floor.
@@ -1441,10 +1445,11 @@ func cmdQueueDispatch(args []string) int {
 		return cmdQueuePeek(args[1:])
 	case "dead-letter":
 		return cmdQueueDeadLetter(args[1:])
+	case "dead-letter-replay":
+		return cmdQueueDeadLetterReplay(args[1:])
 	case "dlq":
-		// `queue dlq list <slug>` is rewritten to dead-letter before this
-		// switch. list is dlq's only verb, so `queue dlq <slug>` lists too;
-		// it printed the pre-rename usage on prod (hunt 2026-11-21).
+		// `queue dlq list|replay` and `queue dlq <slug>` (a list) are
+		// rewritten before this switch.
 		return cmdQueueDeadLetter(args[1:])
 	case "ack":
 		return cmdQueueAck(args[1:])
@@ -1468,6 +1473,7 @@ const queueDispatchUsage = "usage: gregale queue <subcommand> <slug> [args]\n\n"
 	"  status <slug>          queue depth, scaling, bindings, and liveness\n" +
 	"  peek <slug> [--limit N] inspect up to N rows without draining\n" +
 	"  dlq list <slug>        rows that exhausted attempts\n" +
+	"  dlq replay <slug> <row-id> send one of them again\n" +
 	"  ack <slug> <row-id>    acknowledge a processed message's result\n" +
 	"  setup <slug>           configure push delivery (needs an HTTP listener) + queue-depth scaling\n" +
 	"  bindings <verb> <slug> manage queue bindings\n"
@@ -1900,8 +1906,42 @@ func cmdQueueDeadLetter(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", next)
 	}
 	if len(resp.Messages) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "Replay one: gregale dlq replay %s ID (all: gregale dlq replay %s --all)\n", slug, slug)
+		_, _ = fmt.Fprintf(osStdout, "Replay one: gregale queue dlq replay %s ID\n", slug)
 	}
+	return 0
+}
+
+// cmdQueueDeadLetterReplay sends one dead-lettered queue message again. It
+// uses the queue's own route, so it works for an account that has queues but
+// not the account-wide dead-letter console (`gregale dlq`).
+func cmdQueueDeadLetterReplay(args []string) int {
+	fs := newFlagSet("queue dlq replay", flag.ContinueOnError)
+	appFlag := fs.String("app", "", appSlugFlagUsage)
+	flags, pos := splitArgsForFlags(args)
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	pos, mergeErr := mergeAppFlag(pos, strings.TrimSpace(*appFlag), 2)
+	if mergeErr != nil {
+		return printErr("Invalid arguments", mergeErr)
+	}
+	pos = withLinkedApp(pos, 2)
+	if len(pos) != 2 {
+		PrintUsage(os.Stderr, "usage: gregale queue dlq replay <slug> <row-id>", "queue")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	resp, err := client.ReplayQueueDeadLetter(context.Background(), pos[0], pos[1])
+	if err != nil {
+		return printErr("Queue replay failed", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(resp))
+	}
+	PrintOK(osStdout, "Message %s queued again.", pos[1])
 	return 0
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,8 @@ import (
 type rewindAPI struct {
 	dropped int64
 	refuse  bool
+	// lost: an attempt that took a step and called a tool came before.
+	lost    bool
 	created *api.CreateAgentRunRequest
 }
 
@@ -32,6 +35,11 @@ func (f *rewindAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		{"tool_finished", `{"tool":"web_fetch","status":"ok"}`}, {"model_call", `{"model":"m","step":2}`}, {"model_call", `{"model":"m","step":3}`},
 		{"tool_finished", `{"tool":"github.merge","status":"ok"}`}} {
 		events = append(events, api.AgentRunEvent{Seq: int64(i + 1), Type: e[0], At: at.Add(time.Duration(i) * time.Minute), Data: json.RawMessage(e[1])})
+	}
+	if f.lost {
+		events = slices.Concat([]api.AgentRunEvent{{Type: "model_call", Data: json.RawMessage(`{"model":"m","step":1}`)},
+			{Type: "tool_finished", Data: json.RawMessage(`{"tool":"web_search","status":"ok"}`)},
+			{Type: "state", Data: json.RawMessage(`{"state":"queued","attempt":2,"reason":"transport_failed"}`)}}, events)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
@@ -115,6 +123,8 @@ func TestAgentRunRewind(t *testing.T) {
 		"asks": {args: []string{"--step", "1"}, wantErr: []string{"does not undo 2 tool calls", "web_fetch", "github.merge", "going back to a step"}},
 		"asks about later calls only": {args: []string{"--step", "2"}, wantErr: []string{"does not undo 1 tool call made", "github.merge"},
 			notErr: []string{"web_fetch"}},
+		"a lost attempt's calls": {args: []string{"--step", "1"}, api: rewindAPI{lost: true}, wantErr: []string{"does not undo 2 tool calls"},
+			notErr: []string{"web_search"}},
 		"incomplete timeline": {args: []string{"--step", "1"}, api: rewindAPI{dropped: 4}, wantErr: []string{"timeline is incomplete"}},
 		"no such step":        {args: []string{"--step", "2", "--yes"}, api: rewindAPI{refuse: true}, wantErr: []string{"agent run steps run-1"}},
 		"no step":             {args: []string{"--yes"}, wantErr: []string{"usage: gregale agent run rewind"}},

@@ -68,7 +68,7 @@ func startWorkspaceChain(t *testing.T, programs map[string]string, env ...string
 			h.DumpLogs(t)
 		}
 	})
-	releasePlatformFlag(t, ctx, pool, platformflags.AgentRunWorkspaces)
+	releaseFlag(t, ctx, pool, platformflags.AgentRunWorkspaces)
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "workspaces")}
 
 	var integration api.OutboundIntegrationOffer
@@ -135,9 +135,9 @@ func TestMetalAgentRunContinues(t *testing.T) {
 	})
 }
 
-// releasePlatformFlag turns a platform flag on as an operator does and
-// waits until apid has applied it.
-func releasePlatformFlag(t *testing.T, ctx context.Context, pool *pgxpool.Pool, flag string) {
+// releaseFlag turns a platform flag on as an operator does and waits until
+// apid has applied it.
+func releaseFlag(t *testing.T, ctx context.Context, pool *pgxpool.Pool, flag string) {
 	t.Helper()
 	store, key := state.NewPgStore(pool), platformflags.ConfigKey(flag)
 	value, err := json.Marshal(platformflags.Definition{Enabled: true, Default: true})
@@ -145,7 +145,7 @@ func releasePlatformFlag(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 		t.Fatal(err)
 	}
 	row, err := store.UpsertRuntimeConfig(ctx, state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value,
-		ApplyMode: state.RuntimeConfigApplyHot, ActorID: uuid.NewString(), Reason: "run workspace acceptance"})
+		ApplyMode: state.RuntimeConfigApplyHot, ActorID: uuid.NewString(), Reason: "agent chain acceptance"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -170,6 +170,58 @@ func TestRunCheckpoints(t *testing.T) {
 }
 
 // Going back to a step leaves the tool calls made after its model call done.
+// The next attempt of a lost run takes the place of the lost one's steps,
+// and nothing it did not take itself can be gone back to.
+func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	run := admit(t, s, agents.Admission{}).ID
+	save := func(lease, digit string, steps ...int) {
+		t.Helper()
+		for _, step := range steps {
+			cp := agents.SavedCheckpoint{Step: step, Key: "c", SHA256: strings.Repeat(digit, 64), Bytes: 7}
+			if err := errors.Join(s.ReserveCheckpoint(ctx, account, run, lease, cp), s.KeepCheckpoint(ctx, account, run, step)); err != nil {
+				t.Fatalf("step %d: %v", step, err)
+			}
+		}
+	}
+	event := func(kind, data string) {
+		t.Helper()
+		dbExec(t, pool, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, 1000)`, run, account, kind, data)
+	}
+	_, lease := startRun(t, s, "node-1")
+	save(lease, "a", 0, 1, 2, 3)
+	event("model_call", `{"step":1}`)
+	event("tool_finished", `{"tool":"web_fetch"}`)
+	if ok, err := s.RestartRun(ctx, run, lease, agents.LostTransport, api.AgentRunAttemptsMax); err != nil || !ok {
+		t.Fatalf("restart %v %v", ok, err)
+	}
+	restartDue(t, pool)
+	_, lease = startRun(t, s, "node-2")
+	save(lease, "b", 0, 1)
+	dbExec(t, pool, `UPDATE agent_run_checkpoints SET expires_at=expires_at-interval '1 hour' WHERE step > 1`)
+	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 0 {
+		t.Errorf("deleting objects the attempt may still write: %+v %v", due, err)
+	}
+	event("model_call", `{"step":1}`)
+	if n, err := s.ToolCallsAfterStep(ctx, account, run, 1); err != nil || n == nil || *n != 0 {
+		t.Errorf("tool calls after step 1: %v %v", n, err)
+	}
+	if err := s.FinishRun(ctx, account, run, lease, agents.Finish{State: agents.StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.RunSteps(ctx, account, run); err != nil || !slices.Equal(got.Steps, []int{0, 1}) || time.Until(got.ExpiresAt) < time.Hour {
+		t.Errorf("steps %+v %v", got, err)
+	}
+	var mine int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_checkpoints WHERE run_id=$1 AND sha256=repeat('b', 64)`, run).Scan(&mine); err != nil || mine != 2 {
+		t.Errorf("%d steps of the last attempt %v", mine, err)
+	}
+	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 2 {
+		t.Errorf("the lost attempt's other steps: %+v %v", due, err)
+	}
+}
+
 func TestToolCallsAfterStep(t *testing.T) {
 	pool := open(t)
 	s := agents.New(pool)

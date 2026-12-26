@@ -65,10 +65,23 @@ func readAgentRunHistory(ctx context.Context, client *Client, id string) (agentR
 		}
 		out.events, out.dropped = append(out.events, page.Items...), page.Dropped > 0
 		if len(page.Items) == 0 || page.NextAfter <= after {
+			out.events = lastAgentRunAttempt(out.events)
 			return out, nil
 		}
 		after = page.NextAfter
 	}
+}
+
+// lastAgentRunAttempt leaves out what a lost attempt did: the run started
+// again, and its steps are those of its last attempt (ADR-20261224110000).
+func lastAgentRunAttempt(events []api.AgentRunEvent) []api.AgentRunEvent {
+	for i, e := range slices.Backward(events) {
+		var d agentRunEventData
+		if e.Type == api.AgentRunEventState && json.Unmarshal(e.Data, &d) == nil && d.Attempt > 1 {
+			return events[i+1:]
+		}
+	}
+	return events
 }
 
 // steps joins the run's checkpoints with what its timeline says of them.

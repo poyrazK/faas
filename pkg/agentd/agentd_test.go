@@ -113,7 +113,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261119101645200_sandbox_sessions_placed_node.sql", "20261119125548984_agent_run_capability_ledger.sql", "20261119171603970_agent_run_approvals.sql",
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql", "20261225195729100_agent_run_checkpoints.sql"} {
+		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
+		"20261225193535100_agent_run_restarts.sql", "20261226085706100_agent_run_checkpoints.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -131,7 +132,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261128180713: the actions API's columns and kinds.
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql",
-		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
+		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql", "20261226005632100_sandbox_recording_keys.sql",
 		"20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -236,6 +237,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
+		// ADR-20261223230500 §6: a browser run in one call.
+		"20261225223134100_sandbox_browser_run_one_call.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -763,6 +768,76 @@ func TestSweepAndRunLoop(t *testing.T) {
 	}
 }
 
+// adr: 20261224110000 — with restarts on, a run whose stream or lease is lost
+// runs again as attempt 2, on another node if there is one, and the second
+// loss ends it. One that acted outside its VM fails at once.
+func TestLostRunsRestart(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	fake := &fakeSchedd{}
+	reg := prometheus.NewRegistry()
+	metrics, err := agentd.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAgentdWith(t, store, fake, func(c *agentd.Config) { c.RestartLostRuns = true }).WithMetrics(metrics)
+	claim := func() {
+		t.Helper()
+		// A restarted run waits before its next start.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET updated_at=now()-interval '1 hour' WHERE state='queued'`); err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := a.ClaimOnce(ctx); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+	}
+	dropped := queueRun(t, store, "drop")
+	claim()
+	if fake.start.GetAttempt() != 1 || fake.start.GetAvoidNodeId() != "" {
+		t.Fatalf("first start %+v", fake.start)
+	}
+	if run := runState(t, store, dropped); run.State != agentstore.StateQueued || run.Attempt != 2 {
+		t.Fatalf("dropped run %+v", run)
+	}
+	claim()
+	if fake.start.GetAttempt() != 2 || fake.start.GetAvoidNodeId() != "agents-1" {
+		t.Fatalf("second start %+v", fake.start)
+	}
+	if run := runState(t, store, dropped); run.State != agentstore.StateFailed || run.OutcomeCode != agentstore.LostTransport {
+		t.Fatalf("run dropped twice %+v", run)
+	}
+
+	fake.running = func(runID string) {
+		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_capability_summaries (run_id, account_id, tool_calls) VALUES ($1, $2, 1)`, runID, account); err != nil {
+			t.Error(err)
+		}
+	}
+	acted := queueRun(t, store, "drop-measured")
+	claim()
+	if run := runState(t, store, acted); run.State != agentstore.StateFailed || run.Attempt != 1 {
+		t.Fatalf("a run that acted %+v", run)
+	}
+	fake.running = nil
+
+	expired := queueRun(t, store, "ok")
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state='running', started_at=now(), running_at=now(),
+		lease_token='gone', lease_expires_at=now()-interval '1 second' WHERE id=$1`, expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	claim()
+	if run := runState(t, store, expired); run.State != agentstore.StateSucceeded || run.Attempt != 2 {
+		t.Fatalf("expired run %+v", run)
+	}
+	for _, reason := range []string{agentstore.LostTransport, agentstore.LostLease} {
+		if got := counterValue(t, reg, "agent_run_restarts_total", map[string]string{"reason": reason}); got != 1 {
+			t.Errorf("restarts by %s = %v, want 1", reason, got)
+		}
+	}
+}
+
 // A run with a checkout gets its input drive key and the archive's digest,
 // or fails at once when this replica cannot prepare checkouts.
 func TestRunWithCheckout(t *testing.T) {
@@ -1036,6 +1111,10 @@ func TestApprovalWaitsExtendTheDeadline(t *testing.T) {
 	ctx := context.Background()
 	fake := &fakeSchedd{}
 	fake.running = func(runID string) {
+		// Its approval below waited in the past, so the run has run that long.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET running_at = now() - interval '5 minutes' WHERE id = $1`, runID); err != nil {
+			t.Error(err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, created_at, expires_at)
 			VALUES ($1, $2, 'web_fetch', $3, now() - interval '30 seconds', now() + interval '1 hour')`,
 			runID, account, strings.Repeat("a", 64)); err != nil {
@@ -1101,5 +1180,27 @@ func TestApprovalCreditOffKeepsTheTimeout(t *testing.T) {
 	defer fake.mu.Unlock()
 	if fake.start.GetDeadlineSec() != 0 || fake.run.TimeoutSec != 60 {
 		t.Errorf("deadline %d, guest timeout %d; want 0 and 60", fake.start.GetDeadlineSec(), fake.run.TimeoutSec)
+	}
+}
+
+// A run queued while the replica waits is claimed at once, not at its next
+// poll (ADR-20261224213000 amendment 1).
+func TestQueuedRunIsClaimedAtOnce(t *testing.T) {
+	_, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := newAgentdWith(t, store, &fakeSchedd{}, func(c *agentd.Config) { c.PollInterval = time.Hour })
+	loop := make(chan error, 1)
+	go func() { loop <- a.Run(ctx) }()
+	time.Sleep(300 * time.Millisecond) // the first claim finds nothing
+	run := queueRun(t, store, "ok")
+	for deadline := time.Now().Add(10 * time.Second); runState(t, store, run).State != agentstore.StateSucceeded; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the run is still %s", runState(t, store, run).State)
+		}
+	}
+	cancel()
+	if err := <-loop; err != nil {
+		t.Fatal(err)
 	}
 }

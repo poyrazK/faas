@@ -315,6 +315,7 @@ func readAgentRunEvents(ctx context.Context, client *Client, id string, last *st
 type agentRunEventData struct {
 	State          string `json:"state"`
 	OutcomeCode    string `json:"outcome_code"`
+	Attempt        int    `json:"attempt"`
 	BootMS         int    `json:"boot_ms"`
 	Tool           string `json:"tool"`
 	Status         string `json:"status"`
@@ -338,6 +339,9 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 	switch e.Type {
 	case api.AgentRunEventState:
 		line = strings.TrimSpace(d.State + " " + d.OutcomeCode)
+		if d.Attempt > 1 {
+			line = strings.TrimSpace(fmt.Sprintf("%s, attempt %d %s", d.State, d.Attempt, d.Reason))
+		}
 	case api.AgentRunEventBoot:
 		line = fmt.Sprintf("booted in %d ms", d.BootMS)
 	case api.AgentRunEventToolStarted:

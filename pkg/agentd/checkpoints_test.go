@@ -4,11 +4,17 @@ package agentd_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -229,5 +235,66 @@ func TestCheckpointsNeverCostTheRun(t *testing.T) {
 	}
 	if next := f.run(f.replica, lost.ID, stepOf(1)); next.State != agentstore.StateFailed || next.OutcomeCode != "workspace_unavailable" || next.RunningAt != nil {
 		t.Errorf("a missing object: %+v", next)
+	}
+}
+
+// The next agentd goes on storing a run's checkpoints. One that was half
+// sent when the first stopped ends them, but not the run.
+func TestCheckpointsSurviveAnAgentdRestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after []string
+		kept          int
+	}{
+		"between two": {before: []string{"head 0", "data 0"}, after: []string{"head 1", "data 1", "head 2", "data 2"}, kept: 3},
+		"within one":  {before: []string{"head 0", "data 0", "head 1"}, after: []string{"data 1", "head 2", "data 2"}, kept: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCheckpointFixture(t)
+			runner := &stepRunner{print: make(chan string, 8), started: make(chan struct{}), ended: make(chan struct{}),
+				stream: func(text string) (string, string) {
+					kind, step, _ := strings.Cut(text, " ")
+					switch kind {
+					case "head":
+						n, _ := strconv.Atoi(step)
+						sum := sha256.Sum256([]byte("data " + step))
+						head, _ := json.Marshal(agentrunproto.Checkpoint{Step: n, Bytes: int64(len("data " + step)), SHA256: hex.EncodeToString(sum[:])})
+						return agentrunproto.StreamCheckpoint, string(head)
+					case "data":
+						return agentrunproto.StreamCheckpointData, text
+					}
+					return "stdout", text
+				}}
+			schedd := newSchedd(t, runner)
+			replica := func(owner string) *agentd.Agentd {
+				return handoverReplica(f.store, schedd, owner).WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: f.backend, TempDir: f.temp})
+			}
+			id := queueRun(t, f.store, "codex")
+			startHandoverOn(t, replica("agentd-1"), runner, func(string) {
+				for _, text := range tc.before {
+					runner.print <- text
+				}
+				spools := len(tc.before) % 2
+				for range 500 {
+					if left, _ := os.ReadDir(f.temp); f.kept(id) == 1 && len(left) == spools {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				t.Fatal("the first replica did not get the checkpoints")
+			})
+			for _, text := range tc.after {
+				runner.print <- text
+			}
+			close(runner.print)
+			if adopted, err := replica("agentd-2").AdoptOnce(context.Background()); err != nil || !adopted {
+				t.Fatalf("adopt %v %v", adopted, err)
+			}
+			if run := runState(t, f.store, id); run.State != agentstore.StateSucceeded || f.kept(id) != tc.kept {
+				t.Fatalf("run %+v kept %d checkpoints, want %d", run, f.kept(id), tc.kept)
+			}
+			if left, _ := os.ReadDir(f.temp); len(left) != 0 {
+				t.Errorf("a spool was left behind: %v", left)
+			}
+		})
 	}
 }

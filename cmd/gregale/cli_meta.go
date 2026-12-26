@@ -418,6 +418,7 @@ func appScaleCLIFlags() []cliFlag {
 		{Name: "undo-split", Short: "reverse a finished route split", Value: "ID", Capability: "route-resource-peaks"},
 		{Name: "cpu-millicores", Short: "cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped", Value: "250|500|1000", ClosedSet: []string{"250", "500", "1000"}},
 		{Name: "max-concurrency", Short: "maximum instances (replicas) the app scales to", Value: "N"},
+		{Name: "spare-instances", Short: "ready instances to keep above current demand while serving (Pro and Scale)", Value: "N"},
 		{Name: "concurrency-overflow", Short: "saturated concurrency behavior", Value: "POLICY", ClosedSet: []string{"queue", "drop"}},
 		{Name: "max-queue-depth", Short: "maximum queued requests at warm saturation", Value: "N"},
 		{Name: "max-queue-wait", Short: "maximum warm-saturation wait", Value: "DURATION"},
@@ -1774,13 +1775,14 @@ var cliCommands = []cliCommand{
 				{Name: "failure-source", Short: "any|cron|queue|delayed_task|async_invoke|inbound_webhook", Value: "SOURCE"},
 				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
 				{Name: "cron", Short: "with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list)", Value: "CRON_ID"},
+				{Name: "agent", Short: "with --metric agent_run_failures or agent_missed_runs: watch only this agent", Value: "NAME"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
 				{Name: "log-query", Short: "Log search filters to count, e.g. level=error&q=timeout; with --metric log_search_matches", Value: "FILTERS"},
 				{Name: "saved-search", Short: "Copy a saved log search's filters; with --metric log_search_matches", Value: "NAME"},
-				{Name: "slo", Short: "SLO id for slo_budget_burn or slo_budget_remaining_pct", Value: "SLO_ID"},
-				{Name: "synthetic-check", Short: "synthetic check id for synthetic_check_* metrics", Value: "CHECK_ID"},
+				{Name: "slo", Short: "SLO id or name for slo_budget_burn or slo_budget_remaining_pct", Value: "SLO_ID"},
+				{Name: "synthetic-check", Short: "synthetic check id or name for synthetic_check_* metrics", Value: "CHECK_ID"},
 				{Name: "webhook-url", Short: "http(s) webhook URL (https recommended: deliveries are signed, not encrypted); required unless --channel", Value: "URL"},
 				{Name: flagNameAction, Short: "alert action", Value: "ACTION", ClosedSet: api.AllowedAlertRuleActions},
 				{Name: "post-deploy-rollback-window", Short: "completed-release rollback window (0 off; up to 1h)", Value: "duration"},
@@ -1814,6 +1816,7 @@ var cliCommands = []cliCommand{
 				{Name: "notify-resolved", Short: "send the webhook alert.resolved events (=false turns them off)", Bool: true},
 				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
 				{Name: "cron", Short: "cron_missed_runs or cron failure rule: watch only this cron (--cron= clears)", Value: "CRON_ID"},
+				{Name: "agent", Short: "agent_run_failures or agent_missed_runs rule: watch only this agent (--agent= clears)", Value: "NAME"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{
@@ -2435,6 +2438,7 @@ var cliCommands = []cliCommand{
 			{Name: "ram", Group: "Resources and scaling", Short: "set RAM in MB", Value: "MB"},
 			{Name: "cpu-millicores", Group: "Resources and scaling", Short: "cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped", Value: "250|500|1000", ClosedSet: []string{"250", "500", "1000"}},
 			{Name: "max-concurrency", Group: "Resources and scaling", Short: "set the maximum instances (replicas) the app scales to", Value: "N"},
+			{Name: "spare-instances", Group: "Resources and scaling", Short: "keep N ready instances above current demand while serving; billed as running (Pro and Scale)", Value: "N"},
 			{Name: "concurrency-overflow", Group: "Queues and timeouts", Short: "set saturated concurrency behavior", ClosedSet: []string{"queue", "drop"}},
 			{Name: "max-queue-depth", Group: "Queues and timeouts", Short: "set maximum queued requests (0 uses plan default)", Value: "N"},
 			{Name: "max-queue-wait", Group: "Queues and timeouts", Short: "set queue wait, e.g. 750ms (0 uses plan default); excludes --max-queue-wait-ms", Value: "DURATION"},
@@ -6472,6 +6476,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The node samples a running session every 5 seconds and keeps the last hour. Reading session stats never resumes a paused session or keeps one from idling out.", "With a handle, a running command returns status only unless you pass --live. Completed commands report final usage and termination reason."},
 				Examples: []string{"gregale sandbox session stats $SANDBOX_ID --watch", "gregale sandbox session stats $SANDBOX_ID $HANDLE --live --json"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "mode", Short: "full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume", Value: "MODE", ClosedSet: []string{"full", "filesystem"}},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
@@ -6928,6 +6933,20 @@ var cliCommands = []cliCommand{
 			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
 				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
 			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
+		},
+	},
+	{
+		// ADR-20261224140700 §2.
+		Name:    "sandbox-preview-policy",
+		DocSlug: "sandbox-preview-policy",
+		Short:   "Read or change which IP addresses may reach the account's sandbox ports",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's sandbox IP allowlist"},
+			{Name: "set", Short: "Replace the account's sandbox IP allowlist", Flags: []cliFlag{
+				{Name: "allow-ip", Short: "an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable)", Value: "RANGE"},
+			}, Notes: []string{"The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port's own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only."},
+				Examples: []string{"gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48"}},
+			{Name: "clear", Short: "Remove the account's sandbox IP allowlist"},
 		},
 	},
 	{
@@ -10496,7 +10515,7 @@ var cliCommands = []cliCommand{
 		Short:   "Inspect queues and manage queue bindings",
 		Subcommands: []cliSub{
 			{Name: "tail", Short: "Tail the wake queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
-			{Name: "send", Short: "Enqueue a wake request", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "send", Short: "Send a message to an app's queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"},
 				{Name: "payload", Short: "JSON payload (inline | @file | -)", Value: "J"},
 				{Name: "queue-name", Short: "logical queue name", Value: "QUEUE"},
@@ -10508,7 +10527,7 @@ var cliCommands = []cliCommand{
 			{Name: "receive", Short: "Wait for the next processed message's result", Notes: []string{"Pending messages go to the app, not here."}, Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "state", Short: "Show queue state", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: statusLiteral, Short: "Show queue depth, scaling, bindings, and liveness", Positionals: []string{"<slug>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
-			{Name: "peek", Short: "Peek at the next wake", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "peek", Short: "Peek at pending messages", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"},
 				{Name: "limit", Short: "page size (1..100, default 50)", Value: "N"},
 				{Name: "cursor", Short: "opaque continuation cursor", Value: "CURSOR"},
@@ -10522,6 +10541,7 @@ var cliCommands = []cliCommand{
 				{Name: "before", Short: "alias for --cursor", Value: "CURSOR"},
 				{Name: "all", Short: "walk every page using --limit and --cursor"},
 			}},
+			{Name: "dead-letter-replay", Short: "Send a dead-lettered queue message again", Positionals: []string{"<slug>", "<row-id>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "ack", Short: "Acknowledge a processed message's result", Notes: []string{"Refused for a message that is still pending."}, Positionals: []string{"<slug>", "<row-id>"}, Flags: []cliFlag{{Name: "app", Short: appSlugFlagUsage, Value: "SLUG"}}},
 			{Name: "setup", Short: "Configure a simple push workload with queue-depth scaling", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "queue-name", Short: "logical queue name", Value: "QUEUE"},
@@ -10930,11 +10950,11 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
-			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Notes: []string{"Qualify binds probes to release, config and secret revisions."}, Subcommands: []cliSub{
+			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "from", Short: "source environment to clone", Value: "ENV"},
-					{Name: "protected", Short: "protect the environment from promotion", Bool: true},
+					{Name: "protected", Short: "require a signed-in approval to promote into the environment", Bool: true},
 					{Name: "share-resources", Short: "explicitly share managed database and object-storage data", Bool: true},
 				}},
 				{Name: "delete", Short: "Delete a non-production environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "yes", Bool: true, Short: "delete, stopping and removing the environment's deployments; without it the command lists what would go"}}},
@@ -11026,7 +11046,7 @@ var cliCommands = []cliCommand{
 					{Name: "deactivate", Short: "Atomically return to qualified fallback routes and record deactivation", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{{Name: "file", Value: "FILE", Req: true, Short: "prepared deactivation manifest JSON"}}},
 				}, Flags: []cliFlag{{Name: "before", Value: "CURSOR", Short: "alias for --cursor"}, {Name: "cursor", Value: "CURSOR", Short: "opaque continuation cursor"}, {Name: "all", Short: "walk every page"}, {Name: "limit", Value: "N", Short: "page size"}}},
 				{Name: "releases", Aliases: []string{"release"}, Short: "List live workload deployments"},
-				{Name: "qualify", Short: "Run health and smoke probes against the active release set", Notes: []string{"Probes are GET requests to exact release-set deployments."}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
+				{Name: "qualify", Short: "Run health and smoke probes against the active release set", Notes: []string{"Probes are GET requests to exact release-set deployments, bound to release, config and secret revisions."}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "profile", Short: "YAML probe profile defining every release-set workload", Value: "FILE", Req: true},
 				}},
 				{Name: "preflight", Short: "Qualify the source release and check promotion readiness for CI", Positionals: []string{"<project-slug>"}, Flags: []cliFlag{
@@ -11095,10 +11115,10 @@ var cliCommands = []cliCommand{
 				{Name: "preview", Aliases: []string{"promotion-preview"}, Short: "Plan a promotion", Flags: []cliFlag{
 					{Name: "from", Short: "source environment", Value: "ENV", Req: true},
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
-					{Name: "sync-config", Short: "include non-secret source config in the promotion preview"},
-					{Name: "backup-max-age", Value: "DURATION", Short: "include advisory destination portable backup freshness (for example, 24h)"},
-					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed destination PostgreSQL schema manifest"},
-					{Name: "postgres-writer-evidence", Value: "FILE", Short: "manifest selecting retained PostgreSQL writer evidence"},
+					{Name: "sync-config", Short: "include non-secret source config in the promotion preview", Capability: "environment-release-sets"},
+					{Name: "backup-max-age", Value: "DURATION", Short: "include advisory destination portable backup freshness (for example, 24h)", Capability: "native-postgres-operations"},
+					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed destination PostgreSQL schema manifest", Capability: "native-postgres-operations"},
+					{Name: "postgres-writer-evidence", Value: "FILE", Short: "manifest selecting retained PostgreSQL writer evidence", Capability: "native-postgres-operations"},
 				}},
 				{Name: "writer-evidence", Short: "Check or save PostgreSQL writer evidence for current releases", Positionals: []string{"<project-slug>"}, Flags: []cliFlag{
 					{Name: "from", Short: "source environment", Value: "ENV", Req: true},
@@ -11113,14 +11133,14 @@ var cliCommands = []cliCommand{
 					{Name: "interactive", Short: "choose source and destination, review changes, confirm, and follow progress", Bool: true},
 					{Name: "from", Short: "source environment (required unless interactive)", Value: "ENV"},
 					{Name: "to", Short: "target environment (required unless interactive)", Value: "ENV"},
-					{Name: "sync-config", Short: "copy source non-secret environment configuration to the target"},
-					{Name: "verify", Short: "require destination HTTP health (requires --sync-config)"},
-					{Name: "migrate", Short: "run one backward-compatible destination release command"},
-					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed PostgreSQL schema manifest to check at promotion admission and queued dispatch"},
-					{Name: "postgres-writer-evidence", Value: "FILE", Short: "reviewed PostgreSQL writer evidence to check at promotion admission and queued dispatch"},
-					{Name: "workers", Short: "promote production push workers together"},
-					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH"},
-					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID"},
+					{Name: "sync-config", Short: "copy source non-secret environment configuration to the target", Capability: "environment-release-sets"},
+					{Name: "verify", Short: "require destination HTTP health (requires --sync-config)", Capability: "environment-release-sets"},
+					{Name: "migrate", Short: "run one backward-compatible destination release command", Capability: "environment-release-sets"},
+					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed PostgreSQL schema manifest to check at promotion admission and queued dispatch", Capability: "native-postgres-operations"},
+					{Name: "postgres-writer-evidence", Value: "FILE", Short: "reviewed PostgreSQL writer evidence to check at promotion admission and queued dispatch", Capability: "native-postgres-operations"},
+					{Name: "workers", Short: "promote production push workers together", Capability: "environment-release-sets"},
+					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH", Capability: "environment-release-sets"},
+					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID", Capability: "environment-release-sets"},
 					{Name: "override-freeze", Short: "promote into production during a deploy freeze; the reason is audited", Value: "REASON"},
 					{Name: "skip-release-command", Short: "promote although the target does not run the services' release commands"},
 					{Name: "yes", Short: "confirm the promotion"},

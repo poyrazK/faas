@@ -297,6 +297,10 @@ type Admission struct {
 	// FromStep takes that run back to one of its checkpoints; nil continues
 	// from its end (ADR-20261224211500).
 	FromStep *int
+	// FollowUp continues the last run of the same version about the same
+	// GitHub target and commit, if its workspace is kept
+	// (ADR-20261225190000). Without one the run starts afresh.
+	FollowUp bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// AIBudgetMillicents caps the run's model spend in place of its
@@ -332,6 +336,8 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
+	// Wait is how long the step waits for the run.
+	Wait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -710,6 +716,9 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		if err != nil {
 			return err
 		}
+		if err := s.followUp(ctx, tx, &a, agent.ID, number); err != nil {
+			return err
+		}
 		if a.Customer != nil {
 			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
 				return err
@@ -887,6 +896,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
+		params.WorkflowWaitSeconds = pgtype.Float8{Float64: w.Wait.Seconds(), Valid: w.Wait > 0}
 	}
 	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
 	if err != nil {
@@ -895,6 +905,9 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	id, err := s.q.InsertAgentRun(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
+	}
+	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
+		return "", fmt.Errorf("announce queued run: %w", err)
 	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).

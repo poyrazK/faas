@@ -174,6 +174,11 @@ const (
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
 
+	// AnalyticsAnonymousVisitors accepts browser events that name no customer
+	// (ADR-20261220100138 §3). Turn it on only once every apid and meterd
+	// runs a release that reads events without one.
+	AnalyticsAnonymousVisitors = "analytics_anonymous_visitors"
+
 	// FlagExperimentAICost releases the ai_cost experiment metric kind and
 	// the AI cost guardrail (ADR-20261215190241 §6). Off, apid refuses both;
 	// experiments that already use them keep running.
@@ -878,6 +883,17 @@ var catalog = []Spec{
 		// operator writes it. Free keeps no events, so its handlers refuse it
 		// with 402 plan_feature_gated or 422, not the route gate's 404.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   AnalyticsAnonymousVisitors,
+		Label: "Analytics anonymous visitors",
+		Description: "Accept analytics events sent with a browser key that carry a subject but name no customer: visitors who have not signed up. " +
+			"They count in subject insights only, take at most half the monthly event quota and register no event names or property keys. Turn it on only after every apid and meterd runs a release that reads such events. " +
+			"Off, an event without a customer is counted invalid; stored ones stay readable.",
+		ADR:        "ADR-20261220100138",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:   FlagExperimentAICost,

@@ -48,7 +48,7 @@ type steppingResult struct {
 func TestMetalAgentRunRewindsThroughStorage(t *testing.T) {
 	ctx := context.Background()
 	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": steppingClaude}, "FAAS_AGENTD_RUN_CHECKPOINTS=1")
-	releasePlatformFlag(t, ctx, c.pool, platformflags.AgentRunCheckpoints)
+	releaseFlag(t, ctx, c.pool, platformflags.AgentRunCheckpoints)
 	c.client.do("POST", "/v1/agents", api.CreateAgentRequest{Name: "coder", AgentVersionSpec: api.AgentVersionSpec{
 		Harness: api.AgentHarness{Preset: "claude-code"}, PromptTemplate: "{{prompt}}", TimeoutSec: 300,
 		Integrations: map[string]string{"anthropic": c.integration}, AIBudgetMillicents: 200_000, KeepWorkspace: true, Checkpoints: true}}, nil)

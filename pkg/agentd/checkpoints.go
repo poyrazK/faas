@@ -46,6 +46,10 @@ func (a *Agentd) wireCheckpoints(claim agentstore.Claim, req *agentrunproto.Requ
 	req.Checkpoints = &agentrunproto.Checkpoints{MaxBytes: limit, MaxSteps: api.AgentRunCheckpointsMax, SessionResultKey: preset.SessionResultKey}
 }
 
+// checkpointLeaveTimeout bounds storing what arrived before a hand-over; it
+// leaves the rest of api.AgentRunHandoverDrainSec to the hand-over itself.
+const checkpointLeaveTimeout = 5 * time.Second
+
 // checkpointSaver stores one run's checkpoints. receive calls everything but
 // work, which runs on its own goroutine.
 type checkpointSaver struct {
@@ -167,12 +171,12 @@ func (s *checkpointSaver) store(ctx context.Context, cp spooledCheckpoint) error
 	return w.Store.KeepCheckpoint(ctx, claim.AccountID, claim.RunID, cp.Step)
 }
 
-// finish waits for the checkpoints still being stored, and returns why they
-// stopped early, if they did.
-func (s *checkpointSaver) finish() string {
+// finish waits up to limit for the checkpoints still being stored, and
+// returns why they stopped early, if they did.
+func (s *checkpointSaver) finish(limit time.Duration) string {
 	if s.queue != nil {
-		timeout := time.AfterFunc(workspaceStoreTimeout, func() {
-			s.stop(agentrunproto.CheckpointsTimeout, s.coming.Step, errors.New("the run has ended"))
+		timeout := time.AfterFunc(limit, func() {
+			s.stop(agentrunproto.CheckpointsTimeout, s.coming.Step, errors.New("not stored in time"))
 			s.cancel()
 		})
 		close(s.queue)
@@ -184,11 +188,20 @@ func (s *checkpointSaver) finish() string {
 	return s.reason()
 }
 
+// leave stores what arrived before the run is handed over. One the next
+// agentd would get only the rest of ends them, as one that is not stored.
+func (s *checkpointSaver) leave() {
+	s.finish(checkpointLeaveTimeout)
+	if s.file != nil {
+		s.stop(agentrunproto.CheckpointsFailed, s.coming.Step, errors.New("handed over halfway"))
+	}
+}
+
 // drop stops storing and removes what is spooled.
 func (s *checkpointSaver) drop() {
 	if s.queue != nil {
 		s.cancel()
-		s.finish()
+		s.finish(workspaceStoreTimeout)
 	}
 	dropFile(s.file)
 	s.file = nil
