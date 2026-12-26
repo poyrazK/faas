@@ -1779,8 +1779,8 @@ var cliCommands = []cliCommand{
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
 				{Name: "log-query", Short: "Log search filters to count, e.g. level=error&q=timeout; with --metric log_search_matches", Value: "FILTERS"},
 				{Name: "saved-search", Short: "Copy a saved log search's filters; with --metric log_search_matches", Value: "NAME"},
-				{Name: "slo", Short: "SLO id for slo_budget_burn or slo_budget_remaining_pct", Value: "SLO_ID"},
-				{Name: "synthetic-check", Short: "synthetic check id for synthetic_check_* metrics", Value: "CHECK_ID"},
+				{Name: "slo", Short: "SLO id or name for slo_budget_burn or slo_budget_remaining_pct", Value: "SLO_ID"},
+				{Name: "synthetic-check", Short: "synthetic check id or name for synthetic_check_* metrics", Value: "CHECK_ID"},
 				{Name: "webhook-url", Short: "http(s) webhook URL (https recommended: deliveries are signed, not encrypted); required unless --channel", Value: "URL"},
 				{Name: flagNameAction, Short: "alert action", Value: "ACTION", ClosedSet: api.AllowedAlertRuleActions},
 				{Name: "post-deploy-rollback-window", Short: "completed-release rollback window (0 off; up to 1h)", Value: "duration"},
@@ -6472,6 +6472,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The node samples a running session every 5 seconds and keeps the last hour. Reading session stats never resumes a paused session or keeps one from idling out.", "With a handle, a running command returns status only unless you pass --live. Completed commands report final usage and termination reason."},
 				Examples: []string{"gregale sandbox session stats $SANDBOX_ID --watch", "gregale sandbox session stats $SANDBOX_ID $HANDLE --live --json"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "mode", Short: "full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume", Value: "MODE", ClosedSet: []string{"full", "filesystem"}},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},

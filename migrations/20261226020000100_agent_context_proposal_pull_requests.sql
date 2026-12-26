@@ -1,4 +1,4 @@
--- filename: 20261225203500100_agent_context_proposal_pull_requests.sql
+-- filename: 20261226020000100_agent_context_proposal_pull_requests.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 12: the pull request opened with a
 -- proposal's changes; number 0 is none. apid writes it.
