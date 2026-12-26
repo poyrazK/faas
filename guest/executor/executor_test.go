@@ -146,6 +146,33 @@ func TestNodeExecutionStagesEphemeralBundle(t *testing.T) {
 	}
 }
 
+// Customers run TypeScript because the runtimes' Node strips types by default
+// (docs/executions.md). A Node without that breaks the documented feature.
+func TestNodeExecutionRunsTypeScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	if out, err := exec.CommandContext(t.Context(), node, "-p", "process.features.typescript || ''").Output(); err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Skipf("the installed node does not strip types (%q, %v)", out, err)
+	}
+	result, err := New().Handle(context.Background(), executionproto.Request{
+		Version: executionproto.Version, ExecutionID: "node-typescript-test", Runtime: api.ExecutionRuntimeNode22,
+		Entrypoint: "main.ts", Files: []api.ExecutionFile{
+			{Path: "main.ts", Content: []byte("import { add, type In } from './lib.ts'; export default async (input: In): Promise<object> => ({value: add(41, input.value)})")},
+			{Path: "lib.ts", Content: []byte("export interface In { value: number }\nexport const add = (a: number, b: number): number => a + b")},
+		},
+		Input: json.RawMessage(`{"value":1}`), TimeoutMS: nodeExecutionTestTimeoutMS, MaxOutput: 4096,
+		NetworkMode: api.ExecutionNetworkNone,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if result.Status != api.ExecutionStatusSucceeded || string(result.Result) != `{"value":42}` {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
 func TestPythonExecutionStagesEphemeralBundle(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")
