@@ -70,6 +70,6 @@ func browserRunSession(acct state.Account, body api.SandboxBrowserRunRequest) cr
 	}
 	return createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0], Browser: true,
 		BrowserProfile: body.BrowserProfile, Network: body.Network, Device: body.Device, Locale: body.Locale, Timezone: body.Timezone,
-		RequestRules: body.RequestRules, BlockResourceTypes: body.BlockResourceTypes, Record: body.Record,
+		RequestRules: body.RequestRules, BlockResourceTypes: body.BlockResourceTypes, Record: body.Record, SignedRequests: body.SignedRequests,
 		IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels}}
 }

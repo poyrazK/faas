@@ -3909,6 +3909,10 @@ message RunSandboxStart {
   // vmmd sends them with private_start before any command runs. They grant
   // nothing: gatewayd-internal checks each connection.
   repeated string private_domains = 51;
+  // ADR-20261226130000: the browser signs its requests as Gregale; vmmd puts
+  // GREGALE_BROWSER_SIGNED_REQUESTS=1 in gregale-browser's start command and
+  // signs what the session asks for.
+  bool browser_signed_requests = 52;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

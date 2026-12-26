@@ -135,6 +135,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
+		// ADR-20261226130000: signed requests are on once vmmd has the signing
+		// key, the agent base image signs, and the directory is registered.
+		BrowserSigning: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_SIGNING")) == "1",
 		// ADR-20261128180713 rollout: the live view is on once vmmd starts
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&

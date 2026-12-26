@@ -107,6 +107,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validPaymentFrames(&a, in.AllowPaymentFrames) },
+		func() *api.Problem { return h.validSignedRequests(acct.Plan, &a, in.SignedRequests) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem {
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})

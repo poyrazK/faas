@@ -103,3 +103,30 @@ func TestCreateStoresAllowPaymentFrames(t *testing.T) {
 		t.Fatalf("allow_payment_frames without a browser = %d", code)
 	}
 }
+
+// adr: 20261226130000 — signed_requests goes with a browser session on a paid
+// plan, is shown on reads, and is refused while signing is switched off.
+func TestCreateStoresSignedRequests(t *testing.T) {
+	f := newFixture(t)
+	f.h.Browser = true
+	const body = `{"preset":"codex","browser":true,"signed_requests":true}`
+	if _, code := f.create(t, pro(), body); code != http.StatusServiceUnavailable {
+		t.Fatalf("switched off = %d", code)
+	}
+	f.h.BrowserSigning = true
+	sb, code := f.create(t, pro(), body)
+	if code != http.StatusCreated || !f.store.admitted.SignedRequests || !sb.SignedRequests {
+		t.Fatalf("create = %d admitted %v view %v", code, f.store.admitted.SignedRequests, sb.SignedRequests)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","browser":true}`); code != http.StatusCreated || f.store.admitted.SignedRequests {
+		t.Fatalf("unset = %d admitted %v", code, f.store.admitted.SignedRequests)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","signed_requests":true}`); code != http.StatusBadRequest {
+		t.Fatalf("signed_requests without a browser = %d", code)
+	}
+	free := pro()
+	free.Plan = api.PlanFree
+	if _, code := f.create(t, free, body); code != http.StatusForbidden {
+		t.Fatalf("on Free = %d", code)
+	}
+}

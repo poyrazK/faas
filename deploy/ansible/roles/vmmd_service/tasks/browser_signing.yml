@@ -1,0 +1,47 @@
+---
+# ADR-20261226130000: every vmmd signs opted-in browser sessions' requests with this one key.
+# `openssl genpkey -algorithm ed25519 -out browser-signing.key` makes the key;
+# with faas_browser_signing_source_dir set to its directory on the Ansible
+# controller this role installs it, otherwise an operator-placed key is used
+# as is. No key leaves signing off (docs/runbooks/SandboxSessionsSwitchOn.md,
+# "Signed browser requests").
+- name: vmmd_service — install the browser signing key (ADR-20261226130000)
+  ansible.builtin.copy:
+    src: "{{ faas_browser_signing_source_dir }}/browser-signing.key"
+    dest: "{{ faas_browser_signing_key_path }}"
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  when: faas_browser_signing_source_dir | length > 0
+  notify: restart faas-vmmd
+
+- name: vmmd_service — inspect the browser signing key (ADR-20261226130000)
+  ansible.builtin.stat:
+    path: "{{ faas_browser_signing_key_path }}"
+  register: faas_browser_signing_key_stat
+
+- name: vmmd_service — browser signing key is root-only (ADR-20261226130000)
+  ansible.builtin.assert:
+    that:
+      - faas_browser_signing_key_stat.stat.pw_name == 'root'
+      - faas_browser_signing_key_stat.stat.mode in ['0400', '0600']
+    fail_msg: "{{ faas_browser_signing_key_path }} must be root-owned 0400"
+  when: faas_browser_signing_key_stat.stat.exists
+
+- name: vmmd_service — install browser signing drop-in (ADR-20261226130000)
+  ansible.builtin.template:
+    src: 99-faas-browser-signing.conf.j2
+    dest: /etc/systemd/system/faas-vmmd.service.d/99-faas-browser-signing.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_browser_signing_key_stat.stat.exists
+  notify: restart faas-vmmd
+
+- name: vmmd_service — remove browser signing drop-in without a key (ADR-20261226130000)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/99-faas-browser-signing.conf
+    state: absent
+  when: not faas_browser_signing_key_stat.stat.exists
+  notify: restart faas-vmmd

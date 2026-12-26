@@ -16144,8 +16144,12 @@ type RunSandboxStart struct {
 	// vmmd sends them with private_start before any command runs. They grant
 	// nothing: gatewayd-internal checks each connection.
 	PrivateDomains []string `protobuf:"bytes,51,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ADR-20261226130000: the browser signs its requests as Gregale; vmmd puts
+	// GREGALE_BROWSER_SIGNED_REQUESTS=1 in gregale-browser's start command and
+	// signs what the session asks for.
+	BrowserSignedRequests bool `protobuf:"varint,52,opt,name=browser_signed_requests,json=browserSignedRequests,proto3" json:"browser_signed_requests,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16505,6 +16509,13 @@ func (x *RunSandboxStart) GetPrivateDomains() []string {
 		return x.PrivateDomains
 	}
 	return nil
+}
+
+func (x *RunSandboxStart) GetBrowserSignedRequests() bool {
+	if x != nil {
+		return x.BrowserSignedRequests
+	}
+	return false
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -29909,7 +29920,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd0\x0f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\x88\x10\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29966,7 +29977,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
 	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\x12\x1b\n" +
 	"\tdisk_only\x181 \x01(\bR\bdiskOnly\x12'\n" +
-	"\x0fprivate_domains\x183 \x03(\tR\x0eprivateDomains\"\xcb\x01\n" +
+	"\x0fprivate_domains\x183 \x03(\tR\x0eprivateDomains\x126\n" +
+	"\x17browser_signed_requests\x184 \x01(\bR\x15browserSignedRequests\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +

@@ -772,3 +772,30 @@ run ends `succeeded` and its session closes with outcome `run_ended`. A `click` 
 
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
 `faas_sandbox_browser_run_workers: false`.
+
+## Signed browser requests
+
+`signed_requests` (ADR-20261226130000) has a browser session sign its requests
+as Gregale. Before turning it on:
+
+1. Every compute node's schedd, vmmd and staged agent base image come from a
+   release that carries it.
+2. Make the key once, on the Ansible controller, in a directory of its own:
+   `umask 077; openssl genpkey -algorithm ed25519 -out browser-signing.key`.
+   Set `faas_browser_signing_source_dir` to that directory for
+   `vmmd_service` and `control_plane_service`, and converge both.
+3. `curl -si https://api.gregale.dev/.well-known/http-message-signatures-directory`
+   answers 200 with one key and `Signature` headers.
+4. Register the directory with Cloudflare (owner; Verified Bots, request
+   signature).
+5. `faas_sandbox_browser_signing: true` in
+   `group_vars/control_plane/sandbox_sessions.yml`, and converge apid.
+
+Verify: a session created with `signed_requests: true` that opens
+`https://crawltest.com/cdn-cgi/web-bot-auth` gets 200 once the directory is
+registered; without a valid signature the page answers 401 or 400. vmmd logs
+`browser request signer unavailable` when it cannot read the key.
+
+Off: `faas_sandbox_browser_signing: false`. New sessions are refused
+`signed_requests`; open ones keep signing until they close. To stop those too,
+remove the key from the compute nodes and converge `vmmd_service`.

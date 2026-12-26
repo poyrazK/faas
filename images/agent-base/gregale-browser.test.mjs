@@ -2170,6 +2170,55 @@ test('a mock answers only hosts egress would let out', async () => {
   assert.equal(await gate('not a url'), false);
 });
 
+// adr: 20261226130000
+test('signed requests carry the signature of their own site, and only where no preflight follows', async () => {
+  let t = 0;
+  let down = false;
+  const asked = [];
+  const signer = rr.requestSigner({ now: () => t, warn: () => {}, ask: async (host) => {
+    asked.push(host);
+    if (down) {
+      throw new Error('down');
+    }
+    return { 'Signature-Agent': '"https://a.test"', 'Signature-Input': `sig1 ${host}`, Signature: 's' };
+  } });
+  const store = rr.requestRuleStore({ signer, rules: [{ id: 'to', url: '*://old.test/**', action: 'modify', redirect_url: 'https://new.test/' },
+    { id: 'no', url: '*://bad.test/**', action: 'block' }] });
+  const input = async (url, resourceType = 'Document', headers = {}) => {
+    const [m, p] = await store.decide({ requestId: 'r', resourceType, request: { url, method: 'GET', headers } });
+    assert.equal(p.requestId, 'r');
+    return m === 'Fetch.continueRequest' ? (p.headers || []).find((h) => h.name === 'Signature-Input')?.value : m;
+  };
+  assert.equal(await input('https://shop.test/a', 'Document', { Accept: '*/*' }), 'sig1 shop.test');
+  assert.equal(await input('https://shop.test/b.js', 'Script', { Referer: 'https://shop.test/a' }), 'sig1 shop.test');
+  assert.equal(await input('https://shop.test:8443/'), 'sig1 shop.test:8443');
+  assert.equal(await input('https://cdn.test/b.js', 'Script', { Referer: 'https://shop.test/a' }), undefined, 'another origin would preflight');
+  assert.equal(await input('https://shop.test/b.js', 'Script'), undefined);
+  assert.equal(await input('http://shop.test/'), undefined, 'plain http is not signed');
+  assert.equal(await input('https://shop.test/', 'Document', { Signature: 'own' }), undefined, 'a request with its own signature keeps it');
+  assert.equal(await input('https://old.test/'), 'sig1 new.test', 'the site a rule sends it to');
+  assert.equal(await input('https://bad.test/'), 'Fetch.failRequest');
+  assert.deepEqual(asked, ['shop.test', 'shop.test:8443', 'new.test'], 'one signature serves a site');
+  t = 60_000;
+  down = true;
+  assert.equal(await input('https://shop.test/'), undefined, 'without a signature the request still goes');
+  await input('https://shop.test/');
+  assert.equal(asked.length, 4, 'a failed site is not asked for every request');
+  t += 10_000;
+  down = false;
+  assert.equal(await input('https://shop.test/'), 'sig1 shop.test');
+});
+
+test('signing pauses requests without any rule, and only when asked for', async () => {
+  assert.equal(rr.requestSignerFromEnv({}), null);
+  const store = rr.requestRuleStore({ signer: rr.requestSignerFromEnv({ GREGALE_BROWSER_SIGNED_REQUESTS: '1' }) });
+  assert.deepEqual(store.pageCommands(), [['Fetch.enable', { patterns: rr.FETCH_PATTERNS }]]);
+  const sent = [];
+  store.attach('s1', async (m) => sent.push(m));
+  await store.set([], 1);
+  assert.deepEqual(sent, ['Fetch.enable'], 'clearing the rules keeps signing');
+});
+
 test('the rule store decides, counts hits and keeps a newer list', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gb-rules-'));
   const sent = [];

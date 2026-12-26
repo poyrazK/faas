@@ -54,7 +54,12 @@ func TestGuestSandboxCLI(t *testing.T) {
 	if got := stdout.String(); got != "a.b.c\n" {
 		t.Fatalf("identity token output = %q", got)
 	}
-	for _, args := range [][]string{{"identity-token"}, {"identity-token", "--audience", "a b"}, {"identity-token", "--audience", `a"b`}, {"whoami", "--audience", "a"}, {"deploy"}, {"status", "other-app"}, {"logs", "--limit", "101"}} {
+	stdout.Reset()
+	printSandboxCLI(&stdout, sandboxproto.CLISignRequest, sandboxproto.CLIReply{SignedRequest: &sandboxproto.CLISignature{Agent: `"a"`, Input: "i", Signature: "s"}})
+	if got := stdout.String(); got != "Signature-Agent: \"a\"\nSignature-Input: i\nSignature: s\n" {
+		t.Fatalf("signature output = %q", got)
+	}
+	for _, args := range [][]string{{"sign-request"}, {"whoami", "--authority", "a.com"}, {"identity-token"}, {"identity-token", "--audience", "a b"}, {"identity-token", "--audience", `a"b`}, {"whoami", "--audience", "a"}, {"deploy"}, {"status", "other-app"}, {"logs", "--limit", "101"}} {
 		stderr.Reset()
 		if code := runSandboxCLI(args, &stdout, &stderr, func() (sandboxCLIConn, error) {
 			t.Fatal("invalid command made a host request")

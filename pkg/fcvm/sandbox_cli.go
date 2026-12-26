@@ -23,6 +23,7 @@ const sandboxCLIWorkerConnections = 128
 type sandboxCLIBindings interface {
 	SandboxCLIBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error)
 	SandboxIdentityBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (string, error)
+	SandboxSigningAllowed(ctx context.Context, accountID, sandboxID, nodeID, instance string) (bool, error)
 }
 
 type sandboxCLIDeployments interface {
@@ -108,6 +109,9 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	id := lease.sandboxCLI.sessionID
 	if req.Command == sandboxproto.CLIIdentityToken {
 		return m.mintSandboxIdentity(ctx, lease, nodeID, bindings, req.Audience)
+	}
+	if req.Command == sandboxproto.CLISignRequest {
+		return m.signSandboxRequest(ctx, lease, nodeID, bindings, req.Authority)
 	}
 	app, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
 	if err != nil || !m.ownsSandboxCLILease(lease) {

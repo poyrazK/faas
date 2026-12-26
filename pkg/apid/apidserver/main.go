@@ -1847,6 +1847,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureFeatureFlags(*cfg, deps.getenv); err != nil {
 		return err
 	}
+	if srv.browserSigner, err = webbotauth.FromEnv(deps.getenv); err != nil {
+		// Only the key directory needs it; the API serves without.
+		log.Error("apid: browser signing key unavailable", "err", err)
+	}
 	if err := srv.configureWorkloadTrust(*cfg, deps.getenv); err != nil {
 		return err
 	}

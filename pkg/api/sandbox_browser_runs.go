@@ -77,6 +77,7 @@ type SandboxBrowserRunRequest struct {
 	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
 	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	Record             bool                        `json:"record,omitempty"`
+	SignedRequests     bool                        `json:"signed_requests,omitempty"`
 	LifetimeS          int                         `json:"lifetime_s,omitempty"`
 	Labels             map[string]string           `json:"labels,omitempty"`
 }

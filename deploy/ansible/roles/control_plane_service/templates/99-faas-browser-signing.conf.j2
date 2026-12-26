@@ -1,0 +1,8 @@
+[Service]
+# ADR-20261226130000; see roles/control_plane_service/tasks/browser_signing.yml.
+# The key is root-only: systemd hands this unit a copy.
+LoadCredential=faas_browser_signing_key:{{ faas_browser_signing_key_path }}
+Environment=FAAS_BROWSER_SIGNING_KEY_PATH=%d/faas_browser_signing_key
+{% if faas_browser_signing_agent | length > 0 %}
+Environment=FAAS_BROWSER_SIGNING_AGENT={{ faas_browser_signing_agent }}
+{% endif %}

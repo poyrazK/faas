@@ -62,6 +62,12 @@ faas_sandbox_browser_extract: true
 # type presets); metal PASS 2026-12-15. First shipped in rc.408, which every
 # compute node runs since 2026-12-16.
 faas_sandbox_browser_request_rules: true
+# ADR-20261226130000: signed_requests, a browser session whose requests carry
+# Gregale's signature (Web Bot Auth). Off until every compute node's vmmd and
+# agent-base image carry it, the signing key is installed on them and on the
+# control plane, and the key directory is registered with Cloudflare
+# (docs/runbooks/SandboxSessionsSwitchOn.md, "Signed browser requests").
+faas_sandbox_browser_signing: false
 # ADR-20261202083459 amendment 1: request_help, a browser agent asking the
 # account holder to help in the live view. Off until every compute node's
 # vmmd, agentd and meterd run a release that carries it (an older meterd

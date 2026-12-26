@@ -606,6 +606,9 @@
 - name: control_plane_service — converge cluster workload trust (ADR-1141)
   ansible.builtin.include_tasks: workload_trust.yml
 
+- name: control_plane_service — converge the browser signing key (ADR-20261226130000)
+  ansible.builtin.include_tasks: browser_signing.yml
+
 - name: control_plane_service — switch outboundd's hand-off (ADR-20261128150000)
   ansible.builtin.template:
     src: 98-faas-outboundd-handoff.conf.j2

@@ -180,6 +180,9 @@ type SandboxWakeRequest struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4); its start command carries it.
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000); its
+	// start command carries it.
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
@@ -482,7 +485,7 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxSignedRequestsEnv(req.SignedRequests) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -497,6 +500,15 @@ func sandboxPaymentFramesEnv(allow bool) string {
 		return ""
 	}
 	return "GREGALE_BROWSER_PAYMENT_FRAMES=1 "
+}
+
+// sandboxSignedRequestsEnv is the environment that has the browser sign its
+// requests (ADR-20261226130000), or "". A guest from before signing ignores it.
+func sandboxSignedRequestsEnv(signed bool) string {
+	if !signed {
+		return ""
+	}
+	return "GREGALE_BROWSER_SIGNED_REQUESTS=1 "
 }
 
 // sandboxCaptureEnv is the environment that keeps bodies in the browser's

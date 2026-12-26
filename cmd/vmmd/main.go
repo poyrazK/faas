@@ -73,6 +73,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 )
@@ -2067,6 +2068,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if identitySigner != nil {
 		mgr.UseSandboxIdentitySigner(identitySigner)
+	}
+	// ADR-20261226130000: the key that signs browser sessions' requests.
+	// Without one, sessions that ask browse unsigned.
+	if requestSigner, err := webbotauth.FromEnv(os.Getenv); err != nil {
+		log.Warn("vmmd: browser request signer unavailable", "err", err)
+	} else if requestSigner != nil {
+		mgr.UseSandboxRequestSigner(requestSigner)
 	}
 	identityRecv, identityRecvErr := StartWorkloadIdentityReceiver(ctx, log, mgr, identitySigner, jailer)
 	if identityRecvErr != nil {

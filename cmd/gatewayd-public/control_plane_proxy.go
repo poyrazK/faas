@@ -19,6 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 )
 
 // controlPlaneProxy keeps the API surface on the control-plane host. App
@@ -265,6 +266,12 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// robots.txt.
 	if r.URL.Path == "/robots.txt" && isAPIHost(r.Host, p.platformDomain) {
 		serveAPIHostRobots(w, r)
+		return
+	}
+	// ADR-20261226130000: the key directory of Gregale's signed browser
+	// requests. On any other host the path belongs to the app.
+	if r.URL.Path == webbotauth.DirectoryPath && isAPIHost(r.Host, p.platformDomain) {
+		p.proxy.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.Path == apid.ApidRootHealthz || r.URL.Path == apid.ApidRootReadyz {

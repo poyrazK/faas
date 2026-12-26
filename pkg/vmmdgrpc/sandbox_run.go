@@ -1365,6 +1365,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.PaymentFrames = true
 	}
+	if start.GetBrowserSignedRequests() {
+		// ADR-20261226130000.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_signed_requests goes with a browser session")
+		}
+		wake.SignedRequests = true
+	}
 	if d := start.GetBrowserDialogs(); d != "" {
 		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
 		// again here.

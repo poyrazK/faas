@@ -21758,6 +21758,7 @@
       "browser_request_rules",
       "browser_request_rules_applied",
       "browser_request_rules_revision",
+      "browser_signed_requests",
       "checkpoint_disk_only",
       "checkpoint_disk_only_booted",
       "checkpoint_id",

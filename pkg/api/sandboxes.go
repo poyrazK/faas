@@ -492,6 +492,10 @@ type CreateSandboxRequest struct {
 	// payment providers' frames (ADR-20261128180713 §4); without it they
 	// read them, and type and select there are refused.
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests has the browser session sign its requests as Gregale's
+	// browser (Web Bot Auth, ADR-20261226130000), so a site can tell it from
+	// one that only claims to be.
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -1271,6 +1275,9 @@ type Sandbox struct {
 	// AllowPaymentFrames says the browser session's agents may type into
 	// payment providers' frames (ADR-20261128180713 §4).
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests says the browser session signs its requests
+	// (ADR-20261226130000).
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`

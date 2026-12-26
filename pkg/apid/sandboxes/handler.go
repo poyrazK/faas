@@ -197,6 +197,11 @@ type Handler struct {
 	// once vmmd and the agent base image carry them. Off, they are
 	// sandbox_browser_request_rules_unavailable.
 	BrowserRequestRules bool
+	// BrowserSigning is FAAS_SANDBOX_BROWSER_SIGNING: signed_requests on
+	// create (ADR-20261226130000), once schedd, vmmd and the agent base image
+	// carry it and the key directory is served. Off, it is
+	// sandbox_browser_signing_unavailable.
+	BrowserSigning bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -951,6 +956,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.AllowPaymentFrames = sb.PaymentFrames
+	out.SignedRequests = sb.SignedRequests
 	out.Dialogs = sb.Dialogs
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials
