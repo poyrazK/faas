@@ -129,7 +129,7 @@ func cmdAgentContextNeedsAnswer(args []string) int {
 	PrintOK(osStdout, "Answered %d needs in %s version %d (not live); promote with: gregale agent package promote %s %d",
 		out.Answered, *pkg, out.Version.Version, *pkg, out.Version.Version)
 	if out.Proposal != "" {
-		_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals open-pr %s %s\n", *pkg, out.Proposal)
+		_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals submit %s %s\n", *pkg, out.Proposal)
 	}
 	return 0
 }
@@ -223,7 +223,7 @@ func printAgentContextProposal(p api.AgentContextProposal) int {
 		_, _ = fmt.Fprintf(osStdout, "  compare: gregale agent package diff %s --from %d --to %d\n", p.Package, p.BaseVersion, *p.Version)
 		_, _ = fmt.Fprintf(osStdout, "  promote: gregale agent package proposals promote %s %s\n", p.Package, p.ID)
 		if p.PullRequest == nil {
-			_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals open-pr %s %s\n", p.Package, p.ID)
+			_, _ = fmt.Fprintf(osStdout, "  or, if the package follows a branch: gregale agent package proposals submit %s %s\n", p.Package, p.ID)
 		}
 	}
 	if p.Status == api.AgentContextProposalFailed {
