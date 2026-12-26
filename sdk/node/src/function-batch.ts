@@ -12,6 +12,8 @@
 // batched groups those that arrive together. Every request stays open until
 // its batch answers, so nothing runs while the instance is parked.
 
+import { captureRequestContext, runInSharedRequestContext, type CapturedRequestContext } from './release-context.js';
+
 /** How long after its first request a batch waits by default, in ms. */
 export const BATCH_DEFAULT_WAIT_MS = 10;
 /** The longest a batch may wait for more requests, in ms. */
@@ -38,6 +40,7 @@ export interface BatchContext<C> {
 interface Waiting<E, C, R> {
   event: E;
   ctx: C;
+  context: CapturedRequestContext;
   resolve: (result: R) => void;
   reject: (reason: unknown) => void;
   settled: boolean;
@@ -77,7 +80,7 @@ export function batched<E = any, C = any, R = unknown>(
       reject(signal.reason);
       return;
     }
-    const item: Waiting<E, C, R> = { event, ctx, resolve, reject, settled: false };
+    const item: Waiting<E, C, R> = { event, ctx, context: captureRequestContext(), resolve, reject, settled: false };
     queue.push(item);
     // A request cancelled while it waits leaves the batch.
     signal?.addEventListener('abort', () => {
@@ -106,7 +109,8 @@ async function run<E, C, R>(handle: (events: E[], batch: BatchContext<C>) => Pro
     }, { once: true });
   }
   try {
-    const results = await handle(items.map((i) => i.event), { contexts: items.map((i) => i.ctx), signal: controller.signal });
+    const results = await runInSharedRequestContext(items.map((i) => i.context), () =>
+      handle(items.map((i) => i.event), { contexts: items.map((i) => i.ctx), signal: controller.signal }));
     if (!Array.isArray(results) || results.length !== items.length) {
       const got = Array.isArray(results) ? `${results.length} results` : typeof results;
       throw new TypeError(`a batched handler returns one result per event: got ${got} for ${items.length} events`);

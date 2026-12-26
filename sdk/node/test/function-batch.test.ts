@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { batched } from '../src/functions-runtime.js';
+import {
+  currentGregaleCustomer, currentGregaleRelease, gregaleRequestTimeRemainingMs, withGregaleRequestContext,
+} from '../src/release-context.js';
 
 const all = <T>(work: Promise<T>[]) => Promise.allSettled(work).then((r) => r.map((x) => (x.status === 'fulfilled' ? x.value : `failed: ${(x.reason as Error).message}`)));
 
@@ -73,4 +76,29 @@ test('batched refuses bad options', () => {
   for (const bad of [{ maxSize: 0 }, { maxSize: 2.5 }, { maxSize: 2, waitMs: -1 }, { maxSize: 2, waitMs: 60_001 }]) {
     assert.throws(() => batched(() => [], bad), RangeError);
   }
+});
+
+test('a batch runs in the live request with the most time, and names only a shared customer', async () => {
+  const acme = '11111111-1111-4111-8111-111111111111';
+  const other = '22222222-2222-4222-8222-222222222222';
+  const seen: { left: number | undefined; customer: string | undefined; release: string | undefined }[] = [];
+  const handler = batched<string, { signal?: AbortSignal }, string>((events) => {
+    seen.push({ left: gregaleRequestTimeRemainingMs(), customer: currentGregaleCustomer(), release: currentGregaleRelease() });
+    return events;
+  }, { maxSize: 3, waitMs: 20 });
+  const call = (ms: number, customer: string, signal?: AbortSignal) => withGregaleRequestContext({
+    'X-Faas-Deadline-Ms': String(ms), 'X-Faas-Platform-Tenant-Id': customer, 'X-Gregale-Release': 'r1',
+  }, () => handler(customer, { signal }));
+
+  const gone = new AbortController();
+  const cancelled = call(90_000, other, gone.signal).catch(() => 'cancelled');
+  gone.abort(new Error('gone'));
+  await Promise.all([cancelled, call(1_000, acme), call(60_000, acme)]);
+  await Promise.all([call(1_000, acme), call(60_000, other)]);
+  assert.equal(seen.length, 2);
+  for (const { left, release } of seen) {
+    assert.ok(left! > 50_000 && left! <= 60_000, `time left ${left}`);
+    assert.equal(release, 'r1');
+  }
+  assert.deepEqual(seen.map((s) => s.customer), [acme, undefined]);
 });

@@ -33,6 +33,11 @@ therefore already in one process.
 - A cancelled request leaves a waiting batch. A running batch is stopped when
   its last request is cancelled, and that request keeps its slot until the
   handler has stopped, as the adapters' cancellation rule requires.
+- A batch runs in the context of its live request with the latest deadline, not
+  its first request's: that one may have been cancelled or be nearly out of
+  time. A release or customer the requests do not share is left out, because
+  work for several customers must not be counted as one customer's. The async
+  hop is the highest, so the loop limit still holds.
 - Every request stays open until its batch answers. No work outlives its
   requests, so freezing, parking and billing are unchanged.
 
@@ -52,5 +57,5 @@ therefore already in one process.
 - Batches form per worker. With traffic spread over many instances, groups are
   smaller.
 - Go SDK functions cannot use it until their process takes several requests.
-- Log lines and spans made inside a batch carry the context of one of its
+- Log lines and spans made inside a batch belong to one of its
   requests.

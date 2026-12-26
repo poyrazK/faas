@@ -6,6 +6,13 @@ import time
 import pytest
 
 from gregale import batched, function
+from gregale.release_context import (
+    current_gregale_async_hop,
+    current_gregale_customer,
+    current_gregale_release,
+    gregale_request_time_remaining_ms,
+    with_gregale_request_context,
+)
 
 
 def run(coro):
@@ -147,3 +154,67 @@ def test_refuses_bad_options():
     for bad in ({"max_size": 0}, {"max_size": True}, {"max_size": 2.5}, {"max_size": 2, "wait_ms": -1}, {"max_size": 2, "wait_ms": 60_001}):
         with pytest.raises(ValueError):
             batched(**bad)
+
+
+ACME, OTHER = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+def request_context(ms, customer, hop):
+    return with_gregale_request_context(
+        {
+            "X-Faas-Deadline-Ms": str(ms),
+            "X-Faas-Platform-Tenant-Id": customer,
+            "X-Gregale-Release": "r1",
+            "X-Gregale-Async-Hop": str(hop),
+        }
+    )
+
+
+def read_context():
+    left = gregale_request_time_remaining_ms()
+    assert 50_000 < left <= 60_000, left
+    return current_gregale_customer(), current_gregale_release(), current_gregale_async_hop()
+
+
+def test_an_async_batch_runs_in_the_live_request_with_the_most_time():
+    seen = []
+
+    @batched(max_size=3, wait_ms=20)
+    async def handler(events, contexts):
+        seen.append(read_context())
+        return events
+
+    async def call(ms, customer, hop):
+        with request_context(ms, customer, hop):
+            return await handler(customer, None)
+
+    async def main():
+        cancelled = asyncio.create_task(call(90_000, OTHER, 9))
+        await asyncio.sleep(0)
+        cancelled.cancel()
+        await asyncio.gather(cancelled, call(1_000, ACME, 3), call(60_000, ACME, 1), return_exceptions=True)
+        await asyncio.gather(call(1_000, ACME, 3), call(60_000, OTHER, 1))
+
+    run(main())
+    assert seen == [(ACME, "r1", "3"), (None, "r1", "3")]
+
+
+def test_a_threaded_batch_runs_in_the_request_with_the_most_time():
+    seen = []
+
+    @batched(max_size=2, wait_ms=2_000)
+    def handler(events, contexts):
+        seen.append(read_context())
+        return events
+
+    def call(ms, customer):
+        with request_context(ms, customer, 1):
+            handler(customer, None)
+
+    threads = [threading.Thread(target=call, args=args) for args in ((1_000, ACME), (60_000, OTHER))]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.05)
+    for thread in threads:
+        thread.join(10)
+    assert seen == [(None, "r1", "1")]

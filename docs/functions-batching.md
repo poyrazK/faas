@@ -74,7 +74,15 @@ function](functions-call-another.md), async invocations and queue messages.
 - Node: event handlers (`handler(event, ctx)`), not a Fetch handler.
 - Python: `async def` and plain `def` handlers.
 - Go: not available, because a Go SDK function's process takes one request.
-- Log lines written inside a batch belong to one of its requests, not to all.
+- Log lines and trace spans made inside a batch belong to one of its requests,
+  not to all.
+- A batch runs with the deadline of its request that has the most time left. A
+  request with less time can end before its answer is ready; the others still
+  get theirs.
+- `currentGregaleCustomer()` (`current_gregale_customer()`) names a customer
+  only when every request in the batch is from that customer. AI gateway calls
+  for a mixed batch are not counted for any one customer. Each request's own
+  customer is in its event's `X-Faas-Platform-Tenant-Id` header.
 - Each request is billed and counted as before. A batch does not reduce the
   number of requests, only the work.
 

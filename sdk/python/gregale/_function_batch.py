@@ -22,7 +22,10 @@ import os
 import sys
 import threading
 from collections.abc import Callable
+from contextvars import Context, copy_context
 from typing import Any
+
+from .release_context import shared_request_context
 
 #: How long after its first request a batch waits by default, in ms.
 BATCH_DEFAULT_WAIT_MS = 10
@@ -98,7 +101,7 @@ def _check(results: Any, count: int) -> list[Any]:
 
 class _AsyncBatch:
     def __init__(self) -> None:
-        self.items: list[tuple[Any, Any, asyncio.Future[Any]]] = []
+        self.items: list[tuple[Any, Any, asyncio.Future[Any], Context]] = []
         self.live = 0
         self.timer: asyncio.TimerHandle | None = None
         self.task: asyncio.Task[None] | None = None
@@ -122,7 +125,7 @@ class _AsyncBatcher:
             batch.timer = loop.call_later(self._wait, self._start, batch)
         answer: asyncio.Future[Any] = loop.create_future()
         batch.drop_cancelled()
-        batch.items.append((event, ctx, answer))
+        batch.items.append((event, ctx, answer, copy_context()))
         batch.live += 1
         if len(batch.items) >= self._limit:
             self._start(batch)
@@ -151,19 +154,21 @@ class _AsyncBatcher:
         self._close(batch)
         batch.drop_cancelled()
         if batch.items and batch.task is None:
-            batch.task = asyncio.get_running_loop().create_task(self._run(batch))
+            # The task copies the context it is made in.
+            context = shared_request_context([item[3] for item in batch.items])
+            batch.task = context.run(asyncio.get_running_loop().create_task, self._run(batch))
 
     async def _run(self, batch: _AsyncBatch) -> None:
         items = list(batch.items)
         try:
             results = _check(await self._handle([i[0] for i in items], [i[1] for i in items]), len(items))
         except asyncio.CancelledError:
-            for _, _, answer in items:
+            for _, _, answer, _ in items:
                 answer.cancel()
             raise
         except Exception as err:  # noqa: BLE001 - every request of the batch reports it
             results = [err] * len(items)
-        for (_, _, answer), result in zip(items, results):
+        for (_, _, answer, _), result in zip(items, results):
             if answer.done():
                 continue
             if isinstance(result, Exception):
@@ -174,7 +179,7 @@ class _AsyncBatcher:
 
 class _ThreadBatch:
     def __init__(self) -> None:
-        self.items: list[tuple[Any, Any]] = []
+        self.items: list[tuple[Any, Any, Context]] = []
         self.results: list[Any] = []
         self.full = threading.Event()
         self.done = threading.Event()
@@ -196,7 +201,7 @@ class _ThreadBatcher:
             if batch is None:
                 batch = self._open = _ThreadBatch()
             index = len(batch.items)
-            batch.items.append((event, ctx))
+            batch.items.append((event, ctx, copy_context()))
             if len(batch.items) >= self._limit:
                 self._open = None
                 batch.full.set()
@@ -216,7 +221,8 @@ class _ThreadBatcher:
     def _run(self, batch: _ThreadBatch) -> None:
         count = len(batch.items)
         try:
-            batch.results = _check(self._handle([i[0] for i in batch.items], [i[1] for i in batch.items]), count)
+            context = shared_request_context([i[2] for i in batch.items])
+            batch.results = _check(context.run(self._handle, [i[0] for i in batch.items], [i[1] for i in batch.items]), count)
         except Exception as err:  # noqa: BLE001 - every request of the batch reports it
             batch.results = [err] * count
         except BaseException as err:
