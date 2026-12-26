@@ -9,11 +9,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
+
+// modelIntegrations gives the account a model of each provider, which
+// variants and judges need.
+func modelIntegrations(t *testing.T, pool *pgxpool.Pool) map[string]string {
+	t.Helper()
+	models := map[string]string{"openai": uuid.NewString(), "anthropic": uuid.NewString()}
+	for provider, id := range models {
+		if _, err := pool.Exec(context.Background(), `INSERT INTO outbound_integrations (id, account_id, enabled, owner_kind, ai_provider)
+			VALUES ($1, $2, true, 'customer', $3)`, id, account, provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return models
+}
 
 // agentd runs the candidates and the judge, and gives the run the caller
 // started the winner's outputs.
@@ -23,7 +40,8 @@ func TestFanoutRunsToItsWinner(t *testing.T) {
 	fake := &fakeSchedd{}
 	files := &memStorage{}
 	a := newAgentd(t, store, fake).WithOutputFiles(&agentd.OutputFiles{Storage: files})
-	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex", Run: []string{"ok", "{prompt}"}}, PromptTemplate: "Triage: {{prompt}}", RAMMB: 1024, TimeoutSec: 60}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex", Run: []string{"ok", "{prompt}"}}, PromptTemplate: "Triage: {{prompt}}", RAMMB: 1024, TimeoutSec: 60,
+		Integrations: modelIntegrations(t, pool)}
 	if _, _, err := store.CreateAgent(ctx, account, "ok", "", spec, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +105,12 @@ func TestFanoutRunsToItsWinner(t *testing.T) {
 
 // A variant keeps the session files of its own harness, not of its version's.
 func TestFanoutVariantKeepsItsSession(t *testing.T) {
-	_, store := openStore(t)
+	pool, store := openStore(t)
 	ctx := context.Background()
 	fake := &fakeSchedd{}
 	a := newAgentd(t, store, fake).WithWorkspaces(&agentd.Workspaces{Store: store, Storage: &memStorage{}, TempDir: t.TempDir()})
-	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex", Run: []string{"ok", "{prompt}"}}, PromptTemplate: "go", RAMMB: 1024, TimeoutSec: 60}
+	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex", Run: []string{"ok", "{prompt}"}}, PromptTemplate: "go", RAMMB: 1024, TimeoutSec: 60,
+		Integrations: modelIntegrations(t, pool)}
 	if _, _, err := store.CreateAgent(ctx, account, "ok", "", spec, 10); err != nil {
 		t.Fatal(err)
 	}
