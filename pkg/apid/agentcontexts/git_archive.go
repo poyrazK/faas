@@ -53,12 +53,13 @@ func readRepositoryArchive(ctx context.Context, archive io.ReadSeeker, name, dir
 		return agentcontext.Tree{}, fmt.Errorf("agent context sync: scratch: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	x := &extractor{root: root, isPackage: isPackage, looked: map[string]bool{}, want: map[string]bool{}, parents: map[string]bool{}, links: map[string]string{}}
+	x := &extractor{root: root, isPackage: isPackage, looked: map[string]bool{}, want: map[string]bool{}, parents: map[string]bool{}, links: map[string]string{}, executable: map[string]bool{}}
 	for pass := 1; ; pass++ {
 		if err := walkArchive(ctx, archive, dir, max, x.take); err != nil {
 			return agentcontext.Tree{}, err
 		}
 		tree, err := agentcontext.ReadTree(name, root.FS())
+		x.locate(tree.Sources)
 		if isPackage {
 			return tree, err
 		}
@@ -135,13 +136,59 @@ type extractor struct {
 	links   map[string]string
 	fresh   []string
 	reads   []string
+
+	executable map[string]bool
 }
 
-// extractorLooksMax and extractorPathMax end links that lead into
+// locate follows the links to each source file and notes which can be run.
+// One that leads out of the tree is dropped.
+func (x *extractor) locate(sources map[string]agentcontext.SourceFile) {
+	for name, src := range sources {
+		p, ok := x.follow(src.Path)
+		if !ok {
+			delete(sources, name)
+			continue
+		}
+		at := agentcontext.SourceFile{Path: p, Executable: x.executable[p]}
+		seen := map[string]bool{p: true}
+		for _, c := range src.Copies {
+			// Most copies are links to the file itself.
+			if p, ok := x.follow(c.Path); ok && !seen[p] {
+				seen[p] = true
+				at.Copies = append(at.Copies, agentcontext.SourceFile{Path: p, Executable: x.executable[p]})
+			}
+		}
+		sources[name] = at
+	}
+}
+
+// follow is the file p names once no part of its path is a link.
+func (x *extractor) follow(p string) (string, bool) {
+	for range extractorLinksMax {
+		next := ""
+		for at := p; at != "."; at = path.Dir(at) {
+			if target, ok := x.links[at]; ok {
+				if target == "" {
+					return "", false
+				}
+				next = path.Join(target, strings.TrimPrefix(p, at))
+				break
+			}
+		}
+		if next == "" {
+			return p, true
+		}
+		p = next
+	}
+	return "", false
+}
+
+// These end links that lead into
 // themselves: a -> a/b makes ever longer paths.
 const (
 	extractorLooksMax = 2 * api.AgentContextImportRefsMax
 	extractorPathMax  = 1024
+	extractorLinksMax = 40
 )
 
 // lookFor makes paths, and where links lead them, the files of the next pass
@@ -241,6 +288,7 @@ func (x *extractor) take(p string, h *tar.Header, r io.Reader) error {
 		}
 		return nil
 	}
+	x.executable[p] = h.Mode&0o111 != 0
 	f, err := x.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("agent context sync: unpack %s: %w", p, err)

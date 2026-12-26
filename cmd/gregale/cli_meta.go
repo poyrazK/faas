@@ -6638,11 +6638,13 @@ var cliCommands = []cliCommand{
 					{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
 					{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
 				}, Examples: []string{"gregale agent package proposals create frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
-				{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
+				{Name: "proposals", Short: "List, show, promote or discard a package's proposals, or open one as a pull request", Subcommands: []cliSub{
 					{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},
 				// ADR-20261218233807 §7.1–7.2.
 				{Name: "evaluate", Short: "Replay a candidate version on real injected turns and judge it against live", Positionals: []string{"<name>"}, Flags: []cliFlag{

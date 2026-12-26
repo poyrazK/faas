@@ -30793,6 +30793,8 @@
       "model",
       "package_id",
       "path",
+      "pull_request_number",
+      "pull_request_url",
       "run_key",
       "status",
       "updated_at",

@@ -132,6 +132,10 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "ready"})
 		case "GET /v1/agent-context-packages/frontend/proposals":
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposalList{Proposals: []api.AgentContextProposal{{ID: "p-1", Status: "ready", BaseVersion: 4, Correction: "Never use alert()."}}})
+		case "POST /v1/agent-context-packages/frontend/proposals/p-1/pull-request":
+			v := 5
+			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "ready",
+				PullRequest: &api.AgentContextPullRequest{Number: 7, URL: "https://github.com/acme/shop/pull/7"}})
 		case "POST /v1/agent-context-packages/frontend/proposals/p-1/promote":
 			v := 5
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "promoted"})
@@ -331,6 +335,9 @@ func TestAgentContextNeedsAndProposals(t *testing.T) {
 	}
 	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "list", "frontend"); code != 0 || !strings.Contains(out, "p-1") {
 		t.Fatalf("proposals list: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "open-pr", "frontend", "p-1"); code != 0 || !strings.Contains(out, "pull request: https://github.com/acme/shop/pull/7") {
+		t.Fatalf("proposals open-pr: %d %q", code, out)
 	}
 	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "promote", "frontend", "p-1"); code != 0 || !strings.Contains(out, "promoted") {
 		t.Fatalf("proposals promote: %d %q", code, out)

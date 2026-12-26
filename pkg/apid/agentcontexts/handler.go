@@ -53,6 +53,10 @@ type Handler struct {
 	// SuiteAgent checks that name is a hosted agent a suite may run; nil
 	// until suites run hosted agents.
 	SuiteAgent func(r *http.Request, acct state.Account, name string) *api.Problem
+	// Publisher opens pull requests; nil, or a nil result, where githubd
+	// cannot.
+	Publisher func() *GitPublisher
+	pulls     pullSlots
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {

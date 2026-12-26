@@ -197,7 +197,9 @@ CREATE TABLE agent_context_proposals (
     error_code         text NOT NULL DEFAULT '',
     claimed_until      timestamptz,
     created_at         timestamptz NOT NULL DEFAULT now(),
-    updated_at         timestamptz NOT NULL DEFAULT now()
+    updated_at         timestamptz NOT NULL DEFAULT now(),
+    pull_request_number bigint NOT NULL DEFAULT 0,
+    pull_request_url   text NOT NULL DEFAULT ''
 );
 
 CREATE TABLE agent_context_evaluations (

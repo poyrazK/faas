@@ -195,16 +195,26 @@ func (s *Store) AnswerNeeds(ctx context.Context, accountID string, plan api.Plan
 	if topic == "" {
 		return api.AgentContextNeedAnswerResult{}, ErrNoOpenNeeds
 	}
-	v, _, err := s.draft(ctx, accountID, plan, req.Context, "answers need: "+topic, func(files map[string][]byte) error {
+	v, base, err := s.draft(ctx, accountID, plan, req.Context, "answers need: "+topic, func(files map[string][]byte) error {
 		files[req.Path] = agentcontext.AppendSection(files[req.Path], topic, req.Answer)
 		return nil
 	})
 	if err != nil {
 		return api.AgentContextNeedAnswerResult{}, err
 	}
+	pkg, _, err := s.pkg(ctx, s.pool, accountID, req.Context)
+	if err != nil {
+		return api.AgentContextNeedAnswerResult{}, err
+	}
+	// The answer is a proposal too, so it can become a pull request.
+	proposal, err := s.q.InsertProposal(ctx, s.pool, sqlc.InsertProposalParams{AccountID: acct, PackageID: pkg.ID, BaseVersion: int32(base),
+		Version: pgtype.Int4{Int32: int32(v.Version), Valid: true}, Status: api.AgentContextProposalReady, Correction: req.Answer, Path: req.Path})
+	if err != nil {
+		return api.AgentContextNeedAnswerResult{}, err
+	}
 	n, err := s.q.AnswerNeeds(ctx, s.pool, sqlc.AnswerNeedsParams{AnswerPackage: req.Context, AnswerVersion: int32(v.Version),
 		AnswerPath: req.Path, AccountID: acct, TopicKey: key})
-	return api.AgentContextNeedAnswerResult{Version: v, Answered: int(n)}, err
+	return api.AgentContextNeedAnswerResult{Version: v, Answered: int(n), Proposal: idString(proposal.ID)}, err
 }
 
 // DismissNeeds closes every open need of a topic without an answer.

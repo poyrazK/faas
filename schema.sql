@@ -40857,6 +40857,8 @@ CREATE TABLE public.agent_context_proposals (
     claimed_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    pull_request_number bigint DEFAULT 0 NOT NULL,
+    pull_request_url text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_context_proposals_base_version_check CHECK ((base_version >= 1)),
     CONSTRAINT agent_context_proposals_check CHECK (((((status = 'ready'::text) OR (status = 'promoted'::text)) = (version IS NOT NULL)) OR (status = 'discarded'::text))),
     CONSTRAINT agent_context_proposals_check1 CHECK (((status <> ALL (ARRAY['drafting'::text, 'drafted'::text])) OR (draft_with IS NOT NULL))),
@@ -40865,6 +40867,8 @@ CREATE TABLE public.agent_context_proposals (
     CONSTRAINT agent_context_proposals_error_code_check CHECK ((octet_length(error_code) <= 64)),
     CONSTRAINT agent_context_proposals_model_check CHECK ((octet_length(model) <= 256)),
     CONSTRAINT agent_context_proposals_path_check CHECK ((octet_length(path) <= 512)),
+    CONSTRAINT agent_context_proposals_pull_request_number_check CHECK ((pull_request_number >= 0)),
+    CONSTRAINT agent_context_proposals_pull_request_url_check CHECK ((octet_length(pull_request_url) <= 512)),
     CONSTRAINT agent_context_proposals_run_key_check CHECK (((run_key = ''::text) OR (run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text))),
     CONSTRAINT agent_context_proposals_status_check CHECK ((status = ANY (ARRAY['drafting'::text, 'drafted'::text, 'ready'::text, 'failed'::text, 'promoted'::text, 'discarded'::text]))),
     CONSTRAINT agent_context_proposals_version_check CHECK (((version IS NULL) OR (version >= 1)))
