@@ -2065,6 +2065,23 @@
       ]
     },
     {
+      "id": "browser-runs",
+      "name": "Browser runs",
+      "category": "runtime",
+      "description": "Hand a web page a goal in one call and let a hosted model work it in a browser session that closes with the run, through the account's Anthropic or OpenAI integration. Needs apid's FAAS_SANDBOX_BROWSER_RUNS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223230500-sandbox-browser-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
+      "parent": "agents",
+      "routes": [
+        "=/v1/browser-runs"
+      ],
+      "cli": [
+        "sandbox-browser run"
+      ]
+    },
+    {
       "id": "desktop-runs",
       "name": "Desktop runs",
       "category": "runtime",
@@ -2078,7 +2095,6 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
-        "=/v1/browser-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [

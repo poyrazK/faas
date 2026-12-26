@@ -587,6 +587,16 @@ skips where desktops or runs are not offered. It does not cover OpenAI's own ans
 or the account's active-run cap, which
 `TestSandboxDesktopRunsActiveCapPerPlan` (`pkg/state/agents`) does.
 
+`TestSandboxBrowserRuns` (full tier, ADR-20261223230500) gives web pages goals
+in one call. The model is the shared probe's Anthropic stand-in. `run_signs_in`
+signs in to a mocked page with a credential the model knows only by name, and
+the page proves by length and sum that the value arrived; no answer carries it.
+`session_closed_and_run_readable` checks the `run_ended` close and the trace,
+`retry_answers_the_same_run` the Idempotency-Key, `cli_run` `gregale sandbox
+browser run` on a public page, and `cancel_closes_the_session` a cancel. It
+skips where browser runs are not offered. It does not cover the screenshots
+view, a person's help or a real model, which `TestMetalBrowserRun` does.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver

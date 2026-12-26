@@ -157,12 +157,14 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 // capabilities with flags of their own, and their routes also answer
 // sandbox_unsupported while apid's switch is off. Desktop runs
 // (ADR-20261215080439 amendment 4) answer sandbox_desktop_run_unavailable
-// while FAAS_SANDBOX_DESKTOP_RUNS is off. The view hides them then too, so
+// while FAAS_SANDBOX_DESKTOP_RUNS is off, and one-call browser runs
+// (ADR-20261223230500 §6) while FAAS_SANDBOX_BROWSER_RUNS is. The view hides them then too, so
 // the CLI and the MCP server drop their commands and tools.
 const (
 	sandboxCheckpointsCapability  = "sandbox-checkpoints"
 	sandboxNamedVolumesCapability = "sandbox-named-volumes"
 	desktopRunsCapability         = "desktop-runs"
+	browserRunsCapability         = "browser-runs"
 	sandboxToolsCapability        = "sandbox-tools"
 )
 
@@ -177,6 +179,9 @@ func (s *server) sandboxSwitchesHidden() []string {
 	}
 	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
+	}
+	if h == nil || !h.BrowserRuns {
+		hidden = append(hidden, browserRunsCapability)
 	}
 	// ADR-20261218142233: tools ride on checkpoints.
 	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {

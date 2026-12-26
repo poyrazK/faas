@@ -139,6 +139,7 @@
     {"path": "sandbox-private-calls", "source": "docs/sandbox-private-calls.md", "unpublished": "off until FAAS_SANDBOX_PRIVATE_APPS and FAAS_SANDBOX_PRIVATE_GROUPS (ADR-20261223130000); published when they turn on"},
     {"path": "sandbox-dev", "source": "docs/sandbox-dev.md"},
     {"path": "desktop-runs", "source": "docs/desktop-runs.md"},
+    {"path": "browser-runs", "source": "docs/browser-runs.md", "unpublished": "internal capability (browser-runs); published when it reaches beta"},
     {"path": "sandbox-beta", "source": "docs/sandbox-beta.md"},
     {"path": "sandbox-agent-frameworks", "source": "docs/sandbox-agent-frameworks.md"},
     {"path": "sandbox-checkpoints-volumes", "source": "docs/sandbox-checkpoints-volumes.md"},

@@ -16,6 +16,14 @@ func (c *Client) StartSandboxDesktopRun(ctx context.Context, sandboxID string, r
 	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/runs", req, &out)
 }
 
+// StartSandboxBrowserRun opens a browser session with a run, which closes it
+// when it ends (ADR-20261223230500 §6); the answer is the queued run. Read
+// and cancel it by its SandboxID, as a desktop run.
+func (c *Client) StartSandboxBrowserRun(ctx context.Context, req SandboxBrowserRunRequest) (SandboxDesktopRun, error) {
+	var out SandboxDesktopRun
+	return out, c.do(ctx, "POST", "/v1/browser-runs", req, &out)
+}
+
 // GetSandboxDesktopRun reads a run. With wait it waits up to that long
 // (whole seconds, at most SandboxActionWaitMaxSec) for its state to leave
 // since; steps adds the trace. Keep wait below the client's timeout.

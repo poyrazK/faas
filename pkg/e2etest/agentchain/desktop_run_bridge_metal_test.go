@@ -131,6 +131,8 @@ type desktopRunEvalRequest struct {
 	view, confirm, key string
 	turn               func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall
 	waiting            func(reason string) error
+	// runID is a run that already exists, such as a one-call run.
+	runID string
 }
 
 type scriptedCall struct {
@@ -180,11 +182,14 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	}
 	timeout := time.Duration(max(req.TimeoutS, 60)) * time.Second
 	began := time.Now()
-	id, _, err := d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
-		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
-		View: req.view, Confirm: req.confirm}, nil, 100, 100)
-	if err != nil {
-		return res, fmt.Errorf("create run: %w", err)
+	id := req.runID
+	if id == "" {
+		var err error
+		if id, _, err = d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
+			Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
+			View: req.view, Confirm: req.confirm}, nil, 100, 100); err != nil {
+			return res, fmt.Errorf("create run: %w", err)
+		}
 	}
 	res.RunID = id
 	var acting time.Time
