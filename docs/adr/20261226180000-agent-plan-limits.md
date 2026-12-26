@@ -47,6 +47,10 @@ keep a large one waiting forever. Other accounts are not held up.
 size. An operator can allow sessions larger than a plan's memory cap
 (`sandbox_ephemeral_shape`), and such a session would otherwise never start.
 
+**Wait estimates** look through the account's 200 most recent sessions, up
+from 20: with the higher counts, 20 queued sessions alone filled that window
+and the estimate disappeared.
+
 **Pipelines** report `memory_mb`, `memory_limit_mb` and the pressure
 `memory_limit`, and park a stage on it as they do on `concurrency_limit`.
 

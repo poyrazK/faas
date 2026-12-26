@@ -269,7 +269,7 @@ func TestAccountMemoryLimit(t *testing.T) {
 	if id, found := claim(); found {
 		t.Fatalf("claimed %s while the first session pauses", id)
 	}
-	exec(`UPDATE sandbox_sessions SET state='paused' WHERE id=$1`, first.ID)
+	exec(`UPDATE sandbox_sessions SET state='paused', paused_at=now() WHERE id=$1`, first.ID)
 	for _, want := range []string{large.ID, small.ID} {
 		if id, found := claim(); !found || id != want {
 			t.Fatalf("claimed %s %v, want %s", id, found, want)

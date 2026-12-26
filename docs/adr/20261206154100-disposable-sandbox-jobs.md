@@ -1839,7 +1839,7 @@ rejection semantics. The same account execution ceiling applies to them.
 
 `estimated_wait_seconds` is advisory. Under pressure it uses the median
 creation-to-close duration of placed ephemeral sessions among the account's
-20 most recent sessions, multiplied by the number of waves of outstanding
+200 most recent sessions (20 before ADR-20261226180000), multiplied by the number of waves of outstanding
 work at the plan's concurrency limit. It is omitted with fewer than three
 samples. Long-running sessions and different job sizes can change the wait.
 
