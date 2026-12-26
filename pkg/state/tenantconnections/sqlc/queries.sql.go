@@ -608,6 +608,64 @@ func (q *Queries) InsertConnection(ctx context.Context, db DBTX, arg InsertConne
 	return id, err
 }
 
+const latestByProvider = `-- name: LatestByProvider :many
+SELECT DISTINCT ON (provider) id::text AS id, platform_tenant_id::text AS tenant_id, provider, scopes, state, reason, expires_at, created_at, updated_at, connected_at
+ FROM tenant_connections WHERE account_id=$1::text::uuid AND platform_tenant_id=$2::text::uuid
+ AND state<>'revoked' AND connected_at IS NOT NULL
+ ORDER BY provider, (state IN ('active','refreshing')) DESC, created_at DESC
+`
+
+type LatestByProviderParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type LatestByProviderRow struct {
+	ID          string
+	TenantID    string
+	Provider    string
+	Scopes      []string
+	State       string
+	Reason      string
+	ExpiresAt   pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	ConnectedAt pgtype.Timestamptz
+}
+
+// A tenant's connection at each provider, the live one first. A sign-in that
+// was never finished is not one.
+func (q *Queries) LatestByProvider(ctx context.Context, db DBTX, arg LatestByProviderParams) ([]LatestByProviderRow, error) {
+	rows, err := db.Query(ctx, latestByProvider, arg.AccountID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LatestByProviderRow{}
+	for rows.Next() {
+		var i LatestByProviderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Provider,
+			&i.Scopes,
+			&i.State,
+			&i.Reason,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ConnectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClients = `-- name: ListClients :many
 SELECT id::text AS id, COALESCE(platform_tenant_id::text,'')::text AS tenant_id, provider, display_name, client_id,
  (client_secret_sealed IS NOT NULL)::boolean AS has_secret, return_origins, created_at, updated_at
@@ -778,6 +836,46 @@ SELECT t.id FROM platform_tenants t JOIN tenant_connections c ON c.platform_tena
 func (q *Queries) LockConnectionTenant(ctx context.Context, db DBTX, id string) error {
 	_, err := db.Exec(ctx, lockConnectionTenant, id)
 	return err
+}
+
+const openAtProvider = `-- name: OpenAtProvider :many
+SELECT id::text AS id FROM tenant_connections WHERE account_id=$1::text::uuid
+ AND platform_tenant_id=$2::text::uuid AND provider=$3 AND state<>'revoked'
+ AND (NOT $4::boolean OR state='pending') ORDER BY created_at LIMIT 100
+`
+
+type OpenAtProviderParams struct {
+	AccountID   string
+	TenantID    string
+	Provider    string
+	PendingOnly bool
+}
+
+// What a tenant has at a provider that is not revoked, unfinished sign-ins
+// only when asked for.
+func (q *Queries) OpenAtProvider(ctx context.Context, db DBTX, arg OpenAtProviderParams) ([]string, error) {
+	rows, err := db.Query(ctx, openAtProvider,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Provider,
+		arg.PendingOnly,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const openAttempt = `-- name: OpenAttempt :one

@@ -40,7 +40,7 @@ func (v *StorageRuntimeSnapshotVerifier) VerifyRuntimeSnapshot(ctx context.Conte
 	if err := snapshot.Validate(); err != nil {
 		return fmt.Errorf("%w: metadata: %w", ErrRuntimeSnapshotCorrupt, err)
 	}
-	if snapshot.Identity.FormatVersion == 2 {
+	if bundledRuntimeSnapshotFormat(snapshot.Identity.FormatVersion) {
 		digest, err := RuntimeSnapshotBundleDigest(ctx, v.backend, snapshot)
 		if err != nil {
 			return err
