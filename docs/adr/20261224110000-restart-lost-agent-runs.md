@@ -53,13 +53,16 @@ before they run. So Gregale now knows whether a run acted.
    it. schedd puts it on another agent node than the one it was lost on, if one has room.
    Sessions and approvals that the lost attempt left open are closed, and its measured
    memory is dropped, so it is not billed. Billing meters a run once, after it has ended.
+   A run sent while its node's vmmd restarts waits up to 15 s for it, so that a release
+   of vmmd does not use up the one restart before any VM booted.
 6. **Its owner can see it.** The timeline gets a `queued` event with `attempt` and
    `reason`, and the run's `attempt` becomes 2. `agent_run.finished`, deliveries and a
    waiting workflow step happen once, when the run is over.
 
 ## Rollout
 
-Release outboundd, schedd and agentd first, then set `FAAS_AGENTD_RUN_RESTARTS=1`.
+Release outboundd, schedd and agentd first, then set `FAAS_AGENTD_RUN_RESTARTS=1`
+(`faas_agentd_run_restarts`).
 An outboundd that predates this does not mark model calls or check the lease when it
 counts a call. Before rolling outboundd back past it, unset the switch.
 `agent_run_restarts_total{reason}` counts restarts.

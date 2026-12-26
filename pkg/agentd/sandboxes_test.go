@@ -224,6 +224,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		time.Sleep(50 * time.Millisecond)
 		return status.Error(codes.Unavailable, "vmmd went away")
 	}
+	if script == "vm-ended" {
+		time.Sleep(50 * time.Millisecond)
+		return status.Error(codes.NotFound, "the session's VM is no longer running on its node")
+	}
 	switch script {
 	case "task":
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_TaskDone{TaskDone: &scheddpb.SandboxRunTaskDone{
@@ -238,6 +242,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if script == "recording-segments" {
+		if err := f.recordingSegments(stream); err != nil {
 			return err
 		}
 	}
@@ -526,6 +535,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 		{"reject", agentstore.SandboxFailed, "rejected"},
 		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
+		{"vm-ended", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
 			_, store := openStore(t)

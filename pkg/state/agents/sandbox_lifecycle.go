@@ -361,7 +361,19 @@ func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instan
 // mark (ADR-20261214102716 §3): the restored browser holds the rules of the
 // capture's time.
 func (s *Store) MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error {
-	params := sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token}
+	return s.markSandboxReady(ctx, id, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token})
+}
+
+// MarkSandboxReadyWithNetwork is MarkSandboxReady that also records what
+// SetSandboxNetworkLive and MarkSandboxNetworkApplied would, in the same
+// write: a network change made as soon as the session is ready finds both.
+func (s *Store) MarkSandboxReadyWithNetwork(ctx context.Context, id, token, nodeID, instanceID string, boot SandboxNetworkBoot, revision int64) error {
+	return s.markSandboxReady(ctx, id, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token,
+		NetworkRecorded: true, NetworkLive: boot.Live, NetworkCredentials: boot.Live && boot.Credentials, NetworkIpv6: boot.IPv6,
+		NetworkRevision: revision})
+}
+
+func (s *Store) markSandboxReady(ctx context.Context, id string, params sqlc.MarkSandboxSessionReadyParams) error {
 	resynced := false
 	try := func(tx pgx.Tx) error {
 		row, err := s.q.MarkSandboxSessionReady(ctx, tx, params)

@@ -17,6 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -679,6 +682,8 @@ type SandboxPersistGrant struct {
 	MaxBytes        int64
 	ExpiresAtUnixMs int64
 	Refusal         []byte
+	// SealRecipient is the public key a recording segment is encrypted to.
+	SealRecipient string
 }
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
@@ -691,6 +696,8 @@ type SandboxPersistDone struct {
 	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
+	// Sealed: a recording segment was encrypted to the grant's SealRecipient.
+	Sealed bool
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -1165,7 +1172,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}()
 	var paused bool
 	hooks = withPausedMark(hooks, &paused)
+	var booted bool
+	hooks = withBootedMark(hooks, &booted)
 	err = receiveSandbox(streamCtx, stream, hooks)
+	if booted && status.Code(err) == codes.NotFound {
+		return ErrSandboxVMEnded
+	}
 	select {
 	case <-closed:
 		if errors.Is(err, io.EOF) {
@@ -1231,7 +1243,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes, Sealed: d.GetSealed()})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -1318,7 +1330,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		if g := req.PersistGrant; g != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_PersistGrant{PersistGrant: &vmmdpb.RunSandboxPersistGrant{
 				RequestId: g.RequestID, SnapshotId: g.SnapshotID, StorageKey: g.StorageKey, MaxBytes: g.MaxBytes,
-				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal}}}
+				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal, SealRecipient: g.SealRecipient}}}
 		}
 	case SandboxOpPersistRecorded:
 		if r := req.PersistRecorded; r != nil {
@@ -1368,6 +1380,21 @@ func withPausedMark(hooks SandboxHooks, paused *bool) SandboxHooks {
 		*paused = true
 		if inner != nil {
 			return inner(ctx, p)
+		}
+		return nil
+	}
+	return hooks
+}
+
+// withBootedMark notes that vmmd reported the session's VM booted: a
+// NotFound after it means the VM is gone, not that the start named something
+// the node does not have.
+func withBootedMark(hooks SandboxHooks, booted *bool) SandboxHooks {
+	inner := hooks.Booted
+	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
+		*booted = true
+		if inner != nil {
+			return inner(ctx, b)
 		}
 		return nil
 	}

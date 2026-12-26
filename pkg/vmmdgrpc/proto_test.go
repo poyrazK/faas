@@ -132,6 +132,10 @@ func TestExecutionWakeRequestFromProto(t *testing.T) {
 	if _, err := executionWakeRequestFromProto(allowlist); err == nil {
 		t.Fatal("an allowlist execution was given a networkless snapshot")
 	}
+	allowlist.Snapshot.Networkless = false
+	if got, err := executionWakeRequestFromProto(allowlist); err != nil || got.Snapshot == nil || got.Snapshot.Networkless {
+		t.Fatalf("networked snapshot for an allowlist execution = %+v, %v", got.Snapshot, err)
+	}
 	allowlist.Snapshot = nil
 	if got, err := executionWakeRequestFromProto(allowlist); err != nil || len(got.EgressAllow) != 1 || got.EgressAllow[0] != "api.example.com" {
 		t.Fatalf("allowlist = %v, %v", got.EgressAllow, err)

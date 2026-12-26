@@ -24,6 +24,7 @@ CreateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
 ]
 
@@ -53,6 +54,7 @@ CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "sandbox.ready",
     "sandbox.recording.finished",
     "sandbox.resumed",
+    "sandbox.run.finished",
     "sandbox.stage.retry_scheduled",
 }
 

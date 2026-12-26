@@ -221,8 +221,8 @@ const oneCallRunKey = "one-call"
 // CreateSandboxWithRun admits a session and the run it is opened for in one
 // transaction (ADR-20261223230500 §6): a run past maxActive leaves no
 // session. The session closes when the run ends.
-func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, req api.SandboxDesktopRunRequest, startURL string,
-	maxActive int) (Sandbox, string, error) {
+func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, req api.SandboxDesktopRunRequest,
+	typed []SandboxDesktopRunTypedCredential, startURL string, maxActive int) (Sandbox, string, error) {
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
 	if err != nil {
 		return Sandbox{}, "", fmt.Errorf("encode labels: %w", err)
@@ -234,7 +234,7 @@ func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, re
 		if err != nil {
 			return err
 		}
-		params, err := desktopRunParams(a.AccountID, id, oneCallRunKey, req, nil, 1)
+		params, err := desktopRunParams(a.AccountID, id, oneCallRunKey, req, typed, 1)
 		if err != nil {
 			return err
 		}
@@ -527,8 +527,10 @@ type ActingSandboxDesktopRun struct {
 	MaxSteps    int
 	HelpReason  string
 	HelpAskedAt *time.Time
-	Content     json.RawMessage
-	Results     []SandboxDesktopRunResult
+	// View is a browser run's page view, empty on a desktop.
+	View    string
+	Content json.RawMessage
+	Results []SandboxDesktopRunResult
 }
 
 // SandboxDesktopRunsToAct is the acting and waiting runs of sessionIDs.
@@ -543,7 +545,7 @@ func (s *Store) SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string
 	out := make([]ActingSandboxDesktopRun, 0, len(rows))
 	for _, row := range rows {
 		r := ActingSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, State: row.State,
-			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, Content: row.Content}
+			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, View: row.View, Content: row.Content}
 		if row.HelpAskedAt.Valid {
 			t := row.HelpAskedAt.Time.UTC()
 			r.HelpAskedAt = &t

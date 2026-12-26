@@ -802,6 +802,7 @@ var (
 	CmdWebAgents       = cmdWebAgents
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
+	ReadWebAgentSite   = &readWebAgentSite
 	PrintOneDocument   = printOneDocument
 )
 var CmdAddBucket = cmdAddBucket

@@ -240,6 +240,7 @@ default Run had ever restored from a template, and no test had noticed.
    (`api.ExecutionStartPath`), absent until the Run is running and on Runs
    that never started. It is the same value the histogram's `path` label
    counts: the claim resolver attached a template snapshot, or none.
+   (2026-12-26: a template vmmd did not use counts as `cold_boot`.)
 2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
    in the same compare-and-set that marks the Run running
    (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and

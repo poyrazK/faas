@@ -131,11 +131,16 @@ type desktopRunEvalRequest struct {
 	view, confirm, key string
 	turn               func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall
 	waiting            func(reason string) error
+	// runID is a run that already exists, such as a one-call run.
+	runID string
 }
 
 type scriptedCall struct {
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input,omitempty"`
+	// Toolset is a computer member's in a browser run, whose other calls
+	// are Gregale's own tools.
+	Toolset string `json:"toolset,omitempty"`
 }
 
 type desktopRunEvalResult struct {
@@ -177,11 +182,14 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	}
 	timeout := time.Duration(max(req.TimeoutS, 60)) * time.Second
 	began := time.Now()
-	id, _, err := d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
-		Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
-		View: req.view, Confirm: req.confirm}, nil, 100, 100)
-	if err != nil {
-		return res, fmt.Errorf("create run: %w", err)
+	id := req.runID
+	if id == "" {
+		var err error
+		if id, _, err = d.agents.CreateSandboxDesktopRun(ctx, d.account, req.SessionID, uuid.NewString(), api.SandboxDesktopRunRequest{
+			Goal: req.Goal, IntegrationID: uuid.NewString(), Model: req.Model, MaxSteps: req.MaxSteps,
+			View: req.view, Confirm: req.confirm}, nil, 100, 100); err != nil {
+			return res, fmt.Errorf("create run: %w", err)
+		}
 	}
 	res.RunID = id
 	var acting time.Time
@@ -350,8 +358,8 @@ func recordScriptedTurn(ctx context.Context, store *agentstore.Store, c agentsto
 			input = json.RawMessage("{}")
 		}
 		block := map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", n, k), "name": call.Name, "input": input}
-		if toolset != "" {
-			block["toolset_name"] = toolset
+		if ts := cmp.Or(call.Toolset, toolset); ts != "" {
+			block["toolset_name"] = ts
 		}
 		blocks = append(blocks, block)
 	}

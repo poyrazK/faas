@@ -81,15 +81,25 @@ func (s *Store) offerMaxRun(ctx context.Context, tx pgx.Tx, accountID string, of
 	if err != nil {
 		return 0, err
 	}
-	number := offer.Version
-	if number == 0 {
-		if number, err = s.defaultVersion(ctx, tx, agent, accountID, ""); err != nil {
+	versions := []int{offer.Version}
+	if offer.Version == 0 {
+		if versions, err = s.runnableVersions(ctx, tx, agent, accountID); err != nil {
 			return 0, err
 		}
 	}
-	version, err := s.version(ctx, tx, accountID, agent.ID, number)
-	if err != nil {
-		return 0, err
+	// A run may get either version of a rollout, and never costs more than
+	// what was shown.
+	var most int64
+	for _, number := range versions {
+		version, err := s.version(ctx, tx, accountID, agent.ID, number)
+		if err != nil {
+			return 0, err
+		}
+		price, err := s.maxRunMillicents(ctx, tx, accountID, offer.OfferSpec, version)
+		if err != nil {
+			return 0, err
+		}
+		most = max(most, price)
 	}
-	return s.maxRunMillicents(ctx, tx, accountID, offer.OfferSpec, version)
+	return most, nil
 }

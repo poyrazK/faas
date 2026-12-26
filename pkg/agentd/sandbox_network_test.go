@@ -22,6 +22,20 @@ type networkFakeStore struct {
 	applied []int64
 	live    []bool
 	ipv6    []bool
+	ready   []networkReadyWrite
+}
+
+type networkReadyWrite struct {
+	node, instance string
+	boot           agentstore.SandboxNetworkBoot
+	revision       int64
+}
+
+func (f *networkFakeStore) MarkSandboxReadyWithNetwork(_ context.Context, _, _, nodeID, instanceID string, boot agentstore.SandboxNetworkBoot, revision int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ready = append(f.ready, networkReadyWrite{nodeID, instanceID, boot, revision})
+	return nil
 }
 
 func (f *networkFakeStore) SandboxNetworkPolicy(context.Context, string, string) (agentstore.SandboxNetworkPolicy, error) {
@@ -213,5 +227,26 @@ func TestNetworkAppliedIgnoresStaleRevision(t *testing.T) {
 	h.s.networkApplied(context.Background(), h.ss, &scheddpb.SandboxRunNetworkApplied{Revision: 7, Error: "boom"}, h.send)
 	if h.ss.decided() != nil {
 		t.Fatal("an answer to nothing sent ended the session")
+	}
+}
+
+// A new start commits once: the ready state and the VM's network flags land
+// in the same write, not in three.
+func TestMarkReadyRecordsNetworkInOneWrite(t *testing.T) {
+	claim := agentstore.SandboxClaim{ID: "s1", LeaseToken: "t"}
+	claim.NetworkRevision = 3
+	h := newNetworkHarness(claim)
+	boot := agentstore.SandboxNetworkBoot{Live: true, Credentials: true, IPv6: true}
+	if err := h.s.markReady(t.Context(), h.ss, "node", "vm", boot); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.store.ready) != 1 || h.store.ready[0] != (networkReadyWrite{"node", "vm", boot, 3}) {
+		t.Fatalf("ready writes = %+v", h.store.ready)
+	}
+	if len(h.store.live) != 0 || len(h.store.applied) != 0 {
+		t.Fatalf("separate network writes: live %v applied %v", h.store.live, h.store.applied)
+	}
+	if h.ss.network.applied != 3 || !h.ss.network.live {
+		t.Fatalf("held network = %+v", h.ss.network)
 	}
 }
