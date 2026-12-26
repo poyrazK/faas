@@ -166,8 +166,8 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 		matcher.Reserve(reserved)
 	}
 	var listed, unknownDirs []string
-	moved := map[string]bool{}
-	res, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: s.syncCache, ReadIgnoreFiles: true,
+	moved, altered := map[string]bool{}, map[string]bool{}
+	res, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: s.syncCache, ReadIgnoreFiles: true, Dirs: true,
 		Limits: wsync.ScanLimits{MaxEntries: forkPointMaxEntries, MaxBytes: forkPointMaxBytes},
 		// Listing is quick, so this mostly runs before the fork's commands
 		// do. A file they change or delete later is then known to have been.
@@ -178,6 +178,7 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 				if changed {
 					unknownDirs = append(unknownDirs, d)
 				}
+				altered[d] = changed
 				moved[d] = renamed && d != "." || moved[path.Dir(d)]
 			}
 		}})
@@ -190,6 +191,7 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 	same, _ := wsync.UntouchedSince(root, res.Entries, captured)
 	same = slices.DeleteFunc(same, func(e wsync.Entry) bool { return moved[path.Dir(e.Path)] })
 	known := wsync.NewIndex(same)
+	empty := slices.DeleteFunc(res.Dirs.List(), func(p string) bool { return res.Dirs[p] || moved[p] || altered[p] })
 
 	limits := wsync.RecordLimits{Entries: forkPointMaxEntries, Bytes: forkPointRecordBytes}
 	points := wsync.DecodeRecords(readForkPointFile(root, wsync.RecordFile), limits, nil)
@@ -215,11 +217,12 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 				}
 			}
 			unknownDirs = nil
+			empty = slices.Compact(slices.Sorted(slices.Values(append(empty, points[i].Dirs...))))
 		}
 	}
 	unknown := slices.DeleteFunc(listed, func(p string) bool { _, ok := known[p]; return ok })
 	// The marks stay: another fork may hold the same one.
-	points = wsync.KeepForkPoints(append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same,
+	points = wsync.KeepForkPoints(append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same, Dirs: empty,
 		Unknown: unknown, UnknownDirs: unknownDirs}}, points...))
 	record, err := wsync.EncodeRecords(points)
 	if err != nil {
