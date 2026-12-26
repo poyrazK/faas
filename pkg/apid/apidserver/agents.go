@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -161,6 +162,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+	s.configureAgentTelemetry(os.Getenv)
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {

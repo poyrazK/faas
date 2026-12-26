@@ -94,6 +94,13 @@ type builder struct {
 	// tools are the harness's open tool calls, calls the gateway's, and
 	// approvals the open approvals, each by its ID.
 	tools, calls, approvals map[string]openStep
+	contents                map[int64]Content
+}
+
+// Content is what a step read and wrote, as the timeline recorded it: redacted
+// text (ADR-20261222121500 amendment 1). An empty side was not recorded.
+type Content struct {
+	Input, Output string
 }
 
 // Build returns the spans of a run, the root first. events is its timeline in
@@ -101,7 +108,13 @@ type builder struct {
 // never sent back, or a call the run's end cut off. A run whose ID is not a
 // UUID has no spans.
 func Build(run api.AgentRun, events []api.AgentRunEvent) []Span {
-	b := &builder{run: run, trace: TraceID(run.ID), root: spanID(run.ID, "run"),
+	return BuildWithContent(run, events, nil)
+}
+
+// BuildWithContent is Build with the recorded content of the run's events, by
+// their seq, on the spans of its model calls and Gregale tools.
+func BuildWithContent(run api.AgentRun, events []api.AgentRunEvent, contents map[int64]Content) []Span {
+	b := &builder{run: run, contents: contents, trace: TraceID(run.ID), root: spanID(run.ID, "run"),
 		tools: map[string]openStep{}, calls: map[string]openStep{}, approvals: map[string]openStep{}}
 	if b.trace == "" {
 		return nil
@@ -156,6 +169,8 @@ func (b *builder) add(e api.AgentRunEvent, d eventData) {
 		if call, ok := b.calls[d.CallID]; ok {
 			delete(b.calls, d.CallID)
 			b.tool("call:"+d.CallID, d.CallID, call, e.At, d.Status != "ok", d.Status)
+			b.last().addText("gen_ai.tool.call.arguments", b.contents[e.Seq].Input)
+			b.last().addText("gen_ai.tool.call.result", b.contents[e.Seq].Output)
 		}
 	case api.AgentRunEventToolRefused:
 		b.tool("event:"+itoa(e.Seq), d.CallID, openStep{name: d.Tool, parent: b.root, start: e.At}, e.At, true, "refused: "+d.Reason)
@@ -196,6 +211,8 @@ func (b *builder) modelCall(e api.AgentRunEvent, d eventData) {
 	if d.Thread != "" {
 		s.Attrs = append(s.Attrs, Attr{"gregale.agent_run.thread", d.Thread})
 	}
+	s.addText("gen_ai.input.messages", message("user", b.contents[e.Seq].Input))
+	s.addText("gen_ai.output.messages", message("assistant", b.contents[e.Seq].Output))
 	b.spans = append(b.spans, s)
 	for _, call := range d.ToolCalls {
 		if call.ID != "" {
@@ -214,6 +231,34 @@ func (b *builder) tool(step, callID string, tool openStep, end time.Time, failed
 		s.Message = why
 	}
 	b.spans = append(b.spans, s)
+}
+
+func (b *builder) last() *Span { return &b.spans[len(b.spans)-1] }
+
+func (s *Span) addText(key, value string) {
+	if value != "" {
+		s.Attrs = append(s.Attrs, Attr{key, value})
+	}
+}
+
+// message writes text as the GenAI conventions' list of messages. The
+// timeline keeps a call's new messages as one text, so it is one message.
+func message(role, text string) string {
+	if text == "" {
+		return ""
+	}
+	type part struct {
+		Type    string `json:"type"`
+		Content string `json:"content"`
+	}
+	raw, err := json.Marshal([]struct {
+		Role  string `json:"role"`
+		Parts []part `json:"parts"`
+	}{{Role: role, Parts: []part{{Type: "text", Content: text}}}})
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func later(a, b time.Time) time.Time {

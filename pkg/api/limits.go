@@ -13549,6 +13549,21 @@ var (
 	AgentStatsToolRunEventsMax = 2_000
 	AgentStatsToolsMax         = 50
 
+	// OpenTelemetry export of agent runs (ADR-20261222121500 amendment 4). A
+	// run waits AgentTelemetryRetentionSec for its destination before it is
+	// dropped. AgentTelemetryRunEventsMax bounds the events of one run an
+	// export reads, and AgentTelemetryRequestSpansMax and
+	// AgentTelemetryRequestMaxBytes one request; a longer run takes several.
+	// AgentTelemetryHeadersMax and AgentTelemetryHeadersMaxBytes bound the
+	// plain request headers a destination adds.
+	AgentTelemetryRetentionSec    = 24 * 60 * 60
+	AgentTelemetryRunEventsMax    = 5_000
+	AgentTelemetryRequestSpansMax = 512
+	AgentTelemetryRequestMaxBytes = 1 << 20
+	AgentTelemetryHeadersMax      = 10
+	AgentTelemetryHeadersMaxBytes = 2 << 10
+	AgentTelemetryErrorMaxBytes   = 512
+
 	// AgentRolloutRunsMin and AgentRolloutRunsMax bound the finished runs a
 	// gradual rollout of an agent version waits for (ADR-20261223120000 §11),
 	// AgentRolloutShareMax the percent of runs the new version takes, and
@@ -14477,6 +14492,10 @@ var (
 	// runs of the last 24 hours may hold before a further run records none
 	// (ADR-20261222121500 amendment 1), by plan.
 	AgentRunContentDayMaxBytes = [4]int64{0, 32 << 20, 256 << 20, 1 << 30}
+
+	// AgentTelemetryDestinationsMax is how many OpenTelemetry destinations an
+	// account's finished agent runs go to (ADR-20261222121500 amendment 4).
+	AgentTelemetryDestinationsMax = [4]int{0, 1, 3, 10}
 
 	// AgentRunAIBudgetDefaultMillicents is one run's model spend cap when its
 	// agent version names none (ADR-20261027090010 Limits: $0.50 / $2 / $5). The AI
