@@ -461,8 +461,9 @@ which gives apid its secretd leaf. Before the switch:
   `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
   and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
   step 5). Without the gateway switch vmmd refuses every session with
-  credentials, typed ones included (`credential_broker_unsupported`), even
-  though agentproxyd is running;
+  brokered credentials (`credential_broker_unsupported`), even though
+  agentproxyd is running. A session with typed credentials only needs neither:
+  vmmd types them itself;
 - apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
   identities, as for sealed app secrets.
 
@@ -773,6 +774,8 @@ route, table and outboundd worker (section 7). Before turning them on:
 - `faas_sandbox_browser_help` and the live view are on.
 - `faas_sandbox_browser_type_secret` lets runs sign in with the session's
   typed credentials. It is separate: runs work without it, and ask a person.
+  It needs `faas_sandbox_credentials` (section 8); without that a run started
+  with credentials is refused (422).
 - The `browser_runs` platform flag owns `POST /v1/browser-runs`. It is internal,
   so no account has it until a rule names one; its rules must include Hobby
   before Hobby accounts can start a run.
@@ -793,8 +796,28 @@ takes control in the live view and hands it back. A `POST /v1/browser-runs`
 run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
 `/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
 
+#### Recipes
+
+`faas_sandbox_browser_recipes: true` (ADR-20261226090000) serves
+`/v1/browser-recipes` and runs that name a recipe. It needs browser runs on,
+and every outboundd on a release that plays recipes: an older one ignores the
+steps and gives the whole goal to the model. Verify: save a succeeded run,
+start it again with `recipe` and `skip_answer: true`; the run ends `succeeded`
+with `usage.calls` 0 and `recipe.state` `completed`. Off: `false` and
+converge. Runs already started go on.
+
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
 `faas_sandbox_browser_run_workers: false`.
+
+#### Batches and schedules
+
+`faas_sandbox_browser_batches: true` (ADR-20261226110000) serves
+`/v1/browser-run-batches` and `/v1/browser-run-schedules`, and has apid start
+their runs. It renders on only with `faas_sandbox_browser_runs`. To check, post
+a batch of two inputs and read it until its `state` is `finished`; then save a
+schedule a few minutes ahead and read
+`/v1/browser-run-batches?schedule=<name>`. Turning it off starts nothing more;
+runs that started go on.
 
 ## Signed browser requests
 

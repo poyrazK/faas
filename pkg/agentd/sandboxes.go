@@ -965,7 +965,13 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
 				if ss.claim.CheckpointID != "" {
-					s.metrics.checkpointStarted(checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod()))
+					outcome := checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod())
+					s.metrics.checkpointStarted(outcome)
+					if outcome == forkCold {
+						// vmmd's journal on the node has the reason, under the instance.
+						s.log.Warn("agentd: checkpoint start cold-booted instead of restoring", "sandbox_id", ss.claim.ID,
+							"checkpoint_id", ss.claim.CheckpointID, "node", placed.GetNodeId(), "instance", placed.GetInstance())
+					}
 				}
 				source := sandboxStartSource(ss.claim)
 				if ss.warmth.Tool {
@@ -1765,11 +1771,14 @@ func (s *Sandboxes) checkpointWarmth(ctx context.Context, claim agentstore.Sandb
 
 // checkpointStartOutcome is how a session from a checkpoint started:
 // restored on the capture's node, on a warm node, on another node from the
-// shared store, or cold-booted.
+// shared store, booted from the disk alone because the start asked for that,
+// or cold-booted because its memory did not restore.
 func checkpointStartOutcome(claim agentstore.SandboxClaim, w agentstore.SandboxCheckpointWarmth, node, method string) string {
 	switch outcome := forkStartOutcome(claim, node, method); {
 	case outcome == forkRemote && slices.Contains(w.Nodes, node):
 		return checkpointStartWarm
+	case outcome == forkCold && claim.DiskOnly:
+		return checkpointStartDiskOnly
 	default:
 		return outcome
 	}

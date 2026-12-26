@@ -1,0 +1,51 @@
+# Two hosted agents. There is no app to serve, so nothing is built and the
+# project has no URL. Guide: https://gregale.dev/docs/agents-as-code
+agents_only: true
+
+agents:
+  - name: pr-reviewer
+    description: Reviews a change and says whether it needs work
+    harness: { preset: codex }
+    prompt: agents/pr-reviewer.md
+    timeout: 5m
+    models: { openai: openai }        # the name of your AI integration
+    budget_usd: "0.50"                # what one run's model calls may cost
+    result_schema:
+      type: object
+      required: [verdict, comment]
+      properties:
+        verdict: { enum: [ok, needs_work] }
+        comment: { type: string }
+    # Install the Gregale GitHub App on your repository, name it here, and
+    # remove the # signs to review its pull requests:
+    # deliver: [{ type: github_comment, field: comment }]
+    # triggers:
+    #   - github: pull_request
+    #     repository: your-org/your-repo
+    #     actions: [opened, synchronize]
+    #
+    # Each test is a real run that you pay for. A new version of the agent goes
+    # live only when they pass.
+    tests:
+      - name: finds-the-bug
+        inputs: agents/tests/bug.json
+        expect:
+          - { pointer: /verdict, equals: needs_work }
+      - name: accepts-a-good-change
+        inputs: agents/tests/good.json
+        expect:
+          - { pointer: /verdict, equals: ok }
+
+  - name: weekly-news
+    description: Reads a feed every week and reports what is new
+    harness: { preset: codex }
+    prompt: agents/weekly-news.md
+    timeout: 5m
+    models: { openai: openai }
+    budget_usd: "0.50"
+    tools: { web_fetch: allow }
+    tool_calls: 20
+    triggers:
+      - schedule: "0 7 * * 1"         # Mondays at 07:00 UTC
+        # An RSS or Atom feed: web_fetch leaves out the links of a web page.
+        inputs: { url: "https://nodejs.org/en/feed/blog.xml" }

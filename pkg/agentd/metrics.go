@@ -88,6 +88,9 @@ const (
 	// checkpointStartWarm: a checkpoint start restored on a node that
 	// lately started the same checkpoint, not the capture's (§8).
 	checkpointStartWarm = "warm"
+	// checkpointStartDiskOnly: a start asked for the checkpoint's disk
+	// without its memory (§5), so it cold-boots on purpose.
+	checkpointStartDiskOnly = "disk_only"
 )
 
 // forkCountBucket bounds sandbox_fork_seconds' label: how many forks one
@@ -279,9 +282,9 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	m.checkpointStarts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_checkpoint_starts_total",
-		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store) or cold (cold-booted) (ADR-20261218142233 §8).",
+		Help: "Sessions started from a sandbox checkpoint by outcome: node (restored on the capture's node), warm (on a node that lately started the same checkpoint), remote (on another node, from the shared store), disk_only (booted from the disk alone, as asked) or cold (cold-booted because the memory did not restore) (ADR-20261218142233 §8).",
 	}, []string{"outcome"})
-	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, forkCold} {
+	for _, o := range []string{forkNode, checkpointStartWarm, forkRemote, checkpointStartDiskOnly, forkCold} {
 		m.checkpointStarts.WithLabelValues(o)
 	}
 	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
