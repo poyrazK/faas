@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -74,6 +75,11 @@ func agentRepairSeconds(req agentrunproto.Request, elapsed time.Duration) int {
 		return 0
 	}
 	return left
+}
+
+// checkoutFailureMessage tells the run's owner why the checkout failed.
+func checkoutFailureMessage(err error) string {
+	return boundedFailure("the repository could not be unpacked: " + strings.ReplaceAll(err.Error(), "agentrunproto: ", ""))
 }
 
 // boundedFailure fits a message in a result.

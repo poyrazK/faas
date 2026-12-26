@@ -973,6 +973,11 @@ func (tg *target) scopedKeyWithID(t, owner *testing.T, name string, scopes ...st
 
 // apiCall sends one request to the public API with a bearer key.
 func (tg *target) apiCall(method, path string, body any, key string) httpResult {
+	return tg.apiCallWithHeaders(method, path, body, key, nil)
+}
+
+// apiCallWithHeaders is apiCall with more request headers.
+func (tg *target) apiCallWithHeaders(method, path string, body any, key string, headers map[string]string) httpResult {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -989,6 +994,9 @@ func (tg *target) apiCall(method, path string, body any, key string) httpResult 
 	req.Header.Set("User-Agent", "gregale-e2e-journeys")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	start := time.Now()
 	resp, err := httpClient.Do(req)

@@ -256,3 +256,48 @@ func TestCmdRunAllowHost(t *testing.T) {
 		t.Fatalf("a URL was sent as a host: exit %d, network %#v", got, network)
 	}
 }
+
+// A TypeScript --file goes as a one-file bundle, because Node strips types only
+// from a file named as TypeScript. Anything else stays a plain source.
+func TestCmdRunFileSendsTypeScriptAsABundle(t *testing.T) {
+	const code = "export default (input: {n: number}): number => input.n"
+	for _, tc := range []struct{ runtime, file, entrypoint string }{
+		{"node22", "job.ts", "source.ts"},
+		{"node24", "My Job.MTS", "source.mts"},
+		{"node24", "job.cts", "source.cts"},
+		{"node24", "job.mjs", ""},
+		{"python313", "job.ts", ""},
+	} {
+		t.Run(tc.runtime+" "+tc.file, func(t *testing.T) {
+			var got api.CreateExecutionRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("decode body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"01234567-89ab-4cde-8012-3456789abcde","status":"queued"}`))
+			}))
+			defer srv.Close()
+			t.Setenv("FAAS_API", srv.URL)
+			t.Setenv("FAAS_TOKEN", "test-token")
+			path := filepath.Join(t.TempDir(), tc.file)
+			if err := os.WriteFile(path, []byte(code), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, restore := main.SwapIO(t)
+			defer restore()
+			if exit := main.CmdRun([]string{"--runtime", tc.runtime, "--file", path}); exit != 0 {
+				t.Fatalf("cmdRun exit = %d", exit)
+			}
+			if tc.entrypoint == "" {
+				if got.Source != code || got.Entrypoint != "" || len(got.Files) != 0 {
+					t.Fatalf("request = %+v, want a plain source", got)
+				}
+				return
+			}
+			if got.Source != "" || got.Entrypoint != tc.entrypoint || len(got.Files) != 1 || got.Files[0].Path != tc.entrypoint || string(got.Files[0].Content) != code {
+				t.Fatalf("request = %+v, want a bundle of %s", got, tc.entrypoint)
+			}
+		})
+	}
+}
