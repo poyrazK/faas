@@ -597,11 +597,12 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
-		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
-		BrowserPaymentFrames: claim.Browser && claim.PaymentFrames,
-		BrowserDialogs:       sandboxDialogs(claim),
-		BrowserRequestRules:  sandboxRequestRules(claim),
-		Docker:               claim.Docker,
+		BrowserCaptureBodies:  claim.Browser && claim.CaptureBodies,
+		BrowserPaymentFrames:  claim.Browser && claim.PaymentFrames,
+		BrowserSignedRequests: claim.Browser && claim.SignedRequests,
+		BrowserDialogs:        sandboxDialogs(claim),
+		BrowserRequestRules:   sandboxRequestRules(claim),
+		Docker:                claim.Docker,
 	}
 	if start.PrivateDomains, err = s.store.SandboxPrivateDomains(ctx, claim.ID); err != nil {
 		s.log.Warn("agentd: sandbox start waits for its private access", "sandbox_id", claim.ID, "err", err)

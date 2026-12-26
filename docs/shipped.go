@@ -221,6 +221,7 @@ import "embed"
 //go:embed forks.md
 //go:embed frameworks.md
 //go:embed functions.md
+//go:embed functions-batching.md
 //go:embed functions-call-another.md
 //go:embed functions-concurrency.md
 //go:embed functions-config-in-code.md
@@ -673,6 +674,7 @@ var Shipped = []ShippedPage{
 	{Slug: "forks", File: "forks.md", Capabilities: []string{"production-forks"}},
 	{Slug: "frameworks", File: "frameworks.md"},
 	{Slug: "functions", File: "functions.md"},
+	{Slug: "functions-batching", File: "functions-batching.md"},
 	{Slug: "functions-call-another", File: "functions-call-another.md"},
 	{Slug: "functions-concurrency", File: "functions-concurrency.md"},
 	{Slug: "functions-config-in-code", File: "functions-config-in-code.md"},
