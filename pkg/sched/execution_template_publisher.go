@@ -39,10 +39,20 @@ type ExecutionTemplatePublisher struct {
 	store    state.RuntimeSnapshotStore
 	backend  storage.StorageBackend
 	capturer ExecutionTemplateCapturer
+	checks   *RuntimeSnapshotVerificationCache
 }
 
 func NewExecutionTemplatePublisher(store state.RuntimeSnapshotStore, backend storage.StorageBackend, capturer ExecutionTemplateCapturer) *ExecutionTemplatePublisher {
-	return &ExecutionTemplatePublisher{store: store, backend: backend, capturer: capturer}
+	return &ExecutionTemplatePublisher{store: store, backend: backend, capturer: capturer, checks: NewRuntimeSnapshotVerificationCache(backend)}
+}
+
+// WithVerificationCache shares the publisher's full template checks with the
+// claims that restore those templates. The cache must read the same backend.
+func (p *ExecutionTemplatePublisher) WithVerificationCache(checks *RuntimeSnapshotVerificationCache) *ExecutionTemplatePublisher {
+	if checks != nil {
+		p.checks = checks
+	}
+	return p
 }
 
 // Ensure is idempotent for a verified ready identity. A retirement is never
@@ -131,7 +141,7 @@ func (p *ExecutionTemplatePublisher) existing(ctx context.Context, key string) (
 	if entry.State != RuntimeSnapshotReady {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotConflict
 	}
-	if err := NewStorageRuntimeSnapshotVerifier(p.backend).VerifyRuntimeSnapshot(ctx, entry); err != nil {
+	if err := p.checks.Reverify(ctx, entry); err != nil {
 		return RuntimeSnapshot{}, err
 	}
 	return entry, nil

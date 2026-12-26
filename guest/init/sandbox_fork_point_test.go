@@ -110,9 +110,15 @@ func TestForkPointSaysWhatItDoesNotKnow(t *testing.T) {
 	for _, name := range []string{"app/a", "app/late", "app/gone", "lib/b", ".env"} {
 		write(name, name)
 	}
+	if err := os.Mkdir(filepath.Join(f.workspace, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(30 * time.Millisecond)
 	captured := time.Now()
 	time.Sleep(30 * time.Millisecond)
+	if err := os.Mkdir(filepath.Join(f.workspace, "app/made"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	write("app/late", "written in the fork")
 	if err := os.Remove(filepath.Join(f.workspace, "app/gone")); err != nil {
 		t.Fatal(err)
@@ -128,8 +134,11 @@ func TestForkPointSaysWhatItDoesNotKnow(t *testing.T) {
 	if len(idx) != 3 || idx["app/a"].Hash == "" || idx["lib/b"].Hash == "" || idx[".env"].Hash == "" {
 		t.Errorf("entries = %+v", points[0].Entries)
 	}
-	if !slices.Equal(points[0].Unknown, []string{"app/late"}) || !slices.Equal(points[0].UnknownDirs, []string{"app"}) {
+	if !slices.Equal(points[0].Unknown, []string{"app/late"}) || !slices.Equal(points[0].UnknownDirs, []string{"app", "app/made"}) {
 		t.Errorf("unknown = %v, directories %v", points[0].Unknown, points[0].UnknownDirs)
+	}
+	if !slices.Equal(points[0].Dirs, []string{"empty"}) {
+		t.Errorf("empty directories = %v, want none made since", points[0].Dirs)
 	}
 	if len(texts) != 2 || texts[wsync.HashText([]byte(".env"))] != nil {
 		t.Errorf("texts = %q", texts)

@@ -3882,3 +3882,12 @@ func SetMarketPoll(d time.Duration) (restore func()) {
 	marketPoll = d
 	return func() { marketPoll = prev }
 }
+
+// MCPAppGatewayDecides runs the status gateway check for one role.
+func MCPAppGatewayDecides(ctx context.Context, client *Client, slug string, authorization bool) bool {
+	role := mcpReleaseRole{Name: "reader"}
+	if authorization {
+		role.Authorization = &mcpReleaseAuthorization{}
+	}
+	return mcpAppGatewayDecides(ctx, client, slug, []mcpReleaseRole{role})
+}
