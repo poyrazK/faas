@@ -7039,7 +7039,7 @@ Show a definition&#39;s trigger
 
 Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--merge-result] [--paths <PATTERN>]... [--paths-ignore <PATTERN>]... [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7050,6 +7050,7 @@ Run a definition on a repository&#39;s pull requests, pushes and a schedule
 | `--schedule-branch <BRANCH>` | branch that the schedule tests |  |
 | `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
 | `--no-pull-requests` | do not run on pull requests |  |
+| `--merge-result` | test pull requests as merged into their base branch |  |
 | `--paths <PATTERN>` | run only when a pull request or push changes a file that matches |  |
 | `--paths-ignore <PATTERN>` | do not count changes to files that match |  |
 | `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |

@@ -22605,6 +22605,7 @@ type SandboxJobPullRequestTrigger struct {
 	Matrix           []byte
 	Workflow         string
 	Changes          []byte
+	MergeResult      bool
 }
 
 type SandboxJobSecret struct {

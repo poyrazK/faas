@@ -1896,6 +1896,7 @@ type SandboxJobPullRequestTrigger struct {
 	Matrix           []byte
 	Workflow         string
 	Changes          []byte
+	MergeResult      bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

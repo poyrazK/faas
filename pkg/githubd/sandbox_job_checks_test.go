@@ -314,6 +314,19 @@ func TestSandboxPipelineCheck(t *testing.T) {
 	}
 }
 
+func TestSandboxJobCheckNamesTheMergeResult(t *testing.T) {
+	head, merge := strings.Repeat("a", 40), strings.Repeat("e", 40)
+	check := agentstore.SandboxJobPullRequestCheck{Definition: "ci", Event: agentstore.SandboxJobEventPullRequest, JobID: sandboxCheckJob, HeadSHA: head,
+		State: agentstore.SandboxJobPullRequestDone, Result: agentstore.SandboxJobPullRequestSuccess}
+	for _, tested := range []string{head, merge} {
+		job := &agentstore.SandboxJob{ID: sandboxCheckJob, State: api.SandboxJobSucceeded, Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{CommitSHA: tested}}}
+		payload, _ := sandboxJobCheckPayload(check, job, nil)
+		if got := strings.Contains(payload.Output.Summary, "Tested as merged into the base branch: "+merge); got != (tested == merge) {
+			t.Errorf("a job that tested %s shows:\n%s", tested, payload.Output.Summary)
+		}
+	}
+}
+
 func TestSandboxJobCheckWithoutChanges(t *testing.T) {
 	payload, ok := sandboxJobCheckPayload(agentstore.SandboxJobPullRequestCheck{Definition: "ci", State: agentstore.SandboxJobPullRequestDone,
 		Result: agentstore.SandboxJobPullRequestSuccess, Reason: agentstore.SandboxJobPullRequestPathsUnchanged}, nil, nil)

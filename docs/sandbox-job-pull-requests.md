@@ -82,6 +82,25 @@ one did not start:
 | `missed` | The run was more than an hour late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
+## Test the merge result
+
+A pull request can pass on its own and still break the base branch, for example when
+the branch renamed something the pull request uses. To test the pull request as merged
+into its base branch, add `--merge-result`:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main --merge-result
+```
+
+- The job checks out the merge that GitHub prepares for each open pull request. The Check
+  stays on the pull request's latest commit and names the merged commit it tested.
+- A pull request that conflicts with its base branch fails with "Merge conflict".
+- A later push to the base branch does not run the job again. To always test the latest
+  one, turn on **Require branches to be up to date before merging** in GitHub, or choose
+  **Re-run** on the Check.
+- Pushes and schedules have nothing to merge, and a trigger with a workflow does not take
+  this option.
+
 ## Run only when certain files change
 
 In a repository with several projects, run each job only for its own files:

@@ -21574,6 +21574,7 @@
       "created_at",
       "installation_id",
       "matrix",
+      "merge_result",
       "name",
       "push_branches",
       "repository",
