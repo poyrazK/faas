@@ -8,14 +8,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
 type syncRequests struct {
-	got []agentcontexts.GitChange
-	err error
+	got, builds   []agentcontexts.GitChange
+	err, buildErr error
+	allowed       bool
+}
+
+func (s *syncRequests) RequestPushBuilds(_ context.Context, c agentcontexts.GitChange, allowed func(string, api.Plan) bool) (int64, error) {
+	s.allowed = allowed("acct", api.PlanPro)
+	s.builds = append(s.builds, c)
+	return 1, s.buildErr
 }
 
 func (s *syncRequests) RequestGitSyncs(_ context.Context, c agentcontexts.GitChange) (int64, error) {
@@ -69,17 +78,24 @@ func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
 			if tc.want == nil && len(syncs.got) != 0 || tc.want != nil && (len(syncs.got) != 1 || syncs.got[0] != *tc.want) {
 				t.Fatalf("requested %+v, want %+v", syncs.got, tc.want)
 			}
+			// Only a push moves a branch.
+			if push := tc.want == &branch; push && (len(syncs.builds) != 1 || syncs.builds[0] != branch) || !push && len(syncs.builds) != 0 {
+				t.Fatalf("requested builds %+v", syncs.builds)
+			}
 		})
 	}
 }
 
 func TestWebhookRetriesWhenTheSyncRequestFails(t *testing.T) {
-	svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	svc.Bindings = &stubBindings{}
-	svc.AgentContexts = &syncRequests{err: errors.New("database is down")}
-	err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
-	if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
-		t.Fatalf("err = %v", err)
+	down := errors.New("database is down")
+	for _, requests := range []*syncRequests{{err: down}, {buildErr: down}} {
+		svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.Bindings = &stubBindings{}
+		svc.AgentContexts = requests
+		err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
+		if err == nil || !strings.Contains(err.Error(), "database is down") || IsNoBinding(err) {
+			t.Fatalf("err = %v", err)
+		}
 	}
 }
 
@@ -104,5 +120,22 @@ func TestInstallationSyncerOffersRepositoriesToAgentContexts(t *testing.T) {
 	}
 	if len(adopted.got) != 1 || len(adopted.got[42]) != 1 || adopted.got[42][0] != "Acme/shop" {
 		t.Fatalf("offered %v", adopted.got)
+	}
+}
+
+// With agent-contexts off for an account, a push builds none of its contexts.
+func TestPushBuildsNeedTheCapability(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		svc := NewService(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.Bindings = &stubBindings{}
+		requests := &syncRequests{}
+		svc.AgentContexts = requests
+		svc.CapabilityAllowed = func(capability string, s platformflags.Subject) bool {
+			return capability != CapabilityAgentContexts || on && s.AccountID == "acct" && s.Plan == string(api.PlanPro)
+		}
+		err := svc.HandleWebhookEvent(context.Background(), "push", []byte(contextPushBody("refs/heads/main", false)))
+		if err != nil && !IsNoBinding(err) || len(requests.builds) != 1 || requests.allowed != on {
+			t.Fatalf("capability %v: allowed %v, %v", on, requests.allowed, err)
+		}
 	}
 }
