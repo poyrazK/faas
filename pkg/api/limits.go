@@ -13755,6 +13755,9 @@ var (
 	// account's active runs, on browsers and desktops together, are fewer
 	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
 	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
+	// ADR-20261226090000 §5: an account keeps at most
+	// SandboxBrowserRecipesMax saved browser runs.
+	SandboxBrowserRecipesMax = [4]int{0, 10, 50, 200}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13810,6 +13813,10 @@ var (
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
 	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
+	SandboxBrowserRecipeInputsMax     = 20
+	SandboxBrowserRecipeInputMaxChars = 2_000
+	SandboxBrowserRecipeStepsMaxBytes = 512 << 10
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed

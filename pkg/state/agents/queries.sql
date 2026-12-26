@@ -6374,11 +6374,12 @@ DELETE FROM agent_memory_calls m WHERE (m.endpoint_id,m.thread_id,m.tool_call_id
 -- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
 -- is not a desktop, or is full inserts nothing.
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
 SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
   sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
   sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text,
-  sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean
+  sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean, sqlc.narg(recipe)::text, sqlc.narg(recipe_revision)::integer,
+  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean
  FROM sandbox_sessions sb
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -6416,7 +6417,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -6428,7 +6432,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -6462,7 +6469,49 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
-  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens;
+  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
+  r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason;
+
+-- name: StopSandboxDesktopRunReplay :execrows
+-- ADR-20261226090000 §4: outboundd ends a claimed run's repeat, once: at its
+-- last step without a reason, or at the step that no longer fits and why.
+UPDATE sandbox_desktop_runs SET replay_stop_step = sqlc.arg(stop_step)::integer,
+  replay_stop_reason = sqlc.narg(stop_reason)::text, updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND replay_stop_step IS NULL;
+
+-- name: InsertSandboxBrowserRecipe :one
+-- ADR-20261226090000 §1: apid saves a recipe under the account's lock. A
+-- name in use inserts nothing.
+INSERT INTO sandbox_browser_recipes (account_id, name, goal, start_url, integration_id, model, schema, confirm, inputs, steps, source_run_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(goal)::text, sqlc.arg(start_url)::text,
+  sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb, sqlc.arg(confirm)::text,
+  sqlc.arg(inputs)::jsonb, sqlc.arg(steps)::jsonb, sqlc.arg(source_run_id)::text::uuid)
+ON CONFLICT (account_id, name) DO NOTHING
+RETURNING id::text AS id;
+
+-- name: ReplaceSandboxBrowserRecipe :execrows
+-- ...and saves over one when the caller says so, as its next revision.
+UPDATE sandbox_browser_recipes SET revision = revision + 1, goal = sqlc.arg(goal)::text, start_url = sqlc.arg(start_url)::text,
+  integration_id = sqlc.arg(integration_id)::text::uuid, model = sqlc.arg(model)::text, schema = sqlc.narg(schema)::jsonb,
+  confirm = sqlc.arg(confirm)::text, inputs = sqlc.arg(inputs)::jsonb, steps = sqlc.arg(steps)::jsonb,
+  source_run_id = sqlc.arg(source_run_id)::text::uuid, updated_at = now()
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
+
+-- name: CountSandboxBrowserRecipes :one
+SELECT count(*)::integer FROM sandbox_browser_recipes WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxBrowserRecipes :many
+-- The account's recipes by name; with a name, that one.
+SELECT id::text AS id, name, revision, goal, start_url, integration_id::text AS integration_id, model, schema, confirm, inputs, steps,
+  source_run_id::text AS source_run_id, created_at, updated_at
+ FROM sandbox_browser_recipes
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND (sqlc.arg(name)::text = '' OR name = sqlc.arg(name)::text)
+ ORDER BY name LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: DeleteSandboxBrowserRecipe :execrows
+DELETE FROM sandbox_browser_recipes WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
 
 -- name: InsertSandboxDesktopRunStep :execrows
 -- outboundd stores a claimed run's model turn as its next step (§3).

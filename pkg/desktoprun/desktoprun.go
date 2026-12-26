@@ -84,6 +84,9 @@ type Input struct {
 	Confirm string
 	// StartURL is the page a one-call run starts at (§6).
 	StartURL string
+	// Replay is where a repeat of a saved run stopped, for the model that
+	// goes on from it (ADR-20261226090000); nil in any other run.
+	Replay *ReplayStop
 }
 
 // system and tools are the run's prompt and tools: a desktop's, or a
@@ -144,7 +147,10 @@ func System(typed []TypedCredential) string {
 // goalMessage is the first user message: the goal, and the answer's form.
 func (in Input) goalMessage() string {
 	goal, schema := in.Goal, in.Schema
-	if in.StartURL != "" {
+	switch {
+	case in.Replay != nil && len(in.Steps) > 0:
+		goal += in.replayNote()
+	case in.StartURL != "":
 		goal += "\n\nThe browser is on an empty page. Start with navigate to " + in.StartURL
 	}
 	if len(schema) == 0 {

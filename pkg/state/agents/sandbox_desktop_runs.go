@@ -66,7 +66,9 @@ type SandboxDesktopRun struct {
 	View    string
 	Confirm string
 	// StartURL is the page a one-call run starts at (§6), empty otherwise.
-	StartURL    string
+	StartURL string
+	// Replay is the run's repeat of a recipe (ADR-20261226090000).
+	Replay      SandboxDesktopRunReplay
 	State       string
 	HelpReason  string
 	HelpAskedAt *time.Time
@@ -78,6 +80,18 @@ type SandboxDesktopRun struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	FinishedAt  *time.Time
+}
+
+// SandboxDesktopRunReplay is a run's repeat of a saved recipe: Total steps,
+// and where it stopped once StopStep is set. No StopReason then means that
+// every step ran.
+type SandboxDesktopRunReplay struct {
+	Recipe     string
+	Revision   int
+	Total      int
+	SkipAnswer bool
+	StopStep   int
+	StopReason string
 }
 
 // SandboxDesktopRunResult is one tool call's result in a step (§4, §7): the
@@ -193,6 +207,9 @@ func desktopRunParams(accountID, sessionID, key string, req api.SandboxDesktopRu
 	return sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
 		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
 		View: pgtype.Text{String: req.View, Valid: req.View != ""}, Confirm: pgtype.Text{String: req.Confirm, Valid: req.Confirm != ""},
+		Recipe:         pgtype.Text{String: req.Recipe, Valid: req.Recipe != ""},
+		RecipeRevision: pgtype.Int4{Int32: int32(req.RecipeRevision), Valid: req.Recipe != ""}, //nolint:gosec // one per save
+		Replay:         req.Replay, SkipAnswer: req.SkipAnswer,
 		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}, nil //nolint:gosec // a small limit
 }
 
@@ -331,6 +348,8 @@ func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
 	r := SandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
 		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl,
+		Replay: SandboxDesktopRunReplay{Recipe: row.Recipe, Revision: int(row.RecipeRevision), Total: int(row.RecipeSteps),
+			SkipAnswer: row.SkipAnswer, StopStep: int(row.ReplayStopStep), StopReason: row.ReplayStopReason},
 		State: row.State, HelpReason: row.HelpReason, Data: row.Data, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail,
 		Usage: api.SandboxDesktopRunUsage{Calls: int(row.Calls), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 			CacheReadTokens: row.CacheReadTokens},
@@ -412,6 +431,13 @@ type ClaimedSandboxDesktopRun struct {
 	View             string
 	Confirm          string
 	StartURL         string
+	// Replay is the steps a run repeats, nil in any other; ReplayStopStep is
+	// set once the repeat ended, with ReplayStopReason when the model took
+	// over. SkipAnswer ends the run after its last step.
+	Replay           json.RawMessage
+	ReplayStopStep   int
+	ReplayStopReason string
+	SkipAnswer       bool
 	ClaimedAt        time.Time
 }
 
@@ -427,7 +453,8 @@ func (s *Store) ClaimSandboxDesktopRun(ctx context.Context, stale time.Duration)
 	}
 	c := ClaimedSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
-		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl, ClaimedAt: row.ClaimedAt.Time}
+		View: row.View, Confirm: row.Confirm, StartURL: row.StartUrl, ClaimedAt: row.ClaimedAt.Time,
+		Replay: row.Replay, ReplayStopStep: int(row.ReplayStopStep), ReplayStopReason: row.ReplayStopReason, SkipAnswer: row.SkipAnswer}
 	_ = json.Unmarshal(row.TypedCredentials, &c.TypedCredentials)
 	return c, true, nil
 }

@@ -832,7 +832,31 @@ CREATE TABLE sandbox_desktop_runs (
  confirm text,
  start_url text,
  closes_session boolean NOT NULL DEFAULT false,
+ recipe text,
+ recipe_revision integer,
+ replay jsonb,
+ skip_answer boolean NOT NULL DEFAULT false,
+ replay_stop_step integer,
+ replay_stop_reason text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_browser_recipes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ goal text NOT NULL,
+ start_url text NOT NULL DEFAULT '',
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ confirm text NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps jsonb NOT NULL,
+ source_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ CONSTRAINT sandbox_browser_recipes_name_key UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_desktop_run_steps (
  run_id uuid NOT NULL,
