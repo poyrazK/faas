@@ -33,7 +33,11 @@ type controlPlaneProxy struct {
 	productMCP  *productMCPRoutes
 	// productMCPForward, on a compute edge, takes a product MCP request to
 	// the control plane's edge.
-	productMCPForward   http.Handler
+	productMCPForward http.Handler
+	// agentPages, with agentPageForward on a compute edge, serves the hosts
+	// of sellers' agents pages.
+	agentPages          *agentPageHosts
+	agentPageForward    http.Handler
 	log                 *slog.Logger
 	platformDomain      string
 	trustedIngressCIDRs []netip.Prefix
@@ -69,14 +73,14 @@ func newControlPlaneProxy(rawTarget string, next http.Handler, log *slog.Logger,
 			}
 			req.Out.Header.Set("X-Forwarded-Proto", proto)
 			if !isPlatformSessionHost(req.In.Host, p.platformDomain) {
-				req.Out.Header.Del("Cookie")
+				agentPageRequestCookie(req.In, req.Out.Header)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			// The outer gatewayd-public middleware owns these headers.
 			httpsec.StripStaticHeaders(resp.Header)
 			if resp.Request != nil && !isPlatformSessionHost(resp.Request.Host, p.platformDomain) {
-				resp.Header.Del("Set-Cookie")
+				agentPageResponseCookie(resp.Request, resp.Header)
 			}
 			// httputil.ReverseProxy copies response headers with Add.
 			// Drop apid's copy so the edge's already-stamped value is
@@ -226,6 +230,10 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Header.Set(api.RequestIDHeader, requestID)
 	w.Header().Set(api.RequestIDHeader, requestID)
+
+	if p.serveAgentPage(w, r) {
+		return
+	}
 
 	// githubd is loopback-only on the control-plane host. Route the exact
 	// public webhook endpoint here before the generic compute data plane; app

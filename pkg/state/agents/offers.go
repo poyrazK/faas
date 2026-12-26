@@ -2,8 +2,10 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,6 +23,9 @@ var (
 	ErrTenantCurrency = errors.New("agents: tenant does not bill in USD")
 	// ErrOfferNotFound means the agent has no active offer.
 	ErrOfferNotFound = errors.New("agents: agent has no offer")
+	// ErrOfferConnection means the offer asks customers for an account the
+	// agent's version cannot use.
+	ErrOfferConnection = errors.New("agents: the agent version does not use the provider")
 	// ErrPlanNotFound means the account has no such tenant plan.
 	ErrPlanNotFound = errors.New("agents: tenant plan not found")
 )
@@ -48,6 +53,24 @@ type OfferSpec struct {
 	// plan lists the agent start runs, and needs a schema.
 	InputSchema   string
 	CustomerStart bool
+	// TrialRuns is how many runs each customer gets free, once.
+	TrialRuns int
+	// Connections is the JSON list of api.AgentOfferConnection the agent
+	// works on; empty for none. OfferConnections reads it.
+	Connections string
+}
+
+// OfferConnections are the provider accounts a customer connects before it
+// starts the agent.
+func (o OfferSpec) OfferConnections() ([]api.AgentOfferConnection, error) {
+	if o.Connections == "" {
+		return nil, nil
+	}
+	var out []api.AgentOfferConnection
+	if err := json.Unmarshal([]byte(o.Connections), &out); err != nil {
+		return nil, fmt.Errorf("read the offer's connections: %w", err)
+	}
+	return out, nil
 }
 
 // Offer is an agent's offer at its latest revision.
@@ -89,25 +112,8 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		if err != nil {
 			return err
 		}
-		number := spec.Version
-		if number == 0 {
-			if number, err = s.defaultVersion(ctx, tx, agent, accountID, ""); err != nil {
-				return err
-			}
-		}
-		if version, err = s.version(ctx, tx, accountID, agent.ID, number); err != nil {
+		if version, err = s.offeredVersion(ctx, tx, accountID, agent, spec); err != nil {
 			return err
-		}
-		if version.Harness.Preset == api.AgentPresetClaudeCode {
-			return ErrPresetNotOfferable
-		}
-		if spec.ModelKey == api.AgentModelKeyCustomer {
-			if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agent.ID, version.Version); err != nil {
-				return err
-			}
-		}
-		if spec.CustomerStart && needsGitHubTarget(version) {
-			return ErrDeliveryTargetMissing
 		}
 		current, active, err := s.offer(ctx, tx, accountID, agent.ID)
 		if err != nil && !errors.Is(err, ErrOfferNotFound) {
@@ -132,7 +138,8 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 			Description: spec.Description, AgentVersion: optInt(spec.Version), PricingModel: spec.PricingModel,
 			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
 			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
-			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart}); err != nil {
+			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
+			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
@@ -145,6 +152,58 @@ func (s *Store) PutOffer(ctx context.Context, accountID, agentName string, spec 
 		return Offer{}, Version{}, err
 	}
 	return offer, version, nil
+}
+
+// checkOfferConnections refuses an offer that asks customers for access its
+// version has no use for.
+func checkOfferConnections(spec OfferSpec, v Version) error {
+	want, err := spec.OfferConnections()
+	if err != nil {
+		return err
+	}
+	for _, c := range want {
+		if !slices.ContainsFunc(v.CapabilityPolicy.Connections(), func(have api.AgentConnection) bool { return have.Provider == c.Provider }) {
+			return fmt.Errorf("%w: %s", ErrOfferConnection, c.Provider)
+		}
+	}
+	return nil
+}
+
+// offeredVersion checks every version a run under the offer can get, both
+// while one rolls out, and returns the one the offer runs.
+func (s *Store) offeredVersion(ctx context.Context, tx pgx.Tx, accountID string, agent Agent, spec OfferSpec) (Version, error) {
+	numbers := []int{spec.Version}
+	if spec.Version == 0 {
+		var err error
+		if numbers, err = s.runnableVersions(ctx, tx, agent, accountID); err != nil {
+			return Version{}, err
+		}
+	}
+	var offered Version
+	for i, number := range numbers {
+		version, err := s.version(ctx, tx, accountID, agent.ID, number)
+		if err != nil {
+			return Version{}, err
+		}
+		if version.Harness.Preset == api.AgentPresetClaudeCode {
+			return Version{}, ErrPresetNotOfferable
+		}
+		if spec.ModelKey == api.AgentModelKeyCustomer {
+			if _, err := s.missingCustomerKeys(ctx, tx, accountID, "", agent.ID, version.Version); err != nil {
+				return Version{}, err
+			}
+		}
+		if spec.CustomerStart && needsGitHubTarget(version) {
+			return Version{}, ErrDeliveryTargetMissing
+		}
+		if err := checkOfferConnections(spec, version); err != nil {
+			return Version{}, err
+		}
+		if i == 0 {
+			offered = version
+		}
+	}
+	return offered, nil
 }
 
 // offer reads an agent's offer and whether it is active.
@@ -214,12 +273,12 @@ func (s *Store) WithdrawOffer(ctx context.Context, accountID, agentName string) 
 // admissionOffer is the offer a tenant's run is admitted under and the
 // version it runs; a revision of 0 means nothing is charged. A version the
 // caller names wins over the offer's.
-func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agent Agent) (under Offer, version int, err error) {
-	version = a.Version
+func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agent Agent) (under Offer, choice versionChoice, err error) {
+	version := a.Version
 	if a.TenantID != "" {
 		offer, active, err := s.offer(ctx, tx, a.AccountID, agent.ID)
 		if err != nil && !errors.Is(err, ErrOfferNotFound) {
-			return Offer{}, 0, err
+			return Offer{}, versionChoice{}, err
 		}
 		if active {
 			under = offer
@@ -228,10 +287,11 @@ func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agen
 			}
 		}
 	}
-	if version == 0 {
-		version, err = s.defaultVersion(ctx, tx, agent, a.AccountID, a.DeploymentID)
+	if version != 0 {
+		return under, versionChoice{number: version, fixed: true}, nil
 	}
-	return under, version, err
+	choice, err = s.takeVersion(ctx, tx, agent, a.AccountID, a.DeploymentID)
+	return under, choice, err
 }
 
 // checkOffer refuses a tenant's run under an offer that could not be
@@ -340,6 +400,6 @@ func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 	return Offer{OfferSpec: OfferSpec{Title: row.Title, Description: row.Description, Version: int(row.AgentVersion),
 		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
 		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ModelKey: row.ModelKey,
-		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart},
+		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections)},
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

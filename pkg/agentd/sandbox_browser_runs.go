@@ -23,9 +23,14 @@ func (s *Sandboxes) runBrowserRunTool(ctx context.Context, work *desktopRunWork,
 	if refusal != "" {
 		return desktopRunError(u, refusal)
 	}
+	if !work.screens && c.Kind == api.SandboxBrowserActionTypeSecret && c.Ref == 0 {
+		// Only a model that works from the picture has no refs; a call that
+		// left its ref out must not type wherever the focus is.
+		return desktopRunError(u, "type_secret needs the ref of the field, from the latest page")
+	}
 	args := agentstore.SandboxActionArgs{URL: c.URL, Ref: c.Ref, Text: c.Text, Submit: c.Submit, Values: c.Values, Key: c.Key,
 		Direction: c.Direction, WaitFor: c.WaitFor, WaitMS: c.WaitMS, Tab: c.Tab, MaxChars: c.MaxChars, Screenshot: c.Screenshot}
-	args.Checked, args.Dialog = c.Checked, c.Dialog
+	args.Checked, args.Dialog, args.Selector = c.Checked, c.Dialog, c.Selector
 	if work.screens {
 		args.Screenshot = true
 	}

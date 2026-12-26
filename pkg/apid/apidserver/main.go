@@ -905,6 +905,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261222164500 amendment 8: runs customers scheduled, and
+		// their emails.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {

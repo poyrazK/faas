@@ -206,6 +206,12 @@ func TestPolarDeliveryForAnUnknownCustomerIsAcknowledged(t *testing.T) {
 			t.Fatalf("%s for an unknown customer = %d, want 200", eventType, code)
 		}
 	}
+	// A paid AI credit pack is not dropped with them: somebody paid. This
+	// server has no credit store, so the delivery must stay retryable.
+	pack := map[string]any{"status": "paid", "metadata": map[string]any{"faas_ai_credit_cents": "1000"}}
+	if code := f.deliverAs(t, "polar-unknown-"+uuid.NewString(), "order.paid", pack); code != http.StatusServiceUnavailable {
+		t.Fatalf("AI credit paid by an unknown customer = %d, want 503 until it is recorded", code)
+	}
 	if got := f.loadAccount(t); got.Plan != api.PlanPro || got.Status != state.AccountActive {
 		t.Fatalf("bound account changed to %s/%s", got.Plan, got.Status)
 	}

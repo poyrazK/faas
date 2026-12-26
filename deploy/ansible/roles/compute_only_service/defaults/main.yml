@@ -79,3 +79,7 @@ faas_code_runs_environments: false
 # restores only its own. Restarts vmmd when first turned on.
 faas_execution_template_account_id: ""
 faas_execution_template_shapes: []
+# Shapes also captured with a network device, for runs that name hosts
+# (faas_code_runs_network_allowlist, ADR-20261224160000 amendment 1). Each costs
+# one more memory file per node; empty leaves those runs cold booting.
+faas_execution_networked_template_shapes: []
