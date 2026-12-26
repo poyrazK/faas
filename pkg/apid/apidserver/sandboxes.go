@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -92,6 +93,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// schedd and vmmd pause and resume them.
 		Persistent:  strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
+		// ADR-20261224185300: filesystem pauses, once agentd, schedd and every
+		// vmmd capture and boot the disk alone.
+		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
 		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
@@ -146,6 +150,13 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// uploads them and agentd reserves their segments.
 		BrowserRecording: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING")) == "1",
+		// Amendment 1: a key of its own for each recording, once vmmd,
+		// schedd and agentd pass it on and every apid reads both forms.
+		RecordingKeys: sandboxes.RecordingKeys{Seal: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING_SEALED")) == "1",
+			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*agekey.Identity {
+				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
+			}},
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",

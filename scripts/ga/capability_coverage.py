@@ -218,7 +218,9 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    # Agents on any site (ADR-20261223163000).
+    (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
+    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -539,6 +541,9 @@ INFRA_RULES = [
     # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
     # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
     r"^openat2$",
+    # ADR-20261225110748: who gets an email about an organization member's work,
+    # shared by the agent approval and agent schedule emails.
+    r"^noticerecipients$",
 ]
 
 

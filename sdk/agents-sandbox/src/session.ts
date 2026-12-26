@@ -826,9 +826,10 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   /**
    * Gregale only: pauses a persistent session. Its memory and /workspace
    * are kept; client.resume() resumes it. Resolves once it is paused; false
-   * when it already was.
+   * when it already was. mode "filesystem" keeps the files alone: it pauses
+   * faster, and processes start again on resume.
    */
-  async pause(): Promise<boolean> {
+  async pause(options: { mode?: 'full' | 'filesystem' } = {}): Promise<boolean> {
     const view = await this.refresh();
     if (view.kind !== 'persistent') {
       throw new SandboxUnsupportedFeatureError('only a session created with options.kind "persistent" pauses; an ephemeral one freezes on its own when idle', {
@@ -836,7 +837,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       });
     }
     if (view.state === 'paused') return false;
-    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`);
+    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`, { json: options.mode ? { mode: options.mode } : {} });
     this.#processes.clear();
     const timeout = this.#options.readyTimeoutMs ?? 120_000;
     const deadline = Date.now() + timeout;

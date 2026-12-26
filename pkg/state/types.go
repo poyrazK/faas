@@ -2609,6 +2609,10 @@ type ScalingPolicy struct {
 	// readers resolve it through api.Limits.PerInstanceConcurrency, which
 	// also clamps a value a plan downgrade left above the bound.
 	PerInstanceConcurrency int
+	// SpareInstances is how many ready instances the app keeps above current
+	// demand while it is serving (ADR-20261225153000). Readers cap it at the
+	// plan's SpareInstancesMax, so a downgrade does not leave it running.
+	SpareInstances int
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-198). Empty means UTC. One zone per app rather than one per
 	// schedule: a business has a working day, not a working day per rule.
@@ -2746,6 +2750,7 @@ func (p ScalingPolicy) MarshalJSON() ([]byte, error) {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -2774,6 +2779,7 @@ func (p *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -4211,6 +4217,14 @@ const (
 	// stopped running or stopped succeeding. An app rule without a cron
 	// filter reports its latest enabled cron.
 	AlertMetricCronMissedRuns AlertMetric = "cron_missed_runs"
+	// AlertMetricAgentRunFailures counts hosted agent runs that failed, timed
+	// out or ran out of memory within the window, whatever started them
+	// (ADR-20261225110748). Dev and test runs do not count.
+	AlertMetricAgentRunFailures AlertMetric = "agent_run_failures"
+	// AlertMetricAgentMissedRuns counts an agent's scheduled times since its
+	// last successful run (ADR-20261225110748): a schedule that stopped
+	// firing, is always skipped or whose runs fail.
+	AlertMetricAgentMissedRuns AlertMetric = "agent_missed_runs"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
@@ -4422,6 +4436,9 @@ type UpdateAlertRuleParams struct {
 	// JobName and CronID change a failure rule's filter (ADR-045 amendment
 	// 1); nil leaves it, "" clears it.
 	JobName, CronID *string
+	// AgentName changes a hosted agent rule's filter (ADR-20261225110748);
+	// nil leaves it, "" clears it.
+	AgentName *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4471,7 +4488,10 @@ type AlertRule struct {
 	// name; CronID narrows a failed_invocations rule with failure source
 	// cron to one cron of the rule's app (ADR-045 amendment 1). Empty
 	// counts every job or cron.
-	JobName, CronID     string
+	JobName, CronID string
+	// AgentName narrows an agent_run_failures or agent_missed_runs rule to
+	// one hosted agent (ADR-20261225110748). Empty watches every agent.
+	AgentName           string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B

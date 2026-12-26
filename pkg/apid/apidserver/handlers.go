@@ -1624,6 +1624,7 @@ func statePolicyToDTO(p *state.ScalingPolicy) *api.ScalingPolicy {
 		WakeMaxQueueDepth:       p.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: p.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  p.PerInstanceConcurrency,
+		SpareInstances:          p.SpareInstances,
 	}
 	if p.Target != nil {
 		out.Target = &api.ScalingTarget{

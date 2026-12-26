@@ -402,6 +402,8 @@ CREATE TABLE sandbox_sessions (
  egress_deny text[],
  browser boolean NOT NULL DEFAULT false,
  record boolean NOT NULL DEFAULT false,
+ record_recipient text,
+ record_key_sealed bytea,
  task_kind text,
  task_url text,
  task_max_chars integer,
@@ -417,6 +419,7 @@ CREATE TABLE sandbox_sessions (
  checkpoint_disk_only boolean NOT NULL DEFAULT false,
  checkpoint_disk_only_booted boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
+ pause_disk_only boolean NOT NULL DEFAULT false,
  resume_requested_at timestamptz,
  paused_at timestamptz,
  durability text,
@@ -495,7 +498,8 @@ CREATE TABLE sandbox_session_captures (
  consumed_at timestamptz,
  checked_at timestamptz,
  delta_base uuid,
- delta_depth smallint NOT NULL DEFAULT 0
+ delta_depth smallint NOT NULL DEFAULT 0,
+ disk_only boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_checkpoints (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -826,6 +830,8 @@ CREATE TABLE sandbox_desktop_runs (
  finished_at timestamptz,
  view text,
  confirm text,
+ start_url text,
+ closes_session boolean NOT NULL DEFAULT false,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
@@ -960,6 +966,7 @@ CREATE TABLE sandbox_browser_recording_segments (
  end_ms bigint NOT NULL,
  frames integer NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
+ sealed boolean NOT NULL DEFAULT false,
  PRIMARY KEY (recording_id, n)
 );
 CREATE TABLE sandbox_egress_proxies (
