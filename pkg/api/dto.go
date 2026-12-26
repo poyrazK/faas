@@ -2007,6 +2007,10 @@ type ScalingPolicy struct {
 	// many to an instance and scales out on the next one. Zero uses the
 	// plan's concurrency_per_vm; the handler bounds positive values to it.
 	PerInstanceConcurrency int `json:"per_instance_concurrency,omitempty"`
+	// SpareInstances is how many ready instances the app keeps above what its
+	// current requests need (ADR-20261225153000). It applies only while the
+	// app is serving, so it never stops an app from parking. Zero is off.
+	SpareInstances int `json:"spare_instances,omitempty"`
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-195). Empty means UTC.
 	Timezone string `json:"timezone,omitempty"`
@@ -2102,6 +2106,7 @@ func (s *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		"wake_max_queue_depth":        {},
 		"wake_max_queue_wait_seconds": {},
 		"per_instance_concurrency":    {},
+		"spare_instances":             {},
 		"timezone":                    {},
 		"schedules":                   {},
 	}
