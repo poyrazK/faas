@@ -225,6 +225,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := s.alertActionCapabilityProblem(appFlagSubject(acct, app), string(alertRuleActionFrom(req.Action))); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := validateCustomMetricAlert(req.Metric, req.CustomMetricName, req.WindowSpec, req.Action, s.customMetricHistoryEnabled); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -579,6 +583,12 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	}
 	if req.Metric != nil {
 		if prob := s.alertMetricCapabilityProblem(flagSubject(r, acct), *req.Metric); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
+	if req.Action != nil {
+		if prob := s.alertActionCapabilityProblem(flagSubject(r, acct), *req.Action); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -1027,6 +1037,19 @@ func (s *server) alertMetricCapabilityProblem(subject platformflags.Subject, met
 		return nil
 	}
 	return api.ErrCapabilityNotReleased("alert metric "+metric, s.capGate.Name(capability))
+}
+
+// alertRollbacksCapability owns alert rules that roll a release back.
+const alertRollbacksCapability = "alert-rollbacks"
+
+// alertActionCapabilityProblem refuses the rollback action to an account the
+// alert-rollbacks capability is not released to. Its receipts were already
+// hidden from them, so such a rule acted with no way to see what it did.
+func (s *server) alertActionCapabilityProblem(subject platformflags.Subject, action string) *api.Problem {
+	if action != string(state.AlertActionRollback) || s.capGate == nil || s.capGate.Enabled(alertRollbacksCapability, subject) {
+		return nil
+	}
+	return api.ErrCapabilityNotReleased("alert action "+action, s.capGate.Name(alertRollbacksCapability))
 }
 
 // anomalyAlertsGate keeps baseline comparisons (ADR-744) dark until the
