@@ -157,6 +157,20 @@ what a model call cost. They never hold prompts, tool arguments, results or
 output text. `GET /v1/agent-runs/{id}` also returns `usage`, the run's totals:
 model spend and cap, model and tool calls, boot time and peak memory.
 
+The CLI reads the same timeline:
+
+```bash
+gregale agent run list --agent pr-triage --state failed
+gregale agent run get "$RUN_ID"               # outcome, spend and calls
+gregale agent run trace "$RUN_ID" --follow    # every step, until the run ends
+```
+
+Agents read it over MCP with `gregale_list_agent_runs` and
+`gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
+
+The timeline lists tool calls that go through Gregale. Commands and file edits
+that the harness makes inside its own machine are not events.
+
 ### Record what a run read and wrote
 
 Set `"record_content": true` on an agent version to also keep the content of its
@@ -169,6 +183,8 @@ runs. Events with `has_content` then have it at
 | `tool_finished` | | its result |
 | `model_call` | the messages added since the model's last answer | the answer and its tool calls |
 | `output` | | the text the harness printed |
+
+`gregale agent run trace "$RUN_ID" --content` prints it below each event.
 
 It is off by default, and versions are immutable: create a new version to turn
 it on or off. Anyone who can read the run can read its content.

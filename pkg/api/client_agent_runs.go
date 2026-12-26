@@ -3,7 +3,53 @@ package api
 import (
 	"context"
 	"net/url"
+	"strconv"
 )
+
+// AgentRunQuery narrows a list of runs. Its zero value lists every run.
+type AgentRunQuery struct {
+	Agent  string
+	State  string
+	Tenant string
+	// Before continues after a page: its next_before.
+	Before string
+	// Limit is the page size, or 0 for the server's.
+	Limit int
+}
+
+// QueryAgentRuns reads a page of the account's runs, newest first.
+func (c *Client) QueryAgentRuns(ctx context.Context, query AgentRunQuery) (AgentRunList, error) {
+	q := url.Values{}
+	for name, value := range map[string]string{"agent": query.Agent, "state": query.State, "tenant": query.Tenant, "before": query.Before} {
+		if value != "" {
+			q.Set(name, value)
+		}
+	}
+	if query.Limit > 0 {
+		q.Set("limit", strconv.Itoa(query.Limit))
+	}
+	path := "/v1/agent-runs"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AgentRunList
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// ListAgentRunEvents reads a page of a run's timeline after an event.
+func (c *Client) ListAgentRunEvents(ctx context.Context, id string, after int64) (AgentRunEventList, error) {
+	var out AgentRunEventList
+	path := "/v1/agent-runs/" + url.PathEscape(id) + "/events?limit=" + strconv.Itoa(AgentListPageMax) + "&after=" + strconv.FormatInt(after, 10)
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// GetAgentRunEventContent reads what one event of a run read and wrote, when
+// the run's version records content.
+func (c *Client) GetAgentRunEventContent(ctx context.Context, id string, seq int64) (AgentRunEventContent, error) {
+	var out AgentRunEventContent
+	path := "/v1/agent-runs/" + url.PathEscape(id) + "/events/" + strconv.FormatInt(seq, 10) + "/content"
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
 
 // Agent run approvals (ADR-20261027090016 amendment 2): a run's call to a
 // tool in approve mode waits until the seller decides it.

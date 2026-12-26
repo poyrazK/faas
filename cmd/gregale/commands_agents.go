@@ -1,7 +1,7 @@
 package main
 
 // `gregale agent run` (dispatched as `agents runs`; ADR-20261027090016
-// amendment 2): list the calls a hosted agent run is waiting on, and approve
+// amendment 2): read runs (commands_agent_runs.go), list the calls a hosted agent run is waiting on, and approve
 // or deny them. Hosted agents are the internal agents capability, so the
 // command stays out of customer discovery until the capability is released
 // to the account.
@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|rollout get|rollout promote|rollout rollback|pull|adopt> [args]"
+	agentsUsage            = "usage: gregale agent <run list|run get|run trace|run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|rollout get|rollout promote|rollout rollback|pull|adopt> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -89,6 +89,12 @@ func cmdAgentsRuns(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case subList:
+		return cmdAgentRunList(args[1:])
+	case subGet:
+		return cmdAgentRunGet(args[1:])
+	case "trace":
+		return cmdAgentRunTrace(args[1:])
 	case "approvals":
 		return cmdAgentRunApprovals(args[1:])
 	case api.AgentRunApprovalDecisionApprove, api.AgentRunApprovalDecisionDeny:

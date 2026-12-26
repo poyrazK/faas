@@ -1,0 +1,276 @@
+package main
+
+// `gregale agent run list|get|trace`: read hosted agent runs and their
+// timelines (ADR-20261222121500).
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const (
+	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--state STATE] [--tenant TENANT_ID] [--limit N] [--before RUN_ID] [--json]"
+	agentRunGetUsage   = "usage: gregale agent run get <run-id> [--json]"
+	agentRunTraceUsage = "usage: gregale agent run trace <run-id> [--follow] [--content] [--json]"
+)
+
+// agentRunTracePoll is how often --follow reads new events.
+var agentRunTracePoll = 2 * time.Second
+
+func cmdAgentRunList(args []string) int {
+	fs := newFlagSet("agents runs list", flag.ContinueOnError)
+	var q api.AgentRunQuery
+	fs.StringVar(&q.Agent, "agent", "", "only this agent's runs")
+	fs.StringVar(&q.State, "state", "", "only runs in this state")
+	fs.StringVar(&q.Tenant, "tenant", "", "only runs for this platform tenant")
+	fs.StringVar(&q.Before, "before", "", "continue a list after this run")
+	fs.IntVar(&q.Limit, "limit", 0, "how many runs to list")
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 0 || q.Limit < 0 || q.Limit > api.AgentListPageMax {
+		PrintUsage(os.Stderr, agentRunListUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	page, err := client.QueryAgentRuns(context.Background(), q)
+	if err != nil {
+		return printErr("Could not list agent runs", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(page))
+	}
+	if len(page.Items) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No agent runs.")
+		return 0
+	}
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tAGENT\tVERSION\tSTATE\tOUTCOME\tTRIGGER\tQUEUED\tTOOK")
+	for _, run := range page.Items {
+		outcome := "-"
+		if run.Outcome != nil && run.Outcome.Code != "" {
+			outcome = run.Outcome.Code
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(run.ID), terminalSafe(run.Agent), run.AgentVersion, terminalSafe(run.State),
+			terminalSafe(outcome), terminalSafe(run.Trigger), run.QueuedAt.UTC().Format(time.RFC3339), agentRunTook(run))
+	}
+	_ = tw.Flush()
+	if page.NextBefore != "" {
+		_, _ = fmt.Fprintf(osStdout, "\nMore: add --before %s\n", terminalSafe(page.NextBefore))
+	}
+	return 0
+}
+
+// agentRunTook is a finished run's time from its start, without the queue.
+func agentRunTook(run api.AgentRun) string {
+	if run.StartedAt == nil || run.FinishedAt == nil {
+		return "-"
+	}
+	return run.FinishedAt.Sub(*run.StartedAt).Round(100 * time.Millisecond).String()
+}
+
+func cmdAgentRunGet(args []string) int {
+	fs := newFlagSet("agents runs get", flag.ContinueOnError)
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" {
+		PrintUsage(os.Stderr, agentRunGetUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	run, err := client.GetAgentRun(context.Background(), fs.Arg(0))
+	if err != nil {
+		return printErr("Could not read the run", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(run))
+	}
+	printAgentRun(osStdout, run)
+	_, _ = fmt.Fprintf(osStdout, "\nSee its steps: gregale agent run trace %s\n", terminalSafe(run.ID))
+	return 0
+}
+
+func printAgentRun(w io.Writer, run api.AgentRun) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	row := func(name, value string) { _, _ = fmt.Fprintf(tw, "%s\t%s\n", name, terminalSafe(terminalSafeLine(value, 300))) }
+	row("Run", run.ID)
+	row("Agent", fmt.Sprintf("%s version %d", run.Agent, run.AgentVersion))
+	row("State", run.State)
+	if run.Outcome != nil {
+		row("Outcome", strings.TrimSpace(run.Outcome.Code+" "+run.Outcome.Message))
+	}
+	row("Trigger", run.Trigger)
+	row("Queued", run.QueuedAt.UTC().Format(time.RFC3339))
+	row("Took", agentRunTook(run))
+	if run.Attempt > 1 {
+		row("Attempt", fmt.Sprint(run.Attempt))
+	}
+	if run.ContinuedFrom != "" {
+		row("Continues", run.ContinuedFrom)
+	}
+	if u := run.Usage; u != nil {
+		spend := financialMoney(u.ModelSpendMillicents)
+		if u.ModelBudgetMillicents > 0 {
+			spend += " of " + financialMoney(u.ModelBudgetMillicents)
+		}
+		row("Model spend", spend)
+		row("Model calls", fmt.Sprint(u.ModelCalls))
+		row("Tool calls", fmt.Sprintf("%d, %d refused", u.ToolCalls, u.RefusedToolCalls))
+		if u.PeakMemoryMB != nil {
+			row("Peak memory", fmt.Sprintf("%d MB", *u.PeakMemoryMB))
+		}
+	}
+	_ = tw.Flush()
+}
+
+// agentRunTrace is `agent run trace --json`. Contents is keyed by the
+// event's seq.
+type agentRunTrace struct {
+	Run            api.AgentRun                       `json:"run"`
+	Events         []api.AgentRunEvent                `json:"events"`
+	Contents       map[int64]api.AgentRunEventContent `json:"contents,omitempty"`
+	Dropped        int64                              `json:"dropped"`
+	ContentDropped int64                              `json:"content_dropped,omitempty"`
+	// Finished: the run has ended and Events holds its whole timeline.
+	Finished bool `json:"finished"`
+}
+
+func cmdAgentRunTrace(args []string) int {
+	fs := newFlagSet("agents runs trace", flag.ContinueOnError)
+	follow := fs.Bool("follow", false, "keep printing until the run ends")
+	content := fs.Bool("content", false, "also print what each step read and wrote")
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" {
+		PrintUsage(os.Stderr, agentRunTraceUsage, "agents")
+		return 1
+	}
+	id := fs.Arg(0)
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	trace := agentRunTrace{Events: []api.AgentRunEvent{}}
+	if err := readAgentRunTrace(ctx, client, id, *follow, *content, &trace); err != nil {
+		if ctx.Err() != nil {
+			return 130
+		}
+		return printErr("Could not read the run's trace", err)
+	}
+	// Read last, so that the totals include every event above.
+	if trace.Run, err = client.GetAgentRun(ctx, id); err != nil {
+		return printErr("Could not read the run", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(trace))
+	}
+	if len(trace.Events) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No events. A run's timeline is deleted some days after it ends, depending on your plan.")
+	}
+	if trace.Dropped > 0 {
+		PrintWarn(osStdout, "%d event(s) are missing: the timeline was full", trace.Dropped)
+	}
+	if *content && trace.ContentDropped > 0 {
+		PrintWarn(osStdout, "%d event(s) have no content: a content limit was reached", trace.ContentDropped)
+	}
+	if *content && len(trace.Events) > 0 && len(trace.Contents) == 0 && trace.ContentDropped == 0 {
+		_, _ = fmt.Fprintln(osStdout, "\nNo recorded content. Set record_content on the agent version to keep it for the next runs.")
+	}
+	_, _ = fmt.Fprintln(osStdout)
+	printAgentRun(osStdout, trace.Run)
+	if !trace.Finished {
+		_, _ = fmt.Fprintf(osStdout, "\nThe run has not ended. Follow it: gregale agent run trace %s --follow\n", terminalSafe(id))
+	}
+	return 0
+}
+
+// readAgentRunTrace reads the timeline into trace, printing each event as it
+// arrives unless the output is JSON. With follow it goes on until the run ends.
+func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, content bool, trace *agentRunTrace) error {
+	after := int64(0)
+	for {
+		page, err := client.ListAgentRunEvents(ctx, id, after)
+		if err != nil {
+			return err
+		}
+		for _, e := range page.Items {
+			trace.Events = append(trace.Events, e)
+			if !jsonOutput {
+				printAgentRunEvent(osStdout, id, e)
+			}
+			if content && e.HasContent {
+				if err := readAgentRunEventContent(ctx, client, id, e.Seq, trace); err != nil {
+					return err
+				}
+			}
+		}
+		trace.Dropped, trace.ContentDropped, trace.Finished = page.Dropped, page.ContentDropped, page.Finished
+		if page.Finished {
+			return nil
+		}
+		if page.NextAfter > after {
+			after = page.NextAfter
+			continue
+		}
+		if !follow {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(agentRunTracePoll):
+		}
+	}
+}
+
+func readAgentRunEventContent(ctx context.Context, client *Client, id string, seq int64, trace *agentRunTrace) error {
+	c, err := client.GetAgentRunEventContent(ctx, id, seq)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusNotFound {
+		return nil // deleted since the page was read
+	}
+	if err != nil {
+		return err
+	}
+	if trace.Contents == nil {
+		trace.Contents = map[int64]api.AgentRunEventContent{}
+	}
+	trace.Contents[seq] = c
+	if jsonOutput {
+		return nil
+	}
+	printAgentRunContent(osStdout, "in ", c.Input, c.InputTruncated)
+	printAgentRunContent(osStdout, "out", c.Output, c.OutputTruncated)
+	return nil
+}
+
+func printAgentRunContent(w io.Writer, side string, text *string, truncated bool) {
+	if text == nil {
+		return
+	}
+	_ = printTerminalSafeLines(w, "          "+side+" | ", strings.TrimRight(*text, "\n"))
+	if truncated {
+		_, _ = fmt.Fprintf(w, "          %s | (shortened)\n", side)
+	}
+}
