@@ -5398,7 +5398,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5410,6 +5410,7 @@ Change an app&#39;s settings
 | `--ram <MB>` | set RAM in MB |  |
 | `--cpu-millicores <250|500|1000>` | cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped | one of `250` · `500` · `1000` |
 | `--max-concurrency <N>` | set the maximum instances (replicas) the app scales to |  |
+| `--spare-instances <N>` | keep N ready instances above current demand while serving; billed as running (Pro and Scale) |  |
 | `--concurrency-overflow <value>` | set saturated concurrency behavior | one of `queue` · `drop` |
 | `--max-queue-depth <N>` | set maximum queued requests (0 uses plan default) |  |
 | `--max-queue-wait <DURATION>` | set queue wait, e.g. 750ms (0 uses plan default); excludes --max-queue-wait-ms |  |
@@ -5510,7 +5511,7 @@ gregale app health my-api --wait --timeout 2m
 
 Preview or change resources and settings
 
-`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--suggest] [--apply-split] [--split-status] [--undo-split <ID>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
+`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--suggest] [--apply-split] [--split-status] [--undo-split <ID>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5530,6 +5531,7 @@ Preview or change resources and settings
 | `--undo-split <ID>` | reverse a finished route split |  |
 | `--cpu-millicores <250|500|1000>` | cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped | one of `250` · `500` · `1000` |
 | `--max-concurrency <N>` | maximum instances (replicas) the app scales to |  |
+| `--spare-instances <N>` | ready instances to keep above current demand while serving (Pro and Scale) |  |
 | `--concurrency-overflow <POLICY>` | saturated concurrency behavior | one of `queue` · `drop` |
 | `--max-queue-depth <N>` | maximum queued requests at warm saturation |  |
 | `--max-queue-wait <DURATION>` | maximum warm-saturation wait |  |
@@ -24289,13 +24291,15 @@ Put an agent on your site, configure hosted MCP and manage missions
 
 Create and deploy an agent with a chat page and spending caps
 
-`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
+`gregale agent create [--path <DIR>] [--prompt <TEXT>] [--site <ORIGIN>] [--model <NAME>] [--no-learn] [--daily-cost <USD>] [--visitor-daily-tokens <N>] [--key-env <NAME>] [--key-stdin] [--key-file <PATH>] [--integration <ID>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--path <DIR>` | project directory (default ./&lt;name&gt;) |  |
 | `--prompt <TEXT>` | the agent&#39;s instructions, written to agent.md |  |
 | `--site <ORIGIN>` | site that may show the chat, such as https://www.example.com (repeat) |  |
+| `--model <NAME>` | a Claude model, or one Gregale supplies (gregale ai model list), which needs no key |  |
+| `--no-learn` | do not read the site&#39;s pages into the agent |  |
 | `--daily-cost <USD>` | what the agent may spend per UTC day, in USD (default 5) |  |
 | `--visitor-daily-tokens <N>` | tokens one visitor may use per UTC day (default 200000) |  |
 | `--key-env <NAME>` | environment variable holding the Anthropic key |  |
@@ -24312,9 +24316,13 @@ gregale agent create support --prompt "Answer questions about our store." --dail
 
 Writes the agent to ./&lt;name&gt;, creates its app and an AI integration of its own, caps what it may spend, and deploys it.
 
+It reads up to 100 public pages of the first --site from this machine, so the agent can answer from them, and takes the site&#39;s name and color. --no-learn skips this.
+
 The app is public: visitors have no Gregale key. The caps and the starter&#39;s limits protect it.
 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
+
+With a --model that Gregale supplies there is no key: calls are paid from your plan&#39;s allowance and your credit.
 
 If it stops halfway, run the same command again.
 
@@ -24342,6 +24350,37 @@ Works on files only. Deploy the agent afterwards.
 agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
 
 If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
+
+### agent knowledge
+
+What the agent knows about your site
+
+#### agent knowledge import
+
+Read a website&#39;s public pages into the agent, or refresh the ones it has
+
+`gregale agent knowledge import [--path <DIR>] [--max-pages <N>] [<url>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--max-pages <N>` | how many pages to read from a site, up to 1000 (default 100) |  |
+
+Examples:
+
+```sh
+gregale agent knowledge import https://www.example.com
+gregale agent knowledge import
+gregale agent knowledge import https://www.example.com/docs --max-pages 300
+```
+
+Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.
+
+Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.
+
+It follows links and the sitemap on that site only, obeys robots.txt, and does not run JavaScript. A URL with a path reads that section.
+
+Deploy the agent afterwards.
 
 ### agent run
 

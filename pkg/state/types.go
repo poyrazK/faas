@@ -2609,6 +2609,10 @@ type ScalingPolicy struct {
 	// readers resolve it through api.Limits.PerInstanceConcurrency, which
 	// also clamps a value a plan downgrade left above the bound.
 	PerInstanceConcurrency int
+	// SpareInstances is how many ready instances the app keeps above current
+	// demand while it is serving (ADR-20261225153000). Readers cap it at the
+	// plan's SpareInstancesMax, so a downgrade does not leave it running.
+	SpareInstances int
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-198). Empty means UTC. One zone per app rather than one per
 	// schedule: a business has a working day, not a working day per rule.
@@ -2746,6 +2750,7 @@ func (p ScalingPolicy) MarshalJSON() ([]byte, error) {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -2774,6 +2779,7 @@ func (p *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
