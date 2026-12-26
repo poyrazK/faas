@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -16,7 +17,8 @@ const functionImageStep = "gregale:function-image"
 // functionImageRailpackConfig puts the function's image in the railpack.json
 // overlay: a step that starts at the pinned runtime base, runs the image's
 // commands and becomes the deploy base, so the exported image is the runtime
-// base, the additions, then the function. deployOutputs is empty because the
+// base, the additions, then the function. The step ends with a marker file,
+// which tells imaged where the additions end (api.FunctionImageMarkerPath). deployOutputs is empty because the
 // step is the base itself; secrets is empty because a customer command must
 // not see the build's.
 func functionImageRailpackConfig(config map[string]any, m api.BuildManifest) error {
@@ -42,6 +44,8 @@ func functionImageRailpackConfig(config map[string]any, m api.BuildManifest) err
 	for _, command := range commands {
 		run = append(run, map[string]any{"cmd": "sh -c " + shellQuote(command), "customName": command})
 	}
+	marker := "/" + api.FunctionImageMarkerPath
+	run = append(run, map[string]any{"cmd": "sh -c " + shellQuote("mkdir -p "+path.Dir(marker)+" && : > "+marker), "customName": "finish the function image"})
 	steps[functionImageStep] = map[string]any{
 		"inputs":        []any{map[string]any{"image": m.RuntimeBaseRef}},
 		"commands":      run,

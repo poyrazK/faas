@@ -19,6 +19,7 @@ import stat
 import tarfile
 import time
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import quote as url_quote
 
@@ -30,6 +31,8 @@ from .volume import control
 TEMPLATE_CONTEXT_MAX_BYTES = 100 * 1024 * 1024
 _BUILD_TIMEOUT_S = 20 * 60
 _POLL_S = 3.0
+#: Polls in a row that may fail before a build is given up on: about a minute.
+_POLL_FAILURES_MAX = 20
 #: Directory entries copy() leaves out unless they are named themselves.
 _SKIPPED = {".git", "node_modules", ".venv", "__pycache__"}
 _DONE = {"live", "failed", "cancelled", "superseded", "built"}
@@ -219,29 +222,37 @@ class Template:
             digest.update(value)
         return RenderedTemplate(dockerfile, ordered, "img-" + digest.hexdigest()[:24])
 
-    def _add(self, files: Dict[str, ContextFile], rel: str, named: bool) -> None:
+    def _add(self, files: Dict[str, ContextFile], rel: str, named: bool) -> bool:
+        """Whether rel is, or holds, a file that goes into the archive."""
         full = os.path.join(self._context, rel)
         try:
             info = os.lstat(full)
         except FileNotFoundError:
             raise InvalidArgumentException(f"copy: {rel} does not exist in {self._context}") from None
         if stat.S_ISDIR(info.st_mode):
+            found = False
             for name in os.listdir(full):
                 if name not in _SKIPPED and name != ".env" and not name.startswith(".env."):
-                    self._add(files, posixpath.normpath(posixpath.join(rel, name)), named=False)
-            return
+                    found = self._add(files, posixpath.normpath(posixpath.join(rel, name)), named=False) or found
+            if named and not found:
+                # The archive holds files only, so COPY would not find this directory.
+                raise InvalidArgumentException(
+                    f"copy: {rel} has no files to copy; .git, node_modules, .venv, __pycache__, .env files and links inside a directory are left out"
+                )
+            return found
         if not stat.S_ISREG(info.st_mode):
             if not named:
-                return  # Links and sockets inside a copied directory.
+                return False  # Links and sockets inside a copied directory.
             raise InvalidArgumentException(f"copy: {rel} is not a regular file or directory")
         path = posixpath.join("context", rel)
         if path in files:
-            return
+            return True
         self._total += info.st_size
         if self._total > TEMPLATE_CONTEXT_MAX_BYTES:
             raise InvalidArgumentException(f"copy: the files are over {TEMPLATE_CONTEXT_MAX_BYTES} bytes (TEMPLATE_CONTEXT_MAX_BYTES)")
         with open(full, "rb") as fh:
             files[path] = ContextFile(path, 0o755 if info.st_mode & 0o111 else 0o644, fh.read())
+        return True
 
     def _step(self, line: str, user: Optional[str] = None) -> "Template":
         self._steps.append((user or self._user, line))
@@ -307,12 +318,31 @@ def _find(name: str, opts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         raise to_sandbox_error(err, f"template {name}") from err
 
 
+def _transient(err: BaseException) -> bool:
+    """Whether asking again may work: no answer, a busy API or one restarting."""
+    cause = err.__cause__ if isinstance(err.__cause__, ApiError) else err
+    if isinstance(cause, ApiError):
+        return cause.status >= 500 or cause.status in (408, 429)
+    # Connection errors are OSErrors; a cut answer is an HTTPException or bad JSON.
+    return isinstance(cause, (TimeoutException, OSError, HTTPException, json.JSONDecodeError))
+
+
 def _wait(name: str, build_id: str, build_timeout: float, poll: float, opts: Dict[str, Any]) -> Dict[str, Any]:
     """Polls until build_id is live. Without an id any build of the name will
-    do, because a name made from the content always means the same image."""
+    do, because a name made from the content always means the same image. The
+    build goes on without this client, so a poll that fails is tried again."""
     until = time.monotonic() + build_timeout
+    failures = 0
     while True:
-        info = _find(name, opts)
+        try:
+            info = _find(name, opts)
+        except Exception as err:
+            failures += 1
+            if not _transient(err) or failures >= _POLL_FAILURES_MAX or time.monotonic() >= until:
+                raise
+            time.sleep(poll)
+            continue
+        failures = 0
         if info is None:
             raise SandboxException(f"template {name} was deleted while it was building")
         build = info.get("build") or {}

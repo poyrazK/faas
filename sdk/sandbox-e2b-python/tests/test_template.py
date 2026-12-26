@@ -173,6 +173,43 @@ class TemplateTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Template().from_image("a\nRUN id")
 
+    def test_a_poll_that_fails_is_tried_again_and_a_refusal_is_not(self) -> None:
+        def run(answers: List[Any]) -> Tuple[Any, int]:
+            polls = 0
+
+            def answer(method: str, path: str) -> Tuple[int, Any]:
+                nonlocal polls
+                if method == "PUT":
+                    return 200, {"name": "mine", "app": "sbx-mine"}
+                if method == "POST":
+                    return 202, {"id": "dep-1"}
+                now = answers[min(polls, len(answers) - 1)]
+                polls += 1
+                if now == "drop":
+                    raise ConnectionResetError("connection reset")
+                return now, {"name": "mine", "ready": True, "build": {"id": "dep-1", "status": "live"}} if now == 200 else {"status": now}
+
+            _, opts = fake(answer)
+            try:
+                Template.build(Template(), "mine", poll=0, **opts)
+            except Exception as err:  # noqa: BLE001 - the test compares it
+                return type(err).__name__, polls
+            return "live", polls
+
+        self.assertEqual(run(["drop", 503, 429, 200]), ("live", 4))
+        self.assertEqual(run([403]), ("SandboxException", 1))
+        self.assertEqual(run(["drop"]), ("ConnectionResetError", 20))
+
+    def test_copy_refuses_a_directory_with_nothing_to_copy(self) -> None:
+        os.makedirs(os.path.join(self.dir, "empty/deeper"))
+        os.makedirs(os.path.join(self.dir, "skipped"))
+        with open(os.path.join(self.dir, "skipped/.env"), "w", encoding="utf-8") as fh:
+            fh.write("TOKEN=secret\n")
+        for name in ("empty", "skipped"):
+            with self.assertRaisesRegex(InvalidArgumentException, "has no files to copy"):
+                Template(self.dir).copy(name, "/app").render()
+        self.assertEqual(len(Template(self.dir).copy("app", "/a").copy("app", "/b").render().files), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,7 +40,8 @@ one that only starts sessions from built images needs `sandboxes:write`.
 
 `copy` reads from the working directory, or from the directory given to
 `Template(...)`, up to 100 MB. Inside a copied directory it leaves out `.git`,
-`node_modules`, `.venv`, `__pycache__`, `.env` files and links.
+`node_modules`, `.venv`, `__pycache__`, `.env` files and links. A
+directory with nothing left to copy is an error.
 
 An environment value is literal, except that a variable can extend itself:
 `set_envs({"PATH": "/opt/bin:$PATH"})`. If the base image has its own non-root

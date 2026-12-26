@@ -45,7 +45,7 @@ func TestFunctionImageBecomesTheDeployBase(t *testing.T) {
 	if want := []any{map[string]any{"image": m.RuntimeBaseRef}}; !reflect.DeepEqual(step.Inputs, want) {
 		t.Errorf("step inputs = %v", step.Inputs)
 	}
-	if len(step.Commands) != 2 || step.Commands[1]["cmd"] != `sh -c 'echo '\''it'\'''` {
+	if len(step.Commands) != 3 || step.Commands[2]["cmd"] != `sh -c 'mkdir -p /etc/gregale && : > /etc/gregale/function-image'` || step.Commands[1]["cmd"] != `sh -c 'echo '\''it'\'''` {
 		t.Errorf("step commands = %v", step.Commands)
 	}
 	if step.Secrets == nil || len(step.Secrets) != 0 || step.DeployOutputs == nil || len(step.DeployOutputs) != 0 {

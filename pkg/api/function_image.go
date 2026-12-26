@@ -25,6 +25,11 @@ type FunctionImage struct {
 	Run []string `json:"run,omitempty" yaml:"run,omitempty"`
 }
 
+// FunctionImageMarkerPath is a file the builder adds after an image's last
+// command. The layers of a built function up to the first one that holds it
+// are the image's; imaged keeps those whole and only /app from the ones above.
+const FunctionImageMarkerPath = "etc/gregale/function-image"
+
 // functionImagePackage admits distribution package names and version pins
 // and nothing a shell would read as anything but one word.
 var functionImagePackage = lazyregexp.New(`^[a-z0-9][a-zA-Z0-9+._-]*(=[a-zA-Z0-9][a-zA-Z0-9+._:~-]*)?$`)

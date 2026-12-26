@@ -168,3 +168,34 @@ test('copy refuses paths outside the context and patterns', () => {
   assert.throws(() => Template().copy('*.py', '/x'), InvalidArgumentError);
   assert.throws(() => Template().fromImage('a\nRUN id'), InvalidArgumentError);
 });
+
+test('a poll that fails is tried again; a refusal is not', async () => {
+  const run = async (answers: (number | 'drop')[]) => {
+    let polls = 0;
+    const { opts } = fake((c) => {
+      if (c.method === 'PUT') return { status: 200, body: { name: 'mine', app: 'sbx-mine' } };
+      if (c.method === 'POST') return { status: 202, body: { id: 'dep-1' } };
+      const answer = answers[Math.min(polls++, answers.length - 1)];
+      if (answer === 'drop') throw new TypeError('fetch failed');
+      return { status: answer!, body: answer === 200 ? { name: 'mine', ready: true, build: { id: 'dep-1', status: 'live' } } : { status: answer } };
+    });
+    const result = await Template.build(Template(), 'mine', opts).then(() => 'live', (err: Error) => err.message);
+    return { result, polls };
+  };
+  assert.deepEqual(await run(['drop', 503, 429, 200]), { result: 'live', polls: 4 });
+  assert.equal((await run([403])).polls, 1);
+  assert.deepEqual(await run(['drop']), { result: 'fetch failed', polls: 20 });
+});
+
+test('copy refuses a directory with nothing to copy', async (t) => {
+  const dir = await context();
+  t.after(() => rm(dir, { recursive: true }));
+  await mkdir(join(dir, 'empty/deeper'), { recursive: true });
+  await mkdir(join(dir, 'skipped'));
+  await writeFile(join(dir, 'skipped/.env'), 'TOKEN=secret\n');
+  for (const name of ['empty', 'skipped']) {
+    await assert.rejects(Template({ fileContextPath: dir }).copy(name, '/app').render(), (err: Error) => err instanceof InvalidArgumentError && /has no files to copy/.test(err.message));
+  }
+  // The same files copied twice are in the archive once.
+  assert.equal((await Template({ fileContextPath: dir }).copy('app', '/a').copy('app', '/b').render()).files.length, 1);
+});

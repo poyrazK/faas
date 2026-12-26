@@ -18,6 +18,8 @@ import { controlCall } from './volume.js';
 export const TEMPLATE_CONTEXT_MAX_BYTES = 100 * 1024 * 1024;
 const BUILD_TIMEOUT_MS = 20 * 60 * 1000;
 const POLL_MS = 3000;
+/** Polls in a row that may fail before a build is given up on: about a minute. */
+const POLL_FAILURES_MAX = 20;
 /** Directory entries copy() leaves out unless they are named themselves. */
 const SKIPPED = new Set(['.git', 'node_modules', '.venv', '__pycache__']);
 const DONE = new Set(['live', 'failed', 'cancelled', 'superseded', 'built']);
@@ -221,25 +223,30 @@ export class TemplateBuilder {
   async render(): Promise<RenderedTemplate> {
     const files = new Map<string, ContextFile>();
     let total = 0;
-    const add = async (rel: string, named: boolean): Promise<void> => {
+    // Answers whether rel is, or holds, a file that goes into the archive.
+    const add = async (rel: string, named: boolean): Promise<boolean> => {
       const full = join(this.#context, rel);
       const info = await lstat(full).catch(() => undefined);
       if (!info) throw new InvalidArgumentError(`copy: ${rel} does not exist in ${this.#context}`);
       if (info.isDirectory()) {
+        let found = false;
         for (const name of await readdir(full)) {
-          if (!SKIPPED.has(name) && name !== '.env' && !name.startsWith('.env.')) await add(posix.join(rel, name), false);
+          if (!SKIPPED.has(name) && name !== '.env' && !name.startsWith('.env.')) found = (await add(posix.join(rel, name), false)) || found;
         }
-        return;
+        // The archive holds files only, so COPY would not find this directory.
+        if (named && !found) throw new InvalidArgumentError(`copy: ${rel} has no files to copy; .git, node_modules, .venv, __pycache__, .env files and links inside a directory are left out`);
+        return found;
       }
       if (!info.isFile()) {
-        if (!named) return; // Links and sockets inside a copied directory.
+        if (!named) return false; // Links and sockets inside a copied directory.
         throw new InvalidArgumentError(`copy: ${rel} is not a regular file or directory`);
       }
       const path = posix.join('context', rel);
-      if (files.has(path)) return;
+      if (files.has(path)) return true;
       total += info.size;
       if (total > TEMPLATE_CONTEXT_MAX_BYTES) throw new InvalidArgumentError(`copy: the files are over ${TEMPLATE_CONTEXT_MAX_BYTES} bytes (TEMPLATE_CONTEXT_MAX_BYTES)`);
       files.set(path, { path, mode: info.mode & 0o111 ? 0o755 : 0o644, data: await readFile(full) });
+      return true;
     };
     for (const rel of this.#copies) await add(rel, true);
     const dockerfile = this.toDockerfile();
@@ -314,15 +321,33 @@ async function find(name: string, opts: ConnectionOpts): Promise<TemplateInfo | 
   }
 }
 
+/** Whether asking again may work: no answer, a busy API or one restarting. */
+function transient(err: unknown): boolean {
+  const cause = err instanceof SandboxError && err.cause instanceof ApiError ? err.cause : err;
+  if (cause instanceof ApiError) return cause.status >= 500 || cause.status === 429 || cause.status === 408;
+  // fetch reports a connection that failed or broke off as a TypeError.
+  return cause instanceof TimeoutError || cause instanceof TypeError || cause instanceof SyntaxError;
+}
+
 /**
  * Polls until build id is live. Without an id any build of the name will do,
- * because a name made from the content always means the same image.
+ * because a name made from the content always means the same image. The build
+ * goes on without this client, so a poll that fails is tried again.
  */
 async function wait(name: string, id: string, opts: TemplateBuildOpts): Promise<TemplateInfo> {
   const limit = opts.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
   const until = Date.now() + limit;
-  for (;;) {
-    const info = await find(name, opts);
+  const pause = () => new Promise((done) => setTimeout(done, opts.pollMs ?? POLL_MS));
+  for (let failures = 0; ; ) {
+    let info: TemplateInfo | undefined;
+    try {
+      info = await find(name, opts);
+      failures = 0;
+    } catch (err) {
+      if (opts.signal?.aborted || !transient(err) || ++failures >= POLL_FAILURES_MAX || Date.now() >= until) throw err;
+      await pause();
+      continue;
+    }
     if (!info) throw new SandboxError(`template ${name} was deleted while it was building`);
     if (!id && info.ready) return info;
     // The API shows only the newest build, so another id means ours lost.
@@ -333,7 +358,7 @@ async function wait(name: string, id: string, opts: TemplateBuildOpts): Promise<
     }
     if (Date.now() >= until) throw new TimeoutError(`template ${name} is still building after ${limit} ms`);
     opts.signal?.throwIfAborted();
-    await new Promise((done) => setTimeout(done, opts.pollMs ?? POLL_MS));
+    await pause();
   }
 }
 

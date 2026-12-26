@@ -3660,7 +3660,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		if pinnedRelease != nil {
 			recordedRef = pinnedRelease.SourceRef
 		}
-		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactForRef(ctx, runtime, dep.RootfsPath, recordedRef)
+		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactWithImage(ctx, runtime, dep.RootfsPath, recordedRef, app.Manifest.FunctionImage)
 		if artifactErr != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, artifactErr, "select function build artifact")
 			return fmt.Errorf("imaged: select function build artifact: %w", artifactErr)
