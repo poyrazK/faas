@@ -223,7 +223,8 @@ func (q *Queries) AcceptSandboxOlderVolumeVersions(ctx context.Context, db DBTX,
 
 const accountAgentLoad = `-- name: AccountAgentLoad :one
 SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
-  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id
+     AND sb.state IN ('starting','ready','frozen','pausing','resuming')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
     FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
@@ -239,7 +240,9 @@ type AccountAgentLoadRow struct {
 
 // Live sandbox sessions share the account's concurrency with live runs
 // (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
-// those customers started.
+// those customers started. A session being paused still has its VM and one
+// being resumed is getting one, so both are live: a claim checks this load
+// before it moves a paused session to resuming, never after.
 func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID string) (AccountAgentLoadRow, error) {
 	row := db.QueryRow(ctx, accountAgentLoad, accountID)
 	var i AccountAgentLoadRow
@@ -27484,7 +27487,9 @@ WITH prev AS (
   SELECT p.samples, p.expected_samples, p.measured_ms, p.paused_ms, p.frozen_ms, p.private_mb_ms, p.unpaused_private_mb_ms,
          p.billable_mb_ms, p.peak_private_mb, p.base_samples, p.base_expected_samples, p.base_measured_ms, p.base_paused_ms,
          p.base_frozen_ms, p.base_private_mb_ms, p.base_unpaused_private_mb_ms, p.base_billable_mb_ms,
-         (p.lease_token IS DISTINCT FROM $14::text AND (p.final OR p.lease_token IS NOT NULL)) AS new_run
+         (p.lease_token IS DISTINCT FROM $14::text AND (p.final OR p.lease_token IS NOT NULL)
+          AND NOT ($15::boolean AND NOT p.final
+                   AND $4::bigint >= p.measured_ms - p.base_measured_ms)) AS new_run
     FROM sandbox_session_usage p WHERE p.sandbox_id=$13::text::uuid
 ), base AS (
   SELECT CASE WHEN new_run THEN samples ELSE base_samples END AS samples,
@@ -27542,6 +27547,7 @@ type RecordSandboxSessionUsageParams struct {
 	Final               bool
 	SessionID           string
 	LeaseToken          string
+	Reattached          bool
 }
 
 // ADR-20261027090013 step 11: vmmd's cumulative usage of the session VM,
@@ -27550,7 +27556,11 @@ type RecordSandboxSessionUsageParams struct {
 // one of it. A persistent session's resume runs a new VM under a new lease
 // whose counters start at zero: its first record keeps the totals so far as
 // the base, and every record of the run adds the base, so usage sums across
-// pauses (ADR-20261122132055).
+// pauses (ADR-20261122132055). A reattach takes a new lease on the VM that
+// is still running, whose counters carry on: its records keep the run's
+// base, or the time before the reattach would count twice. A reattached VM
+// whose counters did start again (they read below the run's own total) is
+// a new run.
 func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg RecordSandboxSessionUsageParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxSessionUsage,
 		arg.Method,
@@ -27567,6 +27577,7 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 		arg.Final,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.Reattached,
 	)
 	if err != nil {
 		return 0, err
@@ -28942,17 +28953,28 @@ func (q *Queries) RequeueExpiredStartingAgentRuns(ctx context.Context, db DBTX) 
 	return result.RowsAffected(), nil
 }
 
-const requeueExpiredStartingSandboxSessions = `-- name: RequeueExpiredStartingSandboxSessions :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE state='starting' AND lease_expires_at < now()
+const requeueExpiredStartingSandboxSessions = `-- name: RequeueExpiredStartingSandboxSessions :one
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE state='starting' AND lease_expires_at < now()
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved
 `
 
+// As RequeueSandboxSession: a session asked to close closes.
 func (q *Queries) RequeueExpiredStartingSandboxSessions(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, requeueExpiredStartingSandboxSessions)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := db.QueryRow(ctx, requeueExpiredStartingSandboxSessions)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const requeueSandboxForkElsewhere = `-- name: RequeueSandboxForkElsewhere :execrows
@@ -28978,9 +29000,20 @@ func (q *Queries) RequeueSandboxForkElsewhere(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
-const requeueSandboxSession = `-- name: RequeueSandboxSession :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
+const requeueSandboxSession = `-- name: RequeueSandboxSession :one
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved
 `
 
 type RequeueSandboxSessionParams struct {
@@ -28988,13 +29021,13 @@ type RequeueSandboxSessionParams struct {
 	LeaseToken string
 }
 
-// Only a starting session, which has no VM, goes back to the queue.
+// Only a starting session, which has no VM, goes back to the queue. One
+// asked to close meanwhile closes here: in the queue it would start again.
 func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg RequeueSandboxSessionParams) (int64, error) {
-	result, err := db.Exec(ctx, requeueSandboxSession, arg.SessionID, arg.LeaseToken)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := db.QueryRow(ctx, requeueSandboxSession, arg.SessionID, arg.LeaseToken)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const rerunSandboxJobPullRequestRun = `-- name: RerunSandboxJobPullRequestRun :exec

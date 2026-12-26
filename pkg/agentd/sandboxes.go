@@ -1815,7 +1815,8 @@ func (s *Sandboxes) recordUsage(ctx context.Context, ss *session, u *scheddpb.Ag
 	usage := agentstore.SandboxUsage{Usage: agentstore.Usage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()),
 		ExpectedSamples: int(u.GetExpectedSamples()), MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(),
 		PrivateMBMillis: u.GetPrivateMbMs(), UnpausedPrivateMBMillis: u.GetUnpausedPrivateMbMs(), BillableMBMillis: u.GetBillableMbMs(),
-		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot()}, FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal()}
+		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot()}, FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal(),
+		Reattached: ss.claim.Reattach != nil}
 	ss.mu.Lock()
 	prev := ss.usage
 	if usage.MeasuredMillis >= prev.MeasuredMillis {

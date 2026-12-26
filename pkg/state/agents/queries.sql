@@ -601,9 +601,12 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(acco
 -- name: AccountAgentLoad :one
 -- Live sandbox sessions share the account's concurrency with live runs
 -- (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
--- those customers started.
+-- those customers started. A session being paused still has its VM and one
+-- being resumed is getting one, so both are live: a claim checks this load
+-- before it moves a paused session to resuming, never after.
 SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
-  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id
+     AND sb.state IN ('starting','ready','frozen','pausing','resuming')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
     FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
@@ -1775,12 +1778,18 @@ UPDATE sandbox_sessions SET state=CASE WHEN state='pausing' THEN 'pausing'
 -- one of it. A persistent session's resume runs a new VM under a new lease
 -- whose counters start at zero: its first record keeps the totals so far as
 -- the base, and every record of the run adds the base, so usage sums across
--- pauses (ADR-20261122132055).
+-- pauses (ADR-20261122132055). A reattach takes a new lease on the VM that
+-- is still running, whose counters carry on: its records keep the run's
+-- base, or the time before the reattach would count twice. A reattached VM
+-- whose counters did start again (they read below the run's own total) is
+-- a new run.
 WITH prev AS (
   SELECT p.samples, p.expected_samples, p.measured_ms, p.paused_ms, p.frozen_ms, p.private_mb_ms, p.unpaused_private_mb_ms,
          p.billable_mb_ms, p.peak_private_mb, p.base_samples, p.base_expected_samples, p.base_measured_ms, p.base_paused_ms,
          p.base_frozen_ms, p.base_private_mb_ms, p.base_unpaused_private_mb_ms, p.base_billable_mb_ms,
-         (p.lease_token IS DISTINCT FROM sqlc.arg(lease_token)::text AND (p.final OR p.lease_token IS NOT NULL)) AS new_run
+         (p.lease_token IS DISTINCT FROM sqlc.arg(lease_token)::text AND (p.final OR p.lease_token IS NOT NULL)
+          AND NOT (sqlc.arg(reattached)::boolean AND NOT p.final
+                   AND sqlc.arg(measured_ms)::bigint >= p.measured_ms - p.base_measured_ms)) AS new_run
     FROM sandbox_session_usage p WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid
 ), base AS (
   SELECT CASE WHEN new_run THEN samples ELSE base_samples END AS samples,
@@ -1827,10 +1836,22 @@ SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, pri
        billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
--- name: RequeueSandboxSession :execrows
--- Only a starting session, which has no VM, goes back to the queue.
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
+-- name: RequeueSandboxSession :one
+-- Only a starting session, which has no VM, goes back to the queue. One
+-- asked to close meanwhile closes here: in the queue it would start again.
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting'
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved;
 
 -- name: RequeueSandboxForkElsewhere :execrows
 -- A fork, or a session from a checkpoint (ADR-20261209094558 §1.4), its
@@ -1857,9 +1878,21 @@ UPDATE sandbox_sessions SET state=sqlc.arg(state)::text, outcome_code=sqlc.arg(o
  AND state IN ('starting','ready','frozen','pausing','resuming')
  AND sqlc.arg(state)::text IN ('closed','expired','failed');
 
--- name: RequeueExpiredStartingSandboxSessions :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE state='starting' AND lease_expires_at < now();
+-- name: RequeueExpiredStartingSandboxSessions :one
+-- As RequeueSandboxSession: a session asked to close closes.
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE state='starting' AND lease_expires_at < now()
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved;
 
 -- name: PauseExpiredPersistentSandboxSessions :execrows
 -- A persistent session with a volume whose replica stopped renewing lost
