@@ -2435,7 +2435,9 @@ RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS
 
 -- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips,
+ coalesce((SELECT n.label || '.' || d.domain FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id=n.domain_id
+   WHERE n.sandbox_id=p.sandbox_id AND n.port=p.port), '')::text AS hostname
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
       OR (sb.browser AND p.port=ANY(sqlc.arg(browser_ports)::integer[]))) AS private) controls
@@ -3033,6 +3035,32 @@ RETURNING id::text AS id;
 -- name: NotifySandboxPreviewDomains :exec
 -- Tells edgednsd and the public edge that a preview domain changed.
 SELECT pg_notify('sandbox_preview_domains', sqlc.arg(id)::text);
+-- name: ReleaseSandboxPreviewName :exec
+DELETE FROM sandbox_preview_names WHERE sandbox_id = sqlc.arg(sandbox_id)::text::uuid AND port = sqlc.arg(port)::integer;
+-- name: ClaimSandboxPreviewName :execrows
+-- Gives a port a name on one of the account's verified domains. Nothing
+-- changes while a session that has not ended holds the name.
+INSERT INTO sandbox_preview_names (domain_id, label, account_id, sandbox_id, port)
+SELECT d.id, sqlc.arg(label)::text, d.account_id, sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(port)::integer
+ FROM sandbox_preview_domains d
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.domain = sqlc.arg(domain)::text AND d.verified_at IS NOT NULL
+ON CONFLICT (domain_id, label) DO UPDATE SET sandbox_id = EXCLUDED.sandbox_id, port = EXCLUDED.port, created_at = now()
+ WHERE EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id = sandbox_preview_names.sandbox_id AND sb.state IN ('closed','expired','failed'));
+-- name: GetSandboxPortPreviewName :one
+SELECT (n.label || '.' || d.domain)::text AS hostname FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE n.sandbox_id = sqlc.arg(sandbox_id)::text::uuid AND n.port = sqlc.arg(port)::integer;
+-- name: GetSandboxPreviewNameHolder :one
+-- Which session holds a name on a verified domain of the account.
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.domain = sqlc.arg(domain)::text AND n.label = sqlc.arg(label)::text
+ AND d.verified_at IS NOT NULL;
+-- name: ListSandboxPreviewNameDomains :many
+-- The verified domains with chosen names: a gateway looks up only names under these.
+SELECT d.domain FROM sandbox_preview_domains d WHERE d.verified_at IS NOT NULL
+ AND EXISTS (SELECT 1 FROM sandbox_preview_names n WHERE n.domain_id = d.id) ORDER BY d.domain;
+-- name: GetSandboxPreviewName :one
+SELECT n.sandbox_id::text AS sandbox_id, n.port FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
+ WHERE d.domain = sqlc.arg(domain)::text AND n.label = sqlc.arg(label)::text AND d.verified_at IS NOT NULL;
 -- name: GetSandboxPreviewPolicy :one
 -- The account's default IP allowlist of sandbox ports (ADR-20261224140700).
 SELECT allowed_ips, updated_at FROM sandbox_preview_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;

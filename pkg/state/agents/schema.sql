@@ -1040,6 +1040,16 @@ CREATE TABLE sandbox_ports (
  allowed_ips text[] NOT NULL DEFAULT '{}',
  PRIMARY KEY (sandbox_id, port)
 );
+CREATE TABLE sandbox_preview_names (
+ domain_id uuid NOT NULL,
+ label text NOT NULL,
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ port integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (domain_id, label),
+ UNIQUE (sandbox_id, port)
+);
 CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,

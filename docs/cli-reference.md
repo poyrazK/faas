@@ -7377,7 +7377,51 @@ A session created with --static-egress shared leaves from one of the shared addr
 
 ### sandbox preview
 
-Read or change which IP addresses may reach the account&#39;s sandbox ports
+domain · policy
+
+#### sandbox preview domain
+
+Serve sandbox previews on your own domain
+
+`gregale sandbox preview domain <list|create|get|verify|delete>`
+
+##### sandbox preview domain list
+
+List the account&#39;s preview domains
+
+`gregale sandbox preview domain list`
+
+##### sandbox preview domain create
+
+Register a domain and show the DNS records to publish
+
+`gregale sandbox preview domain create <domain>`
+
+Examples:
+
+```sh
+gregale sandbox preview domain add preview.example-sandboxes.com
+```
+
+Every sandbox of the account then also answers at https://&lt;port&gt;-&lt;sandbox id&gt;.&lt;domain&gt;, with one wildcard certificate that Gregale renews. Use a domain that is not under your main site: code in a sandbox receives the cookies of its parent domain. Pro and Scale plans only.
+
+##### sandbox preview domain get
+
+Show a domain&#39;s records, state and certificate
+
+`gregale sandbox preview domain get <domain>`
+
+##### sandbox preview domain verify
+
+Check a domain&#39;s DNS records now
+
+`gregale sandbox preview domain verify <domain>`
+
+##### sandbox preview domain delete
+
+Remove a domain; its preview addresses stop answering
+
+`gregale sandbox preview domain delete <domain>`
 
 #### sandbox preview policy
 

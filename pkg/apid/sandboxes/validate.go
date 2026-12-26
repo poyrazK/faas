@@ -196,6 +196,9 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 		if p.WantsTCP() {
 			return api.ErrSandboxUnsupported("ports[].tcp", "expose a public TCP port once the session is up, with POST /v1/sandboxes/{id}/ports")
 		}
+		if p.Hostname != nil {
+			return api.ErrSandboxUnsupported("ports[].hostname", "choose a port's hostname once the session is up, with POST /v1/sandboxes/{id}/ports")
+		}
 		if seen[p.Port] {
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))
 		}

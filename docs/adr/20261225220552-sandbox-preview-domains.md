@@ -61,7 +61,13 @@ An account registers a domain, such as `preview.theirs.com`. It covers every san
 
 ### 6. Chosen names (second slice)
 
-A port may take a `hostname` label on a preview domain, such as `demo` for `demo.preview.theirs.com`. The wildcard certificate already covers it. A label is unique per domain, cannot have the `<port>-<sandbox id>` form, and is released when the port closes or the session ends.
+`POST /v1/sandboxes/{id}/ports` takes `hostname`, one label under one of the account's verified preview domains, such as `demo.preview.theirs.com`. The wildcard certificate already covers it. Left out, the port keeps its name; `""` releases it.
+
+- A name belongs to one port at a time, and a port has one name. It cannot have the `<port>-<sandbox id>` form. A second live port asking for it gets 409 `sandbox_preview_hostname_taken`, naming the holder.
+- The name goes with its port, by foreign key. A session that ended no longer holds its name: the next claim takes it over. A paused session keeps it.
+- Create does not take `hostname`: a session that fails to start would hold it for nothing.
+- Every request for an app passes the gateway's preview match, so a chosen name must not cost those requests a read. Gateways keep the list of domains that have names, renewed in the background every 5 seconds, and read a name only for a host right under one of them. The port's token, IP list and plan gate apply as on any preview host.
+- A chosen name wins over an app that uses the same hostname. Whoever verified the preview domain controls the DNS zone above it.
 
 ### 7. Rollout
 

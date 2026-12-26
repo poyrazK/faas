@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -303,6 +304,8 @@ const (
 	CodeSandboxPreviewDomainNotFound = "sandbox_preview_domain_not_found"
 	// CodeSandboxPreviewDomainConflict: this or another account has the domain.
 	CodeSandboxPreviewDomainConflict = "sandbox_preview_domain_conflict"
+	// CodeSandboxPreviewHostnameTaken: another live port has the chosen name.
+	CodeSandboxPreviewHostnameTaken = "sandbox_preview_hostname_taken"
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
@@ -932,6 +935,25 @@ func SplitSandboxPreviewHost(host string) (port int, sandboxID, domain string, o
 	port, sandboxID, ok = ParseSandboxPreviewHost(host, domain)
 	return port, sandboxID, domain, ok
 }
+
+// ParseSandboxPreviewHostname checks a chosen name (ADR-20261225220552 §6) and
+// returns it in lower case. It must not look like a sandbox's own address.
+func ParseSandboxPreviewHostname(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	label, domain, ok := strings.Cut(host, ".")
+	if !ok || !sandboxPreviewLabel.MatchString(label) {
+		return "", errors.New("must be one label of a-z, 0-9 and - under your preview domain, such as demo.preview.example.com")
+	}
+	if domain, err := NormalizeSandboxPreviewDomain(domain); err != nil || domain == "" {
+		return "", errors.New("must end in one of your preview domains")
+	}
+	if _, _, _, ok := SplitSandboxPreviewHost(host); ok {
+		return "", errors.New("must not have the form <port>-<sandbox id>, which every sandbox already answers on")
+	}
+	return host, nil
+}
+
+var sandboxPreviewLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // SandboxEgress is a session's egress record (ADR-20261117091026 §4): the
 // policy it was admitted under and the domains it was granted or refused.
@@ -1585,6 +1607,11 @@ type ExposeSandboxPortRequest struct {
 	Visibility string    `json:"visibility,omitempty"`
 	TCP        *bool     `json:"tcp,omitempty"`
 	AllowedIPs *[]string `json:"allowed_ips,omitempty"`
+	// Hostname also serves the port at a name you choose, one label under one
+	// of the account's verified preview domains, such as
+	// demo.preview.example.com (ADR-20261225220552 §6). Left out, the port
+	// keeps its name; "" releases it. The ports route takes it, create does not.
+	Hostname *string `json:"hostname,omitempty"`
 }
 
 // WantsTCP reports whether the request asks for a public TCP port.
@@ -1609,8 +1636,11 @@ type SandboxPort struct {
 	// AllowedIPs are the only client addresses the port answers; empty is
 	// no restriction.
 	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// Hostname is the port's chosen name on one of the account's preview
+	// domains.
+	Hostname string `json:"hostname,omitempty"`
 	// CustomURLs are the port's addresses on the account's own preview
-	// domains, besides URL.
+	// domains, besides URL; the chosen name comes first.
 	CustomURLs []string `json:"custom_urls,omitempty"`
 }
 

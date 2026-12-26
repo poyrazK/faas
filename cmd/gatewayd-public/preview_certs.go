@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,7 +23,7 @@ const previewTLSIdentityEnv = "FAAS_SEAL_DOMAIN_PREVIEW_TLS_IDENTITY_PATH"
 // certificates in memory for the public edge on this host (ADR-20261225220552
 // §5). Nil without the preview-tls identity, on a host with no such edge.
 func startPreviewCertificates(ctx context.Context, pool *pgxpool.Pool, reg prometheus.Registerer, log *slog.Logger) (*edgecert.PreviewCertificates, error) {
-	path := strings.TrimSpace(osGetenv(previewTLSIdentityEnv))
+	path := strings.TrimSpace(os.Getenv(previewTLSIdentityEnv))
 	if path == "" || pool == nil || !api.CustomDomainTLSOnDemand() {
 		return nil, nil
 	}

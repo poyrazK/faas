@@ -162,3 +162,44 @@ func TestPreviewDomains(t *testing.T) {
 		t.Fatalf("a failed renewal with a valid certificate = %+v", out)
 	}
 }
+
+func TestPortHostname(t *testing.T) {
+	f := newFixture(t)
+	soon, now := time.Now().Add(1000*24*time.Hour), time.Now()
+	store := &domainStore{fakeStore: f.store, d: &agentstore.PreviewDomain{ID: "7d1b", Domain: "preview.theirs.com", VerifiedAt: &now, CertNotAfter: &soon}}
+	f.h.PreviewDomain = previewDomain
+	sb, _ := f.create(t, pro(), `{"preset":"codex"}`)
+	f.h.Store = store
+	var p api.SandboxPort
+	expose := func(acct state.Account, body string) (int, api.Problem) {
+		return f.port(t, f.h.ExposePort, acct, http.MethodPost, sb.ID, "", body, &p)
+	}
+	const named = `{"port":3000,"hostname":"Demo.preview.theirs.com"}`
+	if code, prob := expose(pro(), named); code != http.StatusUnprocessableEntity || prob.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("while off = %d %+v", code, prob)
+	}
+	f.h.PreviewDomains = sandboxes.PreviewDomainOptions{On: true, Target: "edge.gregale.dev", ChallengeZone: "acme.gregale.dev"}
+	hobby := pro()
+	hobby.Plan = api.PlanHobby
+	if code, _ := expose(hobby, named); code == http.StatusCreated {
+		t.Fatal("Hobby chose a name")
+	}
+	if code, _ := expose(pro(), `{"port":3000,"hostname":"a_b.preview.theirs.com"}`); code != http.StatusBadRequest {
+		t.Fatalf("a bad label = %d", code)
+	}
+	own := "https://3000-" + sb.ID + ".preview.theirs.com"
+	if code, prob := expose(pro(), named); code != http.StatusCreated || p.Hostname != "demo.preview.theirs.com" ||
+		len(p.CustomURLs) != 2 || p.CustomURLs[0] != "https://demo.preview.theirs.com" || p.CustomURLs[1] != own {
+		t.Fatalf("named = %d %+v %+v", code, p, prob)
+	}
+	if code, prob := expose(pro(), `{"port":8080,"hostname":"demo.preview.theirs.com"}`); code != http.StatusConflict ||
+		prob.Code != api.CodeSandboxPreviewHostnameTaken || !strings.Contains(prob.Detail, sb.ID) {
+		t.Fatalf("taken = %d %+v", code, prob)
+	}
+	if code, _ := expose(pro(), `{"port":3000}`); code != http.StatusCreated || p.Hostname == "" {
+		t.Fatalf("kept = %d %+v", code, p)
+	}
+	if code, _ := expose(pro(), `{"port":3000,"hostname":""}`); code != http.StatusCreated || p.Hostname != "" || len(p.CustomURLs) != 1 || p.CustomURLs[0] != own {
+		t.Fatalf("released = %d %+v", code, p)
+	}
+}

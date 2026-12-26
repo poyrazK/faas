@@ -331,8 +331,8 @@ func (h *Handler) previewDomainView(d agentstore.PreviewDomain) api.SandboxPrevi
 
 // previewURLs returns a port's addresses on the account's active preview
 // domains. A failed read leaves them out: the port answers without them.
-func (h *Handler) previewURLs(ctx context.Context, acct state.Account, sandboxID string) func(port int) []string {
-	none := func(int) []string { return nil }
+func (h *Handler) previewURLs(ctx context.Context, acct state.Account, sandboxID string) func(p agentstore.SandboxPort) []string {
+	none := func(agentstore.SandboxPort) []string { return nil }
 	store, ok := h.Store.(PreviewDomainStore)
 	if !ok || !h.PreviewDomains.On || api.SandboxPreviewDomainsMax[acct.Plan.PlanIndex()] == 0 {
 		return none
@@ -345,15 +345,38 @@ func (h *Handler) previewURLs(ctx context.Context, acct state.Account, sandboxID
 		return none
 	}
 	now := h.now()
-	return func(port int) []string {
+	return func(p agentstore.SandboxPort) []string {
 		var out []string
 		for _, d := range list {
-			if d.Serves(now) {
-				out = append(out, "https://"+api.SandboxPreviewHost(port, sandboxID, d.Domain))
+			if !d.Serves(now) {
+				continue
 			}
+			if _, parent, _ := strings.Cut(p.Hostname, "."); parent == d.Domain {
+				out = slices.Insert(out, 0, "https://"+p.Hostname)
+			}
+			out = append(out, "https://"+api.SandboxPreviewHost(p.Port, sandboxID, d.Domain))
 		}
 		return out
 	}
+}
+
+// portHostname checks a chosen name for a port (ADR-20261225220552 §6). nil
+// keeps the port's name and "" releases it, always admitted.
+func (h *Handler) portHostname(acct state.Account, host *string) (*string, *api.Problem) {
+	if host == nil || *host == "" {
+		return host, nil
+	}
+	if !h.PreviewDomains.On {
+		return nil, api.ErrSandboxUnsupported("hostname", "sandbox previews on your own domain are not on for this control plane yet")
+	}
+	if api.SandboxPreviewDomainsMax[acct.Plan.PlanIndex()] == 0 {
+		return nil, api.ErrAgentLimit(acct.Plan, "SandboxPreviewDomainsMax", 0, 1)
+	}
+	name, err := api.ParseSandboxPreviewHostname(*host)
+	if err != nil {
+		return nil, api.ErrValidation("hostname " + err.Error())
+	}
+	return &name, nil
 }
 
 // RunPreviewDomainChecks reads due domains' records again until ctx ends.

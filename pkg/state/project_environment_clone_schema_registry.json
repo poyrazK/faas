@@ -22259,6 +22259,18 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_preview_names",
+    "columns": [
+      "account_id",
+      "created_at",
+      "domain_id",
+      "label",
+      "port",
+      "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",

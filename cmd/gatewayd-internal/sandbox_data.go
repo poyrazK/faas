@@ -147,7 +147,8 @@ func newSandboxPreviewHandler(deps runDeps, log *slog.Logger) *sandboxpreview.Ha
 		return nil
 	}
 	log.Info("gatewayd-internal: sandbox previews on", "domain", deps.sandboxPreviewDomain)
-	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: previewRoutes{store: agentstore.New(deps.pool)},
+	routes := previewRoutes{store: agentstore.New(deps.pool)}
+	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: routes, Names: routes,
 		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Log: log}
 	// ADR-570: like the data plane, every preview request is enrolled under
 	// its session's account so the public hop accepts the answer.
@@ -178,6 +179,18 @@ func (p previewRoutes) PreviewRoute(ctx context.Context, sandboxID string) (sand
 	paused := r.State == agentstore.SandboxPaused || r.State == agentstore.SandboxPausing
 	return sandboxpreview.Route{AccountID: r.AccountID, Plan: api.Plan(r.Plan), Live: !agentstore.SandboxTerminal(r.State),
 		Paused: paused, NodeID: r.NodeID, InstanceID: r.InstanceID, Ports: r.Ports, AllowedIPs: r.AllowedIPs, Domains: r.Domains}, nil
+}
+
+func (p previewRoutes) NameDomains(ctx context.Context) ([]string, error) {
+	return p.store.PreviewNameDomains(ctx)
+}
+
+func (p previewRoutes) Name(ctx context.Context, label, domain string) (string, int, error) {
+	id, port, err := p.store.PreviewName(ctx, label, domain)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return "", 0, sandboxpreview.ErrNoRoute
+	}
+	return id, port, err
 }
 
 // sandboxPreviewCarveOut routes preview hosts to their handler ahead of

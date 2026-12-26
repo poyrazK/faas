@@ -1983,6 +1983,15 @@ type SandboxPreviewDomain struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+type SandboxPreviewName struct {
+	DomainID  pgtype.UUID
+	Label     string
+	AccountID pgtype.UUID
+	SandboxID pgtype.UUID
+	Port      int32
+	CreatedAt pgtype.Timestamptz
+}
+
 type SandboxPreviewPolicy struct {
 	AccountID  pgtype.UUID
 	AllowedIps []string

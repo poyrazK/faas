@@ -80886,6 +80886,90 @@ COMMENT ON COLUMN public.sandbox_ports.allowed_ips IS 'ADR-20261224140700: addre
 
 
 --
+-- Name: sandbox_preview_certificates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_certificates (
+    domain_id uuid NOT NULL,
+    ca text NOT NULL,
+    failures integer DEFAULT 0 NOT NULL,
+    last_error text DEFAULT ''::text NOT NULL,
+    attempted_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone,
+    sha256 text,
+    chain_pem text,
+    key_sealed bytea,
+    key_kid text,
+    not_before timestamp with time zone,
+    not_after timestamp with time zone,
+    CONSTRAINT sandbox_preview_certificates_ca_check CHECK ((ca = ANY (ARRAY['letsencrypt'::text, 'letsencrypt-staging'::text]))),
+    CONSTRAINT sandbox_preview_certificates_chain_pem_check CHECK (((octet_length(chain_pem) >= 1) AND (octet_length(chain_pem) <= 65536))),
+    CONSTRAINT sandbox_preview_certificates_check CHECK ((num_nulls(sha256, chain_pem, key_sealed, key_kid, not_before, not_after) = ANY (ARRAY[0, 6]))),
+    CONSTRAINT sandbox_preview_certificates_failures_check CHECK ((failures >= 0)),
+    CONSTRAINT sandbox_preview_certificates_key_kid_check CHECK (((octet_length(key_kid) >= 1) AND (octet_length(key_kid) <= 2048))),
+    CONSTRAINT sandbox_preview_certificates_key_sealed_check CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 68608))),
+    CONSTRAINT sandbox_preview_certificates_last_error_check CHECK ((octet_length(last_error) <= 2048)),
+    CONSTRAINT sandbox_preview_certificates_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_certificates; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_certificates IS 'ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.';
+
+
+--
+-- Name: sandbox_preview_domains; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_domains (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    domain text NOT NULL,
+    challenge_token text NOT NULL,
+    verified_at timestamp with time zone,
+    missing_since timestamp with time zone,
+    routing_ok boolean DEFAULT false NOT NULL,
+    delegation_ok boolean DEFAULT false NOT NULL,
+    checked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_preview_domains_challenge_token_check CHECK (((octet_length(challenge_token) >= 16) AND (octet_length(challenge_token) <= 128))),
+    CONSTRAINT sandbox_preview_domains_domain_check CHECK (((domain = lower(domain)) AND ((octet_length(domain) >= 3) AND (octet_length(domain) <= 200))))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_domains; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_domains IS 'ADR-20261225220552 customer domains that serve sandbox previews, written by apid.';
+
+
+--
+-- Name: sandbox_preview_names; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_names (
+    domain_id uuid NOT NULL,
+    label text NOT NULL,
+    account_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    port integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_preview_names_label_check CHECK ((label ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_preview_names; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_names IS 'ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.';
+
+
+--
 -- Name: sandbox_preview_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -103938,6 +104022,46 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_preview_certificates sandbox_preview_certificates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_certificates
+    ADD CONSTRAINT sandbox_preview_certificates_pkey PRIMARY KEY (domain_id);
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_account_id_domain_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_account_id_domain_key UNIQUE (account_id, domain);
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_pkey PRIMARY KEY (domain_id, label);
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_sandbox_id_port_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_sandbox_id_port_key UNIQUE (sandbox_id, port);
+
+
+--
 -- Name: sandbox_preview_policies sandbox_preview_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120946,6 +121070,13 @@ CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON public.sandbox_pipeline_reuse 
 --
 
 CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports USING btree (tcp_public_port) WHERE (tcp_public_port IS NOT NULL);
+
+
+--
+-- Name: sandbox_preview_domains_verified; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_preview_domains_verified ON public.sandbox_preview_domains USING btree (domain) WHERE (verified_at IS NOT NULL);
 
 
 --
@@ -153700,6 +153831,46 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_certificates sandbox_preview_certificates_domain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_certificates
+    ADD CONSTRAINT sandbox_preview_certificates_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES public.sandbox_preview_domains(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_domains sandbox_preview_domains_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_domains
+    ADD CONSTRAINT sandbox_preview_domains_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_domain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES public.sandbox_preview_domains(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_names sandbox_preview_names_sandbox_id_port_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_names
+    ADD CONSTRAINT sandbox_preview_names_sandbox_id_port_fkey FOREIGN KEY (sandbox_id, port) REFERENCES public.sandbox_ports(sandbox_id, port) ON DELETE CASCADE;
 
 
 --

@@ -48,6 +48,23 @@ CREATE TABLE IF NOT EXISTS sandbox_preview_certificates (
 COMMENT ON TABLE sandbox_preview_certificates IS
     'ADR-20261225220552 wildcard certificates of sandbox preview domains; edgednsd is the only writer.';
 
+-- A port's chosen name on a preview domain, such as demo.preview.example.com.
+-- It goes with the port; an ended session's name is free for the next one.
+-- The foreign keys lock accounts and sandbox_ports briefly.
+CREATE TABLE IF NOT EXISTS sandbox_preview_names (
+    domain_id uuid NOT NULL REFERENCES sandbox_preview_domains(id) ON DELETE CASCADE,
+    label text NOT NULL CHECK (label ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    sandbox_id uuid NOT NULL,
+    port integer NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (domain_id, label),
+    UNIQUE (sandbox_id, port),
+    FOREIGN KEY (sandbox_id, port) REFERENCES sandbox_ports(sandbox_id, port) ON DELETE CASCADE
+);
+COMMENT ON TABLE sandbox_preview_names IS
+    'ADR-20261225220552 chosen names of exposed sandbox ports, written by apid.';
+
 -- +goose StatementBegin
 -- As for edge_tls_certificates: a compute node must not write a certificate
 -- the edge would serve. runtime-roles.sql repeats this on every converge.
@@ -65,5 +82,6 @@ $$;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS sandbox_preview_names;
 DROP TABLE IF EXISTS sandbox_preview_certificates;
 DROP TABLE IF EXISTS sandbox_preview_domains;
