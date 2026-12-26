@@ -142,5 +142,5 @@ func cmdSandboxBrowserRuns(args []string) int {
 		PrintUsage(os.Stderr, sandboxBrowserRunsUsage, "sandbox-browser")
 		return 1
 	}
-	return sandboxSessionRuns(args, sandboxBrowserRunsUsage, "sandbox-browser", "gregale sandbox browser run <url> --goal ...")
+	return sandboxSessionRuns(args, sandboxBrowserRunsUsage, "sandbox-browser")
 }

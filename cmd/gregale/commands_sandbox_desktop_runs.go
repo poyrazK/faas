@@ -135,20 +135,20 @@ func printSandboxDesktopRun(run api.SandboxDesktopRun) int {
 }
 
 func cmdSandboxDesktopRuns(args []string) int {
-	return sandboxSessionRuns(args, sandboxDesktopRunsUsage, "sandbox-desktop", "gregale sandbox desktop run <sandbox-id> --goal ...")
+	return sandboxSessionRuns(args, sandboxDesktopRunsUsage, "sandbox-desktop")
 }
 
 // sandboxSessionRuns lists, reads and cancels a session's runs: a
-// desktop's or a browser's, whose usage, command group and start command
-// are given.
-func sandboxSessionRuns(args []string, usage, group, start string) int {
+// desktop's or a browser's, whose usage and command group are given. Only a
+// desktop's are listed.
+func sandboxSessionRuns(args []string, usage, group string) int {
 	if len(args) < 2 {
-		PrintUsage(os.Stderr, usage, group)
+		printUsage(os.Stderr, usage, group)
 		return 1
 	}
 	sub, sandboxID, rest := args[0], args[1], args[2:]
 	if (sub == subList && len(rest) != 0) || (sub != subList && len(rest) != 1) {
-		PrintUsage(os.Stderr, usage, group)
+		printUsage(os.Stderr, usage, group)
 		return 1
 	}
 	client, err := authedClient()
@@ -166,7 +166,7 @@ func sandboxSessionRuns(args []string, usage, group, start string) int {
 			return jsonOut(writeNDJSON(out.Runs))
 		}
 		if len(out.Runs) == 0 {
-			printEmptyResult("runs", "this session has had none", start)
+			printEmptyResult("runs", "this session has had none", "gregale sandbox desktop run "+sandboxID+" --goal ...")
 			return 0
 		}
 		for _, r := range out.Runs {
@@ -189,6 +189,6 @@ func sandboxSessionRuns(args []string, usage, group, start string) int {
 		}
 		return printSandboxDesktopRun(run)
 	}
-	PrintUsage(os.Stderr, usage, group)
+	printUsage(os.Stderr, usage, group)
 	return 1
 }

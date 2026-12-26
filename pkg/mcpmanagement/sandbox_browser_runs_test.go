@@ -10,7 +10,7 @@ import (
 )
 
 func TestBrowserRunRequest(t *testing.T) {
-	args := browserRunStartArgs{StartURL: "https://shop.example.com", Goal: "price", IntegrationID: "int-1", Model: "m",
+	args := browserRunStartArgs{StartURL: "https://shop.example.com", Goal: "price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "m",
 		BrowserProfile: "shop", BrowserProfileMode: "read_only", Record: true,
 		Credentials: []browserRunCredentialArgs{{Name: "shop", Hosts: []string{"login.example.com"}, Group: "shop", Key: "PASSWORD"}}}
 	req, err := browserRunRequest(args)
