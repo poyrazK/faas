@@ -29,12 +29,48 @@ scaling:
       value: 70
   scale_out_cooldown_s: 5
   scale_in_cooldown_s: 60
+  spare_instances: 1 # ready instances above current demand; Pro and Scale
   concurrency_overflow: queue # queue or drop
   max_queue_depth: 32 # warm-saturation waiters; 0 uses the plan default
   max_queue_wait_ms: 2000 # warm-saturation wait; 0 uses the plan default
   wake_max_queue_depth: 32 # 0 uses the plan default; max 8x plan default
   wake_max_queue_wait_seconds: 30 # 0 uses the plan default; max 120
 ```
+
+## Spare instances
+
+Scaling out starts after the running instances are busy, so the first requests
+of a burst wait for a new instance. On Pro and Scale you can keep some ready:
+
+```yaml
+scaling:
+  max_instances: 5
+  spare_instances: 1
+```
+
+```bash
+gregale app scale APP_ID --spare-instances 1
+```
+
+While the app is serving, Gregale runs the instances its current requests need
+plus one more. When a burst takes the spare one, another starts behind it.
+
+- **What current requests need** is the requests in flight divided by what one
+  instance should carry: your `concurrent_requests` target when you set one,
+  otherwise 80. Set the target if your app handles fewer at once, or one
+  instance will look like enough for longer than it is.
+- **A quiet app keeps none.** Spare instances start with the second request in
+  a minute, or a request that runs for a few seconds. About a minute after the
+  load drops they are ordinary idle instances: they stop after the idle
+  timeout, and the app scales to zero as before. To keep instances with no
+  traffic at all, use `min_instances`.
+- **Cost.** Spare instances are billed as running instances and count toward
+  the app's instance limit. They are off unless you set them.
+- **Limits.** Up to 3 on Pro and 10 on Scale, and always fewer than the most
+  instances the app may run. They apply to production, not to other
+  environments, and not to workers or jobs. If the plan, a spend cap or
+  capacity refuses one, Gregale tries again later and your traffic is
+  unaffected.
 
 ## Scaling signals
 

@@ -62,6 +62,43 @@ func ValidateSandboxBrowserRunRequest(r *SandboxDesktopRunRequest) string {
 	return ""
 }
 
+// SandboxBrowserRunRequest is POST /v1/browser-runs (§6): a run and the
+// browser session Gregale opens for it and closes when it ends. The session
+// fields are CreateSandboxRequest's.
+type SandboxBrowserRunRequest struct {
+	SandboxDesktopRunRequest
+	// StartURL is the page the run starts at.
+	StartURL           string                      `json:"start_url"`
+	BrowserProfile     *SandboxBrowserProfileRef   `json:"browser_profile,omitempty"`
+	Network            *SandboxNetwork             `json:"network,omitempty"`
+	Device             string                      `json:"device,omitempty"`
+	Locale             string                      `json:"locale,omitempty"`
+	Timezone           string                      `json:"timezone,omitempty"`
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
+	Record             bool                        `json:"record,omitempty"`
+	LifetimeS          int                         `json:"lifetime_s,omitempty"`
+	Labels             map[string]string           `json:"labels,omitempty"`
+}
+
+// ValidateSandboxBrowserRunSession says why r's own fields do not open a
+// session a run can work, or "". It fills the network mode.
+func ValidateSandboxBrowserRunSession(r *SandboxBrowserRunRequest) string {
+	if !ValidSandboxBrowseURL(r.StartURL) {
+		return "start_url must be an http or https URL of a public site on port 80 or 443"
+	}
+	if r.Network == nil {
+		r.Network = &SandboxNetwork{}
+	}
+	if r.Network.Mode == "" {
+		r.Network.Mode = SandboxNetworkWeb
+	}
+	if r.Network.Mode != SandboxNetworkWeb {
+		return "network.mode must be web: a browser run works a public site"
+	}
+	return ""
+}
+
 // ErrSandboxBrowserRunUnavailable refuses runs on browser sessions while
 // they are switched off on this installation (§9).
 func ErrSandboxBrowserRunUnavailable() *Problem {
