@@ -15300,14 +15300,18 @@ const (
 	// the package's own limits, the files a pull request comment lists, and
 	// how long a finished pull request's row is kept. AgentContextImportRefsMax
 	// is how many @path imports an import looks up.
-	AgentContextGitSyncPollSeconds   = 5
-	AgentContextGitSyncLeaseSeconds  = 300
-	AgentContextGitSyncAttemptsMax   = 5
-	AgentContextGitSyncRetrySeconds  = 30
-	AgentContextImportRefsMax        = 1000
-	AgentContextGitImportFilesMax    = 5000
-	AgentContextGitImportBytesMax    = 64 << 20
-	AgentContextGitCommentFilesMax   = 50
+	AgentContextGitSyncPollSeconds  = 5
+	AgentContextGitSyncLeaseSeconds = 300
+	AgentContextGitSyncAttemptsMax  = 5
+	AgentContextGitSyncRetrySeconds = 30
+	AgentContextImportRefsMax       = 1000
+	AgentContextGitImportFilesMax   = 5000
+	AgentContextGitImportBytesMax   = 64 << 20
+	AgentContextGitCommentFilesMax  = 50
+	// AgentContextPullRequestsMax is how many proposals an apid turns into
+	// pull requests at once, one of each account: each downloads the
+	// repository to the control plane's disk.
+	AgentContextPullRequestsMax      = 4
 	AgentContextGitSyncRetentionDays = 30
 
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
