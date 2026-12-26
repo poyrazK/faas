@@ -3207,6 +3207,15 @@ func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
 	return recorder
 }
 
+// CapabilitiesWithBrowserRuns answers GET /v1/capabilities for a Pro
+// account with apid's FAAS_SANDBOX_BROWSER_RUNS switch as given.
+func CapabilitiesWithBrowserRuns(on bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{BrowserRuns: on}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
 const (
 	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
@@ -3270,8 +3279,19 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
 
+// RestartSecretSyncTargetForTest restarts what reads a shared sync target.
+func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
+	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
+}
+
 // ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
 var ValidateSpareInstancesForTest = validateSpareInstances
 
 // LocalSpansWriterTarget exposes localSpansWriterTarget.
 var LocalSpansWriterTarget = localSpansWriterTarget
+
+// BrowserRunCaller is ctx for a stored key's browser run
+// (ADR-20261226110000 §3).
+func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
+	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}

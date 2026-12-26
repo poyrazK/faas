@@ -328,6 +328,15 @@ func (s *server) scheduleStartChecks(ctx context.Context, sr state.ScheduledRele
 				"the app requires approvals, which wait in a canary, and this release has none"), nil
 		}
 	}
+	if ladder.TotalSteps > 0 {
+		// The serving release may have changed its proxy since scheduling.
+		if p := s.trafficIngressProblem(ctx, app, d, 1); p != nil {
+			if p.Code == api.CodeReleaseIngressMismatch {
+				return schedule.Blocked(p.Code, p.Detail), nil
+			}
+			return schedule.WaitOrExpire(sr, now, "Gregale could not read the serving release's companions"), nil
+		}
+	}
 	if ladder.TotalSteps > 0 && !s.canaryWorkerReady(ctx) {
 		return schedule.WaitOrExpire(sr, now, "the canary worker was unavailable"), nil
 	}
