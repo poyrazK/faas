@@ -476,7 +476,7 @@ func cmdAgentContextRead(args []string) int {
 }
 
 func cmdAgentContextSearch(args []string) int {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "keyword")
 	fs := newFlagSet("agent context search", flag.ContinueOnError)
 	version := fs.String("version", "live", agentContextVersionHelp)
 	limit := fs.Int("limit", 20, "most hits to show")
