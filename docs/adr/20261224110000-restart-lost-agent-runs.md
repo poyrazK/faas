@@ -61,7 +61,8 @@ before they run. So Gregale now knows whether a run acted.
 
 ## Rollout
 
-Release outboundd, schedd and agentd first, then set `FAAS_AGENTD_RUN_RESTARTS=1`.
+Release outboundd, schedd and agentd first, then set `FAAS_AGENTD_RUN_RESTARTS=1`
+(`faas_agentd_run_restarts`).
 An outboundd that predates this does not mark model calls or check the lease when it
 counts a call. Before rolling outboundd back past it, unset the switch.
 `agent_run_restarts_total{reason}` counts restarts.
