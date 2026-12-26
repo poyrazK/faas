@@ -2762,6 +2762,16 @@ const AlertRollbackMaxWindowSeconds = 3600
 const AlertRollbackBatchSize = 32
 const AlertRollbackCheckIntervalSeconds = 2
 
+// A rollback an alert asked for that failed, or stayed blocked for
+// AlertRollbackBlockedNoticeAfter, emails the app's owner (ADR-602 amendment
+// 2026-12-24). The lookback is shorter than PlatformAlertCooldown, so each
+// rollback is reported once.
+const (
+	AlertRollbackNoticeBatchSize    = 200
+	AlertRollbackNoticeLookback     = 12 * time.Hour
+	AlertRollbackBlockedNoticeAfter = 10 * time.Minute
+)
+
 // Production telemetry collapses timestamps to minutes. Only complete minutes
 // after cutover qualify, with time for the asynchronous publisher to ingest them.
 const AlertRollbackEvidenceMinRequests int64 = 20
@@ -3152,6 +3162,20 @@ const (
 const (
 	CronMissedRunGrace = 15 * time.Minute
 	CronMissedRunsMax  = 1000
+)
+
+// The email about a hosted agent whose schedule stopped working
+// (ADR-20261225110748). meterd reads AgentScheduleCheckPage schedules at a
+// time every AgentScheduleCheckInterval and emails the account when one fails
+// or misses a time, and once more when it works again. An agent that keeps
+// flipping sends one "stopped" email per AgentScheduleEmailSpacing. The
+// scheduler forgets a schedule that no live release declares after
+// AgentScheduleCursorIdle, so adding it back later does not count the gap.
+const (
+	AgentScheduleCheckInterval = 5 * time.Minute
+	AgentScheduleCheckPage     = 500
+	AgentScheduleEmailSpacing  = 6 * time.Hour
+	AgentScheduleCursorIdle    = 10 * time.Minute
 )
 
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,

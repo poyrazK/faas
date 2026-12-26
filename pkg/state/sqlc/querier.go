@@ -235,6 +235,9 @@ type Querier interface {
 	AgentWorkFailureHistory(ctx context.Context, db DBTX, arg AgentWorkFailureHistoryParams) ([]AgentWorkFailure, error)
 	AgentWorkProducer(ctx context.Context, db DBTX, messageID pgtype.UUID) (AgentWorkProducerRow, error)
 	AgentWorkRows(ctx context.Context, db DBTX, arg AgentWorkRowsParams) ([]AgentWorkRowsRow, error)
+	// Whether a rule's agent filter names an active agent the rule can watch, and
+	// whether that agent is the app's own: only those have schedules.
+	AlertAgentTarget(ctx context.Context, db DBTX, arg AlertAgentTargetParams) (bool, error)
 	// A new fire can supersede ordinary stand-downs. On entering Observe only,
 	// the old episode's terminal notice must go out before the channel opens another.
 	AlertChannelStandDownPending(ctx context.Context, db DBTX, arg AlertChannelStandDownPendingParams) (bool, error)
@@ -758,6 +761,9 @@ type Querier interface {
 	ClaimAgentPauseNotifications(ctx context.Context, db DBTX, arg ClaimAgentPauseNotificationsParams) ([]ClaimAgentPauseNotificationsRow, error)
 	ClaimAgentPoolDeliveries(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentPoolDeliveriesRow, error)
 	ClaimAgentQueueWaiters(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentQueueWaitersRow, error)
+	// The first claim keeps the email's text and later ones return it, so every
+	// attempt sends the same content under the same idempotency key.
+	ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (ClaimAgentScheduleNoticeRow, error)
 	// Claims a day for one archiver: a new claim, or a claim older than
 	// stale_before that its holder abandoned. A done day or a live claim is not
 	// taken.
@@ -1290,6 +1296,13 @@ type Querier interface {
 	// ADR-20261023215834: runs parked on an event count only beyond the plan's
 	// parked allowance.
 	CountActiveWorkflowRunsForRetry(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForRetryParams) (int64, error)
+	// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
+	// that failed, timed out or ran out of memory in a window, whatever started
+	// them; dev and test runs do not count. An app rule counts the agents the
+	// app declares and the account's agents that no app declares. The latter are
+	// left out of an organization's app, whose rules its members read: they are
+	// the creator's own.
+	CountAgentRunFailures(ctx context.Context, db DBTX, arg CountAgentRunFailuresParams) (int64, error)
 	CountAnalyticsSubjectProfiles(ctx context.Context, db DBTX, environmentID pgtype.UUID) (int64, error)
 	// The boot_failures alert metric: the app's failed VM boots in a window.
 	// record_runtime_failed (schedd could not publish runtime state) is a
@@ -3084,6 +3097,9 @@ type Querier interface {
 	// retries it.
 	FinishAgentPauseNotification(ctx context.Context, db DBTX, arg FinishAgentPauseNotificationParams) error
 	FinishAgentPoolWorker(ctx context.Context, db DBTX, arg FinishAgentPoolWorkerParams) error
+	// A notice left pending is tried again at due_at with the text it has; one
+	// that is done forgets its text.
+	FinishAgentScheduleNotice(ctx context.Context, db DBTX, arg FinishAgentScheduleNoticeParams) error
 	FinishAgentWork(ctx context.Context, db DBTX, arg FinishAgentWorkParams) (int64, error)
 	FinishAlertChannelResolveRetry(ctx context.Context, db DBTX, arg FinishAlertChannelResolveRetryParams) error
 	FinishAlertChannelStandDown(ctx context.Context, db DBTX, arg FinishAlertChannelStandDownParams) error
@@ -3741,6 +3757,13 @@ type Querier interface {
 	HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID string) ([]string, error)
 	// A distant due time also keeps the job out of due indexes on older hosts.
 	HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
+	// Scheduled times of an account that may not run schedules are not missed. The
+	// pass moves schedule_since along while the account is blocked, so when it
+	// comes back, times count from then (ADR-20261225110748). The accounts are the
+	// ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+	// a schedule the plan does not run is reported with that reason. Each node
+	// runs a pass a minute, and half a minute between moves makes that one write.
+	HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error)
 	HoldProjectEnvironmentCloneConfiguration(ctx context.Context, db DBTX, arg HoldProjectEnvironmentCloneConfigurationParams) (ProjectEnvironmentCloneConfigurationGuard, error)
 	// Run after LockAgentCallbackThread so a revocation that committed while
 	// waiting is visible. Pins the enabled endpoint through the transaction.
@@ -5090,10 +5113,22 @@ type Querier interface {
 	ListAgentApprovalChannelBindings(ctx context.Context, db DBTX, arg ListAgentApprovalChannelBindingsParams) ([]NotificationChannel, error)
 	ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg ListAgentApprovalsForKeyParams) ([]AgentApprovalRequest, error)
 	ListAgentDependencyArtifacts(ctx context.Context, db DBTX, arg ListAgentDependencyArtifactsParams) ([]ListAgentDependencyArtifactsRow, error)
+	// The newest failed runs a firing agent_run_failures rule counted, for the
+	// notification.
+	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
 	// §2: every run token of the keyless CI run this token belongs to: same
 	// agent key, same GitHub Actions run (ADR-20261211105719 amendment 2). A
 	// token with no recorded run is its own run.
 	ListAgentRunTokenIDs(ctx context.Context, db DBTX, tokenID pgtype.UUID) ([]string, error)
+	ListAgentScheduleHealth(ctx context.Context, db DBTX, agentIds []pgtype.UUID) ([]AgentScheduleHealth, error)
+	// Every schedule of an app's agents, or of all agents, with what tells
+	// whether it works: when it took its times, its newest successful run, how
+	// its newest finished run ended and its runs still going
+	// (ADR-20261225110748). A schedule the live release no longer declares is
+	// left out; without a live release every schedule stays, because the app has
+	// stopped running it. A run of a workflow someone cancelled is neither a
+	// success nor a failure.
+	ListAgentSchedules(ctx context.Context, db DBTX, arg ListAgentSchedulesParams) ([]ListAgentSchedulesRow, error)
 	ListAgentTriggerScheduleCandidates(ctx context.Context, db DBTX, arg ListAgentTriggerScheduleCandidatesParams) ([]ListAgentTriggerScheduleCandidatesRow, error)
 	// A key's records since a time, newest first.
 	ListAgentUndoRecords(ctx context.Context, db DBTX, arg ListAgentUndoRecordsParams) ([]AgentUndoRecord, error)
@@ -6098,6 +6133,7 @@ type Querier interface {
 	// type. (commit 6 of the issue #757 mega-PR.)
 	ListTriggersForApp(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListTriggersForAppRow, error)
 	ListUDPListenersForApp(ctx context.Context, db DBTX, appID string) ([]AppUdpListener, error)
+	ListUnfinishedAlertRollbacks(ctx context.Context, db DBTX, arg ListUnfinishedAlertRollbacksParams) ([][]byte, error)
 	// An organization's unlifted freezes that have not ended.
 	ListUnliftedOrgReleaseFreezes(ctx context.Context, db DBTX, arg ListUnliftedOrgReleaseFreezesParams) ([]ReleaseFreeze, error)
 	// An account's unlifted freezes that have not ended: active and upcoming
@@ -8294,6 +8330,12 @@ type Querier interface {
 	PruneProjectMigrations(ctx context.Context, db DBTX, arg PruneProjectMigrationsParams) error
 	PruneReadinessNotifications(ctx context.Context, db DBTX, arg PruneReadinessNotificationsParams) error
 	PruneReleaseGateProbeResults(ctx context.Context, db DBTX, before pgtype.Timestamptz) error
+	// The admission that prunes cursors runs only for an app that still has an
+	// agent schedule, so the cursors of its last one would stay. This removes
+	// cursors the schedule pass has stopped visiting, unless the app has no live
+	// release: then the schedule is still wanted, and its times are missed
+	// (ADR-20261225110748).
+	PruneRetiredAgentScheduleCursors(ctx context.Context, db DBTX, arg PruneRetiredAgentScheduleCursorsParams) (int64, error)
 	PruneRouteCheckHistory(ctx context.Context, db DBTX, arg PruneRouteCheckHistoryParams) error
 	PruneRouteHealthHistory(ctx context.Context, db DBTX, arg PruneRouteHealthHistoryParams) error
 	PruneRouteMonitorIncidents(ctx context.Context, db DBTX, arg PruneRouteMonitorIncidentsParams) error
@@ -9463,6 +9505,10 @@ type Querier interface {
 	// its reservation in the transaction that makes them claimable, so a worker
 	// that claims one at once still joins the mission.
 	RecordAgentMissionJobs(ctx context.Context, db DBTX, arg RecordAgentMissionJobsParams) error
+	// One change of an agent's schedules between working and stopped, with the
+	// email it needs. Recording the state an agent already has changes nothing,
+	// so two meterds never send two emails for one change.
+	RecordAgentScheduleState(ctx context.Context, db DBTX, arg RecordAgentScheduleStateParams) (int64, error)
 	RecordAgentWorkValidation(ctx context.Context, db DBTX, arg RecordAgentWorkValidationParams) (int64, error)
 	// A failed recovery notice for one channel (ADR-20261031144636). The first
 	// failure keeps the observation and time it reports; each later one counts
@@ -10986,6 +11032,8 @@ type Querier interface {
 	SetServiceCapacityProtection(ctx context.Context, db DBTX, enabled bool) ([]byte, error)
 	SetServiceRolloutStepTraffic(ctx context.Context, db DBTX, arg SetServiceRolloutStepTrafficParams) error
 	SetServiceWakeAhead(ctx context.Context, db DBTX, arg SetServiceWakeAheadParams) (SetServiceWakeAheadRow, error)
+	// Which schedules had a problem since the agent stopped.
+	SetStoppedAgentSchedules(ctx context.Context, db DBTX, arg SetStoppedAgentSchedulesParams) error
 	SetSyntheticCheckEnabled(ctx context.Context, db DBTX, arg SetSyntheticCheckEnabledParams) (SyntheticCheck, error)
 	SetTrafficTenantSurfaceStatus(ctx context.Context, db DBTX, arg SetTrafficTenantSurfaceStatusParams) (int64, error)
 	// ADR-20261027090010 §9: point a just-created public broker trigger at an agent. The
@@ -11637,6 +11685,8 @@ type Querier interface {
 	UpsertStoredWorkflowPublishPolicy(ctx context.Context, db DBTX, arg UpsertStoredWorkflowPublishPolicyParams) error
 	UpsertStoredWorkflowPublishReceipt(ctx context.Context, db DBTX, arg UpsertStoredWorkflowPublishReceiptParams) error
 	UpsertTenantWorkflowScheduleCursor(ctx context.Context, db DBTX, arg UpsertTenantWorkflowScheduleCursorParams) (PlatformTenantWorkflowScheduleCursor, error)
+	// schedule_since moves only when the schedule's times change, so a deploy that
+	// keeps them does not reset what counts as missed (ADR-20261225110748).
 	UpsertWorkflowScheduleCursor(ctx context.Context, db DBTX, arg UpsertWorkflowScheduleCursorParams) (WorkflowScheduleCursor, error)
 	UsageByMonth(ctx context.Context, db DBTX, arg UsageByMonthParams) ([]UsageByMonthRow, error)
 	// One account's usage_minutes summed by UTC hour: compute MB-seconds and
