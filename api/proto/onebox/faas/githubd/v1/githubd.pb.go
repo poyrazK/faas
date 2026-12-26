@@ -4292,13 +4292,16 @@ type OpenAgentPullRequestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// target.commit_sha is the commit the files changed, and is required. With
 	// target.number, the pull request goes to that pull request's branch;
-	// otherwise to the default branch.
+	// otherwise to base_branch.
 	Target *AgentGitHubTarget `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
 	// branch is the branch to create, under gregale/agent/.
-	Branch        string             `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	Title         string             `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Body          string             `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
-	Files         []*AgentFileChange `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
+	Branch string             `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
+	Title  string             `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Body   string             `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	Files  []*AgentFileChange `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
+	// base_branch is the branch the pull request goes to when target.number is
+	// zero. Empty is the default branch.
+	BaseBranch    string `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4366,6 +4369,13 @@ func (x *OpenAgentPullRequestRequest) GetFiles() []*AgentFileChange {
 		return x.Files
 	}
 	return nil
+}
+
+func (x *OpenAgentPullRequestRequest) GetBaseBranch() string {
+	if x != nil {
+		return x.BaseBranch
+	}
+	return ""
 }
 
 type AgentGitHubResultResponse struct {
@@ -7342,13 +7352,15 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\fR\acontent\x12\x18\n" +
-	"\adeleted\x18\x04 \x01(\bR\adeleted\"\xe1\x01\n" +
+	"\adeleted\x18\x04 \x01(\bR\adeleted\"\x82\x02\n" +
 	"\x1bOpenAgentPullRequestRequest\x12A\n" +
 	"\x06target\x18\x01 \x01(\v2).onebox.faas.githubd.v1.AgentGitHubTargetR\x06target\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12=\n" +
-	"\x05files\x18\x05 \x03(\v2'.onebox.faas.githubd.v1.AgentFileChangeR\x05files\"F\n" +
+	"\x05files\x18\x05 \x03(\v2'.onebox.faas.githubd.v1.AgentFileChangeR\x05files\x12\x1f\n" +
+	"\vbase_branch\x18\x06 \x01(\tR\n" +
+	"baseBranch\"F\n" +
 	"\x19AgentGitHubResultResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x19\n" +
 	"\bhtml_url\x18\x02 \x01(\tR\ahtmlUrl\"\x98\x01\n" +
