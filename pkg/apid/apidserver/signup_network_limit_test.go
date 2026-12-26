@@ -73,7 +73,7 @@ func TestCappedSignupAnswersBoundAndUnboundEmailsAlike(t *testing.T) {
 // adr: 20261129074240 — amendment 1: browser sign-ups reach apid through the
 // web tier's proxy, so every visitor in one region shared its egress's daily
 // sign-up budget. With FAAS_WEB_PROXY_TRUST_LIMITS the caps key on the
-// visitor address the web tier vouches for; a forged X-Real-IP without the
+// visitor address Cloudflare vouches for; a forged visitor header without the
 // secret never moves the key, and without the flag nothing changes.
 func TestSignupCapsWebTierVisitor(t *testing.T) {
 	const (
@@ -83,7 +83,7 @@ func TestSignupCapsWebTierVisitor(t *testing.T) {
 		visitorB = "203.0.113.9"
 	)
 	type attempt struct {
-		secret, realIP string
+		secret, visitor string
 	}
 	full := make([]attempt, api.SignupAccountsPerAddressPerDay)
 	for i := range full {
@@ -124,7 +124,7 @@ func TestSignupCapsWebTierVisitor(t *testing.T) {
 				if a.secret != "" {
 					req.Header.Set("X-Gregale-Web-Proxy-Secret", a.secret)
 				}
-				req.Header.Set("X-Real-IP", a.realIP)
+				req.Header.Set("X-Gregale-Visitor-IP", a.visitor)
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 				return rec.Code

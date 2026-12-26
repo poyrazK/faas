@@ -693,9 +693,9 @@ type server struct {
 	// signupGeo resolves a sign-up address to its country and network owner
 	// for the sign-up record (signup_facts.go). nil leaves both empty.
 	signupGeo *signupGeo
-	// webProxy recognises requests the dashboard's web tier proxies and the
-	// visitor address it vouches for (ADR-20261129074240). nil trusts no
-	// forwarded visitor address but still strips the secret header.
+	// webProxy recognises browser requests from gregale.dev and the visitor
+	// address Cloudflare vouches for on them (ADR-20261129074240). nil trusts
+	// no forwarded visitor address but still strips both headers.
 	webProxy *webproxy.Trust
 	// loginFailures caps failed password sign-ins per email address across
 	// client addresses (login_failure_limit.go).

@@ -535,9 +535,9 @@ type rateLimitClientIPKey struct{}
 
 // WithRateLimitClientIP returns r carrying the client address a trusted
 // layer established for per-address rate limits, which RateLimitClientIP
-// then prefers to ClientIP. apid sets it for the visitor address its own web
-// tier vouches for (ADR-20261129074240 amendment 1); nothing a client sends
-// can set it. An invalid addr leaves r unchanged.
+// then prefers to ClientIP. apid sets it for the visitor address Cloudflare
+// vouches for on gregale.dev (ADR-20261129074240); nothing a client sends can
+// set it. An invalid addr leaves r unchanged.
 func WithRateLimitClientIP(r *http.Request, addr netip.Addr) *http.Request {
 	if !addr.IsValid() {
 		return r
