@@ -230,8 +230,7 @@ func dialogAnswer(accept bool, text string) *api.SandboxBrowserDialogAnswer {
 // BrowserAction reads a text view tool call. refusal says why the call
 // cannot run; the action's own rules are the store's to check.
 func BrowserAction(name string, raw json.RawMessage) (BrowserCall, string) {
-	known := name == ToolTypeSecret || slices.ContainsFunc(browserTools, func(t browserTool) bool { return t.name == name })
-	if !known || name == ToolRequestHelp {
+	if !browserToolNamed(name) || name == ToolRequestHelp {
 		return BrowserCall{}, "no tool named " + name
 	}
 	var in struct {

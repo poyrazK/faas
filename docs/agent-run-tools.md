@@ -212,6 +212,16 @@ step's timeout.
 A run that ends by itself, times out or runs out of memory is not started again.
 To pick it up from its files, continue it.
 
+## A run that succeeded without a result
+
+A run succeeds when its harness exits normally, even if it did nothing. When it wrote
+neither `result.json` nor a file to `output/`, the run and its `agent_run.finished`
+webhook have `"no_result": true`. That is expected for an agent that works through its
+tools, such as one that posts a comment. For any other agent, read `log_tail` in the
+run's outputs to see why.
+
+To make a missing result a failure, set `result_schema` on the agent version.
+
 ## Results of a run that did not succeed
 
 When partial results are available, a run that failed, timed out or was cancelled
