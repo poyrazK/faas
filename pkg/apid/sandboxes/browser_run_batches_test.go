@@ -314,7 +314,9 @@ func TestProcessBrowserRunSchedule(t *testing.T) {
 			}
 		})
 	}
-	f.h.BrowserRunCaller = func(context.Context, string, string) (context.Context, error) { return nil, errors.New("database down") }
+	f.h.BrowserRunCaller = func(context.Context, string, string) (context.Context, error) {
+		return nil, errors.New("database down")
+	}
 	store.outcome = ""
 	if err := f.h.ProcessBrowserRunSchedule(context.Background()); err == nil || store.outcome != "" {
 		t.Errorf("an unreadable key = %v, outcome %q; the slot must stay for the next try", err, store.outcome)

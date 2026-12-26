@@ -5,6 +5,7 @@ package desktoprun
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -243,7 +244,7 @@ func TestReplayedTurnsReadByBothProviders(t *testing.T) {
 
 // adr: 20261226110000 §1 — a batch's inputs must match these names.
 func TestPlaceholders(t *testing.T) {
-	r := desktoprun.Recipe{Goal: "Find {{product}} for {{who}} in {{ not one }}", StartURL: "https://shop.test/{{shop:path}}?q={{product:query}}"}
+	r := Recipe{Goal: "Find {{product}} for {{who}} in {{ not one }}", StartURL: "https://shop.test/{{shop:path}}?q={{product:query}}"}
 	if got := r.Placeholders(); !slices.Equal(got, []string{"product", "shop", "who"}) {
 		t.Errorf("placeholders = %v", got)
 	}
