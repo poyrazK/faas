@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionproto"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 func TestExecutionTemplateCannotAcceptAnExecution(t *testing.T) {
@@ -57,6 +58,10 @@ func TestExecutionTemplateCaptureNetwork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		const base = "base/runner-node24.ext4"
+		if err := store.Put(t.Context(), wire.ScanKeyForBaseKey(base), strings.NewReader(`{"image":"fixture","findings":{"CRITICAL":0},"fix_available_findings":{"CRITICAL":0}}`)); err != nil {
+			t.Fatal(err)
+		}
 		vmm := &captureVMM{fakeVMM: &fakeVMM{}, store: store}
 		m := newTestManager(&fakeInputRunner{}, vmm)
 		m.storage = store
@@ -77,7 +82,7 @@ func TestExecutionTemplateCaptureNetwork(t *testing.T) {
 			}
 		}
 		_, _, err = m.CaptureExecutionTemplate(t.Context(), ExecutionTemplateCapture{
-			AccountID: uuid.NewString(), Runtime: string(api.ExecutionRuntimeNode24), BaseKey: "base/runner-node24.ext4", LayerKey: "layers/run-node24.ext4",
+			AccountID: uuid.NewString(), Runtime: string(api.ExecutionRuntimeNode24), BaseKey: base, LayerKey: "layers/run-node24.ext4",
 			KernelDigest: strings.Repeat("a", 64), BaseDigest: strings.Repeat("b", 64), MemoryMB: 128, EphemeralDiskMB: 64, Networked: networked,
 		})
 		if !errors.Is(err, errCaptureObserved) || !seen {
