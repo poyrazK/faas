@@ -24327,6 +24327,7 @@ const (
 	DataRepairCheckNameMaxBytes        = 64
 	DataRepairActorMaxBytes            = 256
 	DataRepairMaxSnapshotBytes         = 64 << 20
+	DataRepairMaxExcludedTables        = 256
 	DataRepairPlanTTLSeconds           = 15 * 60
 	DataRepairTimeoutSeconds           = 120
 	DataRepairSandboxMemoryMB          = 512

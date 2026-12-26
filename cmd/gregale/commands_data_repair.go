@@ -74,8 +74,13 @@ func cmdDataRepairLocal(verb string, args []string) int {
 	coordinator := fs.Bool("managed-coordinator", false, "trust the managed API to forward its recorded approval actor")
 	checksFile := fs.String("checks-file", "", "reviewed SQL SELECT returning one boolean after correction")
 	policyFile := fs.String("checks-policy-file", "", "operator-owned version 1 JSON policy containing named SQL checks")
+	exclude := fs.String("snapshot-exclude-tables", "", "comma-separated tables the rehearsal snapshot leaves out")
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return 1
+	}
+	excluded, err := datarepair.ParseExcludedTables(*exclude)
+	if err != nil {
+		return printErr("Use --snapshot-exclude-tables schema.table,schema.table", err)
 	}
 	if *checksFile != "" && *policyFile != "" {
 		return printErr("Choose --checks-file or --checks-policy-file", datarepair.ErrInvalid)
@@ -140,10 +145,10 @@ func cmdDataRepairLocal(verb string, args []string) int {
 		}
 		named = policy.Checks
 	}
-	engine := &datarepair.Engine{Pool: pool, CheckSQL: checks, Checks: named, Rehearser: datarepair.DockerRehearser{SourceURL: dsn, DumpBinary: *dumpBinary, Image: *image, CheckSQL: checks, Checks: named}}
+	engine := &datarepair.Engine{Pool: pool, CheckSQL: checks, Checks: named, Rehearser: datarepair.DockerRehearser{SourceURL: dsn, DumpBinary: *dumpBinary, Image: *image, CheckSQL: checks, Checks: named, ExcludeTables: excluded}}
 	handler := &repairapi.Handler{Engine: engine, Coordinator: *coordinator, Release: wire.Version, Authenticate: repairapi.Bearer(os.Getenv(*tokenEnv), repairapi.Principal{Scope: scope, Actor: *actor, CanApprove: true, CanApply: true})}
 	if *coordinator {
-		handler.Exporter = &datarepair.SnapshotExporter{SourceURL: dsn, DumpBinary: *dumpBinary}
+		handler.Exporter = &datarepair.SnapshotExporter{SourceURL: dsn, DumpBinary: *dumpBinary, ExcludeTables: excluded}
 	}
 	return serveDataRepair(*listen, handler.Routes())
 }
