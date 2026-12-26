@@ -6065,6 +6065,10 @@ type Querier interface {
 	// Filter account AND explicitly selected app IDs before ordering/limiting.
 	// Never read spans_summary, headers, request bodies or infrastructure metadata.
 	ListSelectedTraceRequests(ctx context.Context, db DBTX, arg ListSelectedTraceRequestsParams) ([]ListSelectedTraceRequestsRow, error)
+	ListSentInvocationResults(ctx context.Context, db DBTX, arg ListSentInvocationResultsParams) ([]ListSentInvocationResultsRow, error)
+	// ADR-20261225120000: which of these invocations one app sent, and how large
+	// a finished one's result is, so a map's poll reads no result it cannot return.
+	ListSentInvocationStates(ctx context.Context, db DBTX, arg ListSentInvocationStatesParams) ([]ListSentInvocationStatesRow, error)
 	ListServiceRecoveryApps(ctx context.Context, db DBTX, arg ListServiceRecoveryAppsParams) ([]pgtype.UUID, error)
 	ListServingGatewayPolicyProgress(ctx context.Context, db DBTX, arg ListServingGatewayPolicyProgressParams) ([]ListServingGatewayPolicyProgressRow, error)
 	ListServingGatewayTrafficRuntime(ctx context.Context, db DBTX, rowLimit int32) ([]ListServingGatewayTrafficRuntimeRow, error)

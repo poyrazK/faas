@@ -33940,6 +33940,20 @@ SELECT sender_app_id::text AS sender_app_id, coalesce(on_complete_app_id::text, 
  coalesce(workflow_run_id::text, '')::text AS workflow_run_id, coalesce(workflow_op, '')::text AS workflow_op
 FROM invocation_sends WHERE invocation_id = sqlc.arg(invocation_id)::uuid;
 
+-- name: ListSentInvocationStates :many
+-- ADR-20261225120000: which of these invocations one app sent, and how large
+-- a finished one's result is, so a map's poll reads no result it cannot return.
+SELECT i.id::text AS id, i.state,
+ (CASE WHEN i.state = ANY(sqlc.arg(terminal_states)::text[]) THEN coalesce(octet_length(i.result::text), 0) ELSE 0 END)::bigint AS result_bytes
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY(sqlc.arg(invocation_ids)::uuid[]) AND s.sender_app_id = sqlc.arg(sender_app_id)::uuid;
+
+-- name: ListSentInvocationResults :many
+SELECT i.id::text AS id, i.state, coalesce(i.outcome, '')::text AS outcome, i.attempts, i.result,
+ coalesce(i.last_error, '')::text AS last_error, i.completed_at
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY(sqlc.arg(invocation_ids)::uuid[]) AND s.sender_app_id = sqlc.arg(sender_app_id)::uuid;
+
 -- The environment a bucket's storage events belong to (ADR-20261104120000):
 -- a branch's copy bucket or a clone's target bucket is its stage's; every
 -- other bucket is production (''). A stage bucket whose environment is gone

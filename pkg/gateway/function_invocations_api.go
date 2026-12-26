@@ -117,7 +117,8 @@ func waitForInvocation(ctx context.Context, store FunctionInvocationStore, id st
 
 func invocationTerminal(s state.InvocationState) bool {
 	switch s {
-	case state.InvocationCompleted, state.InvocationFailed, state.InvocationCancelled, state.InvocationSuperseded, state.InvocationDeadLetter:
+	case state.InvocationCompleted, state.InvocationFailed, state.InvocationCancelled, state.InvocationSuperseded,
+		state.InvocationExpired, state.InvocationDeadLetter:
 		return true
 	}
 	return false

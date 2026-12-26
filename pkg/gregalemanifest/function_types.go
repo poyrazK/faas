@@ -341,8 +341,8 @@ func pythonFunctionTypes(callees []typedCallee) string {
 	var b strings.Builder
 	b.WriteString("\"\"\"" + functionTypesHeader + "\"\"\"\n\n")
 	b.WriteString("from __future__ import annotations\n\n")
-	b.WriteString("from collections.abc import Mapping\n")
-	b.WriteString("from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast\n\n")
+	b.WriteString("from collections.abc import AsyncIterator, Iterable, Iterator, Mapping\n")
+	b.WriteString("from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict, cast\n\n")
 	// gregale-sdk installs pinned before the first registry release only
 	// have the faas_sdk import name; fall back to it.
 	b.WriteString("try:\n")
@@ -351,6 +351,9 @@ func pythonFunctionTypes(callees []typedCallee) string {
 	b.WriteString("except ModuleNotFoundError:  # gregale-sdk from before the gregale import name\n")
 	b.WriteString("    from faas_sdk.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun  # type: ignore\n")
 	b.WriteString("    from faas_sdk.functions_runtime import functions as _functions  # type: ignore\n\n")
+	// Only the annotations name these, so a function whose pinned SDK has no
+	// map() yet still imports the file.
+	b.WriteString("if TYPE_CHECKING:\n    from gregale.functions_runtime import FunctionMap, MapResult\n\n")
 	for _, def := range p.defs {
 		b.WriteString(def + "\n")
 	}
@@ -372,6 +375,11 @@ func pythonFunctionTypes(callees []typedCallee) string {
 		fmt.Fprintf(&b, "    def call_sync(self, input: %sInput, %s) -> %sOutput: ...\n", a.stem, opts, a.stem)
 		fmt.Fprintf(&b, "    async def send(self, input: %sInput, %s, on_complete: str | None = ...) -> FunctionInvocation: ...\n", a.stem, opts)
 		fmt.Fprintf(&b, "    def send_sync(self, input: %sInput, %s, on_complete: str | None = ...) -> FunctionInvocation: ...\n", a.stem, opts)
+		fmt.Fprintf(&b, "    def map(self, inputs: Iterable[%sInput], *, ordered: bool = ..., path: str = ..., headers: Mapping[str, str] | None = ...) -> AsyncIterator[MapResult[%sOutput]]: ...\n", a.stem, a.stem)
+		fmt.Fprintf(&b, "    def map_sync(self, inputs: Iterable[%sInput], *, ordered: bool = ..., path: str = ..., headers: Mapping[str, str] | None = ...) -> Iterator[MapResult[%sOutput]]: ...\n", a.stem, a.stem)
+		fmt.Fprintf(&b, "    async def send_map(self, inputs: Iterable[%sInput], %s) -> FunctionMap: ...\n", a.stem, opts)
+		fmt.Fprintf(&b, "    def send_map_sync(self, inputs: Iterable[%sInput], %s) -> FunctionMap: ...\n", a.stem, opts)
+		b.WriteString("    def attach_map(self, invocation_ids: Iterable[str | None]) -> FunctionMap: ...\n")
 		fmt.Fprintf(&b, "    async def start(self, input: %sInput, *, idempotency_key: str | None = ...) -> WorkflowRun: ...\n", a.stem)
 		fmt.Fprintf(&b, "    def start_sync(self, input: %sInput, *, idempotency_key: str | None = ...) -> WorkflowRun: ...\n\n", a.stem)
 	}

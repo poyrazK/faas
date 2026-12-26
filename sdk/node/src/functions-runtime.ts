@@ -13,7 +13,11 @@
 // `gregale function types` declares each function's input and output in
 // GregaleFunctions, so `functions.users.call` is typed.
 
+import { attachFunctionMap, mapFunction, sendFunctionMap, type FunctionMap, type FunctionMapOptions, type MapResult, type MapTarget } from './function-map.js';
 import { createGregaleFetch } from './release-context.js';
+
+export { FunctionMapSendError } from './function-map.js';
+export type { FunctionMap, FunctionMapOptions, MapResult } from './function-map.js';
 
 /** Header asking the service proxy to enqueue an async invocation. */
 export const GREGALE_INVOKE_HEADER = 'X-Gregale-Invoke';
@@ -96,6 +100,20 @@ export interface FunctionClient<T extends FunctionTypes = FunctionTypes> {
    * handle at once. Only this function reads or signals the run.
    */
   start(input: T['input'], options?: FunctionStartOptions): Promise<FunctionWorkflowRun<T['output']>>;
+  /**
+   * Run the function once per input, in parallel, and yield each result.
+   * Every input is a durable async invocation with the function's retries;
+   * one that finally fails yields { ok: false, error } and the rest carry on.
+   */
+  map(inputs: Iterable<T['input']> | AsyncIterable<T['input']>, options?: FunctionMapOptions): AsyncGenerator<MapResult<T['output']>, void, undefined>;
+  /**
+   * Start a map and return once every input is queued; collect it now or
+   * later. Throws FunctionMapSendError, with the ids queued so far, when it
+   * stops partway.
+   */
+  sendMap(inputs: Iterable<T['input']> | AsyncIterable<T['input']>, options?: Omit<FunctionMapOptions, 'ordered'>): Promise<FunctionMap<T['output']>>;
+  /** Collect a map this function started earlier, from its saved invocationIds. */
+  attachMap(invocationIds: Iterable<string | null>): FunctionMap<T['output']>;
 }
 
 export interface FunctionStartOptions {
@@ -222,7 +240,14 @@ export function createFunctions<M = GregaleFunctions>(options: CreateFunctionsOp
       }
       throw new FunctionCallError(name, res.status, problem, body);
     };
+    const mapTarget: MapTarget = {
+      function: name, platformURL, fetch: fetchImpl,
+      error: (status, problem, body) => new FunctionCallError(name, status, problem, body),
+    };
     const client: FunctionClient = {
+      map: (inputs, opts) => mapFunction(mapTarget, inputs, opts),
+      sendMap: (inputs, opts) => sendFunctionMap(mapTarget, inputs, opts),
+      attachMap: (invocationIds) => attachFunctionMap(mapTarget, invocationIds),
       async call(input, opts) {
         const res = await request(input, opts, false);
         const text = await res.text();

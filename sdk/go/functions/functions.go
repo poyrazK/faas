@@ -74,6 +74,7 @@ type options struct {
 	path       string
 	headers    http.Header
 	onComplete string
+	unordered  bool
 	client     *http.Client
 	env        func(string) string
 }
