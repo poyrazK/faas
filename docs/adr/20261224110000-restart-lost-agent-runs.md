@@ -79,9 +79,9 @@ counts a call. Before rolling outboundd back past it, unset the switch.
   in a Gregale sandbox cannot, although most such commands would be safe to repeat.
 
 - The VM of a run that lost its vmmd is killed when the next vmmd starts, with restart
-  adoption (ADR-20261017) on or off. No orphan sweep would take it: an agent run has no
-  instance row, and its journal record protects it. Its slot stays quarantined until the
-  restart after that.
+  adoption (ADR-20261017) on or off, and its jail and cgroup are removed. No orphan
+  sweep would take it: an agent run has no instance row, and its journal record
+  protects it. Without adoption its slot stays quarantined until the restart after that.
 
 ## Rejected
 

@@ -227,54 +227,6 @@ func (m *Manager) killRefusedSurvivor(v AdoptionVerdict) AdoptionVerdict {
 	return v
 }
 
-// EndLostAgentRuns kills the guests of agent runs that a previous vmmd left
-// running, for a vmmd that does not adopt. The stream that owned such a run
-// ended with its vmmd: schedd reports the run lost, and nothing reads the
-// guest again. No orphan sweep can take it either, because it has no instance
-// row and its journal record keeps it (ADR-477). It would hold its memory and
-// go on calling models until someone killed it by PID. The journal names the
-// process, so it is killed through a pidfd that still names it; as for a
-// refused guest, the record stays quarantined until the next restart.
-//
-// An adopting vmmd does the same with the adoption proof
-// (AdoptionResolvedKilled). It must run after RecoverRestartQuarantine and
-// before any RPC.
-func (m *Manager) EndLostAgentRuns(ctx context.Context) (ended []string, err error) {
-	return m.endLostAgentRuns(ctx, "/proc")
-}
-
-func (m *Manager) endLostAgentRuns(ctx context.Context, procRoot string) (ended []string, err error) {
-	if m.resourceJournal == nil {
-		return nil, nil
-	}
-	records, err := m.resourceJournal.snapshot()
-	if err != nil {
-		return nil, fmt.Errorf("end lost agent runs: %w", err)
-	}
-	kill := m.killRefused
-	if kill == nil {
-		kill = killProvenGuest
-	}
-	var failed error
-	for _, r := range records {
-		if err := ctx.Err(); err != nil {
-			return ended, errors.Join(failed, err)
-		}
-		if r.Process == nil || !IsAgentRunInstance(r.Lease.Instance) {
-			continue
-		}
-		if gone, err := restartProcessGone(procRoot, *r.Process); err == nil && gone {
-			continue
-		}
-		if err := kill(*r.Process); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("end lost agent run %s: %w", r.Lease.Instance, err))
-			continue
-		}
-		ended = append(ended, r.Lease.Instance)
-	}
-	return ended, failed
-}
-
 // adoptionScope names why a proven record is outside what adoption rebuilds,
 // or returns "". chrootRoot is the jail root this vmmd's Firecracker uses for
 // an instance; a candidate binary passes its own.
