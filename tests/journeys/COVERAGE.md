@@ -34,6 +34,14 @@ token acting as its key, narrowed to its run scopes, with its run named in
 activity, are unit-tested in `pkg/oidc`, `pkg/state` and
 `pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
 
+Agent run timelines and results (internal `agents` capability,
+ADR-20261222121500, ADR-20261224190100) have `TestAgentRunResults` (full tier):
+`timeline_live_and_redacted` (the events arrive while the run works, equal the
+stored ones, and keep a tool call without the secret in it),
+`missing_result_fails` (`result_schema_mismatch`), and `real_model`, only with
+`GREGALE_E2E_AGENT_RUN_INTEGRATION`: Claude Code opens a page under the default
+tool policy, corrects a result its schema refused, and stays within its spend cap.
+
 Agent run tools (internal `agents` capability, ADR-20261027090016) have
 `TestAgentRunTools` (full tier; skips while `agents` is hidden for the account
 or `gregale_browse` is switched off for agent runs). A run of the `codex`
@@ -48,8 +56,7 @@ started with `input_untrusted` is refused, not asked) and
 `cancel_closes_approval`. Not covered: a model choosing the calls through a
 preset's own command; `gregale_browser`, `gregale_sandbox`, `gregale_desktop`,
 `web_fetch` and `web_search`; the `agent_run.approval_requested` webhook;
-approval expiry and deadline credit; a run on a GitHub issue; the presets'
-default policy.
+approval expiry and deadline credit; a run on a GitHub issue.
 
 Agent connections (internal `agents` capability, ADR-20261027090017) have
 `TestAgentConnections` (full tier; skips while `agents` is hidden for the

@@ -87,6 +87,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   has a real model answer when `GREGALE_E2E_WEB_AGENT_INTEGRATION` names an
   Anthropic integration of the account with a real key. The provider bills two
   short calls. The rest of the journey uses a stand-in key.
+- **Agent run model** (optional): `TestAgentRunResults/real_model` has Claude
+  Code open a page and correct a refused result when
+  `GREGALE_E2E_AGENT_RUN_INTEGRATION` names an Anthropic integration of the
+  account with a real key. The provider bills about $0.15; the run is capped at
+  $0.40. The rest of the journey uses no model.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
