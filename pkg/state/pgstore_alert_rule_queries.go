@@ -99,6 +99,7 @@ func customerAlertRule(row sqlc.AlertRule) AlertRule {
 		r.EnvironmentID = uuid.UUID(row.EnvironmentID.Bytes).String()
 	}
 	r.JobName = row.JobName.String
+	r.AgentName = row.AgentName.String
 	if row.CronID.Valid {
 		r.CronID = uuid.UUID(row.CronID.Bytes).String()
 	}
@@ -200,7 +201,7 @@ func insertCustomerAlertRule(ctx context.Context, db sqlc.DBTX, in AlertRule) (A
 	if err := lockAlertEnvironmentBinding(ctx, db); err != nil {
 		return AlertRule{}, err
 	}
-	return customerAlertRuleResult(sqlc.New().InsertCustomerAlertRule(ctx, db, sqlc.InsertCustomerAlertRuleParams{CustomMetricLabels: customMetricLabelsJSON(in.CustomMetricLabels), CreatedByAccountID: createdBy, McpReadinessScope: in.MCPReadinessScope, McpMinCalls: int32(in.MCPMinCalls), McpForMinutes: int32(in.MCPForMinutes), EventSubscriptionID: sub, EdgeRuleID: edgeRule, AccountID: acct, AppID: app, Name: in.Name, Enabled: in.Enabled && !in.ObserveOnly, ObserveOnly: in.ObserveOnly, ObservationEnabled: in.Enabled && in.ObserveOnly, EnvironmentScope: in.EnvironmentScope, RecoveryConfirmationChecks: int32(in.RecoveryConfirmationChecks), Metric: string(in.Metric), Comparison: string(in.Comparison), Threshold: in.Threshold, WindowSpec: string(in.WindowSpec), FailureSource: source, Action: string(in.Action), WebhookUrl: in.WebhookURL, WebhookSecretSealed: in.WebhookSecretSealed, CooldownMinutes: alertOptionalInt(&in.CooldownMinutes).Int32, State: string(in.State), PostDeployRollbackWindowSeconds: alertOptionalInt(&in.PostDeployRollbackWindowSeconds).Int32, CustomMetricName: customMetric, SloID: sloID, SyntheticCheckID: checkID, LogQuery: logQuery, NotifyResolved: in.NotifyResolved, EnvironmentID: environment, JobName: pgtype.Text{String: in.JobName, Valid: in.JobName != ""}, CronID: cronID}))
+	return customerAlertRuleResult(sqlc.New().InsertCustomerAlertRule(ctx, db, sqlc.InsertCustomerAlertRuleParams{CustomMetricLabels: customMetricLabelsJSON(in.CustomMetricLabels), CreatedByAccountID: createdBy, McpReadinessScope: in.MCPReadinessScope, McpMinCalls: int32(in.MCPMinCalls), McpForMinutes: int32(in.MCPForMinutes), EventSubscriptionID: sub, EdgeRuleID: edgeRule, AccountID: acct, AppID: app, Name: in.Name, Enabled: in.Enabled && !in.ObserveOnly, ObserveOnly: in.ObserveOnly, ObservationEnabled: in.Enabled && in.ObserveOnly, EnvironmentScope: in.EnvironmentScope, RecoveryConfirmationChecks: int32(in.RecoveryConfirmationChecks), Metric: string(in.Metric), Comparison: string(in.Comparison), Threshold: in.Threshold, WindowSpec: string(in.WindowSpec), FailureSource: source, Action: string(in.Action), WebhookUrl: in.WebhookURL, WebhookSecretSealed: in.WebhookSecretSealed, CooldownMinutes: alertOptionalInt(&in.CooldownMinutes).Int32, State: string(in.State), PostDeployRollbackWindowSeconds: alertOptionalInt(&in.PostDeployRollbackWindowSeconds).Int32, CustomMetricName: customMetric, SloID: sloID, SyntheticCheckID: checkID, LogQuery: logQuery, NotifyResolved: in.NotifyResolved, EnvironmentID: environment, JobName: pgtype.Text{String: in.JobName, Valid: in.JobName != ""}, CronID: cronID, AgentName: optionalAgentName(in.AgentName)}))
 }
 func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertRuleParams) (AlertRule, error) {
 	if p.RecoveryConfirmationChecks != nil && *p.RecoveryConfirmationChecks != 1 && *p.RecoveryConfirmationChecks != api.AnomalyReplayRecoveryChecks {
@@ -318,7 +319,7 @@ func (s *PgStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlertR
 		Threshold: alertOptionalFloat(p.Threshold), WindowSpec: alertOptionalText(p.WindowSpec), Action: alertOptionalText(p.Action),
 		WebhookUrl: alertOptionalText(p.WebhookURL), WebhookSecretSealed: secret, CooldownMinutes: alertOptionalInt(p.CooldownMinutes),
 		PostDeployRollbackWindowSeconds: alertOptionalInt(p.PostDeployRollbackWindowSeconds), NotifyResolved: alertOptionalBool(p.NotifyResolved),
-		JobName: alertOptionalText(p.JobName), CronID: alertOptionalText(p.CronID),
+		JobName: alertOptionalText(p.JobName), CronID: alertOptionalText(p.CronID), AgentName: alertOptionalText(p.AgentName),
 	})
 	if err != nil {
 		return AlertRule{}, mapErr(err)

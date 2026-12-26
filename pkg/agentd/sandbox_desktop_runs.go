@@ -36,6 +36,7 @@ type desktopRunStore interface {
 	SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string) ([]agentstore.ActingSandboxDesktopRun, error)
 	SaveSandboxDesktopRunResults(ctx context.Context, r agentstore.ActingSandboxDesktopRun, results []agentstore.SandboxDesktopRunResult,
 		done bool) (bool, error)
+	CloseSessionsOfEndedOneCallRuns(ctx context.Context, sessionIDs []string) (int, error)
 	WaitSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun, reason string) (bool, error)
 	ResumeSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun) (bool, error)
 	FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error)
@@ -124,6 +125,12 @@ func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
 	for id := range held {
 		ids = append(ids, id)
 	}
+	// A one-call run's session ends with it (ADR-20261223230500 §6): at once
+	// here, so it does not bill until the sweep, which also covers sessions
+	// no replica holds.
+	if _, err := store.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil {
+		s.log.Warn("agentd: close sessions of ended browser runs", "err", err)
+	}
 	runs, err := store.SandboxDesktopRunsToAct(ctx, ids)
 	if err != nil {
 		s.log.Warn("agentd: list sandbox desktop runs to act", "err", err)
@@ -164,8 +171,9 @@ type desktopRunWork struct {
 	// screenW, screenH is the session's screen; the model sees it scaled
 	// to fit api.SandboxDesktopScaleWidth x api.SandboxDesktopScaleHeight.
 	screenW, screenH int
-	// browser is a browser session's run (ADR-20261223230500).
-	browser bool
+	// browser is a browser session's run (ADR-20261223230500); its screen
+	// is the page's viewport. screens is its screenshots view.
+	browser, screens bool
 }
 
 // workDesktopRun runs the step's tool calls that have no result yet.
@@ -176,7 +184,11 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 		s.failDesktopRun(ctx, store, r.ID, api.CodeSandboxDesktopRunFailed, "the desktop's screen size is unknown")
 		return
 	}
-	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h, browser: browser}
+	if browser {
+		w, h = browserViewport(as.ss.claim.Device)
+	}
+	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h, browser: browser,
+		screens: browser && r.View == api.SandboxBrowserRunViewScreenshots}
 	uses, err := desktoprun.ToolUses(r.Content)
 	if err != nil {
 		s.failDesktopRun(ctx, store, r.ID, api.CodeSandboxDesktopRunFailed, "the model's turn could not be read")
@@ -294,14 +306,16 @@ func desktopRunError(u desktoprun.ToolUse, text string) agentstore.SandboxDeskto
 func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork, i int, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
 	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":" + strconv.Itoa(i)
 	switch {
-	case work.browser && i > 0 && desktoprun.BrowserRefTool(u.Name):
+	case work.browser && !work.screens && i > 0 && desktoprun.BrowserRefTool(u.Name):
 		// The turn's earlier call numbered the controls again: this ref may
 		// now name another one.
 		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
-	case work.browser && u.Name != desktoprun.ToolRequestHelp:
-		return s.runBrowserRunTool(ctx, work, key, u), ""
 	case u.Toolset == desktoprun.ToolsetName && u.Name == "wait":
 		return desktopRunWait(ctx, u), ""
+	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog):
+		return s.runBrowserRunMember(ctx, work, key, u), ""
+	case work.browser && u.Name != desktoprun.ToolRequestHelp:
+		return s.runBrowserRunTool(ctx, work, key, u), ""
 	case u.Toolset == desktoprun.ToolsetName:
 		return s.runDesktopRunMember(ctx, work, key, u)
 	case u.Name == desktoprun.ToolRequestHelp:
@@ -704,7 +718,7 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	}
 	var shot agentstore.SandboxDesktopRunResult
 	if work.browser {
-		shot = s.runBrowserRunAction(ctx, work, base+":back", help, "snapshot", agentstore.SandboxActionArgs{Screenshot: true})
+		shot = s.runBrowserRunAction(ctx, work, base+":back", help, "snapshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
 	} else {
 		shot, _ = s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
 	}

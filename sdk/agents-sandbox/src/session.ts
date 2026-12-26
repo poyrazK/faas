@@ -512,6 +512,13 @@ export type GregaleWorkspaceSnapshot = {
 export type GregaleSessionOptions = {
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
+  /**
+   * The only client addresses and CIDR ranges that reach the ports
+   * resolveExposedPort and exposeTcpPort expose; a private port still needs
+   * its token. Left out, a port keeps the list it has. A network with IPv6
+   * needs its IPv6 range in the list too.
+   */
+  portAllowedIps?: string[];
   /** How long to wait for a session to boot; 120 s by default. */
   readyTimeoutMs?: number;
 };
@@ -819,9 +826,10 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   /**
    * Gregale only: pauses a persistent session. Its memory and /workspace
    * are kept; client.resume() resumes it. Resolves once it is paused; false
-   * when it already was.
+   * when it already was. mode "filesystem" keeps the files alone: it pauses
+   * faster, and processes start again on resume.
    */
-  async pause(): Promise<boolean> {
+  async pause(options: { mode?: 'full' | 'filesystem' } = {}): Promise<boolean> {
     const view = await this.refresh();
     if (view.kind !== 'persistent') {
       throw new SandboxUnsupportedFeatureError('only a session created with options.kind "persistent" pauses; an ephemeral one freezes on its own when idle', {
@@ -829,7 +837,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       });
     }
     if (view.state === 'paused') return false;
-    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`);
+    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`, { json: options.mode ? { mode: options.mode } : {} });
     this.#processes.clear();
     const timeout = this.#options.readyTimeoutMs ?? 120_000;
     const deadline = Date.now() + timeout;
@@ -1682,8 +1690,9 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async resolveExposedPort(port: number): Promise<ExposedPortEndpoint> {
     const view = await this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, {
-      json: { port, visibility: this.#options.portVisibility ?? 'private' },
+      json: { port, visibility: this.#options.portVisibility ?? 'private', ...this.#portAllowlist() },
     });
+    this.#checkAllowlist(view);
     const url = new URL(view.url);
     return {
       host: url.hostname,
@@ -1703,7 +1712,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * The public port is given up by releaseTcpPort, or when the session ends.
    */
   async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
-    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private');
+    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private', this.#portAllowlist());
+    this.#checkAllowlist(view);
     if (!view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`, 'exposed_port_unavailable', { port });
     }
@@ -1732,8 +1742,19 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     }
   }
 
-  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public'): Promise<SandboxPortView> {
-    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp } });
+  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public', extra: { allowed_ips?: string[] } = {}): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp, ...extra } });
+  }
+
+  #portAllowlist(): { allowed_ips?: string[] } {
+    return this.#options.portAllowedIps ? { allowed_ips: this.#options.portAllowedIps } : {};
+  }
+
+  /** An apid that ignores allowed_ips leaves the port open. */
+  #checkAllowlist(view: SandboxPortView): void {
+    if (this.#options.portAllowedIps?.length && !view.allowed_ips?.length) {
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${view.port} to portAllowedIps; the port stays exposed without the restriction`, 'provider_error', { port: view.port });
+    }
   }
 }
 

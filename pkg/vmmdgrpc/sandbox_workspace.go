@@ -301,6 +301,11 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
 		guestErr = fmt.Errorf("%w: a negative count", sandboxproto.ErrDownloadMismatch)
 	}
+	// Even an empty workspace has an archive header, and a store may not keep
+	// an empty object, so the record would name nothing.
+	if guestErr == nil && received == 0 {
+		guestErr = fmt.Errorf("%w: an empty archive", sandboxproto.ErrDownloadMismatch)
+	}
 	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
@@ -338,8 +343,16 @@ func (s *Server) persistFailed(ctx context.Context, act *sandboxActivity, grant 
 // An unanswered report may have committed. The snapshot sweep owns cleanup
 // if that reservation never becomes ready.
 func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult) error {
+	return s.persistRecordIn(ctx, act, grant, result, s.sandboxStorage, false)
+}
+
+// persistRecordIn is persistRecord for an archive written through store;
+// sealed says store encrypted it to the grant's recipient.
+func (s *Server) persistRecordIn(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult,
+	store storage.StorageBackend, sealed bool) error {
 	done := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistDone{PersistDone: &vmmdpb.RunSandboxPersistDone{
-		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes}}}
+		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes,
+		Sealed: sealed}}}
 	msg, err := act.exchange(ctx, grant.GetRequestId(), done, sandboxRecordTimeout)
 	if err != nil {
 		return sandboxExchangeStatus(err)
@@ -351,7 +364,7 @@ func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant 
 	if recorded.GetRecorded() {
 		return nil
 	}
-	s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
+	s.deleteArchive(ctx, store, grant.GetStorageKey())
 	return grpcerr.ToStatus(api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxWorkspaceUnavailable, "Workspace not persisted",
 		"the snapshot could not be recorded; persist again"))
 }

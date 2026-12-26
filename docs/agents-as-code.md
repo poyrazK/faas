@@ -75,12 +75,58 @@ uses it instead of its own, and it does not start in a container.
 |---|---|
 | `schedule: "0 6 * * 1"` | on a cron schedule, in `timezone` (UTC by default) |
 | `github: pull_request` | for the `actions` of a `repository`; not for forks, unless `forks: true` |
+| `github: comment` | when someone writes `@gregale <agent> <request>` on a pull request of a `repository` |
 | `webhook: crm-events` | for events of one of the app's inbound endpoints |
 
 Only production releases have triggers. A pull request preview gets the new
 version of the agent, but no trigger starts it.
 
+### Ask an agent in a comment
+
+```yaml
+    keep_workspace: true
+    triggers:
+      - { github: comment, repository: acme/shop }
+```
+
+Start a comment on an open pull request with the agent's name:
+
+```text
+@gregale pr-triage fix the second point too
+```
+
+- Only people who can push to the repository can ask. Other comments are
+  ignored without an answer, and so is one that names no agent.
+- The request is the run's prompt. It is also in `/input/event.json`, as
+  `comment`.
+- With `keep_workspace`, the agent goes on from its last finished run on that
+  pull request: its files and, for a preset agent, its conversation. After a new
+  commit, or a new version of the agent, it starts afresh.
+- Add a `deliver` entry to get the answer on the pull request. A run that fails
+  writes nothing there; read it with `gregale agent runs`.
+- Editing a comment, or replying to a review comment on a line, starts nothing.
+- Pull requests from forks need `forks: true`. An agent named `repair` cannot
+  take comments.
+
 An endpoint that starts an agent no longer delivers its events to the app.
+
+### When a scheduled agent stops working
+
+Gregale emails the account's verified address when a scheduled agent first
+fails or misses a time, and again when it works. You do not have to set anything
+up. The failures in between send nothing, and an agent sends at most one "it
+stopped" email every 6 hours.
+
+Only runs that a schedule started decide this. A run you cancel is not a
+failure, but its time counts as missed when no later run succeeds. The email
+names the schedule, the reason and the last success. It never contains a run's
+input or output. Times while the account was suspended do not count as missed.
+
+For an organization's app the email goes to the member who created the app, and
+to the organization's owners and admins once that member has left it.
+
+To be told about runs that something else started, or on Slack or PagerDuty,
+create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -106,6 +152,50 @@ gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
 
+## Check the result
+
+```yaml
+    result_schema:
+      type: object
+      required: [verdict]
+      properties:
+        verdict: { enum: [ok, needs_work] }
+```
+
+The agent gets this JSON Schema as `/input/result_schema.json`. If its
+`result.json` does not match, a preset agent is told why and gets one chance to
+fix it, in the time and budget the run has left. A result that still does not
+match fails the run with `result_schema_mismatch`.
+
+## Send the result to GitHub
+
+| `deliver` type | `result.json` | What you get |
+|---|---|---|
+| `github_comment` | `comment`: text | One comment, updated by later runs |
+| `github_review` | `review`: `{body, comments: [{path, line, body}]}` | A review with comments on the changed lines |
+| `github_check` | `check`: `{conclusion, title, summary}` | A check: `success`, `failure` or `neutral` |
+| `github_pull_request` | `pull_request`: `{title, body}` | A pull request with the files the agent changed |
+
+Use `field` to read another key. Preset agents are told what to write.
+
+- A review never approves or blocks. Use the check for that, and make it
+  required in your branch protection. A run that fails writes no check, so a
+  required one stays missing.
+- A pull request goes to the branch of the pull request the run is about, or to
+  the default branch. If the agent changed nothing, none is opened. Files that
+  `.gitignore` names are left out.
+- An agent cannot change `.github/workflows`, add to a pull request from a fork,
+  or add to one that an agent opened. One run can change up to 300 files, 60 of
+  them not text, and
+  2 MiB.
+- The Gregale GitHub App needs write access to pull requests, and to contents
+  for `github_pull_request`. If it is missing, the delivery fails and says so.
+
+**A pull request from an agent starts your CI on its branch, with your
+repository's secrets, before anyone has read the change.** If people you do not
+trust can start the agent, for example through an issue or a webhook, require
+approval for CI or use `github_review` instead.
+
 ## What an agent can do in a repository
 
 A run with a repository starts in it. The harness reads the project's own
@@ -115,7 +205,8 @@ tests that install packages or call a service fail.
 
 In the prompt, name result files by their full path, such as
 `/work/output/result.json`. Edits to the repository stay in the run's machine
-and are deleted with it, unless the agent keeps its workspace.
+and are deleted with it, unless the agent keeps its workspace or delivers a
+`github_pull_request`.
 
 A run about a pull request also gets:
 
@@ -145,6 +236,12 @@ Every run can read its limits from the environment:
 With a preset harness and its own command, the prompt also ends with these
 limits. If your prompt asks for a result early and updates to it, a run that is
 stopped has something to show.
+
+A run whose last model call did not fit its budget ends with
+`budget_exhausted` and says what it spent. Start it again with a larger
+`ai_budget_millicents`, which counts for that run only. If the agent keeps its
+workspace, add `continue_from` and it
+[goes on from where it stopped](agent-run-tools.md#continue-a-run).
 
 ## Run your own image
 

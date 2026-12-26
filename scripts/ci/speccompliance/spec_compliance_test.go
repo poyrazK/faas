@@ -680,6 +680,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -689,6 +690,8 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
+	"PUT /v1/sandbox-preview-policy":                                      true,
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
@@ -767,6 +770,25 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"POST /v1/agents/{agent}/conversations":                               true,
+	"GET /v1/agent-conversations":                                         true,
+	"GET /v1/agent-conversations/{id}":                                    true,
+	"DELETE /v1/agent-conversations/{id}":                                 true,
+	"GET /v1/agent-conversations/{id}/messages":                           true,
+	"POST /v1/agent-conversations/{id}/messages":                          true,
+	"GET /v1/agent-conversations/{id}/stream":                             true,
+	"POST /v1/agent-conversations/{id}/stop":                              true,
+	"POST /v1/agent-conversations/{id}/tokens":                            true,
+	"DELETE /v1/agent-conversations/{id}/tokens":                          true,
+	"GET /v1/agent-chat":                                                  true,
+	"GET /v1/agent-chat/messages":                                         true,
+	"POST /v1/agent-chat/messages":                                        true,
+	"GET /v1/agent-chat/stream":                                           true,
+	"POST /v1/agent-chat/stop":                                            true,
+	"OPTIONS /v1/agent-chat":                                              true,
+	"OPTIONS /v1/agent-chat/messages":                                     true,
+	"OPTIONS /v1/agent-chat/stream":                                       true,
+	"OPTIONS /v1/agent-chat/stop":                                         true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,
@@ -3402,7 +3424,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 			"Metrics": "AITaskMetrics", "Group": "AITaskGroup", "Recommendation": "AITaskRecommendation", "Report": "AITaskReport",
 			"FallbackReview": "AITaskFallbackReview", "FallbackGroup": "AITaskFallbackGroup", "FallbackArm": "AITaskFallbackArm",
 			"QualityArm": "AITaskQualityArm", "QualityProjection": "AITaskQualityProjection", "QualityReview": "AITaskQualityReview",
-			"RolloutConfig": "AITaskRolloutConfig", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
+			"RolloutConfig": "AITaskRolloutConfig", "CIEvidence": "AITaskCIEvidence", "Rollout": "AITaskRollout", "Review": "AITaskRolloutReview",
 			"Decision": "AITaskRolloutDecision", "PlanRequest": "AITaskPlanRequest", "Plan": "AITaskPlan",
 		}},
 		{[]string{"pkg/aidev/store.go"}, map[string]string{

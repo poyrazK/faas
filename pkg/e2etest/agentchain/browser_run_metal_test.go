@@ -31,6 +31,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/desktoprun"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -53,6 +54,13 @@ http.createServer((req, res) => {
     const html = (b) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(b); };
     const go = (to, h = {}) => { res.writeHead(303, { location: to, ...h }); res.end(); };
     const item = u.pathname.match(/^\/mug\/([123])$/);
+    if (u.pathname === '/note') {
+      html('<!doctype html><title>Note</title><style>body{margin:0}*{position:absolute}</style>' +
+        '<input id=t style="left:100px;top:100px;width:300px;height:40px">' +
+        '<select id=c style="left:100px;top:200px;width:200px;height:40px"><option>White<option>Blue<option>Green</select>' +
+        '<button style="left:100px;top:300px;width:200px;height:40px" onclick="if (confirm(\'Save?\')) document.title = \'Saved \' + t.value + \' \' + c.value">Save</button>');
+      return;
+    }
     if (u.pathname === '/state') { res.end(JSON.stringify({ orders, logins })); return; }
     if (u.pathname === '/') {
       html(page('Mug shop', '<ul>' + Object.entries(mugs).map(([id, m]) => '<li><a href="/mug/' + id + '">' + m[0] + '</a> $' + m[1]).join('') + '</ul>'));
@@ -76,7 +84,8 @@ http.createServer((req, res) => {
     } else if (u.pathname === '/order' && req.method === 'POST' && signedIn && cart) {
       orders.push(cart); cart = null; go('/order/' + (7340 + orders.length));
     } else if (u.pathname.startsWith('/order/')) {
-      html(page('Thank you', '<p>Order number ' + u.pathname.slice(7) + ' is placed.</p>'));
+      html(page('Thank you', '<p>Order number ' + u.pathname.slice(7) + ' is placed.</p><p id=gift></p><button onclick="gift.textContent = ' +
+        "confirm('Add a gift note?') ? 'Gift note added' : 'No gift note'" + '">Gift note</button>'));
     } else { res.writeHead(404); res.end('no such page'); }
   });
 }).listen(8090, '127.0.0.1');
@@ -135,7 +144,7 @@ func readBrowserShop(t *testing.T, ctx context.Context, d *desktopTool, session 
 func openBrowserShop(t *testing.T, ctx context.Context, d *desktopTool) string {
 	t.Helper()
 	began := time.Now()
-	raw, err := d.http(ctx, http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "browser": true}, http.StatusCreated)
+	raw, err := d.http(ctx, http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "browser": true, "dialogs": "leave"}, http.StatusCreated)
 	if err != nil {
 		t.Fatalf("create a browser session: %v", err)
 	}
@@ -199,33 +208,46 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 		return raw
 	}
 	click := func(page, name string) scriptedCall {
-		return scriptedCall{"click", in(map[string]int{"ref": refOf(page, name)})}
+		return scriptedCall{Name: "click", Input: in(map[string]int{"ref": refOf(page, name)})}
 	}
 	// Each turn is written from the page the last one answered with.
 	turns := []func(page string) []scriptedCall{
 		func(string) []scriptedCall {
-			return []scriptedCall{{"navigate", in(map[string]string{"url": "http://127.0.0.1:8090/"})}}
+			return []scriptedCall{{Name: "navigate", Input: in(map[string]string{"url": "http://127.0.0.1:8090/"})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Plain mug")} },
 		func(p string) []scriptedCall {
-			return []scriptedCall{{"select", in(map[string]any{"ref": refOf(p, "Colour"), "values": []string{"Blue"}})}}
+			return []scriptedCall{{Name: "select", Input: in(map[string]any{"ref": refOf(p, "Colour"), "values": []string{"Blue"}})}}
 		},
 		func(p string) []scriptedCall {
-			return []scriptedCall{{"type", in(map[string]any{"ref": refOf(p, "Quantity"), "text": "2", "submit": false})}}
+			return []scriptedCall{{Name: "type", Input: in(map[string]any{"ref": refOf(p, "Quantity"), "text": "2", "submit": false})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Add to cart")} },
 		func(string) []scriptedCall {
-			return []scriptedCall{{"request_help", in(map[string]string{"reason": "sign_in"})}}
+			return []scriptedCall{{Name: "request_help", Input: in(map[string]string{"reason": "sign_in"})}}
 		},
-		func(string) []scriptedCall { return []scriptedCall{{"screenshot", nil}} },
+		func(string) []scriptedCall { return []scriptedCall{{Name: "screenshot"}} },
 		func(string) []scriptedCall {
-			return []scriptedCall{{"request_help", in(map[string]string{"reason": "confirmation"})}}
+			return []scriptedCall{{Name: "request_help", Input: in(map[string]string{"reason": "confirmation"})}}
 		},
 		func(p string) []scriptedCall { return []scriptedCall{click(p, "Place order")} },
+		// The session leaves dialogs open, so the click answers with the
+		// dialog and the next turn answers it.
+		func(p string) []scriptedCall { return []scriptedCall{click(p, "Gift note")} },
+		func(string) []scriptedCall {
+			return []scriptedCall{{Name: "answer_dialog", Input: in(map[string]any{"accept": true, "text": ""})}}
+		},
+		// The first click numbers the controls again, so the second one's
+		// ref is refused.
+		func(p string) []scriptedCall {
+			ref := refOf(p, "Gift note")
+			return []scriptedCall{{Name: "click", Input: in(map[string]any{"ref": ref, "dialog": "dismiss", "dialog_text": ""})},
+				{Name: "click", Input: in(map[string]any{"ref": ref, "dialog": "accept", "dialog_text": ""})}}
+		},
 		// A ref that is not on the page fails its call, and the rest of the
 		// turn does not run.
 		func(string) []scriptedCall {
-			return []scriptedCall{{"click", in(map[string]int{"ref": 900})}, {"back", nil}}
+			return []scriptedCall{{Name: "click", Input: in(map[string]int{"ref": 900})}, {Name: "back"}}
 		},
 	}
 	var helped []string
@@ -255,7 +277,8 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 		t.Fatalf("scripted browser run: %v %v %+v (%d steps)", err, stepsErr, res, len(steps))
 	}
 	last := len(steps) - 1
-	for i, want := range map[int]string{0: "Mug shop", 1: "Plain mug", 4: "Sign in", 5: "2 x Plain mug, Blue. Total $12", 8: "Order number 7341"} {
+	for i, want := range map[int]string{0: "Mug shop", 1: "Plain mug", 4: "Sign in", 5: "2 x Plain mug, Blue. Total $12", 8: "Order number 7341",
+		9: "A dialog is open", 10: "Gift note added", 11: "No gift note"} {
 		if got := steps[i].Results[0]; got.IsError || !strings.Contains(got.Text, want) {
 			t.Errorf("turn %d answered without %q: %+v", i, want, got)
 		}
@@ -265,6 +288,9 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 	}
 	if steps[6].Results[0].ShotSeq == 0 {
 		t.Errorf("the screenshot call has no image: %+v", steps[6].Results[0])
+	}
+	if got := steps[11].Results; len(got) != 2 || !got[1].IsError || !strings.Contains(got[1].Text, "use a ref of the latest page") {
+		t.Errorf("a turn's second ref call answered %+v", got)
 	}
 	if got := steps[last].Results; len(got) != 2 || !got[0].IsError || !got[1].IsError {
 		t.Errorf("a stale ref and the call after it answered %+v", got)
@@ -281,9 +307,65 @@ func runScriptedBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, se
 	t.Logf("scripted browser run: %d actions, act per turn %.2v s, %.1f s in all", res.Actions, res.ActS, res.AgentS)
 }
 
+// runScriptedScreenshotsRun drives the screenshots view by position on a
+// page whose controls are at known points: each answer names the page, and
+// only a call that asks for the screen brings an image.
+func runScriptedScreenshotsRun(t *testing.T, ctx context.Context, d *desktopTool, session string) {
+	t.Helper()
+	computer := func(name string, in map[string]any) scriptedCall {
+		raw, _ := json.Marshal(in)
+		return scriptedCall{Name: name, Input: raw, Toolset: desktoprun.ToolsetName}
+	}
+	own := func(name string, in map[string]any) scriptedCall {
+		raw, _ := json.Marshal(in)
+		return scriptedCall{Name: name, Input: raw}
+	}
+	at := func(x, y int) map[string]any { return map[string]any{"coordinate": []int{x, y}} }
+	turns := [][]scriptedCall{
+		{own("navigate", map[string]any{"url": "http://127.0.0.1:8090/note"})},
+		{computer("left_click", at(200, 120)), computer("type", map[string]any{"text": "helo"}), computer("key", map[string]any{"text": "ctrl+a"}),
+			computer("type", map[string]any{"text": "hello"}), computer("left_click", at(200, 220)), computer("key", map[string]any{"text": "Escape"}),
+			computer("key", map[string]any{"text": "b"}), computer("screenshot", nil)},
+		// click_dialog answers the dialog its click opens.
+		{own("click_dialog", map[string]any{"x": 200, "y": 320, "accept": true, "text": ""})},
+		{computer("zoom", map[string]any{"region": []int{100, 100, 400, 250}}), computer("left_click", at(2000, 10)), computer("screenshot", nil)},
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: session, Goal: "scripted run", TimeoutS: 300,
+		view: api.SandboxBrowserRunViewScreenshots, confirm: api.SandboxBrowserRunConfirmNever,
+		turn: func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall {
+			if len(steps) == len(turns) {
+				return nil
+			}
+			return turns[len(steps)]
+		}})
+	steps, stepsErr := d.agents.SandboxDesktopRunSteps(ctx, res.RunID)
+	if err != nil || stepsErr != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) != len(turns) {
+		logBrowserSteps(t, steps)
+		t.Fatalf("scripted screenshots run: %v %v %+v (%d steps)", err, stepsErr, res, len(steps))
+	}
+	for _, r := range append(append(steps[0].Results, steps[1].Results...), steps[2].Results...) {
+		if r.IsError || !strings.Contains(r.Text, "/note") {
+			t.Errorf("%s answered %+v", r.Member, r)
+		}
+		if shown := r.Member == "navigate" || r.Member == "screenshot"; shown != (r.ShotSeq != 0) {
+			t.Errorf("%s has screenshot %d", r.Member, r.ShotSeq)
+		}
+	}
+	if got := steps[2].Results[0].Text; !strings.Contains(got, "Saved hello Blue") || !strings.Contains(got, "Dialogs answered") {
+		t.Errorf("after the accepted dialog: %q", got)
+	}
+	if got := steps[3].Results; got[0].IsError || got[0].ShotSeq == 0 || !got[1].IsError || !strings.Contains(got[1].Text, "1280x800") || !got[2].IsError {
+		t.Errorf("a zoom, a point off the page and what follows it answered %+v", got)
+	}
+	if t.Failed() {
+		logBrowserSteps(t, steps)
+	}
+	t.Logf("scripted screenshots run: %d actions, act per turn %.2v s, %.1f s in all", res.Actions, res.ActS, res.AgentS)
+}
+
 // runModelBrowserRun gives a real model the errand. The person signs in and
 // approves the order when it asks; the shop's record says whether it did it.
-func runModelBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, session, key, confirm string) {
+func runModelBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, session, key, view, confirm string) {
 	t.Helper()
 	model := os.Getenv("FAAS_E2E_BROWSER_RUN_MODEL")
 	if model == "" {
@@ -293,14 +375,14 @@ func runModelBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, sessi
 	var helped []string
 	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: session, Model: model, MaxSteps: 40, TimeoutS: 600,
 		Goal: "At http://127.0.0.1:8090/ order three of the most expensive mug, in green. Tell me the order number and the total price.",
-		view: api.SandboxBrowserRunViewText, confirm: confirm, key: key,
+		view: view, confirm: confirm, key: key,
 		waiting: func(reason string) error {
 			helped = append(helped, reason)
 			return answerBrowserHelp(ctx, d, session, reason)
 		}})
 	steps, _ := d.agents.SandboxDesktopRunSteps(ctx, res.RunID)
 	logBrowserSteps(t, steps)
-	t.Logf("%s, confirm %s: %s in %.0f s (model %.0f s), %d steps, asked for %v, usage %+v, answer %q", model, confirm, res.State, res.AgentS, res.ModelS,
+	t.Logf("%s, view %s, confirm %s: %s in %.0f s (model %.0f s), %d steps, asked for %v, usage %+v, answer %q", model, view, confirm, res.State, res.AgentS, res.ModelS,
 		res.Steps, helped, res.Usage, res.Answer)
 	after := readBrowserShop(t, ctx, d, session)
 	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(after.Orders) != len(before.Orders)+1 {
@@ -359,10 +441,14 @@ func TestMetalBrowserRun(t *testing.T) {
 	d := newDesktopTool(t, ctx, h)
 	id := openBrowserShop(t, ctx, d)
 	runScriptedBrowserRun(t, ctx, d, id)
+	runScriptedScreenshotsRun(t, ctx, d, id)
 	logActionPhases(t, ctx, d, id)
 	if key != "" {
-		for _, confirm := range []string{api.SandboxBrowserRunConfirmAsk, api.SandboxBrowserRunConfirmNever} {
-			runModelBrowserRun(t, ctx, d, id, key, confirm)
+		for _, view := range api.SandboxBrowserRunViews {
+			for _, confirm := range api.SandboxBrowserRunConfirms {
+				// The shop is signed in after the first run.
+				runModelBrowserRun(t, ctx, d, id, key, view, confirm)
+			}
 		}
 	}
 	if _, err := d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+id, nil, http.StatusOK); err != nil {

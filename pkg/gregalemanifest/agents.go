@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionworkflow"
 )
 
 // AgentConfig is one hosted agent of the `agents` section
@@ -41,6 +42,12 @@ type AgentConfig struct {
 	ToolCalls             int                   `yaml:"tool_calls,omitempty"`
 	Deliver               []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
+	// KeepWorkspace keeps each finished run's files, so a new run can continue
+	// one (ADR-20261223080000).
+	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// ResultSchema is a JSON Schema, written as YAML, that a run's
+	// result.json must match (ADR-20261224190100).
+	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
@@ -83,8 +90,9 @@ type AgentTriggerConfig struct {
 	Timezone string         `yaml:"timezone,omitempty"`
 	Overlap  string         `yaml:"overlap,omitempty"`
 	Inputs   map[string]any `yaml:"inputs,omitempty"`
-	// GitHub is pull_request, for the Actions of Repository. Pull requests
-	// from forks are ignored unless Forks is set.
+	// GitHub is pull_request, for the Actions of Repository, or comment, for
+	// "@gregale <agent> <request>" on its pull requests. Pull requests from
+	// forks are ignored unless Forks is set.
 	GitHub     string   `yaml:"github,omitempty"`
 	Repository string   `yaml:"repository,omitempty"`
 	Actions    []string `yaml:"actions,omitempty"`
@@ -183,6 +191,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateDeliver(); err != nil {
 		return err
 	}
+	if _, err := a.ResultSchemaJSON(); err != nil {
+		return err
+	}
 	if _, err = a.AgentTriggers(); err != nil {
 		return err
 	}
@@ -264,10 +275,16 @@ func (t *AgentTriggerConfig) kind() (string, error) {
 func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigger, error) {
 	switch kind {
 	case api.AgentTriggerGitHub:
-		if t.GitHub != "pull_request" {
-			return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request", t.GitHub)
+		switch t.GitHub {
+		case "pull_request":
+			return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+		case "comment":
+			if t.Actions != nil {
+				return api.AgentTrigger{}, errors.New("a comment trigger takes no actions")
+			}
+			return api.NewAgentCommentTrigger(agent, n, t.Repository, t.Forks)
 		}
-		return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request or comment", t.GitHub)
 	case api.AgentTriggerWebhook:
 		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events)
 	}
@@ -299,19 +316,38 @@ func (a *AgentConfig) validateModels() error {
 	return nil
 }
 
+// ResultSchemaJSON is the result schema as JSON, checked; nil when the agent
+// has none.
+func (a *AgentConfig) ResultSchemaJSON() (json.RawMessage, error) {
+	if a.ResultSchema == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(a.ResultSchema)
+	if err != nil {
+		return nil, fmt.Errorf("result_schema: %w", err)
+	}
+	if len(raw) > api.AgentResultSchemaMaxBytes {
+		return nil, fmt.Errorf("result_schema has %d bytes; at most %d are allowed", len(raw), api.AgentResultSchemaMaxBytes)
+	}
+	if _, err := executionworkflow.CompileResultSchema(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func (a *AgentConfig) validateDeliver() error {
 	seen := map[string]bool{}
 	for i, d := range a.Deliver {
 		bucket := d.Type == api.AgentDeliveryBucket
 		switch {
-		case !bucket && d.Type != api.AgentDeliveryGitHubComment && d.Type != api.AgentDeliveryEmail:
-			return fmt.Errorf("deliver[%d].type must be %s, %s or %s", i, api.AgentDeliveryGitHubComment, api.AgentDeliveryBucket, api.AgentDeliveryEmail)
+		case !api.ValidAgentDeliveryType(d.Type):
+			return fmt.Errorf("deliver[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", "))
 		case seen[d.Type]:
 			return fmt.Errorf("deliver[%d]: an agent declares each delivery type once", i)
 		case bucket && d.Bucket == "":
 			return fmt.Errorf("deliver[%d].bucket must name one of the app's buckets", i)
 		case bucket && d.Field != "" || !bucket && (d.Bucket != "" || d.Prefix != ""):
-			return fmt.Errorf("deliver[%d]: field is for a comment or an email, bucket and prefix for a bucket", i)
+			return fmt.Errorf("deliver[%d]: a bucket takes bucket and prefix, and every other type field", i)
 		}
 		seen[d.Type] = true
 	}

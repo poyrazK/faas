@@ -788,6 +788,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Settlement, deferred later, runs first and turns the reservation
 		// into spend; this frees it when nothing settled.
 		defer h.releaseAgentRunSpend(context.WithoutCancel(ctx), decision.LeaseID, metricIntegrationID)
+		if !h.noteAgentRunAction(ctx, w, agentRun, modelCallActs(r, aiPlan, aiReq, batch != nil || realtime != realtimeNone)) {
+			return
+		}
 	}
 	if batch != nil {
 		// The batch's reservation is stored before the provider sees the
@@ -1185,6 +1188,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if aiObserver := observeAIResponse(integration, r, resp, cacheHit, aiReq, aiPlan); aiObserver != nil {
 		if agentRunGrant.RecordContent {
 			aiObserver.runCapture = newRunModelCapture(aiReq, resp.Header.Get("Content-Type"))
+		}
+		if agentRunGrant.TurnMessage != "" {
+			aiObserver.draft = h.conversationDraft(ctx, agentRun, agentRunGrant, aiReq, resp.Header.Get("Content-Type"))
+			defer aiObserver.draft.Close()
 		}
 		// Deferred so an aborted stream still settles the tokens it used.
 		defer h.settleAIUsage(ctx, integration, appID, aiSettlementFor(resp.StatusCode, responseCheck), aiObserver, dependencySpan, metricIntegrationID)

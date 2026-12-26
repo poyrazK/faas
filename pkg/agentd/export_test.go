@@ -9,6 +9,9 @@ import (
 // CloseOutcome exposes closeOutcome to the external tests.
 var CloseOutcome = closeOutcome
 
+// SavedReply exposes savedReply to the external tests.
+var SavedReply = savedReply
+
 // BrowserFormFrame exposes browserFormFrame to the external tests.
 var BrowserFormFrame = browserFormFrame
 
@@ -40,4 +43,9 @@ func DesktopRunGroupProgress(n int, res agentstore.SandboxActionResult) (int, in
 // (ADR-20261223230500), as the pump's worker does.
 func WorkBrowserRun(ctx context.Context, s *Sandboxes, store desktopRunStore, claim agentstore.SandboxClaim, r agentstore.ActingSandboxDesktopRun) {
 	s.workDesktopRun(ctx, store, &actionSession{ss: &session{claim: claim}}, r)
+}
+
+// SubscribeRequests exposes subscribeRequests to the external tests.
+func (s *Sandboxes) SubscribeRequests(ctx context.Context) (serve func()) {
+	return s.subscribeRequests(ctx)
 }

@@ -41,6 +41,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`guide`](#guide) | Task pages, or search commands and docs for a task in your own words |
 | [`release`](#release) | Inspect releases and control rollouts: canary, traffic, approvals |
 | [`preview`](#preview) | Manage pull-request preview environments |
+| [`environment`](#environment) | Manage project environments, promotions and rollbacks |
 | [`project`](#project) | Inspect and recover repository projects |
 | [`build`](#build) | Inspect builds, their provenance and SBOMs |
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
@@ -64,9 +65,14 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`ai`](#ai) | Configure the AI gateway |
 | [`realtime`](#realtime) | Manage realtime endpoints, channels and connections |
 | [`cron`](#cron) | Schedule requests and commands |
+| [`trigger`](#trigger) | Run apps from message brokers |
 | [`job`](#job) | Manage jobs that run to completion |
+| [`worker`](#worker) | Inspect and scale background worker pools |
 | [`workflow`](#workflow) | Manage durable workflows |
+| [`event`](#event) | Publish and send events, manage subscriptions and replays |
 | [`webhook`](#webhook) | Register webhooks and deliver events to them |
+| [`queue`](#queue) | Inspect and feed an app&#39;s queues |
+| [`dlq`](#dlq) | Inspect, replay or purge items that failed delivery |
 | [`metric`](#metric) | Show app metrics, request breakdowns and the service map |
 | [`debug`](#debug) | Inspect requests, traces, issues, profiles and regressions |
 | [`insight`](#insight) | Count product events, funnels and retention, by flag variant |
@@ -3578,6 +3584,434 @@ gregale preview delete pr-42-my-api
 ```
 
 
+## environment
+
+Manage project environments, promotions and rollbacks
+
+`gregale environment [<subcommand>]`
+
+### environment env
+
+Set, list or remove an environment&#39;s variables
+
+`gregale environment env <list|set|push|unset|history|version> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment env set shop staging API_TOKEN=s3cr3t
+gregale environment env set shop staging LOG_LEVEL=debug --plain
+gregale environment env push shop staging --file .env.staging
+gregale environment env list shop staging
+```
+
+Variables are sealed unless --plain; plain ones go into the configuration document and must be upper case. A key is one kind: writing the other kind replaces it.
+
+#### environment env list
+
+List sealed and plain variables
+
+`gregale environment env list <project-slug> <environment-slug>`
+
+#### environment env set
+
+Set variables, sealed unless plain
+
+`gregale environment env set [--plain] [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | store readable values in the configuration document |  |
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a dotenv file |  |
+
+#### environment env push
+
+Set variables from a dotenv file
+
+`gregale environment env push --file <PATH> [--plain] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | dotenv file | required |
+| `--plain` | store readable values in the configuration document |  |
+
+#### environment env unset
+
+Remove variables (sealed unless plain)
+
+`gregale environment env unset [--plain] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | remove plain variables from the configuration document |  |
+
+#### environment env history
+
+List configuration versions and the plain keys each changed
+
+`gregale environment env history [--limit <N>] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | most versions to list, newest first (1-100, default 20) |  |
+
+Examples:
+
+```sh
+gregale environment env history shop staging --limit 5
+```
+
+#### environment env version
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version <purge>`
+
+##### environment env version purge
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version purge [--yes] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale environment env version purge shop production STRIPE_SECRET_KEY --yes
+```
+
+### environment list
+
+List environments
+
+`gregale environment list <project-slug>`
+
+### environment create
+
+Create or clone an environment
+
+`gregale environment create [--from <ENV>] [--protected] [--share-resources] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | source environment to clone |  |
+| `--protected` | require a signed-in approval to promote into the environment |  |
+| `--share-resources` | explicitly share managed database and object-storage data |  |
+
+### environment delete
+
+Delete a non-production environment
+
+`gregale environment delete [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete, stopping and removing the environment&#39;s deployments; without it the command lists what would go |  |
+
+### environment branch
+
+Branch an environment; workloads start on first request
+
+`gregale environment branch [--from <ENV>] [--ttl <DURATION>] [--list] [--egress <MODE>] [--private-networks <MODE>] [--status] [--extend <DURATION>] [--reset] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | parent environment (default production) |  |
+| `--ttl <DURATION>` | time to live, 1h to 720h (default 168h; 24h at most on the Free plan) |  |
+| `--list` | list the parent&#39;s branches |  |
+| `--egress <MODE>` | live (default), contained or simulated |  |
+| `--private-networks <MODE>` | off (default) or join |  |
+| `--status` | show the branch&#39;s expiry, data, copies and workloads |  |
+| `--extend <DURATION>` | move the branch&#39;s expiry to this long from now |  |
+| `--reset` | make the branch again from its parent |  |
+
+Deleted at its TTL or with `environment delete`.
+
+`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.
+
+A branch lives at most 30 days after its creation, 7 with database copies, 24 hours on the Free plan; `--reset` starts a new lifetime and gives its workloads new URLs.
+
+### environment protect
+
+Protect an environment
+
+`gregale environment protect [--expires-in <DURATION>] [--notify <CHANNEL,...>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expires-in <DURATION>` | how long a held change waits for a decision, 1h to 336h, or default (72h) |  |
+| `--notify <CHANNEL,...>` | Slack or email channels told when a change is held, decided or expires; &#34;&#34; tells none |  |
+
+### environment unprotect
+
+Remove environment protection
+
+### environment change
+
+List and decide changes held in a protected environment
+
+A protected environment holds a developer&#39;s or API key&#39;s deploy, staged with no traffic, until an owner or admin approves it.
+
+#### environment change list
+
+List held changes, newest first
+
+`gregale environment change list <project-slug> <environment-slug>`
+
+#### environment change get
+
+Show a held change
+
+`gregale environment change get [--wait] [--timeout <DURATION>] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait` | wait until the change is decided or expires; exits 3 while still pending |  |
+| `--timeout <DURATION>` | with --wait, stop waiting after this long |  |
+
+#### environment change approve
+
+Approve a held change and start its release
+
+`gregale environment change approve [--comment <TEXT>] [--no-start] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you approve |  |
+| `--no-start` | approve without starting the held release |  |
+
+#### environment change reject
+
+Reject a held change
+
+`gregale environment change reject --comment <TEXT> <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you reject | required |
+
+### environment get
+
+Inspect the active graph and environment deployments
+
+### environment releases
+
+List live workload deployments
+
+### environment history
+
+List environment promotions
+
+`gregale environment history [--before <CURSOR>] [--cursor <CURSOR>] [--all] [--limit <N>] [--from <ENV>] [--postgres] [--status <STATUS>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--all` | walk every page |  |
+| `--limit <N>` | page size (1..100) |  |
+| `--from <ENV>` | source environment filter |  |
+| `--postgres` | include PostgreSQL capture and delivery history |  |
+| `--status <STATUS>` | running\|succeeded\|failed |  |
+
+### environment config
+
+Read or update environment configuration
+
+`gregale environment config <set|apply> <project-slug> <environment-slug>`
+
+#### environment config set
+
+Update environment configuration with optimistic hash checking
+
+`gregale environment config set [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+#### environment config apply
+
+Alias for config set
+
+`gregale environment config apply [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+### environment secrets
+
+List or change secrets shared by an environment&#39;s services
+
+`gregale environment secrets <set|rotate|unset> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment secrets shop production
+printf 'DATABASE_PASSWORD=%s\n' "$PW" | gregale environment secrets set shop production --from-stdin
+```
+
+Values are write-only.
+
+#### environment secrets set
+
+Set secrets shared by every service of an environment
+
+`gregale environment secrets set [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+Services receive them at their next boot unless they set the key themselves.
+
+#### environment secrets rotate
+
+Replace the values of existing shared secrets
+
+`gregale environment secrets rotate [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+#### environment secrets unset
+
+Remove shared secrets
+
+`gregale environment secrets unset <project-slug> <environment-slug> <KEY...>`
+
+### environment routes
+
+Manage environment routes
+
+### environment policies
+
+Manage environment policies
+
+### environment queues
+
+Read or replace a stage workload&#39;s queue definitions
+
+`gregale environment queues [get|set] [--file <PATH>] [--stdin] <get|set> <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | set reads this JSON file (choose --file or --stdin) |  |
+| `--stdin` | set reads JSON from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+Consumer activation is unavailable. Set takes JSON with expected_revision and bindings; [] removes all definitions.
+
+#### environment queues get
+
+Read queue definitions and their workload revision as JSON
+
+`gregale environment queues get <project> <stage> <workload>`
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+```
+
+#### environment queues set
+
+Replace queue definitions from JSON
+
+`gregale environment queues set [--file <PATH>] [--stdin] <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON queue configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON queue configuration from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+The JSON contains expected_revision and bindings; [] removes all stage bindings.
+
+### environment diff
+
+Compare environments
+
+Examples:
+
+```sh
+gregale environment diff staging production
+gregale environment diff shop --from staging --to production
+```
+
+Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] with the linked project as the default.
+
+### environment promote
+
+Promote workloads or choose environments interactively
+
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--interactive` | choose source and destination, review changes, confirm, and follow progress |  |
+| `--from <ENV>` | source environment (required unless interactive) |  |
+| `--to <ENV>` | target environment (required unless interactive) |  |
+| `--override-freeze <REASON>` | promote into production during a deploy freeze; the reason is audited |  |
+| `--skip-release-command` | promote although the target does not run the services&#39; release commands |  |
+| `--yes` | confirm the promotion |  |
+| `--idempotency-key <KEY>` | stable key for retrying this promotion |  |
+| `--wait` | wait for the promotion to reach a terminal status |  |
+| `--progress` | print promotion transitions while waiting (human output only) |  |
+| `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--dry-run` | plan the promotion without running it |  |
+
+Examples:
+
+```sh
+gregale environment promote my-project --interactive
+```
+
+### environment status
+
+Inspect a promotion
+
+### environment rollback
+
+Roll back a promotion
+
+`gregale environment rollback --to <ENV> [--yes] [--idempotency-key <KEY>] <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+| `--yes` | confirm the rollback |  |
+| `--idempotency-key <KEY>` | stable key for retrying this rollback |  |
+
+
 ## project
 
 Inspect and recover repository projects
@@ -5702,6 +6136,29 @@ gregale sandbox session workspace undo $SANDBOX_ID --receipt receipt.json --idem
 
 A changed file blocks the batch. Check per-file results if rollback is partial.
 
+#### sandbox session token
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token <create>`
+
+##### sandbox session token create
+
+Mint a private port&#39;s preview token carrying your data about a user
+
+`gregale sandbox session token create [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
+| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
+
+Examples:
+
+```sh
+gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
+```
+
 #### sandbox session create
 
 Queue one or more identical sessions as one all-or-nothing batch
@@ -6032,23 +6489,6 @@ Show one session
 
 `gregale sandbox session get <id>`
 
-#### sandbox session preview-token
-
-Mint a private port&#39;s preview token carrying your data about a user
-
-`gregale sandbox session preview-token [--user-data <JSON>] [--ttl <DURATION>] <id> <port>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--user-data <JSON>` | JSON object the port&#39;s app reads from the Gregale-Preview-User-Data header |  |
-| `--ttl <DURATION>` | how long the token lasts, at most 1h (default 1h) |  |
-
-Examples:
-
-```sh
-gregale sandbox session preview-token $SANDBOX_ID 3000 --user-data '{"user_id":"u_42"}' --ttl 15m
-```
-
 #### sandbox session usage
 
 Show a session&#39;s measured use and cost, or the account&#39;s sandbox use by label
@@ -6096,10 +6536,11 @@ With a handle, a running command returns status only unless you pass --live. Com
 
 Pause a persistent session, keeping its memory and /workspace
 
-`gregale sandbox session pause [--no-wait] [--wait-timeout <D>] <id>`
+`gregale sandbox session pause [--mode <MODE>] [--no-wait] [--wait-timeout <D>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--mode <MODE>` | full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume | one of `full` · `filesystem` |
 | `--no-wait` | ask and return without waiting |  |
 | `--wait-timeout <D>` | maximum time to wait |  |
 
@@ -6131,6 +6572,30 @@ Examples:
 ```sh
 gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 ```
+
+#### sandbox session transfer
+
+Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
+
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-dir <WORKSPACE_DIRECTORY>` | directory to read in the first session (default /workspace) |  |
+| `--to-dir <WORKSPACE_DIRECTORY>` | directory to change in the second session (default: --from-dir) |  |
+| `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
+| `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
+| `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--dry-run` | print what would change without changing anything |  |
+
+Examples:
+
+```sh
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
+```
+
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
 
 #### sandbox session watch
 
@@ -6558,7 +7023,7 @@ Delete a definition and all its revisions
 
 #### sandbox job trigger
 
-Run a saved definition on pull requests and pushes
+Run a saved definition on pull requests, pushes and a schedule
 
 `gregale sandbox job trigger <get|set|delete>`
 
@@ -6570,27 +7035,35 @@ Show a definition&#39;s trigger
 
 ##### sandbox job trigger set
 
-Run a definition on a repository&#39;s pull requests and pushes
+Run a definition on a repository&#39;s pull requests, pushes and a schedule
 
-`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--no-pull-requests] [--install-id <ID>]`
+`gregale sandbox job trigger set <definition> --repo <OWNER/REPO> [--base <BRANCH>]... [--push <BRANCH>]... [--schedule <CRON>] [--schedule-branch <BRANCH>] [--timezone <ZONE>] [--no-pull-requests] [--matrix <NAME=VALUE,VALUE>]... [--workflow <NAME>] [--install-id <ID>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--repo <OWNER/REPO>` | connected GitHub repository | required |
 | `--base <BRANCH>` | run only for pull requests into this branch (default every branch) |  |
 | `--push <BRANCH>` | also run on pushes to this branch |  |
-| `--no-pull-requests` | run only on pushes |  |
+| `--schedule <CRON>` | also run at these times, as a cron expression |  |
+| `--schedule-branch <BRANCH>` | branch that the schedule tests |  |
+| `--timezone <ZONE>` | IANA timezone of the schedule (default UTC) |  |
+| `--no-pull-requests` | do not run on pull requests |  |
+| `--matrix <NAME=VALUE,VALUE>` | run one job per value of this environment variable, for every combination |  |
+| `--workflow <NAME>` | run this stored workflow of sandbox stages instead of the definition alone |  |
 | `--install-id <ID>` | GitHub App installation to use |  |
 
 Examples:
 
 ```sh
 gregale sandbox job trigger set ci --repo acme/api --base main --push main
+gregale sandbox job trigger set nightly --repo acme/api --no-pull-requests --schedule "0 3 * * *" --schedule-branch main
+gregale sandbox job trigger set ci --repo acme/api --matrix SHARD=1,2,3,4
+gregale sandbox job trigger set unit-tests --repo acme/api --workflow ci
 ```
 
 ##### sandbox job trigger delete
 
-Stop running a definition on GitHub events
+Stop running a definition on its own
 
 `gregale sandbox job trigger delete <definition>`
 
@@ -7330,6 +7803,46 @@ gregale sandbox egress address list --json
 ```
 
 A session created with --static-egress shared leaves from one of the shared addresses, so allow all of them, IPv4 and IPv6. If the list has no IPv6 address, connect to an allowlisted host over IPv4. Other customers&#39; sandboxes leave from them too: keep your own authentication in place.
+
+### sandbox preview
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+#### sandbox preview policy
+
+Read or change which IP addresses may reach the account&#39;s sandbox ports
+
+`gregale sandbox preview policy <get|set|clear>`
+
+##### sandbox preview policy get
+
+Show the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy get`
+
+##### sandbox preview policy set
+
+Replace the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy set [--allow-ip <RANGE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow-ip <RANGE>` | an IPv4 or IPv6 address or CIDR range that may reach sandbox ports (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox preview policy set --allow-ip 203.0.113.0/24 --allow-ip 2001:db8:12::/48
+```
+
+The list replaces the old one and holds on every preview link, live view, desktop and public TCP port, running sessions included. A private port still needs its token. A port&#39;s own allowed_ips can narrow this list, not widen it. List both the IPv4 and IPv6 ranges of a network. Paid plans only.
+
+##### sandbox preview policy clear
+
+Remove the account&#39;s sandbox IP allowlist
+
+`gregale sandbox preview policy clear`
 
 ### sandbox sdk
 
@@ -15377,7 +15890,7 @@ List, create or revoke tokens; a token acts as the app.
 
 ### ai studies
 
-Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+Compare two AI routes by what an app&#39;s tasks cost and how they end (beta)
 
 `gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
 
@@ -15401,9 +15914,9 @@ show prints both arms and a recommendation.
 
 ### ai task-canaries
 
-Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+Send a measured share of an app&#39;s tasks to a second AI route (beta)
 
-`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--ci-run <ID>] [--ci-suite <NAME>] [--ci-version <N>] [--ci-file <PATH>] [--ci-digest <SHA256>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -15421,8 +15934,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
 | `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
 | `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
-| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
-| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--ci-run <ID>` | launch: the numeric ID of the CI run that passed the fixture suite, as evidence |  |
+| `--ci-suite <NAME>` | launch: the fixture suite approved with ai dev approve |  |
+| `--ci-version <N>` | launch: the approved suite version |  |
+| `--ci-file <PATH>` | launch: the suite&#39;s fixture file to take the SHA-256 of |  |
+| `--ci-digest <SHA256>` | launch: the SHA-256 of the suite&#39;s fixture file, in hex |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose (private testing) |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required (private testing) |  |
 | `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
 | `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
 | `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
@@ -15430,13 +15948,13 @@ Send a measured share of an app&#39;s tasks to a second AI route (internal opt-i
 | `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
 | `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
 
-plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+plan forecasts the sample and spend and starts nothing; it is in private testing. launch is your approval to send measured tasks to the candidate route.
 
 show prints the review; promote needs the --revision that review printed.
 
 ### ai dev
 
-Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (beta)
 
 `gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
 
@@ -15877,6 +16395,140 @@ Cancel a command-cron run, or a one-off request
 | `--app <SLUG>` | with a one-off request, require it to belong to this app |  |
 
 With one id, cancels a one-off request made with --at or --in; --app then requires it to belong to that app.
+
+
+## trigger
+
+Run apps from message brokers
+
+`gregale trigger [<subcommand>]`
+
+### trigger dlq
+
+List dead-letter records
+
+`gregale trigger dlq [list] [--reason <REASON>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--reason <REASON>` | filter by dead-letter reason |  |
+
+#### trigger dlq list
+
+List dead-letter records
+
+`gregale trigger dlq list [--reason <REASON>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--reason <REASON>` | filter by dead-letter reason |  |
+
+### trigger list
+
+List triggers
+
+`gregale trigger list [--app <slug>] [--kind <value>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | filter to an app slug |  |
+| `--kind <value>` | filter by trigger kind | one of `kafka` · `nats` · `redis_streams` · `sqs_compat` · `queue` · `realtime` |
+
+### trigger get
+
+Show one trigger
+
+`gregale trigger get <id>`
+
+### trigger create
+
+Create a broker trigger
+
+`gregale trigger create --app <slug> --kind <kind> [--slug <slug>] [--config <JSON>] [--enabled] [--disabled] [--batch-size <N>] [--batch-window-ms <N>] [--max-attempts <N>] [--payload-max-bytes <N>] [--broker-poison-strategy <commit|seek-to-offset>] [--delivery <record|batch>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug | required |
+| `--kind <kind>` | trigger kind | required; one of `kafka` · `nats` · `redis_streams` · `queue` · `realtime` |
+| `--slug <slug>` | trigger slug |  |
+| `--config <JSON>` | JSON config (inline \| @file \| -) |  |
+| `--enabled` | enable the trigger |  |
+| `--disabled` | disable the trigger |  |
+| `--batch-size <N>` | maximum records per dispatch batch |  |
+| `--batch-window-ms <N>` | accepted but not applied: a batch is what one poll returns |  |
+| `--max-attempts <N>` | maximum delivery attempts |  |
+| `--payload-max-bytes <N>` | maximum broker payload size |  |
+| `--broker-poison-strategy <commit|seek-to-offset>` | kafka poison strategy | one of `commit` · `seek-to-offset` |
+| `--delivery <record|batch>` | one invocation per record or per dispatch batch | one of `record` · `batch` |
+
+### trigger update
+
+Update one trigger
+
+`gregale trigger update [--enabled] [--disabled] [--config <JSON>] [--batch-size <N>] [--batch-window-ms <N>] [--max-attempts <N>] [--payload-max-bytes <N>] [--broker-poison-strategy <commit|seek-to-offset>] [--delivery <record|batch>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--enabled` | enable the trigger |  |
+| `--disabled` | disable the trigger |  |
+| `--config <JSON>` | replace JSON config (inline \| @file \| -) |  |
+| `--batch-size <N>` | maximum records per dispatch batch |  |
+| `--batch-window-ms <N>` | accepted but not applied: a batch is what one poll returns |  |
+| `--max-attempts <N>` | maximum delivery attempts |  |
+| `--payload-max-bytes <N>` | maximum broker payload size |  |
+| `--broker-poison-strategy <commit|seek-to-offset>` | kafka poison strategy | one of `commit` · `seek-to-offset` |
+| `--delivery <record|batch>` | one invocation per record or per dispatch batch | one of `record` · `batch` |
+
+### trigger delete
+
+Delete one trigger
+
+`gregale trigger delete [--quiet] [--yes] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--quiet` | skip the typed confirmation (for scripts) |  |
+| `--yes` | confirm trigger deletion without prompting |  |
+
+### trigger pause
+
+Disable one trigger
+
+`gregale trigger pause <id>`
+
+### trigger resume
+
+Enable one trigger
+
+`gregale trigger resume <id>`
+
+### trigger records
+
+List recent trigger records
+
+`gregale trigger records [--state <STATE>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | filter by record state | one of `pending` · `claimed` · `succeeded` · `retry` · `dead_letter` · `superseded` |
+
+### trigger retry
+
+Re-drive one trigger record
+
+`gregale trigger retry <trigger-id> <record-id>`
+
+### trigger drop
+
+Drop one trigger record
+
+`gregale trigger drop <trigger-id> <record-id>`
+
+### trigger metrics
+
+Show per-state trigger metrics
+
+`gregale trigger metrics <id>`
 
 
 ## job
@@ -16578,6 +17230,62 @@ Examples:
 ```sh
 gregale job registry rm --interactive
 ```
+
+
+## worker
+
+Inspect and scale background worker pools
+
+`gregale worker [<subcommand>] [<slug>]`
+
+### worker list
+
+List background worker pools, or one pool by app
+
+`gregale worker list [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | list only this app&#39;s worker pool |  |
+
+### worker status
+
+Show real-time status and autoscaling for a worker pool
+
+`gregale worker status [--app <slug>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (optional; defaults to linked context) |  |
+
+### worker logs
+
+Tail logs for a background worker pool
+
+`gregale worker logs [--follow] [--grep <SUBSTR>] [--since <RFC3339>] [--level <LEVEL>] [<app>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | follow new log lines |  |
+| `--grep <SUBSTR>` | filter log lines by substring |  |
+| `--since <RFC3339>` | filter log lines after timestamp |  |
+| `--level <LEVEL>` | filter log lines by level (info\|warn\|error) |  |
+
+### worker scale
+
+Adjust scaling bounds and graceful drain for a worker pool
+
+`gregale worker scale [--min <N>] [--max <N>] [--target <N>] [--metric <METRIC>] [--name <CUSTOM_METRIC>] [--drain-timeout <DURATION>] [--stop-signal <SIG>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--min <N>` | min worker replicas (0 = scale-to-zero) |  |
+| `--max <N>` | max worker replicas |  |
+| `--target <N>` | target backlog per worker |  |
+| `--metric <METRIC>` | autoscaling metric (queue_lag \| queue_depth \| custom) |  |
+| `--name <CUSTOM_METRIC>` | custom metric name (required with --metric custom) |  |
+| `--drain-timeout <DURATION>` | shutdown grace duration (e.g. 90s, 2m) |  |
+| `--stop-signal <SIG>` | stop signal (e.g. SIGTERM, SIGINT, SIGQUIT) |  |
 
 
 ## workflow
@@ -17890,6 +18598,365 @@ gregale workflow events RUN_ID approved --payload-file -
 ```
 
 
+## event
+
+Publish and send events, manage subscriptions and replays
+
+`gregale event [<subcommand>]`
+
+### event subscription
+
+list · health
+
+#### event subscription list
+
+List manifest subscriptions and keyed ordering status
+
+`gregale event subscription list <app>`
+
+#### event subscription health
+
+Inspect consumer backlog, routing rates, latency, and pause duration
+
+`gregale event subscription health [--window <WINDOW>] [--view <delivery|execution>] <app> <subscription-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--window <WINDOW>` | 5m\|15m\|1h\|6h\|24h |  |
+| `--view <delivery|execution>` | delivery: show routing, executions, retry jobs and blockers (with it, 40 more flags: see gregale event subscription health --view delivery --help); execution: show executions, handler outcomes and retry-job health |  |
+
+### event subscription-version
+
+get · set · reset
+
+#### event subscription-version get
+
+Inspect schema version selection
+
+`gregale event subscription-version get <app> <subscription-id>`
+
+#### event subscription-version set
+
+Select schema versions for future events
+
+`gregale event subscription-version set [--versions <v1,v2>] [--yes] <app> <subscription-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--versions <v1,v2>` | up to 16 unique version identifiers |  |
+| `--yes` | confirm selection |  |
+
+#### event subscription-version reset
+
+Accept all schema versions for future events
+
+`gregale event subscription-version reset [--yes] <app> <subscription-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm reset |  |
+
+### event backfill
+
+Deliver retained events to a subscription again, and track the jobs
+
+#### event backfill create
+
+Create a durable bounded delivery job for matching retained events
+
+`gregale event backfill create [--allow-expired] --subscription-id <UUID> --since <RFC3339> --until <RFC3339> --yes [--dry-run] [--workflow-name <WORKFLOW-NAME>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow-expired` | explicitly bypass captured delivery age |  |
+| `--subscription-id <UUID>` | target ordinary application subscription UUID | required |
+| `--since <RFC3339>` | inclusive platform acceptance timestamp (also --from) | required |
+| `--until <RFC3339>` | exclusive platform acceptance timestamp | required |
+| `--yes` | confirm that matching historical events may invoke this consumer | required |
+| `--dry-run` | show what it would deliver without delivering (with it: --after, --limit) |  |
+| `--workflow-name <WORKFLOW-NAME>` | start runs of this event-triggered workflow for past events |  |
+
+#### event backfill get
+
+Read durable event backfill progress
+
+`gregale event backfill get <job-id>`
+
+#### event backfill items
+
+Inspect paginated per-envelope outcomes for a backfill job
+
+`gregale event backfill items [--state <STATE>] [--limit <N>] [--cursor <CURSOR>] <job-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--state <STATE>` | filter by a routing outcome state |  |
+| `--limit <N>` | items per page (1..100; default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor; keep job and state unchanged (also --after) |  |
+
+#### event backfill retry
+
+Retry a bounded batch of failed backfill deliveries
+
+`gregale event backfill retry [--limit <N>] --yes <job-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | failed routing recipients to requeue (1..100; default 100) |  |
+| `--yes` | confirm requeueing failed event deliveries | required |
+
+#### event backfill cancel
+
+Cancel a running backfill; admitted deliveries finish
+
+`gregale event backfill cancel --yes <job-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm dropping the job&#39;s undelivered events | required |
+
+### event delivery
+
+Inspect, replay, or acknowledge a local delivery health alert queue
+
+#### event delivery alerts
+
+Inspect, replay, or acknowledge a local delivery health alert queue
+
+`gregale event delivery alerts [--checkpoint <PATH>] [--replay] [--ack-alerts <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--checkpoint <PATH>` | delivery health checkpoint |  |
+| `--replay` | replay pending JSON lines |  |
+| `--ack-alerts <PATH>` | exact acknowledgements JSON |  |
+
+### event publication
+
+get · verify
+
+#### event publication get
+
+Reconcile retained publication and consumer evidence
+
+`gregale event publication get [--expected-accepted-at <RFC3339>] [--key <KEY>] [--after <CURSOR>] [--limit <N>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expected-accepted-at <RFC3339>` | Pin the exact accepted_at from the saved receipt |  |
+| `--key <KEY>` | Original exact application producer key |  |
+| `--after <CURSOR>` | Continue the recipient evidence page |  |
+| `--limit <N>` | Recipients per page (1..200; default 100) |  |
+
+Examples:
+
+```sh
+gregale event publication get my-app --key order-123-created --json
+```
+
+Does not submit an event.
+
+#### event publication verify
+
+Compare a publish file with retained content without publishing
+
+`gregale event publication verify [--expected-accepted-at <RFC3339>] [--file <PATH>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expected-accepted-at <RFC3339>` | Pin the exact accepted_at from the saved receipt |  |
+| `--file <PATH>` | Original publish JSON with key, type and data |  |
+
+Examples:
+
+```sh
+gregale event publication verify my-app --file event.json --json
+```
+
+### event fanout
+
+Inspect immutable routing outcomes and replay history for one event
+
+#### event fanout history
+
+Inspect immutable routing outcomes and replay history for one event
+
+`gregale event fanout history --event-source <SOURCE> --event-id <ID> [--subscription-id <ID>] [--before <CURSOR>] [--cursor <CURSOR>] [--all] [--limit <N>] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--event-source <SOURCE>` | published event source | required |
+| `--event-id <ID>` | published event id | required |
+| `--subscription-id <ID>` | narrow history to one recipient |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+| `--limit <N>` | max history rows (1..200) |  |
+
+### event schema
+
+Preview schema version coverage and validate payload samples
+
+#### event schema check
+
+Preview schema version coverage and validate payload samples
+
+`gregale event schema check --version <VERSION> [--schema <JSON|@FILE|->] [--samples <JSON|@FILE|->] [--from <RFC3339>] [--until <RFC3339>] [--retained-limit <N>] <source> <type>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <VERSION>` | proposed or registered version | required |
+| `--schema <JSON|@FILE|->` | proposed schema; omitted uses registry |  |
+| `--samples <JSON|@FILE|->` | array of event data samples |  |
+| `--from <RFC3339>` | retained acceptance start |  |
+| `--until <RFC3339>` | exclusive retained acceptance end |  |
+| `--retained-limit <N>` | 1..100 matching payloads; default 100 |  |
+
+### event test
+
+Test local event subscriptions against JSON fixtures offline
+
+`gregale event test --fixtures <PATH> [--manifest <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--fixtures <PATH>` | JSON file of named events and their expected routing outcomes | required |
+| `--manifest <PATH>` | manifest path (defaults to gregale.yaml, gregale.yml or gregale.toml in the current directory) |  |
+
+Examples:
+
+```sh
+gregale event test --fixtures fixtures/events.json
+```
+
+### event retention
+
+Inspect receipt expiry, backfill holds and account storage
+
+`gregale event retention [--source <SOURCE>] [--app <APP>] [--window <DURATION>] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source <SOURCE>` | exact event source |  |
+| `--app <APP>` | receipt application filter; storage remains account-wide |  |
+| `--window <DURATION>` | expiry lookahead (1s..720h; default 24h) |  |
+| `--limit <N>` | maximum sampled receipts (1..100) |  |
+
+### event publish
+
+Publish one event
+
+`gregale event publish [--id <ID>] [--source <SOURCE>] [--type <TYPE>] --data <J|@file|-> [--time <RFC3339>] [--dry-run] [--app <APP>] [--file <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--id <ID>` | stable event id (generated when omitted) |  |
+| `--source <SOURCE>` | event source (or first positional argument) |  |
+| `--type <TYPE>` | event type (or second positional argument) |  |
+| `--data <J|@file|->` | JSON event data (inline \| @file \| -) | required |
+| `--time <RFC3339>` | event time (RFC3339; defaults to server time) |  |
+| `--dry-run` | show where the event would route without publishing it |  |
+| `--app <APP>` | publish the --file event as this app (with it: --file) |  |
+| `--file <FILE>` | publish a JSONL batch (- reads stdin) |  |
+
+SOURCE and TYPE can be positional; the ID is generated by default.
+
+### event backlog
+
+Discover waiting event consumers and recipient counts
+
+`gregale event backlog [--app <APP>] [--subscription-id <ID>] [--consumer-kind <KIND>] [--origin <ORIGIN>] [--state <STATE>] [--waiting-reason <REASON>] [--capacity-scope <SCOPE>] [--min-age <DURATION>] [--cursor <CURSOR>] [--consumers-after <CURSOR>] [--limit <N>] [--consumer-limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | filter by owned app slug |  |
+| `--subscription-id <ID>` | filter by captured or backfilled recipient identifier |  |
+| `--consumer-kind <KIND>` | application or workflow |  |
+| `--origin <ORIGIN>` | acceptance or backfill |  |
+| `--state <STATE>` | pending or processing |  |
+| `--waiting-reason <REASON>` | filter by waiting reason, e.g. ordering_blocked |  |
+| `--capacity-scope <SCOPE>` | consumer, app or account |  |
+| `--min-age <DURATION>` | minimum acceptance age in whole seconds (e.g. 10m) |  |
+| `--cursor <CURSOR>` | opaque recipient continuation cursor (also --after) |  |
+| `--consumers-after <CURSOR>` | opaque consumer continuation cursor |  |
+| `--limit <N>` | recipients per page (1..200, default 100) |  |
+| `--consumer-limit <N>` | consumers per page (1..200, default 100) |  |
+
+### event get
+
+Inspect event routing, execution and replay recovery
+
+`gregale event get --source <SOURCE> --id <ID> [--subscription <SUB>] [--cursor <CURSOR>] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source <SOURCE>` | published event source | required |
+| `--id <ID>` | published event id | required |
+| `--subscription <SUB>` | list retained handler replays for one captured recipient |  |
+| `--cursor <CURSOR>` | opaque next_after cursor for recipients or replays (also --after) |  |
+| `--limit <N>` | max recipients or replays (1..200, default 100) |  |
+
+### event recover
+
+Recover one event consumer using its current receipt action
+
+`gregale event recover --source <SOURCE> --id <ID> --subscription <SUB> [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source <SOURCE>` | published event source | required |
+| `--id <ID>` | published event id | required |
+| `--subscription <SUB>` | captured recipient identifier | required |
+| `--dry-run` | show recovery availability and action without replaying |  |
+
+### event attempts
+
+Inspect retained handler attempts, including retries and replay
+
+`gregale event attempts --source <SOURCE> --id <ID> --subscription <SUB> [--cursor <CURSOR>] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source <SOURCE>` | published event source | required |
+| `--id <ID>` | published event id | required |
+| `--subscription <SUB>` | captured recipient identifier | required |
+| `--cursor <CURSOR>` | opaque next_after attempt cursor (also --after) |  |
+| `--limit <N>` | max attempts (1..200, default 100) |  |
+
+### event deliveries
+
+Inspect event deliveries, replays, and pre-invocation fanout failures
+
+`gregale event deliveries [--event-source <SOURCE>] [--event-id <ID>] [--state <STATE>] [--cursor <CURSOR>] [--fanout-before <CURSOR>] [--limit <N>] [--all] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--event-source <SOURCE>` | narrow event filter to one published source; requires --event-id |  |
+| `--event-id <ID>` | filter by published event id |  |
+| `--state <STATE>` | filter by delivery state; failed includes recipient fanout failures |  |
+| `--cursor <CURSOR>` | pagination cursor (also --before) |  |
+| `--fanout-before <CURSOR>` | pre-invocation failure pagination cursor |  |
+| `--limit <N>` | page size per stream (1..200, default 20) |  |
+| `--all` | walk both streams with independent cursors |  |
+
+### event replay
+
+Retry one terminal pre-invocation recipient failure
+
+`gregale event replay [--expected-accepted-at <RFC3339>] [--expected-generation <N>] [--allow-expired] --event-id <ID> --event-source <SOURCE> --subscription-id <ID> <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expected-accepted-at <RFC3339>` | guard original acceptance in replay transaction |  |
+| `--expected-generation <N>` | guard routing generation; requires expected-accepted-at |  |
+| `--allow-expired` | explicitly bypass captured delivery age |  |
+| `--event-id <ID>` | published event id | required |
+| `--event-source <SOURCE>` | published event source | required |
+| `--subscription-id <ID>` | failed subscription id | required |
+
+Uses the event identity and subscription ID from events deliveries.
+
+
 ## webhook
 
 Register webhooks and deliver events to them
@@ -18143,6 +19210,254 @@ Delete an endpoint; its URL then answers 404
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked one) |  |
 | `--yes` | accepted for consistency; delete does not prompt |  |
+
+
+## queue
+
+Inspect and feed an app&#39;s queues
+
+`gregale queue [<subcommand>]`
+
+### queue watch
+
+Tail the wake queue
+
+`gregale queue watch [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue dlq
+
+List a queue&#39;s dead-lettered messages and send them again
+
+#### queue dlq list
+
+Inspect the dead-letter queue
+
+`gregale queue dlq list [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+#### queue dlq replay
+
+Send a dead-lettered queue message again
+
+`gregale queue dlq replay [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue send
+
+Send a message to an app&#39;s queue
+
+`gregale queue send [--app <SLUG>] [--payload <J>] [--queue-name <QUEUE>] [--env <ENV>] [--work-policy <NAME>] [--work-key <JSON>] [--work-fairness-key <JSON>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--payload <J>` | JSON payload (inline \| @file \| -) |  |
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--env <ENV>` | registered project environment with an enabled queue binding (also --environment) |  |
+| `--work-policy <NAME>` | named work policy for an unnamed queue |  |
+| `--work-key <JSON>` | JSON scalar identifying related work |  |
+| `--work-fairness-key <JSON>` | JSON scalar shared by related work keys |  |
+
+### queue receive
+
+Wait for the next processed message&#39;s result
+
+`gregale queue receive [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Pending messages go to the app, not here.
+
+### queue state
+
+Show queue state
+
+`gregale queue state [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue status
+
+Show queue depth, scaling, bindings, and liveness
+
+`gregale queue status [--app <SLUG>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+### queue peek
+
+Peek at pending messages
+
+`gregale queue peek [--app <SLUG>] [--limit <N>] [--cursor <CURSOR>] [--before <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--limit <N>` | page size (1..100, default 50) |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--all` | walk every page using --limit and --cursor |  |
+
+### queue ack
+
+Acknowledge a processed message&#39;s result
+
+`gregale queue ack [--app <SLUG>] <slug> <row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+
+Refused for a message that is still pending.
+
+### queue setup
+
+Configure a simple push workload with queue-depth scaling
+
+`gregale queue setup [--queue-name <QUEUE>] [--target-depth <N>] [--max-concurrency <N>] [--max-attempts <N>] [--retry-base-seconds <N>] [--retry-max-seconds <N>] [--retry-jitter-seconds <N>] [--force] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | logical queue name |  |
+| `--target-depth <N>` | messages per worker before scaling out |  |
+| `--max-concurrency <N>` | maximum concurrent deliveries across the worker pool (default: keep the current value; 10 for a new binding) |  |
+| `--max-attempts <N>` | maximum delivery attempts (0 uses the plan default) |  |
+| `--retry-base-seconds <N>` | base retry delay in seconds |  |
+| `--retry-max-seconds <N>` | maximum retry delay in seconds |  |
+| `--retry-jitter-seconds <N>` | retry jitter in seconds (0..1) |  |
+| `--force` | replace an existing default binding on another queue |  |
+
+### queue bindings
+
+Manage queue bindings
+
+#### queue bindings list
+
+List app queue bindings
+
+`gregale queue bindings list [--include-retired] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--include-retired` | include retained binding UUIDs for reviewed recovery |  |
+
+#### queue bindings create
+
+Bind the app to a queue
+
+`gregale queue bindings create --name <NAME> --queue-name <QUEUE> [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | binding name | required |
+| `--queue-name <QUEUE>` | queue to bind | required |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+
+#### queue bindings update
+
+Update a queue binding
+
+`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--queue-name <QUEUE>` | queue to bind |  |
+| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--max-concurrency <N>` | maximum concurrent deliveries |  |
+| `--enabled <BOOL>` | turn delivery on or off | one of `true` · `false` |
+
+#### queue bindings rm
+
+Retire a queue binding
+
+`gregale queue bindings rm <slug> <binding-id>`
+
+
+## dlq
+
+Inspect, replay or purge items that failed delivery
+
+`gregale dlq [<subcommand>] <app> [<event-id>]`
+
+### dlq list
+
+List an app&#39;s dead letters from every source
+
+`gregale dlq list [--limit <N>] [--cursor <ID>] [--source <SOURCE>] [--trigger <ID>] [--unreplayed] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | max events (1..200) |  |
+| `--cursor <ID>` | pagination cursor (also --before) |  |
+| `--source <SOURCE>` | only this source | one of `invocation` · `trigger` · `webhook` |
+| `--trigger <ID>` | only dead letters from this trigger |  |
+| `--unreplayed` | hide events already replayed (by dlq replay or webhook retry) |  |
+
+Examples:
+
+```sh
+gregale dlq list my-api
+gregale dlq list my-api --source trigger
+gregale dlq list my-api --trigger <trigger-id>
+```
+
+--source and --trigger filter each page; when a filtered page is empty, later pages may still match.
+
+### dlq get
+
+Inspect one dead-letter event
+
+`gregale dlq get <app> <event-id>`
+
+### dlq replay
+
+Replay one event, or all of them
+
+`gregale dlq replay [--all] [--limit <N>] <app> [<event-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--all` | replay pending events |  |
+| `--limit <N>` | maximum events (1..200) |  |
+
+Use --all for every event.
+
+### dlq purge
+
+Purge one event, or all of them
+
+`gregale dlq purge [--all] [--yes] [--limit <N>] <app> [<event-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--all` | purge all events (asks for typed confirmation) |  |
+| `--yes` | skip the --all confirmation (for scripts) |  |
+| `--limit <N>` | page size (1..200) |  |
+
+Use --all for every event.
 
 
 ## metric
@@ -20331,14 +21646,14 @@ List alert rules
 
 Add an alert rule
 
-`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
+`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--agent <NAME>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked app) |  |
 | `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -20348,13 +21663,14 @@ Add an alert rule
 | `--failure-source <SOURCE>` | any\|cron\|queue\|delayed_task\|async_invoke\|inbound_webhook |  |
 | `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
 | `--cron <CRON_ID>` | with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list) |  |
+| `--agent <NAME>` | with --metric agent_run_failures or agent_missed_runs: watch only this agent |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
 | `--log-query <FILTERS>` | Log search filters to count, e.g. level=error&amp;q=timeout; with --metric log_search_matches |  |
 | `--saved-search <NAME>` | Copy a saved log search&#39;s filters; with --metric log_search_matches |  |
-| `--slo <SLO_ID>` | SLO id for slo_budget_burn or slo_budget_remaining_pct |  |
-| `--synthetic-check <CHECK_ID>` | synthetic check id for synthetic_check_* metrics |  |
+| `--slo <SLO_ID>` | SLO id or name for slo_budget_burn or slo_budget_remaining_pct |  |
+| `--synthetic-check <CHECK_ID>` | synthetic check id or name for synthetic_check_* metrics |  |
 | `--webhook-url <URL>` | http(s) webhook URL (https recommended: deliveries are signed, not encrypted); required unless --channel |  |
 | `--action <ACTION>` | alert action | one of `webhook` · `rollback` · `demote` · `promote` |
 | `--post-deploy-rollback-window <duration>` | completed-release rollback window (0 off; up to 1h) |  |
@@ -20403,7 +21719,7 @@ gregale alert deliveries --app my-api --interactive
 
 Update one alert rule
 
-`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [<alert-id>]`
+`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [--agent <NAME>] [<alert-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20411,7 +21727,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -20423,6 +21739,7 @@ Update one alert rule
 | `--notify-resolved` | send the webhook alert.resolved events (=false turns them off) |  |
 | `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
 | `--cron <CRON_ID>` | cron_missed_runs or cron failure rule: watch only this cron (--cron= clears) |  |
+| `--agent <NAME>` | agent_run_failures or agent_missed_runs rule: watch only this agent (--agent= clears) |  |
 
 Examples:
 
@@ -22999,6 +24316,31 @@ The app is public: visitors have no Gregale key. The caps and the starter&#39;s 
 The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.
 
 If it stops halfway, run the same command again.
+
+### agent update
+
+Bring an agent&#39;s files up to the newest starter and keep your changes
+
+`gregale agent update [--path <DIR>] [--dry-run] [--replace-changed]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+| `--dry-run` | show what would change and change nothing |  |
+| `--replace-changed` | also replace agent code you changed; your version stays beside it as .old |  |
+
+Examples:
+
+```sh
+gregale agent update --dry-run
+gregale agent update --path ./support
+```
+
+Works on files only. Deploy the agent afterwards.
+
+agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.
+
+If you changed the agent&#39;s own code, nothing is changed and the command exits 1, unless you pass --replace-changed.
 
 ### agent run
 

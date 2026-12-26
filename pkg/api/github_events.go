@@ -84,11 +84,16 @@ func (e GitHubPullRequestEvent) Type() string { return GitHubPullRequestEventPre
 
 // Validate bounds every field apid publishes.
 func (e GitHubPullRequestEvent) Validate() error {
+	if !GitHubPullRequestEventAction(e.Action) {
+		return fmt.Errorf("%w: unsupported pull_request action", ErrGitHubEventInvalid)
+	}
+	return e.validate()
+}
+
+func (e GitHubPullRequestEvent) validate() error {
 	invalid := func(why string) error { return fmt.Errorf("%w: %s", ErrGitHubEventInvalid, why) }
 	pr := e.PullRequest
 	switch {
-	case !GitHubPullRequestEventAction(e.Action):
-		return invalid("unsupported pull_request action")
 	case e.InstallationID <= 0:
 		return invalid("installation_id is required")
 	case !validAgentRepository(e.Repository.FullName):

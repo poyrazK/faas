@@ -44,6 +44,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
+			return state.AppInProductionRelease(ctx, s.store, app)
+		}
 		h.ImageBuilds = s.agentImageBuilds()
 	}
 	if pool != nil {
@@ -272,6 +275,16 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	if conversations, ok := h.Store.(agents.ConversationStore); ok {
+		h.Conversations = conversations
+	}
+	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
+		h.ConversationTokens = tokens
+	}
+	h.ConversationsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+	}
+	h.ChatAccount = s.agentChatAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -440,6 +453,44 @@ func (s *server) createAgentRun(w http.ResponseWriter, r *http.Request, acct sta
 	if h, ok := s.agentHandlers(w); ok {
 		h.CreateRun(w, r, acct)
 	}
+}
+
+// agentConversation routes a request to one of the conversation handlers
+// (ADR-20261224213000).
+func (s *server) agentConversation(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentConversationsCapability is a sub-feature of the agents capability
+// (ADR-20261224213000).
+const agentConversationsCapability = "agent-conversations"
+
+// agentChatAccount reads the account of a browser token, or
+// state.ErrNotFound when conversations are not released to it.
+func (s *server) agentChatAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentConversationsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
+}
+
+// agentChat serves a browser route of a conversation: its token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) agentChat(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, agentstore.ConversationToken)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				h.Chat(serve)(w, r)
+			}
+		}))
 }
 
 func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -719,6 +770,14 @@ func (s *server) invokeAgentTool(w http.ResponseWriter, r *http.Request, caller 
 func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
+	}
+}
+
+// runConversationWakes wakes open conversation streams on a new message or
+// reply (ADR-20261224213000 amendment 1).
+func (s *server) runConversationWakes(ctx context.Context) {
+	if s.agentAPI != nil {
+		s.agentAPI.RunConversationWakes(ctx)
 	}
 }
 
