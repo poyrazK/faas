@@ -936,6 +936,7 @@ type AgentConversation struct {
 	LastMessageAt          pgtype.Timestamptz
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -969,6 +970,43 @@ type AgentConversationToken struct {
 	MessagesLeft   int32
 	CreatedAt      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
+}
+
+type AgentCustomerEmail struct {
+	TenantID         pgtype.UUID
+	AccountID        pgtype.UUID
+	Email            string
+	Runs             string
+	ConfirmSha256    pgtype.Text
+	ConfirmExpiresAt pgtype.Timestamptz
+	ConfirmedAt      pgtype.Timestamptz
+	StopToken        pgtype.Text
+	CountDay         pgtype.Date
+	ConfirmsSent     int32
+	NoticesSent      int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerSchedule struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	TenantID     pgtype.UUID
+	AgentID      pgtype.UUID
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	DueAt        pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	LastRunID    pgtype.UUID
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type AgentCustomerSetting struct {
@@ -1557,6 +1595,8 @@ type AgentOfferRevision struct {
 	InputSchema                []byte
 	CustomerStart              bool
 	CreatedAt                  pgtype.Timestamptz
+	TrialRuns                  int32
+	Connections                []byte
 }
 
 type AgentPageSession struct {
@@ -1749,6 +1789,28 @@ type AgentResultCall struct {
 	AnsweredAt    pgtype.Timestamptz
 }
 
+// ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.
+type AgentRollout struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AgentID          pgtype.UUID
+	FromVersion      pgtype.Int4
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     pgtype.Int4
+	RunsWanted       pgtype.Int4
+	MaxSpendIncrease pgtype.Int4
+	RunsAdmitted     int64
+	RunsNew          int64
+	Evidence         []byte
+	NextCheckAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	NoticeAt         pgtype.Timestamptz
+	NoticeAttempts   int32
+}
+
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
 type AgentRun struct {
 	ID                pgtype.UUID
@@ -1802,6 +1864,7 @@ type AgentRun struct {
 	RequestedAiBudgetMillicents pgtype.Int8
 	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
 	WorkflowWaitUntil pgtype.Timestamptz
+	VersionFixed      bool
 }
 
 type AgentRunAiReservation struct {
@@ -1918,6 +1981,7 @@ type AgentRunCharge struct {
 type AgentRunChargeQueue struct {
 	RunID         pgtype.UUID
 	MaxMillicents int64
+	Trial         bool
 }
 
 type AgentRunChargeWaiver struct {
@@ -1975,6 +2039,15 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunNotice struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Attempts  int32
+	NextAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
@@ -2089,6 +2162,17 @@ type AgentScheduleHealth struct {
 	NoticeBody      string
 }
 
+type AgentSellerPage struct {
+	AccountID   pgtype.UUID
+	SellerName  string
+	HomeUrl     string
+	AccentColor string
+	Domain      interface{}
+	Logo        []byte
+	LogoType    pgtype.Text
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type AgentTaskCharge struct {
 	HandoffID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -2146,6 +2230,7 @@ type AgentVersion struct {
 	Triggers         []byte
 	Tests            []byte
 	ResultSchema     []byte
+	Rollout          []byte
 }
 
 type AgentWebhookReceipt struct {
