@@ -45,3 +45,23 @@ func TestAgentContextBindToAHostedAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPackageSemantic(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "enable", "frontend", "--integration", "int-1", "--model", "embedder"); code != 0 ||
+		f.query != "int-1|embedder" || !strings.Contains(out, "0 of 3 files") {
+		t.Fatalf("enable: %d %q (%s)", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "status", "frontend"); code != 1 || !strings.Contains(out, "2 of 3 files") || !strings.Contains(out, "call_failed") {
+		t.Fatalf("status with a failure: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "package", "semantic", "disable", "frontend"); code != 0 || f.query != "deleted" || !strings.Contains(out, "keywords only") {
+		t.Fatalf("disable: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"enable", "frontend"}, {"enable", "frontend", "--model", "m"}, {"bogus", "frontend"}, {"status"}} {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "package", "semantic"}, args...)...); code != 1 {
+			t.Errorf("%v exits %d", args, code)
+		}
+	}
+}
