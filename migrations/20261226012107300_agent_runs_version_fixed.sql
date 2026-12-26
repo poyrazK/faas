@@ -1,4 +1,4 @@
--- filename: 20261225233431300_agent_runs_version_fixed.sql
+-- filename: 20261226012107300_agent_runs_version_fixed.sql
 -- migration-compat: expand
 -- ADR-20261223120000 §11: runs that a rollout does not compare.
 
