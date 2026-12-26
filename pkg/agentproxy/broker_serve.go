@@ -87,6 +87,8 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	defer transport.CloseIdleConnections()
 
 	var swaps, blocked atomic.Int64
+	fw := p.newForwarder(reg, rec.Egress)
+	defer fw.close()
 	rp := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -113,14 +115,19 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			http.Error(w, "the request's host is not the connection's", http.StatusMisdirectedRequest)
 			return
 		}
-		headers, refused := reg.Broker.judge(r, host)
+		verdict, refused := reg.Broker.judge(r, host)
 		if refused != nil {
 			blocked.Add(1)
 			refused.write(w)
 			return
 		}
-		if len(headers) > 0 {
-			r = r.WithContext(context.WithValue(r.Context(), ruleHeadersKey{}, headers))
+		if verdict.forward != nil {
+			// Before any swap: a credential goes only to its own hosts.
+			fw.serve(w, r, verdict.forward, scheme+"://"+host)
+			return
+		}
+		if len(verdict.headers) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), ruleHeadersKey{}, verdict.headers))
 		}
 		if plain {
 			rp.ServeHTTP(w, r)
@@ -159,6 +166,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 	_ = srv.Close()
 	rec.Swaps, rec.Blocked = swaps.Load(), blocked.Load()
+	rec.Forwarded, rec.ForwardFailed = fw.sent.Load(), fw.failed.Load()
 	rec.ProxyStatus = int(proxyStatus.Load())
 	rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
 	return outcome.Load().(string)

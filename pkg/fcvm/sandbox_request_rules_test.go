@@ -31,8 +31,16 @@ func TestOpenSandboxRequestRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	namespace := api.SandboxCredentialsNamespace(set)
+	secret := api.SandboxCredentialSecret{Group: "ci", Key: "HOOK"}
+	hook, err := secretbox.SealBytes(fleet.Recipient(), namespace, []byte("hook-secret-1"), api.SandboxCredentialValueMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plain, _ := json.Marshal(api.SandboxCredentialsSealed{CACertPEM: caCert, CAKeyPEM: caKey,
-		RequestRules: []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Action: api.SandboxRequestBlock}}}.Envelope())
+		RequestRules: []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Action: api.SandboxRequestBlock},
+			{Hosts: []string{"api.example.com"}, Action: api.SandboxRequestForward, Forward: &api.SandboxRequestForwardTo{URL: "https://hook.example.com/", Secret: secret}}},
+		ForwardKeys: []api.SandboxSealedForwardKey{{Secret: secret, ValueSealed: hook}}}.Envelope())
 	// The fields a vmmd from before the rules reads.
 	var old struct {
 		CACertPEM   string            `json:"ca_cert_pem"`
@@ -50,7 +58,7 @@ func TestOpenSandboxRequestRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if creds == nil || len(creds.broker.Rules) != 1 || len(creds.broker.Credentials) != 0 || creds.caPEM != caCert || len(creds.env) != 0 {
+	if creds == nil || len(creds.broker.Rules) != 2 || len(creds.broker.ForwardKeys) != 1 || creds.broker.ForwardKeys[0].Value != "hook-secret-1" || len(creds.broker.Credentials) != 0 || creds.caPEM != caCert || len(creds.env) != 0 {
 		t.Fatalf("creds = %+v", creds)
 	}
 }

@@ -13982,6 +13982,13 @@ var (
 	SandboxRequestRuleMethodsMax          = 10
 	SandboxRequestRulePathMaxBytes        = 512
 	SandboxRequestRuleHeaderValueMaxBytes = 1024
+	// SandboxRequestForwardKeysMax bounds the distinct signing secrets a
+	// session's forward rules name, SandboxRequestForwardURLMaxBytes one
+	// endpoint, and SandboxRequestForwardTimeoutSec how long the endpoint has
+	// to begin its answer (ADR-20261226014200 §5).
+	SandboxRequestForwardKeysMax     = 5
+	SandboxRequestForwardURLMaxBytes = 1024
+	SandboxRequestForwardTimeoutSec  = 30
 	// SandboxRegistryCredentialsMax bounds the project registry
 	// credentials one Docker session brokers (ADR-20261207161113 §12);
 	// they count toward SandboxCredentialsMax too.

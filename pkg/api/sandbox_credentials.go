@@ -88,6 +88,8 @@ type SandboxCredentialsSealed struct {
 	Typed []SandboxTypedCredential `json:"typed,omitempty"`
 	// RequestRules are the session's request rules (ADR-20261226014200 §3).
 	RequestRules []SandboxRequestRule `json:"request_rules,omitempty"`
+	// ForwardKeys are the secrets its forward rules sign with (§5).
+	ForwardKeys []SandboxSealedForwardKey `json:"forward_keys,omitempty"`
 	// V2 holds everything instead of the fields above when there are
 	// request rules: a vmmd that would ignore the rules finds no
 	// credentials and refuses the session (§4).

@@ -4,6 +4,7 @@
 package sandboxes_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -11,10 +12,13 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 const twoRules = `[{"hosts":["api.example.com"],"methods":["GET"],"action":"allow","set_headers":{"X-Agent":"ci"}},{"hosts":["api.example.com"],"action":"block"}]`
+
+const forwardRule = `[{"hosts":["api.example.com"],"action":"forward","forward":{"url":"https://hook.example.com/in","secret":{"group":"ci","key":"HOOK"}}}]`
 
 func rulesFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -53,16 +57,22 @@ func TestCreateRequestRulesRefusals(t *testing.T) {
 		network string
 		off     bool
 	}{
-		"switch off":             {network: `{"mode":"web","request_rules":` + twoRules + `}`, off: true},
-		"no network":             {network: `{"mode":"none","request_rules":` + twoRules + `}`},
-		"bad rule":               {network: `{"mode":"web","request_rules":[{"hosts":["api.example.com"],"action":"forward"}]}`},
-		"not a registry":         {network: `{"mode":"registries","request_rules":` + twoRules + `}`},
-		"outside the account":    {network: `{"mode":"web","request_rules":[{"hosts":["api.other.com"],"action":"block"}]}`},
-		"denied for the account": {network: `{"mode":"web","request_rules":[{"hosts":["admin.example.com"],"action":"block"}]}`},
+		"switch off":                  {network: `{"mode":"web","request_rules":` + twoRules + `}`, off: true},
+		"no network":                  {network: `{"mode":"none","request_rules":` + twoRules + `}`},
+		"bad rule":                    {network: `{"mode":"web","request_rules":[{"hosts":["api.example.com"],"action":"ask"}]}`},
+		"forward to nowhere":          {network: `{"mode":"web","request_rules":[{"hosts":["api.example.com"],"action":"forward"}]}`},
+		"forward outside the account": {network: `{"mode":"web","request_rules":` + strings.Replace(forwardRule, "hook.example.com", "hook.other.com", 1) + `}`},
+		"forward to a denied host":    {network: `{"mode":"web","request_rules":` + strings.Replace(forwardRule, "hook.example.com", "admin.example.com", 1) + `}`},
+		"not a registry":              {network: `{"mode":"registries","request_rules":` + twoRules + `}`},
+		"outside the account":         {network: `{"mode":"web","request_rules":[{"hosts":["api.other.com"],"action":"block"}]}`},
+		"denied for the account":      {network: `{"mode":"web","request_rules":[{"hosts":["admin.example.com"],"action":"block"}]}`},
 	} {
 		f := rulesFixture(t)
 		f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com"}, Deny: []string{"admin.example.com"}}
 		f.h.NetworkRequestRules = !tc.off
+		f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
+			return []byte("sealed"), nil
+		}
 		if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","network":`+tc.network+`}`, "", nil); code < 400 || code >= 500 {
 			t.Errorf("%s: create = %d", name, code)
 		}
@@ -122,5 +132,36 @@ func TestUpdateRequestRules(t *testing.T) {
 	f.h.NetworkRequestRules = false
 	if _, code, _ = patch(`{"network":{"request_rules":` + twoRules + `}}`); code < 400 {
 		t.Fatalf("switch off = %d", code)
+	}
+}
+
+func TestForwardRuleSecretIsSealed(t *testing.T) {
+	f := rulesFixture(t)
+	var asked []string
+	f.h.SealGroupCredential = func(_ context.Context, _ state.Account, group, key, set, _ string) ([]byte, *api.Problem) {
+		asked = append(asked, group+"/"+key)
+		return []byte("sealed for " + set), nil
+	}
+	rules := strings.TrimSuffix(forwardRule, "]") + "," + strings.TrimPrefix(forwardRule, "[")
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+		`{"preset":"codex","network":{"mode":"web","allow":["docs.example.com"],"request_rules":`+rules+`}}`, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	// The endpoint does not become reachable for the VM itself.
+	if !slices.Equal(sb.Network.Allow, []string{"api.example.com", "docs.example.com"}) || sb.Network.RequestRules[0].Forward.Secret.Key != "HOOK" {
+		t.Fatalf("network = %+v", sb.Network)
+	}
+	_, blob := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	in := blob.Unwrap()
+	if len(in.ForwardKeys) != 1 || in.ForwardKeys[0].Secret.Group != "ci" ||
+		string(in.ForwardKeys[0].ValueSealed) != "sealed for "+f.store.admitted.CredentialsSet || !slices.Equal(asked, []string{"ci/HOOK"}) {
+		t.Fatalf("sealed %+v, asked %v", in.ForwardKeys, asked)
+	}
+	f = rulesFixture(t)
+	f.h.SealGroupCredential = nil
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
+		`{"preset":"codex","network":{"mode":"web","request_rules":`+forwardRule+`}}`, "", nil); code < 400 || len(f.store.sessions) != 0 {
+		t.Fatalf("without secret groups = %d", code)
 	}
 }

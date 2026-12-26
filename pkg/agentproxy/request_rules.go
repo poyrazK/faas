@@ -48,13 +48,19 @@ type blockedRequest struct {
 	detail string
 }
 
-// judge applies the rules to req, to host: it returns the headers the
-// deciding rule sets, or why the request is blocked. The caller sets the
+// ruleVerdict is what the deciding rule does with a request that goes on.
+type ruleVerdict struct {
+	headers map[string]string
+	forward *forwardTarget // the customer's endpoint answers it instead
+}
+
+// judge applies the rules to req, to host: it returns what the deciding rule
+// does with it, or why the request is blocked. The caller sets the
 // headers after hop-by-hop ones are gone: a VM could otherwise have one
 // dropped by naming it in Connection.
-func (b *Broker) judge(req *http.Request, host string) (map[string]string, *blockedRequest) {
+func (b *Broker) judge(req *http.Request, host string) (ruleVerdict, *blockedRequest) {
 	if !b.rulesFor(host) {
-		return nil, nil
+		return ruleVerdict{}, nil
 	}
 	if up := req.Header.Get("Upgrade"); up != "" && !strings.EqualFold(up, "websocket") {
 		// An h2c upgrade would carry further requests past the rules.
@@ -79,19 +85,22 @@ func (b *Broker) judge(req *http.Request, host string) (map[string]string, *bloc
 		}
 		if r.Path != "" {
 			if pathErr != nil {
-				return nil, &blockedRequest{rule: -1, detail: "the path holds an encoded slash or dot, a dot part, an empty part or a ;, which servers read " +
+				return ruleVerdict{}, &blockedRequest{rule: -1, detail: "the path holds an encoded slash or dot, a dot part, an empty part or a ;, which servers read " +
 					"in different ways, and a request rule for this host looks at paths"}
 			}
 			if !r.MatchesPath(path) {
 				continue
 			}
 		}
-		if r.Action != api.SandboxRequestAllow {
-			return nil, &blockedRequest{rule: i, detail: "network.request_rules[" + strconv.Itoa(i) + "] blocks this request"}
+		if r.Action == api.SandboxRequestForward {
+			return ruleVerdict{forward: b.forwards[i]}, nil
 		}
-		return r.SetHeaders, nil
+		if r.Action != api.SandboxRequestAllow {
+			return ruleVerdict{}, &blockedRequest{rule: i, detail: "network.request_rules[" + strconv.Itoa(i) + "] blocks this request"}
+		}
+		return ruleVerdict{headers: r.SetHeaders}, nil
 	}
-	return nil, nil
+	return ruleVerdict{}, nil
 }
 
 func (b *blockedRequest) write(w http.ResponseWriter) {

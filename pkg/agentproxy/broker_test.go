@@ -143,7 +143,7 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 
 // brokerHarnessFor is brokerHarness for one spec and destination port; on
 // port 80 the upstream speaks plain HTTP.
-func brokerHarnessFor(t *testing.T, spec BrokerSpec, port uint16) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+func brokerHarnessFor(t *testing.T, spec BrokerSpec, port uint16, opts ...func(*Proxy)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
 	t.Helper()
 	broker, err := NewBroker(spec, nil)
 	if err != nil {
@@ -197,6 +197,9 @@ func brokerHarnessFor(t *testing.T, spec BrokerSpec, port uint16) (client func(t
 			return d.DialContext(ctx, "tcp", upAddr)
 		},
 		PeekTimeout: 2 * time.Second, UpstreamRoots: upRoots, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
+	for _, o := range opts {
+		o(p)
+	}
 	p.Configure(Caps{PerVM: 16, PerAccountDomain: 16, PerDomainFleet: 16})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -76,6 +76,14 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 		return nil, nil
 	}
 	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM, Rules: sealed.RequestRules}
+	for _, k := range sealed.ForwardKeys {
+		ns, v, err := secretbox.OpenBytesMulti(m.hostIdentities, k.ValueSealed)
+		if err != nil || ns != namespace || len(v) == 0 {
+			return nil, fmt.Errorf("%w: a forward rule's secret is not this session's", ErrCredentialBrokerUnsupported)
+		}
+		spec.ForwardKeys = append(spec.ForwardKeys, agentproxy.ForwardKey{Secret: k.Secret, Value: string(v)})
+		clear(v)
+	}
 	env := make(map[string]string, len(sealed.Credentials))
 	var dockerAuths []sandboxproto.DockerAuth
 	for _, c := range sealed.Credentials {

@@ -147,6 +147,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
 		return prob
 	}
+	if prob := h.requestForwardsAllowed(ctx, acct, a.NetworkRules, caller); prob != nil {
+		return prob
+	}
 	if caller.Check {
 		return nil
 	}
@@ -203,6 +206,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		return prob
 	}
 	sealed.Credentials, views = append(sealed.Credentials, regSealed...), append(views, regViews...)
+	if sealed.ForwardKeys, prob = h.sealForwardKeys(ctx, acct, a.NetworkRules, set, caller.By); prob != nil {
+		return prob
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

@@ -42,6 +42,9 @@ type Proxy struct {
 	// UpstreamRoots verify brokered hosts' certificates; nil is the
 	// system roots (ADR-20261208174206 §3).
 	UpstreamRoots *x509.CertPool
+	// ForwardTimeout is how long a forward rule's endpoint has to begin its
+	// answer; 0 is api.SandboxRequestForwardTimeoutSec.
+	ForwardTimeout time.Duration
 	// ConnLog receives one line per connection, accepted or refused
 	// (ADR-20261117185346 §5).
 	ConnLog *slog.Logger

@@ -1,6 +1,9 @@
 package journeys
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"testing"
@@ -82,6 +85,75 @@ func (j *sandboxJourney) requestRules(t *testing.T) {
 	patch([]any{})
 	if got := status("GET", "https://"+requestRulesHost+"/"); got != "200" {
 		t.Errorf("GET after clearing the rules = %s, want 200", got)
+	}
+}
+
+// TestSandboxForwardRule sends a session's requests to the customer's own app
+// instead of their host, checks the signature as the docs say, then breaks the
+// endpoint and sees the request fail rather than reach the host.
+func TestSandboxForwardRule(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	t.Parallel()
+	j := &sandboxJourney{tg: tg, label: tg.slug("sbxfw")}
+	j.key = tg.scopedKey(t, "sandbox-forward-rule", "sandboxes:write", "secrets:write")
+	s := newStory(t)
+	s.check("forwarded_requests_are_signed_and_fail_closed", j.forwardRule)
+}
+
+func (j *sandboxJourney) forwardRule(t *testing.T) {
+	const key = "E2E_GUARD"
+	group, secret := j.tg.slug("guard"), randomHex(t, 32)
+	j.tg.addSensitive(secret)
+	j.tg.ok(t, time.Minute, "secret-group", "create", group)
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "secret-group", "delete", group, "--unlink", "--yes") })
+	if res := j.tg.execStdin(t, key+"="+secret+"\n", time.Minute, "secret-group", "set", group, "--from-stdin"); res.exit != 0 {
+		t.Fatalf("secret-group set = exit %d, %s", res.exit, j.tg.redact(res.problem()))
+	}
+	forward := func(url string) []any {
+		return []any{map[string]any{"hosts": []string{requestRulesHost}, "action": "forward",
+			"forward": map[string]any{"url": url, "secret": map[string]any{"group": group, "key": key}}}}
+	}
+	// Admission is checked before the app is built: a closed switch skips fast.
+	create := func(url string) httpResult {
+		return j.tg.apiCall(http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "labels": map[string]string{"e2ej": j.label},
+			"network": map[string]any{"mode": "web", "request_rules": forward(url)}}, j.key)
+	}
+	res := create("https://endpoint.invalid/")
+	if res.err != nil {
+		t.Fatalf("create: %v", res.err)
+	}
+	if code := problemCode(res.body); res.status/100 != 2 {
+		if code == "sandbox_unsupported" || code == "agent_limit" || code == "capacity_unavailable" || code == "capability_not_released" {
+			t.Skipf("forward rules are unavailable here: %s", j.tg.redact(res.String()))
+		}
+		t.Fatalf("create: %s", j.tg.redact(res.String()))
+	}
+	id := str(object(t, res.body), "id")
+	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key) })
+	token := j.waitReady(t, id)
+	send := func() string {
+		t.Helper()
+		return j.run(t, id, token, "user", "curl -sS --max-time 60 -X POST -H 'Gregale-Forward-Sandbox: forged' --data hello 'https://"+
+			requestRulesHost+"/orders?q=1'").Stdout
+	}
+	if out := send(); !strings.Contains(out, "sandbox_request_forward_failed") {
+		t.Errorf("an endpoint that does not exist answered %s", tail(out, 400))
+	}
+	_, base := j.tg.deployProbe(t, "guard")
+	patched := j.tg.apiCall(http.MethodPatch, "/v1/sandboxes/"+id+"/network",
+		map[string]any{"network": map[string]any{"request_rules": forward(base + "/forwarded")}}, j.key)
+	if patched.err != nil || patched.status != http.StatusOK {
+		t.Fatalf("point the rule at the app: %s", j.tg.redact(patched.String()))
+	}
+	time.Sleep(time.Second)
+	got := object(t, []byte(send()))
+	h, _ := got["forwarded"].(map[string]any)
+	field := func(name string) string { return str(h, "gregale-forward-"+name) }
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strings.Join([]string{"v1", field("id"), field("timestamp"), id, "POST", "https://" + requestRulesHost + "/orders?q=1"}, "\n")))
+	if want := "v1=" + hex.EncodeToString(mac.Sum(nil)); str(got, "method") != "POST" || str(got, "body") != "hello" || field("sandbox") != id ||
+		field("signature") != want {
+		t.Errorf("the endpoint received %s", compact(got))
 	}
 }
 

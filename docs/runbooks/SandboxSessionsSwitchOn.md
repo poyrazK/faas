@@ -272,7 +272,9 @@ or agentproxyd refuses a session with rules rather than run it without them, so
 a rollback fails those sessions' starts and resumes. To test, start a session
 with a rule that blocks `POST` to a host and check that a `POST` answers 403
 with `Gregale-Request-Rule`. The gateway's connection log counts such requests
-in `blocked_requests`.
+in `blocked_requests`. A `forward` rule needs secretd's group sealing as well; its
+requests are in `forwarded_requests`, and those the customer's endpoint did not
+answer in `forward_failed_requests`.
 
 #### IP allowlists on ports
 

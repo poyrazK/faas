@@ -301,6 +301,9 @@ const (
 	// CodeSandboxRequestBlocked: a session's request rule refused a request
 	// it made (ADR-20261226014200 §1). The egress proxy answers it, not the API.
 	CodeSandboxRequestBlocked = "sandbox_request_blocked"
+	// CodeSandboxRequestForwardFailed: the endpoint a forward rule names did
+	// not answer (ADR-20261226014200 §5). The egress proxy answers it too.
+	CodeSandboxRequestForwardFailed = "sandbox_request_forward_failed"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.

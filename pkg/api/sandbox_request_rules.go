@@ -16,8 +16,9 @@ import (
 
 // Request rule actions.
 const (
-	SandboxRequestAllow = "allow"
-	SandboxRequestBlock = "block"
+	SandboxRequestAllow   = "allow"
+	SandboxRequestBlock   = "block"
+	SandboxRequestForward = "forward"
 )
 
 // SandboxRequestRule decides what a session may ask of the hosts it names.
@@ -31,6 +32,8 @@ type SandboxRequestRule struct {
 	Path       string            `json:"path,omitempty"`
 	Action     string            `json:"action"`
 	SetHeaders map[string]string `json:"set_headers,omitempty"`
+	// Forward is where action forward sends the request.
+	Forward *SandboxRequestForwardTo `json:"forward,omitempty"`
 }
 
 var sandboxRequestMethodPattern = regexp.MustCompile(`^[A-Z][A-Z-]{0,31}$`)
@@ -55,6 +58,10 @@ func ValidateSandboxRequestRules(rules []SandboxRequestRule, max int) *Problem {
 		if err := r.check(); err != nil {
 			return ErrValidation(fmt.Sprintf("network.request_rules[%d]%s", i, err))
 		}
+	}
+	if n := len(SandboxRequestForwardSecrets(rules)); n > SandboxRequestForwardKeysMax {
+		return ErrValidation(fmt.Sprintf("network.request_rules may name at most %d different forward secrets; they name %d", SandboxRequestForwardKeysMax, n)).
+			WithLimit(int64(SandboxRequestForwardKeysMax), int64(n))
 	}
 	raw, err := json.Marshal(rules)
 	if err != nil || len(raw) > SandboxRequestRulesMaxBytes {
@@ -84,9 +91,12 @@ func (r SandboxRequestRule) check() error {
 	if err := checkSandboxRequestPath(r.Path); err != nil {
 		return err
 	}
+	if err := r.checkForward(); err != nil {
+		return err
+	}
 	switch {
-	case r.Action != SandboxRequestAllow && r.Action != SandboxRequestBlock:
-		return fmt.Errorf(".action must be allow or block")
+	case r.Action != SandboxRequestAllow && r.Action != SandboxRequestBlock && r.Action != SandboxRequestForward:
+		return fmt.Errorf(".action must be allow, block or forward")
 	case len(r.SetHeaders) > 0 && r.Action != SandboxRequestAllow:
 		return fmt.Errorf(".set_headers goes with action allow")
 	case len(r.SetHeaders) > SandboxCredentialFieldsMax:

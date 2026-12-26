@@ -625,8 +625,55 @@ The API is `network.request_rules` on `POST /v1/sandboxes` and `PATCH /v1/sandbo
 - **Encryption.** Gregale decrypts connections to the hosts you name, and only those, with a certificate authority made for the session. The session trusts it already. A program that ignores the system's trusted certificates, or pins its own, cannot reach a named host.
 - **Bounds.** Rules cover ports 80 and 443. If you also open another port or an address range of that host, traffic there is not checked. A rule limits requests; it does not stop a session from sending your data to a host you allow. Use it with an allow list: some CDNs serve one site under another site's name.
 - **Changes.** New rules replace the session's rules whole, and open connections to the hosts they name are cut. `--clear-network-rules`, or `"request_rules": []`, removes them. A session that has credentials must send them again with its new rules.
+- **Your own check.** `"action": "forward"` sends matching requests to a service you run instead of to the host. See [below](#send-requests-to-your-own-service).
 - **Limits.** 20 rules a session on Hobby, 50 on Pro, 100 on Scale. Not on Free.
 - **Tools.** A session with request rules cannot be published as a sandbox tool.
+
+### Send requests to your own service
+
+A `forward` rule sends the requests it matches to an HTTPS service you run, which answers in the host's place. Use it to inspect, change or refuse a request with your own code (ADR-20261226014200 §5):
+
+```sh
+gregale secret-group create sandbox
+printf 'GUARD_SECRET=%s\n' "$(openssl rand -hex 32)" | gregale secret-group set sandbox --from-stdin
+cat > rules.json <<'JSON'
+[
+  {"hosts": ["api.github.com"], "methods": ["GET"], "action": "allow"},
+  {"hosts": ["api.github.com"], "action": "forward",
+   "forward": {"url": "https://guard.example.com/github", "secret": {"group": "sandbox", "key": "GUARD_SECRET"}}}
+]
+JSON
+gregale sandbox session create --network-rules rules.json
+```
+
+Your service gets the request's method, headers and body at exactly that URL, with these headers added:
+
+| Header | Value |
+|---|---|
+| `Gregale-Forward-Url` | the URL the session asked for |
+| `Gregale-Forward-Id` | a new ID for each request |
+| `Gregale-Forward-Timestamp` | Unix seconds |
+| `Gregale-Forward-Sandbox` | the session's ID |
+| `Gregale-Request-Rule` | the rule's position in your list, counted from 0 |
+| `Gregale-Forward-Signature` | `v1=` and a hex HMAC-SHA256 |
+
+Check the signature before you trust a request, and refuse an old timestamp:
+
+```js
+const h = (name) => req.headers["gregale-forward-" + name];
+const signed = ["v1", h("id"), h("timestamp"), h("sandbox"), req.method, h("url")].join("\n");
+const want = "v1=" + crypto.createHmac("sha256", process.env.GUARD_SECRET).update(signed).digest("hex");
+const got = h("signature") || "";
+const ok = got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want)) &&
+  Math.abs(Date.now() / 1000 - Number(h("timestamp"))) < 300;
+```
+
+- **Your answer is the answer.** The session gets your status, headers and body. Gregale does not contact the host, so your service does that itself if the request should go on.
+- **Credentials.** A [brokered credential](#keep-api-keys-out-of-the-sandbox) stays a placeholder in a forwarded request. Your service uses its own key for the host. Anything else the session sends, such as a token it holds, does reach your service.
+- **When your service fails.** If it cannot be reached or does not begin to answer in 30 seconds, the session gets a 502 or 504 with code `sandbox_request_forward_failed`. The request is not sent to the host.
+- **Address.** The URL must be `https` with a DNS name, and must fit your account's egress policy. The session itself does not get access to it. It cannot be a sandbox preview.
+- **New secret.** A session keeps the secret's value from when its rules were set. After you change the value, set the rules again or start a new session.
+- **Limits.** Five different secrets a session.
 
 ## Leave from a fixed address
 

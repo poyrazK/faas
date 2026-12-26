@@ -1,6 +1,6 @@
 # ADR-20261226014200 · Request rules for a sandbox's outbound HTTPS
 
-- **Status:** proposed (owner decisions, 2026-12-26: rules Gregale runs first, forwarding to the customer's own endpoint second; only hosts a rule names are decrypted)
+- **Status:** proposed (owner decisions, 2026-12-26: rules Gregale runs, and forwarding to the customer's own endpoint; only hosts a rule names are decrypted)
 - **Date:** 2026-12-26
 - **Amends (when accepted):**
   - ADR-20261208174206 §2 and §6: the egress proxy also terminates TLS for hosts a request rule names, with or without a credential, and the sealed blob can carry rules.
@@ -61,15 +61,30 @@ A component that does not know rules must not run a session as if it had none.
 - **A node without an egress proxy** refuses the session, as for credentials.
 - `FAAS_SANDBOX_REQUEST_RULES` on apid stays off until every node and gateway runs this.
 
-### 5. Second slice: the customer's own endpoint
+### 5. The customer's own endpoint
 
-A rule with `"action": "forward"` and an HTTPS URL will send matching requests to a service the customer runs, which answers in the destination's place. It needs its own signing, timeout and failure rules, so it is not part of this change. The API refuses the action until then.
+A rule with `"action": "forward"` sends the requests it matches to a service the customer runs, which answers in the destination's place:
+
+```json
+{"hosts": ["api.github.com"], "methods": ["POST"], "action": "forward",
+ "forward": {"url": "https://guard.acme.dev/github", "secret": {"group": "sandbox", "key": "GUARD_SECRET"}}}
+```
+
+- **The request.** The proxy calls the URL as it is written, with the request's own method, headers and body, and passes the answer back. Bodies stream both ways. What the VM asked for is in `Gregale-Forward-Url`, and `Gregale-Request-Rule`, `Gregale-Forward-Id`, `Gregale-Forward-Timestamp` and `Gregale-Forward-Sandbox` say which rule, request, time and session. Any `Gregale-*` header the VM set is dropped first.
+- **Signing.** `Gregale-Forward-Signature` is `v1=` and the hex HMAC-SHA256 of `v1`, the ID, the timestamp, the session, the method and the URL, joined by newlines. The key is a value in one of the account's secret groups that the rule names. It reaches the proxy as a secret group credential does: secretd seals it, apid never sees it, and vmmd opens it. The API shows its name only. The body is not signed, since signing it would mean holding it back; TLS to the endpoint protects it.
+- **Credentials are not swapped.** A brokered value goes only to the hosts its credential names, so the endpoint sees the placeholder and uses its own access to reach the destination.
+- **It fails closed.** When the endpoint cannot be reached, or does not begin to answer within `SandboxRequestForwardTimeoutSec` (30 s), the VM gets a 502 or 504 with code `sandbox_request_forward_failed`. The request never goes to its destination instead.
+- **Where it may point.** `https`, a DNS name, any port but a mail one. The name must fit the account's egress policy, or a session could send data where the account forbids. It does not join the session's `allow` list: the VM itself does not get to reach it. The proxy dials it as it dials any destination, from the session's agent address or through its egress proxy, under the same caps and blocklist, and refuses a private address at each dial.
+- **Old components.** An agentproxyd or vmmd that knows rules but not this action refuses the registration, so the session does not start.
+- **Changes.** The secret's value is read when the rules are set. A new value applies after the next change of the rules or in new sessions. Forks and resumed sessions keep the old one.
 
 ## Consequences
 
 - The gateway parses HTTP for more connections. The broker's stream and connection caps apply unchanged.
 - Rules cover ports 80 and 443. A session given another port of a host by an address rule reaches that port without them.
 - The proxy knows a connection by the name in its TLS hello, or the first `Host` on port 80. A CDN that serves one site under another's name could still be reached that way, if the session may open that other name. Pair rules with an `allow` list.
+- A forwarded request is outside the account's address-range rules: the proxy, not the VM's host, opens the connection. Name rules hold.
+- An endpoint in a sandbox preview does not work: previews drop `Gregale-*` headers.
 - A rule is not a data-loss control: an allowed host can still be sent anything the rule lets through.
 
 ## Rejected
@@ -77,3 +92,5 @@ A rule with `"action": "forward"` and an HTTPS URL will send matching requests t
 - **Decrypting every host of a session with rules.** It breaks pinned clients everywhere and shows Gregale traffic no rule asks about.
 - **Blocking what no rule matches.** One header rule would then cut off the rest of the host.
 - **Running the customer's code at the proxy.** The proxy carries every tenant's traffic.
+- **A signing key Gregale makes for each account.** It needs a place to read it, rotate it and overlap two of them. Secret groups already do that.
+- **Sending the request to its destination when the endpoint is down.** An agent could then get past the check by overloading it.

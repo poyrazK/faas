@@ -71,6 +71,8 @@ type BrokerSpec struct {
 	Credentials []BrokerCredential `json:"credentials"`
 	// Rules are the session's request rules (ADR-20261226014200).
 	Rules []api.SandboxRequestRule `json:"rules,omitempty"`
+	// ForwardKeys are the values of the secrets forward rules name.
+	ForwardKeys []ForwardKey `json:"forward_keys,omitempty"`
 }
 
 // Broker is a registration's parsed broker.
@@ -79,6 +81,8 @@ type Broker struct {
 	caKey crypto.Signer
 	creds []BrokerCredential
 	rules []api.SandboxRequestRule
+	// forwards are the endpoints of forward rules, by rule index.
+	forwards map[int]*forwardTarget
 
 	now func() time.Time
 
@@ -112,6 +116,10 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	}
 	if prob := api.ValidateSandboxRequestRules(spec.Rules, slices.Max(api.SandboxRequestRulesMax[:])); prob != nil {
 		return nil, fmt.Errorf("%w: %s", ErrBadBroker, prob.Detail)
+	}
+	forwards, err := forwardTargets(spec)
+	if err != nil {
+		return nil, err
 	}
 	seen := map[string]bool{}
 	creds := make([]BrokerCredential, 0, len(spec.Credentials))
@@ -163,7 +171,7 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{ca: ca, caKey: key, creds: creds, rules: slices.Clone(spec.Rules), now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
+	return &Broker{ca: ca, caKey: key, creds: creds, rules: slices.Clone(spec.Rules), forwards: forwards, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
 }
 
 func parseBrokerCA(certPEM, keyPEM string) (*x509.Certificate, crypto.Signer, error) {

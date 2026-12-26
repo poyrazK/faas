@@ -166,7 +166,7 @@ func TestRegistrationCountsRules(t *testing.T) {
 		t.Fatalf("register = %d %s", rec.Code, rec.Body)
 	}
 	bad := spec
-	bad.Rules = []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Action: "forward"}}
+	bad.Rules = []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Action: "ask"}}
 	if rec := put(bad); rec.Code != http.StatusBadRequest {
 		t.Fatalf("a rule this proxy does not know = %d", rec.Code)
 	}
