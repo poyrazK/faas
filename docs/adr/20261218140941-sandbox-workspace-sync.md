@@ -516,9 +516,9 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   between the two, kept in both, and a fork point, the source's manifest
   written just before `sandbox session fork` or the MCP fork tool forks a
   running session (four are kept). A fork carries both kinds along, so a fork
-  and its source, two forks, or a fork's fork find one. A paused session, or
-  a fork made through the bare API, has no fork point: every differing file
-  is then a conflict and the answer says `first`.
+  and its source, two forks, or a fork's fork find one. With neither, every
+  differing file is a conflict and the answer says `first`. (Amendment 17:
+  every fork has a fork point.)
 - **Where records live.** In the sandbox, as
   `/workspace/.gregale-sync-<uuid>/record.json.gz`: a name every released
   guest already leaves out of manifests, archives and diffs, so this needs no
@@ -531,8 +531,59 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   most 50,000 files a side and sends at most 256 MiB, because a remote one
   runs in our MCP server; the CLI has the sync's limits. Both sessions must
   be readable by the caller's own credential.
-- **Not included.** Merging edits of one text file (the tool tells the agent
-  how to join them), empty directories, chunked large files, and the SDKs.
+- **Not included.** Merging edits of one text file and fork points of every
+  fork (amendment 17), empty directories, chunked large files, and the SDKs.
+
+### Fork points from the guest, and merging (amendment 17, owner 2026-12-25)
+
+Only a fork that our CLI or MCP tool made of a running session had a starting
+point, and one line edited in both sandboxes stopped a transfer of the whole
+file.
+
+- **The fork's guest records its start.** vmmd already tells a restored fork
+  that it is one (`forked`), before any command of the fork runs. Its guest
+  then writes the fork point, whoever forked the session, running or paused.
+  Pausing and capturing are unchanged and cost nothing more. A fork that
+  starts from the disk alone is not told, and has none.
+- **Only what the capture held.** Programs of the source run on in the fork
+  and may write before the scan; recorded as the source's, such a write would
+  be hidden from a transfer. The resume hook keeps the clock it finds before
+  it steps it, and a file is recorded only when its change time is not later
+  and no directory above it was renamed since. While another process runs in
+  the hook, a second is taken off that clock, which is more than a guest runs
+  before it.
+- **What is not known is recorded too.** The guest lists the workspace before
+  it reads any file. A listed file it cannot vouch for goes to `unknown`, and
+  a directory that changed since the capture, which may have lost a file, to
+  `unknown_dirs`. A path that only one sandbox has, and that the record does
+  not rule out, is a conflict in either direction: it may be one side's new
+  file or the other's delete. A client's own mark, still made before a fork,
+  answers for these files, and for the directories when it is under 30
+  seconds old.
+- **Bounds.** A fork's start waits at most 300 ms for it; the scan ends after
+  30 s, 50,000 files or 2 GiB, and the fork then has none.
+- **Two forks of one session** each hold their own point. A file that both
+  list with one version is what they had in common, also when the forks were
+  made at different times. For a file the session changed in between, the
+  newest client mark both hold answers, so the guest keeps the marks; without
+  one it is a conflict.
+- **No clock orders the records.** Laptops, gateways and guests date them. A
+  transfer needs both sandboxes, so a pair record is always newer than a fork
+  point, and fork points are listed newest first.
+- **Merging.** As a sync does: a UTF-8 text file under 256 KiB edited in both
+  is merged by lines from the common version when the edits are apart and a
+  JSON file stays JSON. `--on-conflict from|to` decides only the files that do
+  not merge, so that settling one file does not undo the edits of another.
+  `--merge=false` (MCP `no_merge`) picks whole files. One transfer merges at
+  most 16 MiB of text, which it holds until it is sent. The source is not changed;
+  its version is what the two now agree on.
+- **The common version's text** is kept beside the records, `texts.json.gz`,
+  by hash and at most 8 MiB: by the guest at the fork, and by each transfer
+  for what it sent. A text that is not there leaves a conflict. Files that
+  commonly hold secrets (`.env`, keys, credentials) are never kept there, and
+  a text goes once no record lists it.
+- **Git.** A record's directory holds a `.gitignore` of `*`, so a repository
+  at `/workspace` does not see it.
 
 ### Tool surfaces (slice 5b)
 
