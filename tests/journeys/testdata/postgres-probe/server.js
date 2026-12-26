@@ -4,6 +4,7 @@
 //
 //   POST /notes?env=KEY&body=TEXT  inserts a row, returns {body, at}
 //   GET  /notes?env=KEY            returns {bodies, now}
+//   GET  /                         returns {ok, version, setting}
 //   GET  /roles?role=ROLE          custom roles: {current_user, whoami, rows}
 //   node server.js migrate STEP    runs a release command (see migrations)
 //
@@ -23,6 +24,8 @@ import tls from "node:tls";
 
 const port = Number(process.env.PORT || 8080);
 const queryTimeoutMs = 20_000;
+// version.txt is baked in by journeys that need to tell two builds apart.
+const version = existsSync("version.txt") ? readFileSync("version.txt", "utf8").trim() : "";
 
 class Wire {
   constructor(socket) {
@@ -305,7 +308,9 @@ function serve() {
       }
     } else if (url.pathname === "/fixture-revision" && existsSync("preview-revision.txt")) {
       payload = { revision: readFileSync("preview-revision.txt", "utf8").trim() };
-    } else if (url.pathname !== "/" && url.pathname !== "/healthz") {
+    } else if (url.pathname === "/") {
+      payload = { ok: true, version, setting: process.env.JOURNEY_SETTING || "" };
+    } else if (url.pathname !== "/healthz") {
       status = 404;
       payload = { error: "not found" };
     }

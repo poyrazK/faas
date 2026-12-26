@@ -78,7 +78,7 @@ func TestWriteConfigFIFOUsesCallerBurstDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	want := []byte(`{"boot-source":{}}`)
-	if err := writeConfigFIFOWithFallback(ctx, path, want, 20*time.Millisecond); err != nil {
+	if err := writeConfigFIFOWithFallback(ctx, path, want, nil, 20*time.Millisecond); err != nil {
 		t.Fatalf("write config with caller deadline: %v", err)
 	}
 	result := <-read
@@ -97,7 +97,7 @@ func TestWriteConfigFIFOBoundsBackgroundCaller(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := writeConfigFIFOWithFallback(context.Background(), path, nil, 25*time.Millisecond)
+	err := writeConfigFIFOWithFallback(context.Background(), path, nil, nil, 25*time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("write config without reader error = %v, want context deadline exceeded", err)
 	}
