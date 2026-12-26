@@ -6,6 +6,7 @@ h1 { font-size: 16px; margin: 0; }
 main { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bubble); align-self: flex-start; }
 .msg.user { background: var(--accent); color: #fff; align-self: flex-end; }
+.msg a { color: inherit; }
 .msg.error { background: none; border: 1px solid #d1242f; }
 .msg.ask { background: none; border: 1px solid var(--accent); }
 .msg.ask button { margin: 8px 8px 0 0; }

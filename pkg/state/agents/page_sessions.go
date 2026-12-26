@@ -63,9 +63,10 @@ func (s *Store) CreatePageLink(ctx context.Context, accountID, tenantID string, 
 }
 
 // OpenPageLink uses a link up and starts the session it was for.
-func (s *Store) OpenPageLink(ctx context.Context, link, session string, ttl time.Duration) (PageSession, error) {
+// An accountID limits it to that account's links.
+func (s *Store) OpenPageLink(ctx context.Context, link, session, accountID string, ttl time.Duration) (PageSession, error) {
 	row, err := s.q.OpenPageLink(ctx, s.pool, sqlc.OpenPageLinkParams{LinkSha256: pageSecretHash(link), SessionSha256: pageSecretHash(session),
-		TtlSec: int32(ttl / time.Second)})
+		AccountID: optText(accountID), TtlSec: int32(ttl / time.Second)})
 	return pageSession(sqlc.GetPageSessionRow(row), err)
 }
 

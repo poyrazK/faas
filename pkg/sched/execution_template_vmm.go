@@ -9,7 +9,7 @@ import (
 )
 
 func (c *VMMClient) CaptureExecutionTemplate(ctx context.Context, spec ExecutionTemplateSpec) (ExecutionTemplateCapture, error) {
-	resp, err := c.cli.CaptureExecutionTemplate(ctx, &vmmdpb.CaptureExecutionTemplateRequest{AccountId: spec.AccountID, Runtime: string(spec.Identity.Runtime), BaseKey: spec.Artifacts.BaseKey, LayerKey: spec.Artifacts.LayerKey, MemoryMb: int32(spec.Identity.MemoryMB), EphemeralDiskMb: int32(spec.Identity.EphemeralDiskMB), KernelDigest: spec.Identity.KernelDigest, BaseDigest: spec.Identity.BaseImageDigest})
+	resp, err := c.cli.CaptureExecutionTemplate(ctx, &vmmdpb.CaptureExecutionTemplateRequest{AccountId: spec.AccountID, Runtime: string(spec.Identity.Runtime), BaseKey: spec.Artifacts.BaseKey, LayerKey: spec.Artifacts.LayerKey, MemoryMb: int32(spec.Identity.MemoryMB), EphemeralDiskMb: int32(spec.Identity.EphemeralDiskMB), KernelDigest: spec.Identity.KernelDigest, BaseDigest: spec.Identity.BaseImageDigest, Networked: spec.Identity.Networked()})
 	if err != nil {
 		return ExecutionTemplateCapture{}, liftErr(err)
 	}
