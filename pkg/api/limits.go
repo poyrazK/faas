@@ -3328,6 +3328,21 @@ const (
 	QueueSendBatchMaxBytes    = 8 << 20
 )
 
+// A function map() admits its inputs in requests of at most
+// FunctionMapBatchMaxInputs inputs and FunctionMapBatchMaxBytes of body, and
+// collects results by asking about at most FunctionMapResultsMaxIDs
+// invocations at once; one answer stops adding results past
+// FunctionMapResultsMaxBytes. FunctionMapKeyMaxBytes bounds the name a caller
+// gives a request so it can repeat it. The plan's payload size, send rate and async
+// backlog bound the map itself (ADR-20261225120000).
+const (
+	FunctionMapBatchMaxInputs  = 100
+	FunctionMapBatchMaxBytes   = 8 << 20
+	FunctionMapResultsMaxIDs   = 1000
+	FunctionMapResultsMaxBytes = 8 << 20
+	FunctionMapKeyMaxBytes     = 200
+)
+
 // QueueGroupKeyMaxBytes bounds a queue message's group_key
 // (ADR-20261112193306).
 const QueueGroupKeyMaxBytes = 128
@@ -13393,6 +13408,11 @@ const (
 // could not use one.
 var SandboxIdentity = [4]bool{false, true, true, true}
 
+// SandboxBrowserSignedRequests is whether a plan's browser sessions may sign
+// their requests as Gregale's browser (ADR-20261226130000). Every signature
+// speaks for the platform, so Free, which needs no card, has none.
+var SandboxBrowserSignedRequests = [4]bool{false, true, true, true}
+
 // Sandbox CLI requests are limited per sandbox, with a separate database
 // concurrency budget to leave connections available for control-plane work.
 const (
@@ -13415,6 +13435,10 @@ const (
 	// AgentPlanStartLimitMax bounds a tenant plan's own start limits for one
 	// agent (max_runs_per_day, max_concurrent).
 	AgentPlanStartLimitMax = 1_000_000
+	// AgentOfferTrialRunsMax bounds the runs an offer gives each customer
+	// free, and AgentOfferConnectionsMax the provider accounts it asks for.
+	AgentOfferTrialRunsMax   = 1_000
+	AgentOfferConnectionsMax = 5
 	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
 	AgentOfferSchemaMaxBytes = 32 << 10
 	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
@@ -13438,6 +13462,34 @@ const (
 	// page, which are not taken from the seller's API budget. An open run
 	// makes about 60 a minute.
 	AgentCustomerPageCallsPerMinute = 300
+	// AgentCustomerPageConnectsPerMinute bounds the sign-ins at a provider one
+	// session of the page starts.
+	AgentCustomerPageConnectsPerMinute = 10
+	// AgentCustomerSchedulesMax bounds the schedules one customer has; each
+	// runs at most hourly.
+	AgentCustomerSchedulesMax = 10
+	// A planned run that cannot start for a reason that may pass is tried
+	// again every RetrySec for WindowSec. RefusalsMax planned runs in a row
+	// that could not start for one that does not, or FailuresMax failed runs
+	// in a row, pause the schedule.
+	AgentCustomerScheduleRetrySec    = 600
+	AgentCustomerScheduleWindowSec   = 3600
+	AgentCustomerScheduleRefusalsMax = 3
+	AgentCustomerScheduleFailuresMax = 5
+	// AgentCustomerEmailsPerDay bounds the run emails one customer gets per
+	// UTC day, and AgentCustomerEmailAttemptsMax the tries of one.
+	AgentCustomerEmailsPerDay     = 50
+	AgentCustomerEmailAttemptsMax = 5
+	// Confirmations go to addresses nobody has confirmed: per UTC day, for
+	// one customer and for all of a seller's.
+	AgentCustomerEmailConfirmsPerDay       = 5
+	AgentCustomerEmailConfirmsPerSellerDay = 200
+	AgentCustomerEmailConfirmTTLSec        = 24 * 3600
+	// AgentSellerPageLogoMaxBytes and ...MaxPixels bound the logo on the page.
+	AgentSellerPageLogoMaxBytes  = 256 << 10
+	AgentSellerPageLogoMaxPixels = 2048
+	// AgentSellerPageHomeURLMaxBytes bounds the seller's own address on it.
+	AgentSellerPageHomeURLMaxBytes = 2048
 	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
 	// seller.
 	AgentCustomerPageSellerNameMaxChars = 100
@@ -13810,6 +13862,15 @@ var (
 	// account's active runs, on browsers and desktops together, are fewer
 	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
 	SandboxBrowserRunsActiveMax = [4]int{0, 2, 5, 20}
+	// ADR-20261226090000 §5: an account keeps at most
+	// SandboxBrowserRecipesMax saved browser runs.
+	SandboxBrowserRecipesMax = [4]int{0, 10, 50, 200}
+	// ADR-20261226110000 §5: an account keeps at most
+	// SandboxBrowserRunSchedulesMax schedules of browser runs, and at most
+	// SandboxBrowserRunItemsWaitingMax runs of batches waiting for a place
+	// among its active runs. That also bounds one batch.
+	SandboxBrowserRunSchedulesMax    = [4]int{0, 2, 20, 100}
+	SandboxBrowserRunItemsWaitingMax = [4]int{0, 50, 500, 2000}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -13865,6 +13926,11 @@ var (
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
 	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
+	SandboxBrowserRecipeInputsMax     = 20
+	SandboxBrowserRecipeInputMaxChars = 2_000
+	SandboxBrowserRecipeStepsMaxBytes = 512 << 10
+	SandboxBrowserRecipeStepsMax      = 60
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed
@@ -14475,7 +14541,7 @@ var (
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}
 	// AgentCheckoutExtractedMaxBytes caps the files guest-init unpacks from
-	// it. They live in drive1's free space until runs get a scratch drive.
+	// it. They live on the run's writable disk (AgentRunDiskMB).
 	AgentCheckoutExtractedMaxBytes = [4]int64{0, 400 << 20, 1 << 30, 1 << 30}
 )
 
@@ -14537,6 +14603,21 @@ const (
 	SandboxJobScheduleLateSeconds    = 3600
 	SandboxJobScheduleRetrySeconds   = 60
 	SandboxJobScheduleCronMaxBytes   = 128
+	// ADR-20261226110000 §5: how often a schedule may start a run, how late a
+	// due one still starts, and the wait before it is tried again; how long a
+	// batch's items wait for a place, how often its worker looks, and how long
+	// a finished batch is kept.
+	SandboxBrowserRunScheduleRunsPerHourMax = 12
+	SandboxBrowserRunScheduleLateSec        = 3600
+	SandboxBrowserRunScheduleRetrySec       = 60
+	SandboxBrowserRunBatchMaxBytes          = 2 << 20
+	SandboxBrowserRunBatchWaitMaxSec        = 24 * 3600
+	SandboxBrowserRunBatchPollSec           = 10
+	SandboxBrowserRunBatchClaimSec          = 120
+	SandboxBrowserRunBatchStartsPerClaim    = 20
+	SandboxBrowserRunBatchKeepDays          = 30
+	SandboxBrowserRunBatchListMax           = 100
+	SandboxBrowserRunBatchItemsPageMax      = 100
 	// Matrix runs: the variables, the combinations that each start a job, and
 	// the length of one combination, which is part of its Check's name.
 	SandboxJobMatrixVariablesMax  = 3
@@ -15229,6 +15310,12 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+	// Release report (ADR-20261225200000): the days one report covers, the
+	// releases it reads over twice that time, and the query's time limit.
+	ReleaseReportDaysDefault      = 30
+	ReleaseReportDaysMax          = 90
+	ReleaseReportMaxReleases      = 10_000
+	ReleaseReportQueryTimeoutSecs = 10
 	// Replay evaluations (ADR-20261218233807 §7.1): turns replayed per
 	// evaluation, evaluations an account may start per day, and how long
 	// finished ones are kept. Calls follow the route evaluation's timeout
@@ -15280,14 +15367,18 @@ const (
 	// the package's own limits, the files a pull request comment lists, and
 	// how long a finished pull request's row is kept. AgentContextImportRefsMax
 	// is how many @path imports an import looks up.
-	AgentContextGitSyncPollSeconds   = 5
-	AgentContextGitSyncLeaseSeconds  = 300
-	AgentContextGitSyncAttemptsMax   = 5
-	AgentContextGitSyncRetrySeconds  = 30
-	AgentContextImportRefsMax        = 1000
-	AgentContextGitImportFilesMax    = 5000
-	AgentContextGitImportBytesMax    = 64 << 20
-	AgentContextGitCommentFilesMax   = 50
+	AgentContextGitSyncPollSeconds  = 5
+	AgentContextGitSyncLeaseSeconds = 300
+	AgentContextGitSyncAttemptsMax  = 5
+	AgentContextGitSyncRetrySeconds = 30
+	AgentContextImportRefsMax       = 1000
+	AgentContextGitImportFilesMax   = 5000
+	AgentContextGitImportBytesMax   = 64 << 20
+	AgentContextGitCommentFilesMax  = 50
+	// AgentContextPullRequestsMax is how many proposals an apid turns into
+	// pull requests at once, one of each account: each downloads the
+	// repository to the control plane's disk.
+	AgentContextPullRequestsMax      = 4
 	AgentContextGitSyncRetentionDays = 30
 
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
@@ -15405,6 +15496,13 @@ const (
 	AgentRunHandoverSec           = 90
 	AgentRunHandoverDrainSec      = 10
 	AgentRunHandoverStateMaxBytes = 1 << 20
+	// AgentRunDiskMB is an agent run's writable disk on every plan: vmmd
+	// sparse-extends its drive1 to it (ADR-20261027090010 amendment 3). It
+	// holds the checkout, the harness's work and everything else a run
+	// writes. ext4 has one inode per 16 KiB here, so the size also decides
+	// that AgentCheckoutEntriesMax files fit. An agent with an image of its
+	// own gets it on top of the image's cap (AgentImageLayerMaxMB).
+	AgentRunDiskMB = 4096
 	// AgentCheckoutEntriesMax bounds the entries guest-init unpacks from a
 	// checkout archive.
 	AgentCheckoutEntriesMax = 200_000
@@ -25047,6 +25145,9 @@ const (
 	// many files. The CLI's own transfers have the archive's limits.
 	SandboxTransferEntriesMax = 50_000
 	SandboxTransferBytesMax   = 256 << 20
+	// SandboxCompareForksMax is how many forks one comparison takes
+	// (amendment 19).
+	SandboxCompareForksMax = 16
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's
@@ -25244,6 +25345,30 @@ const (
 	CustomerMarginAlertMaxListed = 5
 )
 
+// Customer outreach emails (ADR-20261224150000). A customer gets at most one
+// in CustomerOutreachInterval and one per trigger in
+// CustomerOutreachTriggerInterval; an ending trial ignores the first. A
+// message not sent within CustomerOutreachDraftTTL expires, and finished ones
+// are kept CustomerOutreachHistoryDays. A send is tried at most
+// CustomerOutreachMaxAttempts times, each under a CustomerOutreachLease. An
+// owner's own title and body are bounded so the stop link still fits the
+// Auth app's notify limits.
+const (
+	CustomerOutreachInterval        = 7 * 24 * time.Hour
+	CustomerOutreachTriggerInterval = 30 * 24 * time.Hour
+	CustomerOutreachDraftTTL        = 7 * 24 * time.Hour
+	CustomerOutreachHistoryDays     = 400
+	CustomerOutreachMaxAttempts     = 5
+	CustomerOutreachLease           = 2 * time.Minute
+	CustomerOutreachMaxTitleChars   = 150
+	CustomerOutreachMaxBodyBytes    = 3000
+	// The Auth app's notify limit for a body, stop link included, and what
+	// is kept free of it for a plan link and the stop link.
+	CustomerOutreachMaxMessageBytes = 4000
+	CustomerOutreachMaxLinkBytes    = 400
+	CustomerOutreachMaxSealedBytes  = 16<<10 + SealedHybridOverheadBytes
+)
+
 // A tenant plan rename is refused while an enabled flag rule names the plan
 // (ADR-20261217171317 §1): apid scans the latest configuration of at most
 // FlagsMaxEnvironmentsScanned environments of the account and names at most
@@ -25308,6 +25433,11 @@ const (
 	AIModelCreditGrantMaxMillicents int64 = 1_000_000_000
 	AIModelCreditEntriesListed            = 50
 	AIModelRequestMaxBytes                = 16 << 10
+	// The owner is emailed when this share of the allowance and credit is
+	// left. "Out" is above zero: a call whose longest answer no longer fits
+	// is refused before the balance reaches it.
+	AIModelBalanceLowPercent = 20
+	AIModelBalanceOutPercent = 1
 )
 
 // Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519

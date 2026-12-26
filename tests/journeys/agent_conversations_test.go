@@ -17,7 +17,8 @@ import (
 //
 // The agent is the codex preset with its command replaced by a script that
 // answers with the message and how many earlier ones it was given, so no
-// model runs. Live drafts come from a model's stream and are not covered.
+// model runs. It also leaves a line in a file each turn, and counts them when
+// asked for "files". Live drafts come from a model's stream and are not covered.
 
 // agentEchoScript is one turn: `python3 -c SCRIPT PROMPT`. Earlier messages
 // are JSON lines before the message itself. {prompt} must not appear here.
@@ -27,9 +28,15 @@ lines = sys.argv[1].splitlines()
 said = [l for l in lines if l.startswith("{") and '"role"' in l]
 if lines[-1] == "sleep":
     time.sleep(240)
+kept = len(open("/work/turns.txt").readlines()) if os.path.exists("/work/turns.txt") else 0
+with open("/work/turns.txt", "a") as f:
+    f.write("a turn\n")
+reply = "heard %s after %d" % (lines[-1], len(said))
+if lines[-1] == "files":
+    reply = "files of %d turns" % kept
 os.makedirs("/work/output", exist_ok=True)
 with open("/work/output/result.json", "w") as f:
-    json.dump({"reply": "heard %s after %d" % (lines[-1], len(said))}, f)
+    json.dump({"reply": reply}, f)
 `
 
 const chatOrigin = "https://chat.example.com"
@@ -55,7 +62,7 @@ func TestAgentConversations(t *testing.T) {
 	t.Parallel()
 	j := &agentConversationJourney{agentToolsJourney: agentToolsJourney{tg: tg, name: tg.slug("chat")}}
 	j.available(t)
-	j.released(t, "agent-conversations")
+	j.conversationsReleased(t)
 	t.Cleanup(func() { j.deleteAgent(t) })
 	s := newStory(t)
 	s.step("start", j.start)
@@ -63,8 +70,22 @@ func TestAgentConversations(t *testing.T) {
 	s.step("browser_token", j.browserToken)
 	s.check("browser_chat", j.browserChat)
 	s.check("token_limits", j.tokenLimits)
+	s.check("files_stay", j.filesStay)
 	s.check("stop", j.stop)
 	s.step("delete", j.delete)
+}
+
+// conversationsReleased asks the API itself: the public feature list never
+// names an internal capability, whatever its flag says for this account.
+func (j *agentConversationJourney) conversationsReleased(t *testing.T) {
+	t.Helper()
+	switch r := j.tg.apiCall(http.MethodGet, "/v1/agent-conversations", nil, j.key); r.status {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		t.Skip("the agent-conversations capability is not released to this account")
+	default:
+		t.Fatalf("GET /v1/agent-conversations: %s", r)
+	}
 }
 
 func (j *agentConversationJourney) call(t *testing.T, method, path string, body any, want int) map[string]any {
@@ -180,6 +201,7 @@ func (j *agentConversationJourney) browserChat(t *testing.T) {
 	if stream.StatusCode != http.StatusOK || stream.Header.Get("Access-Control-Allow-Origin") != chatOrigin {
 		t.Fatalf("stream: %d, allowed origin %q", stream.StatusCode, stream.Header.Get("Access-Control-Allow-Origin"))
 	}
+	sentAt := time.Now()
 	if sent := j.chat(ctx, t, http.MethodPost, "/messages", `{"content":"three"}`, chatOrigin); sent != http.StatusAccepted {
 		t.Fatalf("send from a page: %d", sent)
 	}
@@ -194,6 +216,7 @@ func (j *agentConversationJourney) browserChat(t *testing.T) {
 		if m.Content != "heard three after 4" || strings.Contains(seen.String(), "run_id") {
 			t.Fatalf("the page saw:\n%s", tail(seen.String(), 1500))
 		}
+		t.Logf("message to reply on the page: %s (no model time)", time.Since(sentAt).Round(10*time.Millisecond))
 		return
 	}
 	t.Fatalf("the stream ended without a reply:\n%s", tail(seen.String(), 1500))
@@ -211,6 +234,14 @@ func (j *agentConversationJourney) tokenLimits(t *testing.T) {
 	j.call(t, http.MethodDelete, j.path("/tokens"), nil, http.StatusNoContent)
 	if got := j.chat(ctx, t, http.MethodGet, "", "", chatOrigin); got != http.StatusUnauthorized {
 		t.Errorf("a revoked token works: %d", got)
+	}
+}
+
+// filesStay: a turn finds the files the three turns before it left
+// (FAAS_AGENTD_RUN_WORKSPACES).
+func (j *agentConversationJourney) filesStay(t *testing.T) {
+	if got := j.reply(t, j.send(t, "files")); got.State != "done" || got.Content != "files of 3 turns" {
+		t.Fatalf("%+v, want the files of 3 turns", got)
 	}
 }
 

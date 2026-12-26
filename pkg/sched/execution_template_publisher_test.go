@@ -24,6 +24,7 @@ type templateCapturer struct {
 	mu                sync.Mutex
 	captured, retired []string
 	partial           bool
+	ignoresNetwork    bool // a vmmd from before networked templates
 }
 
 func (c *templateCapturer) CaptureExecutionTemplate(ctx context.Context, spec sched.ExecutionTemplateSpec) (sched.ExecutionTemplateCapture, error) {
@@ -57,7 +58,7 @@ func (c *templateCapturer) CaptureExecutionTemplate(ctx context.Context, spec sc
 	c.mu.Lock()
 	c.captured = append(c.captured, key)
 	c.mu.Unlock()
-	return sched.ExecutionTemplateCapture{NodeID: spec.NodeID, Snapshot: sched.SnapshotRef{StorageKey: key, VMStateStorageKey: state.SnapshotVMStateKey(snap), FCVersion: spec.Artifacts.FCVersion, MemBytes: int64(spec.Identity.MemoryMB) << 20, Networkless: true}, VMStateBytes: 5}, nil
+	return sched.ExecutionTemplateCapture{NodeID: spec.NodeID, Snapshot: sched.SnapshotRef{StorageKey: key, VMStateStorageKey: state.SnapshotVMStateKey(snap), FCVersion: spec.Artifacts.FCVersion, MemBytes: int64(spec.Identity.MemoryMB) << 20, Networkless: c.ignoresNetwork || !spec.Identity.Networked()}, VMStateBytes: 5}, nil
 }
 
 func (c *templateCapturer) RetireExecutionTemplate(ctx context.Context, ref sched.ExecutionTemplateCapture) error {
@@ -105,6 +106,31 @@ func TestExecutionTemplatePublicationIsCompleteAndIdempotent(t *testing.T) {
 	rows, err := store.RuntimeSnapshotRecords(t.Context())
 	if err != nil || len(rows) != 1 || rows[0].State != state.RuntimeSnapshotStateRetired {
 		t.Fatal("retention lost the retired catalog row")
+	}
+}
+
+// adr: 20261224160000 — amendment 1: a networked template is published beside
+// the plain one, and an older vmmd's networkless answer is not taken for one.
+func TestExecutionTemplatePublishesNetworkedSeparately(t *testing.T) {
+	store, capture, spec := templatePublicationFixture(t)
+	p := sched.NewExecutionTemplatePublisher(store, capture.backend, capture)
+	plain, err := p.Ensure(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Identity.FormatVersion = sched.NetworkedRuntimeSnapshotFormatVersion
+	capture.ignoresNetwork = true
+	if _, err := p.Ensure(t.Context(), spec); !errors.Is(err, sched.ErrRuntimeSnapshotInvalid) || len(capture.retired) != 1 {
+		t.Fatalf("a networkless capture was published as networked: %v, retired %v", err, capture.retired)
+	}
+	capture.ignoresNetwork = false
+	networked, err := p.Ensure(t.Context(), spec)
+	if err != nil || networked.StorageKey == plain.StorageKey {
+		t.Fatalf("networked = %+v, %v", networked, err)
+	}
+	rows, err := store.RuntimeSnapshotRecords(t.Context())
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("catalog rows = %d, %v; want both templates", len(rows), err)
 	}
 }
 

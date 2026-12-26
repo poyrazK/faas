@@ -115,6 +115,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/trace"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -905,6 +906,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261222164500 amendment 8: runs customers scheduled, and
+		// their emails.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -1847,6 +1851,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureFeatureFlags(*cfg, deps.getenv); err != nil {
 		return err
 	}
+	if srv.browserSigner, err = webbotauth.FromEnv(deps.getenv); err != nil {
+		// Only the key directory needs it; the API serves without.
+		log.Error("apid: browser signing key unavailable", "err", err)
+	}
 	if err := srv.configureWorkloadTrust(*cfg, deps.getenv); err != nil {
 		return err
 	}
@@ -2680,6 +2688,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		go srv.sandboxAPI.RunBrowserBatches(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
@@ -3224,11 +3233,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// shutdown deliver its request; net/http drops one it reads after
 	// Shutdown began (ADR-1736).
 	httpDrain := wire.NewHTTPDrain(httpSrv)
-	// Requests run under streamsCtx so a hand-off's old generation can end
-	// its SSE streams and long polls before its drain bound cuts them.
-	streamsCtx, endStreams := context.WithCancel(context.WithoutCancel(stopping))
-	defer endStreams()
-	httpSrv.BaseContext = func(net.Listener) context.Context { return streamsCtx }
+	// A stop ends SSE streams at once; ordinary requests get a short grace.
+	requests := newRequestLifetime(stopping)
+	defer requests.endRequests()
+	httpSrv.BaseContext = func(net.Listener) context.Context { return requests.base }
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("apid listening", "addr", listenBind)
@@ -3252,14 +3260,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
+			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, requests.end, log)
 		default:
-			// A plain stop (a restart, not a hand-off) ends SSE streams and
-			// long polls at once. Left open, they held Shutdown for its whole
-			// bound while faas-apid.socket queued new connections no one
-			// accepted: an apid restart stalled the public API ~10 s
-			// (2026-12-10, a host-config converge rolled back by the SLO gate).
-			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
+			// A plain stop (a restart, not a hand-off) ends SSE streams at
+			// once and long polls restartRequestGrace into Shutdown. Left open, they
+			// held Shutdown for its whole bound while faas-apid.socket queued
+			// new connections no one accepted: an apid restart stalled the
+			// public API ~10 s (2026-12-10, a host-config converge rolled back
+			// by the SLO gate).
+			requests.graceFromShutdown(httpSrv)
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, requests.endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either

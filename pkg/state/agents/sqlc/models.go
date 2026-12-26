@@ -225,6 +225,43 @@ type AgentConversationToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentCustomerEmail struct {
+	TenantID         pgtype.UUID
+	AccountID        pgtype.UUID
+	Email            string
+	Runs             string
+	ConfirmSha256    pgtype.Text
+	ConfirmExpiresAt pgtype.Timestamptz
+	ConfirmedAt      pgtype.Timestamptz
+	StopToken        pgtype.Text
+	CountDay         pgtype.Date
+	ConfirmsSent     int32
+	NoticesSent      int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerSchedule struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	TenantID     pgtype.UUID
+	AgentID      pgtype.UUID
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	DueAt        pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	LastRunID    pgtype.UUID
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type AgentCustomerSetting struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -713,6 +750,8 @@ type AgentOfferRevision struct {
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
+	TrialRuns                  int32
+	Connections                []byte
 	CreatedAt                  pgtype.Timestamptz
 }
 
@@ -983,6 +1022,7 @@ type AgentRunCharge struct {
 type AgentRunChargeQueue struct {
 	RunID         pgtype.UUID
 	MaxMillicents int64
+	Trial         bool
 }
 
 type AgentRunChargeWaiver struct {
@@ -1031,6 +1071,15 @@ type AgentRunIssue struct {
 	IssueID      pgtype.UUID
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunNotice struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Attempts  int32
+	NextAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 type AgentRunOutput struct {
@@ -1545,6 +1594,24 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxBrowserRecipe struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Revision      int32
+	Goal          string
+	StartUrl      string
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type SandboxBrowserRecording struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
@@ -1576,6 +1643,45 @@ type SandboxBrowserRecordingSegment struct {
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
 	Sealed        bool
+}
+
+type SandboxBrowserRunBatch struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	Schedule     string
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	CancelledAt  pgtype.Timestamptz
+}
+
+type SandboxBrowserRunBatchItem struct {
+	BatchID     pgtype.UUID
+	N           int32
+	Inputs      []byte
+	State       string
+	SessionID   pgtype.UUID
+	RunID       pgtype.UUID
+	ErrorCode   string
+	ErrorDetail string
+}
+
+type SandboxBrowserRunSchedule struct {
+	AccountID    pgtype.UUID
+	Name         string
+	Cron         string
+	Timezone     string
+	Paused       bool
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	TryAt        pgtype.Timestamptz
+	LastError    string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type SandboxCachePolicy struct {
@@ -1658,6 +1764,12 @@ type SandboxDesktopRun struct {
 	Confirm          pgtype.Text
 	StartUrl         pgtype.Text
 	ClosesSession    bool
+	Recipe           pgtype.Text
+	RecipeRevision   pgtype.Int4
+	Replay           []byte
+	SkipAnswer       bool
+	ReplayStopStep   pgtype.Int4
+	ReplayStopReason pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {
@@ -2103,6 +2215,7 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserPaymentFrames        bool
+	BrowserSignedRequests       bool
 	BrowserDialogs              pgtype.Text
 	BrowserRequestRules         []byte
 	BrowserRequestRulesRevision int64
@@ -2490,6 +2603,14 @@ type StoredWorkflow struct {
 	Name      string
 	Draft     []byte
 	Published []byte
+}
+
+type TenantConnection struct {
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Provider         string
+	Scopes           []string
+	State            string
 }
 
 type UsageMinute struct {

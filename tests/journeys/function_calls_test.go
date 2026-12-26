@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,7 +13,8 @@ import (
 // siblings and names them in GREGALE_FUNCTIONS, a call over the private
 // binding returns the callee's output, a body that breaks the callee's input
 // schema is refused with 422 function_input_invalid before its handler runs,
-// and a send is enqueued as a durable async invocation that completes.
+// a send is enqueued as a durable async invocation that completes, and a map
+// (ADR-20261225120000) returns every input's result, a failed one included.
 func TestFunctionCalls(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -85,6 +87,37 @@ func TestFunctionCalls(t *testing.T) {
 			}
 			return str(inv, "state") == "completed", compact(inv)
 		})
+	})
+	s.check("map_returns_every_result", func(t *testing.T) {
+		doc := jsonBody(t, get(base+"/map?n=5"))
+		if num(doc, "status") == http.StatusPaymentRequired {
+			t.Skipf("the account's plan has no async invocations: %s", compact(doc))
+		}
+		var ids []string
+		for i := range 6 {
+			if id := str(doc, fmt.Sprintf("body.invocation_ids.%d", i)); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if num(doc, "status") != http.StatusAccepted || len(ids) != 6 {
+			t.Fatalf("map = %s, want 202 with six invocation ids", compact(doc))
+		}
+		finished := map[string]map[string]any{}
+		eventually(t, "every mapped input finishes", 5*time.Minute, 2*time.Second, func() (bool, string) {
+			doc := jsonBody(t, get(base+"/map-results?ids="+strings.Join(ids, ",")))
+			for _, item := range items(doc, "body.results") {
+				finished[str(item, "id")] = item
+			}
+			return len(finished) == len(ids), compact(doc)
+		})
+		for i, id := range ids[:5] {
+			if got := finished[id]; str(got, "state") != "completed" || !strings.Contains(compact(got), fmt.Sprintf("map-%d@example.com", i)) {
+				t.Errorf("mapped input %d = %s, want its own completed result", i, compact(got))
+			}
+		}
+		if bad := finished[ids[5]]; str(bad, "state") == "completed" || str(bad, "error") == "" {
+			t.Errorf("the input that breaks the schema = %s, want a failed invocation beside the others", compact(bad))
+		}
 	})
 }
 

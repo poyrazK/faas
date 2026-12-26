@@ -955,7 +955,7 @@ func (q *Queries) DismissNeeds(ctx context.Context, db DBTX, arg DismissNeedsPar
 }
 
 const draftedProposals = `-- name: DraftedProposals :many
-SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, pkg.name AS package_name
+SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, p.pull_request_number, p.pull_request_url, pkg.name AS package_name
 FROM agent_context_proposals p JOIN agent_context_packages pkg ON pkg.id = p.package_id
 WHERE p.status = 'drafted'
 ORDER BY p.created_at LIMIT $1
@@ -963,23 +963,25 @@ FOR UPDATE OF p SKIP LOCKED
 `
 
 type DraftedProposalsRow struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	PackageID    pgtype.UUID
-	BaseVersion  int32
-	Version      pgtype.Int4
-	Status       string
-	RunKey       string
-	Correction   string
-	Path         string
-	DraftWith    pgtype.UUID
-	Model        string
-	DraftDiff    string
-	ErrorCode    string
-	ClaimedUntil pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	PackageName  string
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	PackageID         pgtype.UUID
+	BaseVersion       int32
+	Version           pgtype.Int4
+	Status            string
+	RunKey            string
+	Correction        string
+	Path              string
+	DraftWith         pgtype.UUID
+	Model             string
+	DraftDiff         string
+	ErrorCode         string
+	ClaimedUntil      pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	PullRequestNumber int64
+	PullRequestUrl    string
+	PackageName       string
 }
 
 // Proposals whose draft_with diff is in, oldest first, for apid to turn
@@ -1010,6 +1012,8 @@ func (q *Queries) DraftedProposals(ctx context.Context, db DBTX, lim int32) ([]D
 			&i.ClaimedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PullRequestNumber,
+			&i.PullRequestUrl,
 			&i.PackageName,
 		); err != nil {
 			return nil, err
@@ -1547,7 +1551,7 @@ func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourcePar
 }
 
 const getProposal = `-- name: GetProposal :one
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at FROM agent_context_proposals WHERE id = $1 AND package_id = $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE id = $1 AND package_id = $2
 `
 
 type GetProposalParams struct {
@@ -1575,6 +1579,8 @@ func (q *Queries) GetProposal(ctx context.Context, db DBTX, arg GetProposalParam
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }
@@ -1857,9 +1863,9 @@ func (q *Queries) InsertBlob(ctx context.Context, db DBTX, arg InsertBlobParams)
 }
 
 const insertBuild = `-- name: InsertBuild :one
-INSERT INTO agent_context_builds (context_id, account_id, reason)
+INSERT INTO agent_context_builds AS b (context_id, account_id, reason)
 VALUES ($1, $2, $3)
-ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO NOTHING
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO UPDATE SET reason = excluded.reason WHERE b.reason = 'push'
 RETURNING id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at
 `
 
@@ -1870,7 +1876,8 @@ type InsertBuildParams struct {
 }
 
 // At most one open build per context: a request while one is open returns
-// no row and the caller reads the open one.
+// no row and the caller reads the open one. An open build that only a push
+// asked for becomes the request's, so that later pushes keep its version.
 func (q *Queries) InsertBuild(ctx context.Context, db DBTX, arg InsertBuildParams) (AgentContextBuild, error) {
 	row := db.QueryRow(ctx, insertBuild, arg.ContextID, arg.AccountID, arg.Reason)
 	var i AgentContextBuild
@@ -2221,7 +2228,7 @@ func (q *Queries) InsertPackage(ctx context.Context, db DBTX, arg InsertPackageP
 const insertProposal = `-- name: InsertProposal :one
 INSERT INTO agent_context_proposals (account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at
+RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
 `
 
 type InsertProposalParams struct {
@@ -2268,6 +2275,8 @@ func (q *Queries) InsertProposal(ctx context.Context, db DBTX, arg InsertProposa
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }
@@ -2893,7 +2902,7 @@ func (q *Queries) ListPackages(ctx context.Context, db DBTX, accountID pgtype.UU
 }
 
 const listProposals = `-- name: ListProposals :many
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
 `
 
 type ListProposalsParams struct {
@@ -2927,6 +2936,8 @@ func (q *Queries) ListProposals(ctx context.Context, db DBTX, arg ListProposalsP
 			&i.ClaimedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PullRequestNumber,
+			&i.PullRequestUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -3556,6 +3567,49 @@ func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVer
 	return items, nil
 }
 
+const pushBuildAccounts = `-- name: PushBuildAccounts :many
+SELECT DISTINCT a.id, a.plan FROM agent_contexts c JOIN accounts a ON a.id = c.account_id
+JOIN github_installations i ON i.account_id = c.account_id AND i.installation_id = $1::bigint
+WHERE a.status = 'active' AND c.deleted_at IS NULL AND c.refresh = 'push'
+  AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(c.sources) s
+    WHERE s->>'kind' = 'git' AND lower(s->>'repository') = lower($2::text) AND s->>'ref' = $3::text
+      AND COALESCE((s->>'installation_id')::bigint, 0) IN (0, $1::bigint))
+`
+
+type PushBuildAccountsParams struct {
+	InstallationID int64
+	Repository     string
+	Branch         string
+}
+
+type PushBuildAccountsRow struct {
+	ID   pgtype.UUID
+	Plan string
+}
+
+// githubd: the accounts with contexts that a push to the branch builds, for
+// it to decide which may use them.
+func (q *Queries) PushBuildAccounts(ctx context.Context, db DBTX, arg PushBuildAccountsParams) ([]PushBuildAccountsRow, error) {
+	rows, err := db.Query(ctx, pushBuildAccounts, arg.InstallationID, arg.Repository, arg.Branch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PushBuildAccountsRow{}
+	for rows.Next() {
+		var i PushBuildAccountsRow
+		if err := rows.Scan(&i.ID, &i.Plan); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readPaths = `-- name: ReadPaths :many
 SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = $1 AND kind = 'read'
 `
@@ -3788,6 +3842,42 @@ func (q *Queries) RequestGitSyncs(ctx context.Context, db DBTX, arg RequestGitSy
 	result, err := db.Exec(ctx, requestGitSyncs,
 		arg.PrNumber,
 		arg.CommitSha,
+		arg.InstallationID,
+		arg.Repository,
+		arg.Branch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestPushBuilds = `-- name: RequestPushBuilds :execrows
+INSERT INTO agent_context_builds AS b (context_id, account_id, reason)
+SELECT c.id, c.account_id, 'push' FROM agent_contexts c JOIN accounts a ON a.id = c.account_id
+WHERE a.status = 'active' AND c.deleted_at IS NULL AND c.refresh = 'push' AND c.account_id = ANY($1::uuid[])
+  AND EXISTS (SELECT 1 FROM github_installations i WHERE i.account_id = c.account_id AND i.installation_id = $2::bigint)
+  AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(c.sources) s
+    WHERE s->>'kind' = 'git' AND lower(s->>'repository') = lower($3::text) AND s->>'ref' = $4::text
+      AND COALESCE((s->>'installation_id')::bigint, 0) IN (0, $2::bigint))
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO UPDATE SET state = 'pending', owner = '', lease_until = NULL
+`
+
+type RequestPushBuildsParams struct {
+	Accounts       []pgtype.UUID
+	InstallationID int64
+	Repository     string
+	Branch         string
+}
+
+// githubd: a push to a branch that contexts of the accounts with refresh =
+// push read. An open
+// build is handed out again: a replica resolving it may have read the
+// branch's head before the push, and it loses the build.
+func (q *Queries) RequestPushBuilds(ctx context.Context, db DBTX, arg RequestPushBuildsParams) (int64, error) {
+	result, err := db.Exec(ctx, requestPushBuilds,
+		arg.Accounts,
 		arg.InstallationID,
 		arg.Repository,
 		arg.Branch,
@@ -4148,10 +4238,48 @@ func (q *Queries) SaveSuiteTrial(ctx context.Context, db DBTX, arg SaveSuiteTria
 	return result.RowsAffected(), nil
 }
 
+const setProposalPullRequest = `-- name: SetProposalPullRequest :one
+UPDATE agent_context_proposals
+SET pull_request_number = $1, pull_request_url = $2, updated_at = now()
+WHERE id = $3 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
+`
+
+type SetProposalPullRequestParams struct {
+	PullRequestNumber int64
+	PullRequestUrl    string
+	ID                pgtype.UUID
+}
+
+func (q *Queries) SetProposalPullRequest(ctx context.Context, db DBTX, arg SetProposalPullRequestParams) (AgentContextProposal, error) {
+	row := db.QueryRow(ctx, setProposalPullRequest, arg.PullRequestNumber, arg.PullRequestUrl, arg.ID)
+	var i AgentContextProposal
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.Version,
+		&i.Status,
+		&i.RunKey,
+		&i.Correction,
+		&i.Path,
+		&i.DraftWith,
+		&i.Model,
+		&i.DraftDiff,
+		&i.ErrorCode,
+		&i.ClaimedUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
+	)
+	return i, err
+}
+
 const setProposalStatus = `-- name: SetProposalStatus :one
 UPDATE agent_context_proposals
 SET status = $1, version = coalesce($2, version), error_code = $3, updated_at = now()
-WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at
+WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
 `
 
 type SetProposalStatusParams struct {
@@ -4186,6 +4314,8 @@ func (q *Queries) SetProposalStatus(ctx context.Context, db DBTX, arg SetProposa
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }
@@ -4337,6 +4467,28 @@ func (q *Queries) SuitesToFinish(ctx context.Context, db DBTX, lim int32) ([]Age
 		return nil, err
 	}
 	return items, nil
+}
+
+const supersedePushVersions = `-- name: SupersedePushVersions :exec
+UPDATE agent_context_versions v SET status = 'retired'
+WHERE v.context_id = $1 AND v.version < $2 AND v.status = 'building'
+  AND v.build_attempts = 0 AND v.build_lease_until IS NULL
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.id = $3 AND b.reason = 'push')
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id AND b.reason <> 'push')
+`
+
+type SupersedePushVersionsParams struct {
+	ContextID pgtype.UUID
+	Version   int32
+	BuildID   pgtype.UUID
+}
+
+// A push's version replaces older ones that only pushes asked for and no
+// builder has started, so quick pushes leave one image build waiting.
+func (q *Queries) SupersedePushVersions(ctx context.Context, db DBTX, arg SupersedePushVersionsParams) error {
+	_, err := db.Exec(ctx, supersedePushVersions, arg.ContextID, arg.Version, arg.BuildID)
+	return err
 }
 
 const sweepBuilds = `-- name: SweepBuilds :execrows

@@ -226,8 +226,10 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
-	Workspace         *Workspace
+	ContinuedFrom string
+	Workspace     *Workspace
+	// NoResult: it succeeded without a result.json or an output file.
+	NoResult          bool
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -904,8 +906,21 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
+		trial, err := s.trialRun(ctx, tx, a.TenantID, offer)
+		if err != nil {
+			return "", err
+		}
+		if trial {
+			maxRun = 0
+		}
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
+	}
+	if a.Customer != nil {
+		if err := s.q.QueueAgentRunNotice(ctx, tx, sqlc.QueueAgentRunNoticeParams{RunID: id, AccountID: a.AccountID, TenantID: a.TenantID,
+			Scheduled: a.Customer.Scheduled}); err != nil {
+			return "", fmt.Errorf("queue run notice: %w", err)
 		}
 	}
 	return id, nil
@@ -1035,6 +1050,9 @@ func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) 
 	if n == 0 {
 		return errNoTransition
 	}
+	if err := s.q.NotifyAgentRunCancelRequested(ctx, tx, id); err != nil {
+		return fmt.Errorf("announce run cancel: %w", err)
+	}
 	return nil
 }
 
@@ -1147,7 +1165,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
-	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

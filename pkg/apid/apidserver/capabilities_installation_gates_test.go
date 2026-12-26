@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -228,6 +229,26 @@ func TestDesktopRunsFollowItsSwitch(t *testing.T) {
 		}
 		if got := response.Capabilities[i].Enabled; got != on {
 			t.Errorf("switch on = %t: desktop-runs enabled = %t", on, got)
+		}
+	}
+}
+
+// ADR-20261223230500 §6: one-call browser runs are a capability of their
+// own, so desktop runs being offered shows no browser run command or tool.
+func TestBrowserRunsFollowTheirSwitch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		recorder *httptest.ResponseRecorder
+		hidden   bool
+	}{
+		"on": {apidserver.CapabilitiesWithBrowserRuns(true), false}, "off": {apidserver.CapabilitiesWithBrowserRuns(false), true},
+		"desktop runs only": {apidserver.CapabilitiesWithDesktopRuns(true), true},
+	} {
+		var response api.CapabilitiesResponse
+		if err := json.Unmarshal(tc.recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("%s: status %d: %v", name, tc.recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "browser-runs"); got != tc.hidden {
+			t.Errorf("%s: browser-runs hidden = %t, want %t", name, got, tc.hidden)
 		}
 	}
 }

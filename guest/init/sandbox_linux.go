@@ -219,6 +219,7 @@ func (r *sandboxReaper) loop() {
 		if err != nil || pid <= 0 {
 			continue
 		}
+		lastProgramExit.Store(time.Now().UnixNano())
 		r.deliver(pid, exitFromStatus(status, &usage))
 	}
 }

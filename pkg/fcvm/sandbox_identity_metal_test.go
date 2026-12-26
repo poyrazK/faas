@@ -63,6 +63,10 @@ func (s *metalIdentityStore) SandboxCLIBinding(context.Context, string, string, 
 	return agentstore.SandboxCLIApp{}, nil
 }
 
+func (s *metalIdentityStore) SandboxSigningAllowed(context.Context, string, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func TestMetalSandboxIdentity(t *testing.T) {
 	kernel, base := os.Getenv("FAAS_TEST_KERNEL"), os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
 	if kernel == "" || base == "" {

@@ -443,6 +443,7 @@ CREATE TABLE sandbox_sessions (
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
  browser_payment_frames boolean NOT NULL DEFAULT false,
+ browser_signed_requests boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  browser_request_rules jsonb,
  browser_request_rules_revision bigint NOT NULL DEFAULT 0,
@@ -834,7 +835,69 @@ CREATE TABLE sandbox_desktop_runs (
  confirm text,
  start_url text,
  closes_session boolean NOT NULL DEFAULT false,
+ recipe text,
+ recipe_revision integer,
+ replay jsonb,
+ skip_answer boolean NOT NULL DEFAULT false,
+ replay_stop_step integer,
+ replay_stop_reason text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_browser_recipes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ goal text NOT NULL,
+ start_url text NOT NULL DEFAULT '',
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ confirm text NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps jsonb NOT NULL,
+ source_run_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ CONSTRAINT sandbox_browser_recipes_name_key UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_schedules (
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ cron text NOT NULL,
+ timezone text NOT NULL,
+ paused boolean NOT NULL DEFAULT false,
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz,
+ try_at timestamptz,
+ last_error text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, name)
+);
+CREATE TABLE sandbox_browser_run_batches (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ schedule text NOT NULL DEFAULT '',
+ request jsonb NOT NULL,
+ key_account_id uuid,
+ key_id uuid,
+ next_at timestamptz DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ cancelled_at timestamptz
+);
+CREATE TABLE sandbox_browser_run_batch_items (
+ batch_id uuid NOT NULL,
+ n integer NOT NULL,
+ inputs jsonb NOT NULL DEFAULT '{}'::jsonb,
+ state text NOT NULL DEFAULT 'waiting',
+ session_id uuid,
+ run_id uuid,
+ error_code text NOT NULL DEFAULT '',
+ error_detail text NOT NULL DEFAULT '',
+ PRIMARY KEY (batch_id, n)
 );
 CREATE TABLE sandbox_desktop_run_steps (
  run_id uuid NOT NULL,
@@ -2245,6 +2308,8 @@ CREATE TABLE agent_offer_revisions (
  model_key text NOT NULL DEFAULT 'seller',
  input_schema json,
  customer_start boolean NOT NULL DEFAULT false,
+ trial_runs integer NOT NULL DEFAULT 0,
+ connections json,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE platform_tenant_model_keys (
@@ -2259,7 +2324,8 @@ CREATE TABLE platform_tenant_model_keys (
 );
 CREATE TABLE agent_run_charge_queue (
  run_id uuid PRIMARY KEY,
- max_millicents bigint NOT NULL
+ max_millicents bigint NOT NULL,
+ trial boolean NOT NULL DEFAULT false
 );
 CREATE TABLE platform_tenant_rate_cards (
  platform_tenant_id uuid NOT NULL,
@@ -2544,4 +2610,57 @@ CREATE TABLE agent_page_sessions (
  session_sha256 text,
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- ADR-20261222164500 amendment 8 (migration 20261226074231400).
+CREATE TABLE agent_customer_schedules (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ cron text NOT NULL,
+ timezone text NOT NULL,
+ inputs jsonb NOT NULL,
+ state text NOT NULL DEFAULT 'active',
+ paused_reason text NOT NULL DEFAULT '',
+ due_at timestamptz NOT NULL,
+ next_at timestamptz NOT NULL,
+ lease_until timestamptz,
+ last_run_id uuid,
+ last_refusal text NOT NULL DEFAULT '',
+ refusals integer NOT NULL DEFAULT 0,
+ failures integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_customer_emails (
+ tenant_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ email text NOT NULL DEFAULT '',
+ runs text NOT NULL DEFAULT 'scheduled',
+ confirm_sha256 text UNIQUE,
+ confirm_expires_at timestamptz,
+ confirmed_at timestamptz,
+ stop_token text UNIQUE,
+ count_day date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
+ confirms_sent integer NOT NULL DEFAULT 0,
+ notices_sent integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_run_notices (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,
+ attempts integer NOT NULL DEFAULT 0,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+-- pkg/state/tenantconnections owns this table; only the columns a customer's
+-- start checks.
+CREATE TABLE tenant_connections (
+ account_id uuid NOT NULL,
+ platform_tenant_id uuid NOT NULL,
+ provider text NOT NULL,
+ scopes text[] NOT NULL,
+ state text NOT NULL
 );
