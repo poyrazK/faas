@@ -13,13 +13,20 @@ available on Hobby and above.
 
 ```sh
 gregale alert check create --app shop --name health --path /healthz
-gregale alert check create --app shop --name home --path / --method HEAD \
+gregale alert check create --app shop --name home --path / \
   --expect-status 200 --every-minutes 15
 gregale alert check list --app shop
-gregale alert check pause --app shop CHECK_ID
-gregale alert check resume --app shop CHECK_ID
-gregale alert check delete --app shop CHECK_ID
+gregale alert check pause --app shop health
+gregale alert check resume --app shop health
+gregale alert check delete --app shop health
 ```
+
+Commands take a check's name or its id.
+
+A probe is always answered by your app. For other clients Gregale answers the
+app's health path (`/healthz` by default) and a parked app's `HEAD /` itself,
+without waking the app; a check's probe goes through to the app, so the path
+must exist there. If the app only allows declared routes, declare the path.
 
 The API equivalent is `POST /v1/apps/{slug}/synthetics`, with `GET`,
 `PATCH` (pause or resume) and `DELETE` on `.../{id}`.
@@ -37,7 +44,7 @@ An app can have up to 5 checks.
 ## See results
 
 ```sh
-gregale alert check status --app shop CHECK_ID
+gregale alert check status --app shop health
 ```
 
 ```
@@ -66,6 +73,13 @@ Checks need a public app. An internal app is not served on its public
 hostname, so a check cannot be created or resumed on one (`409`), and the
 checks of an app made internal stop running until it is public again.
 
+## Default emails
+
+When a check fails its last 3 runs, Gregale emails the app's owner, at most
+once a day per check. An enabled `synthetic_check_consecutive_failures` rule
+on the check replaces that email; a latency rule does not, because it says
+nothing when the check gets no successful answer.
+
 ## Alert on a check
 
 Two alert metrics watch one check, named with `synthetic_check_id`
@@ -74,13 +88,13 @@ Two alert metrics watch one check, named with `synthetic_check_id`
 ```sh
 # Two failed runs in a row, ignoring a single blip.
 printf '%s\n' "$ALERT_SECRET" | gregale alert create --app shop --name "health failing" \
-  --metric synthetic_check_consecutive_failures --synthetic-check CHECK_ID \
+  --metric synthetic_check_consecutive_failures --synthetic-check health \
   --comparison gte --threshold 2 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 
 # p95 latency of successful runs above 2 s over an hour.
 printf '%s\n' "$ALERT_SECRET" | gregale alert create --app shop --name "health slow" \
-  --metric synthetic_check_latency_p95_ms --synthetic-check CHECK_ID \
+  --metric synthetic_check_latency_p95_ms --synthetic-check health \
   --comparison gt --threshold 2000 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 ```

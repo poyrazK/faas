@@ -126,11 +126,14 @@ func (m *MemStore) CompleteAnalyticsArchiveDay(_ context.Context, c AnalyticsArc
 			continue
 		}
 		r := rows[e.name]
-		r.Day, r.Events, r.Values = day, r.Events+1, r.Values+e.value
+		r.Day = day
 		if customers[e.name] == nil {
 			customers[e.name], subjects[e.name] = map[string]bool{}, map[string]bool{}
 		}
-		customers[e.name][e.customerID] = true
+		if e.customerID != "" {
+			customers[e.name][e.customerID] = true
+			r.Events, r.Values = r.Events+1, r.Values+e.value
+		}
 		if e.subjectHash != nil {
 			subjects[e.name][string(e.subjectHash)] = true
 			r.SubjectEvents, r.SubjectValues = r.SubjectEvents+1, r.SubjectValues+e.value
