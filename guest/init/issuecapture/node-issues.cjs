@@ -84,7 +84,7 @@
     const frames = [];
     const stack = typeof error.stack === 'string' ? error.stack : '';
     for (const line of stack.split('\n').slice(1)) {
-      const match = line.match(/^\s*at\s+(?:(.*?)\s+\()?(.+?):(\d+):(\d+)\)?$/);
+      const match = line.match(/^\s*at\s+(?:(.*?)\s+\(|async\s+)?(.+?):(\d+):(\d+)\)?$/);
       if (match && match[2] !== __filename) {
         frames.push({
           file: bounded(match[2], 512),
