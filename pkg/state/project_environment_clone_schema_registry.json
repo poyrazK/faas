@@ -28626,6 +28626,7 @@
     "table": "flag_event_usage",
     "columns": [
       "accepted",
+      "accepted_anonymous",
       "account_id",
       "dropped",
       "month"
