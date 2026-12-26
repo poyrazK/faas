@@ -35,7 +35,7 @@ func TestPublishStoredWorkflowNeedsALiveDeployment(t *testing.T) {
 		t.Fatalf("save draft: %d %s", response.Code, response.Body.String())
 	}
 	response = e.Do(t, "POST", base+"/publish", api.PublishStoredWorkflowRequest{ExpectedVersion: draft.Version}, nil)
-	assertProblem(t, response, http.StatusConflict, api.CodeNoLiveDeployment)
+	apidserver.AssertProblem(t, response, http.StatusConflict, api.CodeNoLiveDeployment)
 }
 
 func TestStoredWorkflowOutboundValidationAndPublication(t *testing.T) {
