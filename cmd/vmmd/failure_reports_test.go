@@ -15,6 +15,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/vmmd/failureoutbox"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -111,6 +112,36 @@ func TestFailureReportWiringPersistsCanceledProducerContexts(t *testing.T) {
 	defer func() { _ = loaded.Close() }()
 	if loaded.Pending() != 2 {
 		t.Fatal("wiring returned before durable commit")
+	}
+}
+
+// schedd has no instances row for an agent run or a sandbox, so a report about
+// one could never be applied: none is spooled, and one from an older vmmd's
+// spool ends without a call.
+func TestFailureReportsSkipVMsWithoutAnInstanceRow(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	service := &failureAckServer{}
+	target := failureReportTarget(t, service)
+	mgr := fcvm.NewManager(nil, nil, fcvm.Paths{}, "1.7.0", log, nil)
+	o, err := wireFailureReports("node-host", mgr, &Config{FailureReportDir: filepath.Join(t.TempDir(), "spool")}, runDeps{scheddTarget: target}, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = o.Close() })
+	sender := ownedFailureReportSender(mgr, target, nil)
+	for _, id := range []string{
+		sched.AgentRunInstanceID("1368fd2c-a246-4bee-bdaa-7358880487bb", 1),
+		sched.AgentRunInstanceID("1368fd2c-a246-4bee-bdaa-7358880487bb", 2),
+		sched.SandboxInstanceID("1368fd2c-a246-4bee-bdaa-7358880487bb"),
+	} {
+		mgr.ReportLivenessFailed(t.Context(), id, "timeout")
+		mgr.ReportWorkloadOOM(t.Context(), id, 300, 256)
+		if err := sender(t.Context(), failureoutbox.Report{InstanceID: id, SourceNodeID: "node-host", Kind: failureoutbox.Liveness, Reason: "timeout", Recovered: true}); err != nil {
+			t.Errorf("spooled report for %s: %v", id, err)
+		}
+	}
+	if o.Pending() != 0 || service.calls.Load() != 0 {
+		t.Fatalf("%d reports pending, %d sent; want none", o.Pending(), service.calls.Load())
 	}
 }
 
