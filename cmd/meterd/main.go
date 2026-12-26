@@ -1246,6 +1246,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 		startAIModelBalanceNotices(ctx, aimodels.New(pool), store, mailer, ops.Registry(), log)
 		go watchAIModelSuppliers(ctx, aimodels.New(pool), newAIModelGauges(ops.Registry()), log)
+		startAgentRolloutNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
