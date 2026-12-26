@@ -190,6 +190,8 @@ type Harness struct {
 	// retired are daemons PlannedRestartVMMD replaced; DumpLogs still
 	// prints them.
 	retired []*exec.Cmd
+	// agentdMetricsAddr is where agentd serves /metrics.
+	agentdMetricsAddr string
 	// apidEnv/listen/socket retain the launch recipe for restart durability
 	// tests that exercise persistent control-plane state across apid lifetimes.
 	apidEnv              []string
