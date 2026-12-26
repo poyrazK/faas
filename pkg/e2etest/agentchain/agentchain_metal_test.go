@@ -81,7 +81,7 @@ func agentLayer(t *testing.T, dir string, programs ...map[string]string) string 
 		t.Fatal(err)
 	}
 	for _, set := range programs {
-		for path, script := range programs {
+		for path, script := range set {
 			file := filepath.Join(skel, "upper", path)
 			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 				t.Fatal(err)
