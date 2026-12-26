@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,8 @@ type replayRecorder struct {
 	firstByte time.Time
 	now       func() time.Time
 	aborted   bool
+	// max bounds body; zero is a captured call's bound.
+	max int
 }
 
 func (r *replayRecorder) Header() http.Header { return r.header }
@@ -236,7 +239,7 @@ func (r *replayRecorder) Write(p []byte) (int, error) {
 		r.firstByte = r.now()
 	}
 	r.seen += len(p)
-	if room := api.OutboundAIRequestContentMaxBytes + api.OutboundAICaptureRedactSlackBytes - len(r.body); room > 0 {
+	if room := cmp.Or(r.max, api.OutboundAIRequestContentMaxBytes+api.OutboundAICaptureRedactSlackBytes) - len(r.body); room > 0 {
 		r.body = append(r.body, p[:min(len(p), room)]...)
 	}
 	return len(p), nil
@@ -250,6 +253,9 @@ type replayAttempt struct {
 	body           []byte
 	translator     aiResponseTranslator
 	model          string
+	// maxResponse is how much of the response is kept; zero is a captured
+	// call's bound.
+	maxResponse int
 }
 
 var errReplayUnsupported = errors.New("outbound: the captured call cannot be replayed on this target")

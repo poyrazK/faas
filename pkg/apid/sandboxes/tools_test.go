@@ -63,7 +63,7 @@ type toolStore struct {
 	overdue  []agentstore.SandboxToolOverdue
 }
 
-func (s *toolStore) SandboxConcurrencyFull(context.Context, string) (bool, error) {
+func (s *toolStore) SandboxCapacityFull(context.Context, string, int) (bool, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	return s.full, nil
