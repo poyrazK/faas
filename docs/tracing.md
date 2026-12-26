@@ -24,11 +24,6 @@ The setting applies from the next deployment. Start an investigation with
 spans from your app appear under the request, and the evidence summary uses
 them to point at the slow dependency.
 
-Spans and log records are sent within about half a second. An idle app is paused
-one second after its last request, so if you set `OTEL_BSP_SCHEDULE_DELAY` or
-`OTEL_BLRP_SCHEDULE_DELAY` yourself, keep it under 1000 (milliseconds);
-otherwise the newest spans arrive only with the next request.
-
 ## What the debugger does with spans
 
 Database, cache, HTTP, RPC and messaging calls are recognised from standard

@@ -712,18 +712,13 @@ What `--action rollback` does depends on the release:
   show the problem. Quiet apps often lack enough requests for that.
 
 Gregale rolls back at most once in a row: a release that is itself the result
-of a rollback stays. The [post-release watch](rollouts.md#safe-by-default)
-often undoes a release that answers 5xx before your alert fires; the alert's
-attempt is then listed as `alert_rollback_chain_prevented`, and nothing more
-is undone. Use a rollback rule for what the watch does not judge, or for
-releases deployed with `--rollback-on-5xx=false`.
+of a rollback stays.
 
 `gregale alert actions --app APP` lists every attempt with its reason. When a
 rollback fails, or is still blocked after 10 minutes, Gregale emails the
 account owner the reason and the commands to finish it by hand. You get no
-email when there was nothing to undo: the release had already changed or been
-rolled back, its own requests were healthy, or the alert fired after the
-window.
+email when there was nothing to undo: the release had already changed, its own
+requests were healthy, or the alert fired after the window.
 
 A failed rollback is not retried on its own. If the alert is still firing when
 the rule's cooldown ends, it fires again and tries again; use a short
