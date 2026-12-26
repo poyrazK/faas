@@ -15,8 +15,13 @@ import (
 
 func templateRecord(t *testing.T, node string, rt api.ExecutionRuntime, memory int, executor string, created time.Time) state.RuntimeSnapshotRecord {
 	t.Helper()
+	return templateRecordFormat(t, sched.CurrentRuntimeSnapshotFormatVersion, node, rt, memory, executor, created)
+}
+
+func templateRecordFormat(t *testing.T, format int, node string, rt api.ExecutionRuntime, memory int, executor string, created time.Time) state.RuntimeSnapshotRecord {
+	t.Helper()
 	identity := sched.RuntimeSnapshotRequest{
-		FCVersion: "1.17.0", Architecture: "amd64", FormatVersion: 2, NodeID: node,
+		FCVersion: "1.17.0", Architecture: "amd64", FormatVersion: format, NodeID: node,
 		Shape:        api.ExecutionSnapshotShape{Runtime: rt, MemoryMB: memory, EphemeralDiskMB: 512},
 		KernelDigest: strings.Repeat("a", 64), GuestExecutorDigest: strings.Repeat(executor, 64), BaseImageDigest: strings.Repeat("c", 64),
 	}.Identity()
@@ -27,7 +32,7 @@ func templateRecord(t *testing.T, node string, rt api.ExecutionRuntime, memory i
 	return state.RuntimeSnapshotRecord{
 		FCVersion: "1.17.0", CatalogKey: key, Runtime: rt, Architecture: "amd64", NodeID: node,
 		KernelDigest: identity.KernelDigest, GuestExecutorDigest: identity.GuestExecutorDigest, BaseImageDigest: identity.BaseImageDigest,
-		MemoryMB: memory, EphemeralDiskMB: 512, FormatVersion: 2, StorageKey: "snap/00000000-0000-0000-0000-000000000000/captures/" + executor + node + "/v2/mem",
+		MemoryMB: memory, EphemeralDiskMB: 512, FormatVersion: format, StorageKey: "snap/00000000-0000-0000-0000-000000000000/captures/" + executor + node + "/v2/mem",
 		SnapshotDigest: strings.Repeat("d", 64), MemBytes: 1, VMStateBytes: 1, Sanitized: true, PayloadFree: true,
 		State: state.RuntimeSnapshotStateReady, CreatedAt: created,
 	}
@@ -71,5 +76,31 @@ func TestRetireSupersededTemplatesOnlyRetiresThisNodesReplacedRows(t *testing.T)
 	}
 	if again, err := retireSupersededTemplates(ctx, store, node, shapes, current, time.Now().UTC()); err != nil || len(again) != 0 {
 		t.Fatalf("second pass retired %v, %v", again, err)
+	}
+}
+
+// adr: 20261224160000 — amendment 1: a ready plain template does not supersede
+// the networked one of its shape; dropping the networked shape retires it.
+func TestRetireSupersededTemplatesKeepsNetworkedApart(t *testing.T) {
+	ctx := t.Context()
+	store := state.NewMemStore()
+	created := time.Now().UTC().Add(-time.Hour)
+	plain := templateRecord(t, "node-a", api.ExecutionRuntimeNode24, 512, "1", created)
+	networked := templateRecordFormat(t, sched.NetworkedRuntimeSnapshotFormatVersion, "node-a", api.ExecutionRuntimeNode24, 512, "1", created)
+	for _, r := range []state.RuntimeSnapshotRecord{plain, networked} {
+		if _, err := store.PublishRuntimeSnapshot(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shape := api.ExecutionSnapshotShape{Runtime: api.ExecutionRuntimeNode24, MemoryMB: 512, EphemeralDiskMB: 512}
+	withNetwork := shape
+	withNetwork.Networked = true
+	// The networked capture failed this tick, so only the plain row is current.
+	current := map[string]bool{plain.CatalogKey: true}
+	if retired, err := retireSupersededTemplates(ctx, store, "node-a", []api.ExecutionSnapshotShape{shape, withNetwork}, current, time.Now().UTC()); err != nil || len(retired) != 0 {
+		t.Fatalf("retired %v, %v", retired, err)
+	}
+	if retired, err := retireSupersededTemplates(ctx, store, "node-a", []api.ExecutionSnapshotShape{shape}, current, time.Now().UTC()); err != nil || !slices.Equal(retired, []string{networked.CatalogKey}) {
+		t.Fatalf("dropped shape retired %v, %v", retired, err)
 	}
 }
