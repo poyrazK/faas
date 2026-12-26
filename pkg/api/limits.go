@@ -13581,9 +13581,13 @@ var (
 	AgentVersionsPerAgent = [4]int{0, 50, 200, 1000}
 
 	// AgentRunConcurrentPerAccount caps an account's runs and sandbox
-	// sessions in starting or running (ADR-20261027090014 §3). Matches the plans'
-	// concurrent-instance ceilings.
-	AgentRunConcurrentPerAccount = [4]int{1, 2, 5, 20}
+	// sessions in starting or running (ADR-20261226180000).
+	AgentRunConcurrentPerAccount = [4]int{1, 5, 20, 50}
+
+	// AgentRunMemoryMBPerAccount caps the plan RAM of those runs and sessions
+	// together (ADR-20261226180000). Work past it waits in the queue. An
+	// account with nothing live may always start one, whatever its size.
+	AgentRunMemoryMBPerAccount = [4]int{1024, 5120, 20_480, 81_920}
 
 	// AgentRunQueuedPerAccount bounds an account's queued runs; admission
 	// beyond it is refused with a limit error (ADR-20261027090010 §5).
@@ -13615,7 +13619,7 @@ var (
 	// connection created (§1); its ceiling is the account's own capacity,
 	// AgentConnectionSandboxesMax.
 	AgentConnectionSandboxesDefault = [4]int{1, 4, 15, 60}
-	AgentConnectionSandboxesMax     = [4]int{3, 22, 105, 1020}
+	AgentConnectionSandboxesMax     = [4]int{3, 25, 120, 1050}
 
 	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
 	// created across its attempts and tokens (§2); its ceiling is the
@@ -14225,7 +14229,7 @@ var (
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
-	SandboxBatchCreateMax = [4]int{1, 2, 5, 20}
+	SandboxBatchCreateMax = [4]int{1, 5, 20, 50}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count
@@ -14547,7 +14551,10 @@ const (
 	SandboxPipelineDailyComputeMaxMBSeconds = (1<<63 - 1) / 1000
 	SandboxPipelineCapacityBaseSeconds      = 3
 	SandboxPipelineCapacityMaxSeconds       = 30
-	SandboxPipelineCapacitySampleSize       = 20
+	// SandboxPipelineCapacitySampleSize bounds the recent sessions, queued and
+	// live ones included, a wait estimate looks through for finished ones. It
+	// stays well above AgentRunConcurrentPerAccount, or a backlog hides them.
+	SandboxPipelineCapacitySampleSize       = 200
 	SandboxPipelineCapacityMinSamples       = 3
 	SandboxPipelineGrowthPercentMax         = 10000
 	SandboxPipelineDebounceMaxSeconds       = 300
