@@ -256,7 +256,7 @@ var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, Ag
 // same events reach the account's bus as source gregale.sandboxes.
 var AllowedAccountSandboxWebhookEvents = []string{
 	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
-	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished, SandboxEventRunFinished,
 	SandboxEventPipelineFinished, SandboxEventPipelineSuperseded, SandboxEventStageRetryScheduled, SandboxEventPipelineBudgetExceeded,
 }
 
