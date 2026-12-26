@@ -73,6 +73,19 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		t.Fatal(err)
 	}
 
+	// Amendment 8: and its email address and schedules.
+	if _, err := pool.Exec(ctx, `insert into agent_customer_emails (account_id, tenant_id, email, confirmed_at, stop_token)
+		values ($1::uuid, $2::uuid, 'a@example.com', now(), 'one'), ($1::uuid, $3::uuid, 'b@example.com', now(), 'two')`,
+		accountID, created.Tenant.ID, neighbour.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `with a as (insert into agents (account_id, name) values ($1::uuid, 'offboarded') returning id)
+		insert into agent_customer_schedules (account_id, tenant_id, agent_id, cron, timezone, inputs, due_at, next_at)
+		select $1::uuid, t, a.id, '0 9 * * 1', 'UTC', '{}', now(), now() from a, unnest(array[$2::uuid, $3::uuid]) t`,
+		accountID, created.Tenant.ID, neighbour.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	plan, err := store.PlanPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +110,12 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 	if err := pool.QueryRow(ctx, `select array_agg(tenant_id::text) from platform_tenant_model_keys where account_id = $1::uuid`, accountID).Scan(&keyOwners); err != nil ||
 		len(keyOwners) != 1 || keyOwners[0] != neighbour.ID {
 		t.Fatalf("model keys after offboarding belong to %v, want only %s, %v", keyOwners, neighbour.ID, err)
+	}
+	var emails, schedules string
+	if err := pool.QueryRow(ctx, `select (select string_agg(tenant_id::text, ',') from agent_customer_emails where account_id = $1::uuid),
+		(select string_agg(tenant_id::text, ',') from agent_customer_schedules where account_id = $1::uuid)`, accountID).Scan(&emails, &schedules); err != nil ||
+		emails != neighbour.ID || schedules != neighbour.ID {
+		t.Fatalf("after offboarding, emails belong to %s and schedules to %s, want only %s, %v", emails, schedules, neighbour.ID, err)
 	}
 	tenant, err := store.GetPlatformTenant(ctx, accountID, created.Tenant.ID)
 	if err != nil || tenant.Status != state.PlatformTenantSuspended {

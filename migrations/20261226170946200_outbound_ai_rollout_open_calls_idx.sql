@@ -1,4 +1,4 @@
--- filename: 20261226074209802_outbound_ai_rollout_open_calls_idx.sql
+-- filename: 20261226170946200_outbound_ai_rollout_open_calls_idx.sql
 -- migration-compat: expand
 -- ADR-20261223121730 amendment 2: outboundd looks for canary calls left open
 -- by a lost gateway host. A build that was interrupted leaves an invalid

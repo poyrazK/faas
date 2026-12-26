@@ -254,6 +254,37 @@ func validatePerInstanceConcurrency(requested int, acct state.Account, app state
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
 }
 
+// validateSpareInstances bounds scaling_policy.spare_instances
+// (ADR-20261225153000). Keeping the stored value always works, so editing
+// another policy field never fails after a downgrade; the scheduler caps what
+// a stored value does.
+func validateSpareInstances(sp *api.ScalingPolicy, plan api.Plan, app state.App, req *api.UpdateAppRequest) *api.Problem {
+	if app.ScalingPolicy != nil && sp.SpareInstances == app.ScalingPolicy.SpareInstances {
+		return nil
+	}
+	mode := app.Manifest.ExecutionMode
+	if req.ExecutionMode != nil {
+		mode = *req.ExecutionMode
+	}
+	if sp.SpareInstances > 0 && (app.WorkloadClass == state.WorkloadClassWorker || app.WorkloadClass == state.WorkloadClassJob ||
+		(mode != "" && mode != api.ExecutionModeRequest)) {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Invalid scaling policy",
+			"spare_instances is for apps and functions that answer requests; use replicas or worker scaling for this app.")
+	}
+	maxInstances := api.MustLimitsFor(plan).MaxConcurrency
+	configured := app.MaxConcurrency
+	if req.MaxConcurrency != nil {
+		configured = *req.MaxConcurrency
+	}
+	for _, bound := range []int{configured, sp.MaxInstances} {
+		if bound > 0 {
+			maxInstances = min(maxInstances, bound)
+		}
+	}
+	return api.ValidateSpareInstances(plan, sp.SpareInstances, maxInstances)
+}
+
 // dataAPIPerInstanceAllowed reports whether a Data API app may declare
 // requested without the per-instance concurrency gate.
 func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
@@ -946,6 +977,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				fmt.Sprintf("wake_max_queue_wait_seconds must be between 0 and %d", api.WakeQueueMaxWaitSeconds))
 		}
 		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
+			return problem
+		}
+		if problem := validateSpareInstances(sp, acct.Plan, app, req); problem != nil {
 			return problem
 		}
 		// Worker-class carve-out (PR-D): live here in the validator
@@ -9129,6 +9163,7 @@ func policyPtrFromReq(req *api.UpdateAppRequest) *state.ScalingPolicy {
 		WakeMaxQueueDepth:       sp.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: sp.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  sp.PerInstanceConcurrency,
+		SpareInstances:          sp.SpareInstances,
 	}
 	if sp.Target != nil {
 		out.Target = &state.ScalingTarget{

@@ -242,6 +242,16 @@ test('thrown values that are not errors keep their contents private', () => {
   assert.equal(runScript("throw 'plain'").events[0].message, 'plain');
 });
 
+test('anonymous async frames keep a clean file name and Node internals stay out of the app', () => {
+  const stack = 'Error: boom\\n    at async file:///app/report.mjs:9:3\\n    at async run (file:///app/run.mjs:4:1)\\n    at async node:internal/modules/esm/loader:650:26';
+  const { events } = runScript(`const e = new Error('boom'); e.stack = '${stack}'; throw e;`);
+  assert.deepEqual(events[0].frames, [
+    { file: 'file:///app/report.mjs', function: '<anonymous>', line: 9, in_app: true },
+    { file: 'file:///app/run.mjs', function: 'async run', line: 4, in_app: true },
+    { file: 'node:internal/modules/esm/loader', function: '<anonymous>', line: 650, in_app: false },
+  ]);
+});
+
 test('an error the SDK claims is left to the SDK', () => {
   const claim = "const e = new Error('mine'); globalThis[Symbol.for('gregale.issueCapture')].claim(e); ";
   assert.equal(runScript(claim + 'throw e;').events.length, 0);

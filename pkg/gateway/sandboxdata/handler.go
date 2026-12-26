@@ -406,6 +406,9 @@ func callProblem(err error) *api.Problem {
 	switch status.Code(err) {
 	case codes.NotFound:
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox not found", "the session has ended or does not run here")
+	case codes.Aborted:
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox VM ended",
+			"the session's VM ended while the call ran, and the call may have run in part; read the session before running it again")
 	case codes.InvalidArgument:
 		return api.ErrValidation(status.Convert(err).Message())
 	case codes.Canceled, codes.DeadlineExceeded:

@@ -938,10 +938,14 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				}
 				continue
 			}
-			// The VM's network flags land before the row says ready, so a
-			// change made as soon as it does is not refused as unsupported.
+			// The VM's network flags land no later than the row says ready,
+			// so a change made as soon as it does is not refused as
+			// unsupported. A new start writes both at once (markReady).
 			b := ev.GetBooted()
-			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
+			network := agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()}
+			if ss.claim.Reattach != nil || ss.claim.Resuming {
+				s.networkBooted(ctx, ss, network)
+			}
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.
@@ -953,7 +957,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 					return err
 				}
 			default:
-				if err := s.store.MarkSandboxReady(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
+				if err := s.markReady(ctx, ss, placed.GetNodeId(), placed.GetInstance(), network); err != nil {
 					return err
 				}
 				if ss.claim.ForkOf != "" && ss.claim.CheckpointID == "" {

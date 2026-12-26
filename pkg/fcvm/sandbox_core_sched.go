@@ -68,7 +68,7 @@ func (v *JailerVMM) WithSandboxCoreScheduling(enabled bool) *JailerVMM {
 // must run once the process has exited.
 func (v *JailerVMM) isolateSandboxCores(l Lease, pid int) (release func()) {
 	g := &v.sandboxCores
-	if g.tag == nil || l.IsBuilder || !isSandboxSessionInstance(l.Instance) {
+	if g.tag == nil || l.IsBuilder || !IsSandboxSessionInstance(l.Instance) {
 		return func() {}
 	}
 	if err := g.join(l.AccountID, pid); err != nil {
