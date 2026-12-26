@@ -50,7 +50,7 @@ that the caller opened.
 Templates are captured without a network device, and Firecracker cannot add one
 on restore. So an allowlist run never uses a template: vmmd refuses a snapshot
 with a list, and schedd sends none. Such a run pays a cold boot. Networked
-templates can follow if the use justifies them.
+templates can follow if the use justifies them. (Amendment 1 adds them.)
 
 ### 4. Fails closed across versions
 
@@ -81,3 +81,45 @@ to a run.
 - **An HTTPS proxy over the managed-integration relay.** The guest would stay without a network device and keep its templates. But the traffic would leave from the control plane's address, which also serves the API, and each client library would need proxy support.
 - **Mode `web` without a list.** It would make every run an open client on the internet, which is what a sandbox session is for.
 - **Address ranges and ports.** Names cover the use cases, and ranges need the platform deny-set checks sandboxes do at admission. They can be added later.
+
+## Amendment 1 (2026-12-26): networked templates
+
+An allowlist run paid a full cold boot (§3) while a plain run of the same shape
+restored a template. The owner asked for faster starts on 2026-12-26.
+
+**Decision.** A node may capture a second template of a shape, from a guest with
+a network device. Allowlist runs restore only that one and plain runs only the
+networkless one.
+
+1. **Capture.** The guest boots like an allowlist run whose only name is also
+   denied, and deny wins, so it reaches nothing. Like every
+   template it holds no caller byte (ADR-171). Its fixed address and MAC are the
+   ones every guest has (ADR-009).
+2. **Restore.** Each run gets its own namespace, and its own names are the policy
+   there before the guest resumes. Nothing of the policy is in the snapshot. The
+   resume hook reseeds entropy, sets the clock and matches the guest's IPv6 to
+   the node's, as for a sandbox session.
+3. **Never mixed.** schedd, the vmmd request and vmmd's manager each refuse a
+   snapshot whose network device does not match the run, so a plain run still
+   has no network device.
+4. **Catalog.** A networked template is catalog format 3: format 2's bundle, from
+   the other machine. An older release reads such a row as valid and never
+   selects it. No migration.
+5. **Off by default.** `faas_execution_networked_template_shapes` lists the
+   shapes. It is its own setting because an older schedd refuses to start on a
+   shape field it does not know. Each shape costs one memory file per node.
+6. **Fallback.** A missing, retired or failed template cold boots (ADR-005). A
+   vmmd from before this amendment refuses names with a snapshot before it
+   starts anything; schedd then asks again without one. The Run's `start_path`
+   is what vmmd did, so each of these reads `cold_boot`.
+7. **Not under native process recovery.** Its durable flight and capture records
+   describe a networkless guest and their readers are pinned. vmmd refuses the
+   capture there and those runs cold boot. Production does not use that profile.
+
+**Rollback.** An older schedd may retire a node's networked templates, because it
+sees another row of the same shape. A retired identity is not captured again, so
+after rolling forward these runs cold boot until a release changes the runtime.
+
+**Before a shape is set in production:** `TestSourceNetworkAllowlistMetal` passes
+on the release: runs restored from one networked template reach their own names
+and nothing else.
