@@ -511,6 +511,30 @@ func (r *Reader) MaxInflightForApp(appID string) (int64, bool) {
 	return max, found
 }
 
+// AppLoad implements sched.AppLoadReader: the requests an app's instances are
+// serving now and the requests they have served, leaving out the instances in
+// skip. ok is false when no instance has a fresh sample.
+func (r *Reader) AppLoad(appID string, skip map[string]struct{}, now time.Time) (inflight int64, requests uint64, ok bool) {
+	cur := r.snap.Load()
+	if cur == nil {
+		return 0, 0, false
+	}
+	for _, row := range *cur {
+		if row.AppID != appID || !freshSample(row.SampledAt, now) {
+			continue
+		}
+		if _, other := skip[row.InstanceID]; other {
+			continue
+		}
+		ok = true
+		inflight += row.InflightRequests
+		if row.RequestCountValid {
+			requests += row.RequestCountTotal
+		}
+	}
+	return inflight, requests, ok
+}
+
 // MaxCPU (PR-C, issue #462) returns the maximum CPUPct across
 // all rows of the latest snapshot for appID where CPU is Valid,
 // plus a "present" boolean. (0, false) when no rows exist for the
