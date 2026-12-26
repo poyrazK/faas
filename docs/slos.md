@@ -7,18 +7,19 @@ error budget: the failures you can afford before the objective is missed.
 Gregale tracks each SLO's budget so you can see how much risk is left before
 a release.
 
-Every app also has the fixed 99.5% availability panel from `gregale slo`.
+Every app also has the fixed 99.5% availability panel from
+`gregale alert slo list --window 24h`.
 Use your own SLOs when a different target, a latency goal, or a 30-day budget
 matters.
 
 ## Define an SLO
 
 ```sh
-gregale slos create --app shop --name checkout --objective 99.9
-gregale slos create --app shop --name fast-pages --sli latency \
+gregale alert slo create --app shop --name checkout --objective 99.9
+gregale alert slo create --app shop --name fast-pages --sli latency \
   --latency-threshold-ms 250 --objective 99.5 --window-days 7
-gregale slos list --app shop
-gregale slos rm --app shop checkout
+gregale alert slo list --app shop
+gregale alert slo delete --app shop checkout
 ```
 
 The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
@@ -38,7 +39,7 @@ with an empty window.
 ## Check the error budget
 
 ```sh
-gregale slos status --app shop checkout
+gregale alert slo status --app shop checkout
 ```
 
 ```
@@ -70,12 +71,12 @@ Two alert metrics watch one SLO, named with `slo_id` (`--slo` in the CLI):
 ```sh
 # Page when the budget is burning fast: both the last hour at 14.4x and the
 # last six hours at 6x the sustainable rate.
-printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout burning" \
+printf '%s\n' "$ALERT_SECRET" | gregale alert create --app shop --name "checkout burning" \
   --metric slo_budget_burn --slo checkout --comparison gt --threshold 14.4 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 
 # Warn when less than a quarter of the window's budget is left.
-printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout budget low" \
+printf '%s\n' "$ALERT_SECRET" | gregale alert create --app shop --name "checkout budget low" \
   --metric slo_budget_remaining_pct --slo checkout --comparison lt --threshold 25 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 ```
@@ -87,8 +88,8 @@ printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout b
   on a quiet app does not alert. This is
   the same shape as the fixed `slo_burn_rate` alert, measured against your
   own objective.
-- `slo_budget_remaining_pct` is the budget-left figure from `gregale slos
-  status`. With no traffic in the window the rule is `unknown` rather than
+- `slo_budget_remaining_pct` is the budget-left figure from
+  `gregale alert slo status`. With no traffic in the window the rule is `unknown` rather than
   reading as 100%.
 - The rule's `window_spec` is required but ignored: the SLO defines the
   windows. Deleting the SLO deletes its alert rules.
