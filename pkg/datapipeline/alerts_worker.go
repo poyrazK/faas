@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,13 +29,28 @@ type AlertWorker struct {
 	Store    *PostgresStore
 	Accounts []string
 	// AccountsSource refreshes the operator's pilot scope during a long-lived
-	// process. When set, a failed refresh suspends monitoring and delivery.
+	// process. ErrAlertsDisabled stops monitoring and delivery at once. After any
+	// other failure deliveries wait, because an account may have been removed,
+	// and monitoring records incidents for the last scope until
+	// api.DataPipelineAlertScopeGrace passes. Run then ends with an error.
 	AccountsSource func() ([]string, error)
 	Identities     func() ([]*agekey.Identity, error)
 	Sender         func(context.Context, alertwire.Attempt) alertwire.Result
 	Now            func() time.Time
 	Log            *slog.Logger
+
+	mu        sync.Mutex
+	scope     []string // last scope read
+	scopeAt   time.Time
+	scopeFrom error // why the scope is not current; nil when it is
 }
+
+var (
+	// ErrAlertsDisabled: the operator turned the pilot off.
+	ErrAlertsDisabled = errors.New("data pipeline: alerts are disabled")
+	// ErrAlertScopeLost: the configuration was unreadable for too long.
+	ErrAlertScopeLost = errors.New("data pipeline: the alert account scope cannot be read")
+)
 
 func alertTime(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t.UTC(), Valid: true} }
 func (w *AlertWorker) now() time.Time {
@@ -43,14 +59,62 @@ func (w *AlertWorker) now() time.Time {
 	}
 	return time.Now().UTC()
 }
-func (w *AlertWorker) accounts() ([]pgtype.UUID, error) {
-	accounts := w.Accounts
-	if w.AccountsSource != nil {
-		var err error
-		accounts, err = w.AccountsSource()
-		if err != nil {
-			return nil, ErrUnavailable
-		}
+
+// currentScope returns the accounts to work for. Only monitoring may use a
+// scope that could not be refreshed: it writes to the control catalog and
+// sends nothing.
+func (w *AlertWorker) currentScope(monitor bool) ([]string, error) {
+	if w.AccountsSource == nil {
+		return w.Accounts, nil
+	}
+	accounts, err := w.AccountsSource()
+	now := w.now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if (err == nil) != (w.scopeFrom == nil) {
+		w.logScope(err)
+	}
+	w.scopeFrom = err
+	switch {
+	case err == nil:
+		w.scope, w.scopeAt = accounts, now
+		return accounts, nil
+	case errors.Is(err, ErrAlertsDisabled):
+		w.scope = nil
+		return nil, ErrAlertsDisabled
+	case w.scope == nil || !monitor:
+		return nil, ErrUnavailable
+	case now.Sub(w.scopeAt) >= api.DataPipelineAlertScopeGrace:
+		return nil, ErrAlertScopeLost
+	}
+	return w.scope, nil
+}
+
+// logScope names the state only: a configuration error can quote the file.
+func (w *AlertWorker) logScope(err error) {
+	log := w.logger()
+	switch {
+	case err == nil:
+		log.Info("data pipeline alerts: account scope read again; deliveries resume")
+	case errors.Is(err, ErrAlertsDisabled):
+		log.Warn("data pipeline alerts: disabled in the configuration; monitoring and delivery stopped")
+	default:
+		log.Error("data pipeline alerts: the configuration cannot be read; deliveries wait and monitoring stops when it stays unreadable",
+			"grace", api.DataPipelineAlertScopeGrace.String())
+	}
+}
+
+func (w *AlertWorker) logger() *slog.Logger {
+	if w.Log == nil {
+		return slog.Default()
+	}
+	return w.Log
+}
+
+func (w *AlertWorker) accounts(monitor bool) ([]pgtype.UUID, error) {
+	accounts, err := w.currentScope(monitor)
+	if err != nil {
+		return nil, err
 	}
 	if w.Store == nil || len(accounts) == 0 || len(accounts) > api.DataPipelinePilotAccountsMax {
 		return nil, ErrUnavailable
@@ -69,7 +133,7 @@ func (w *AlertWorker) accounts() ([]pgtype.UUID, error) {
 // CheckTick atomically advances one persistent debounce state and enqueues any
 // resulting event. Row locking makes concurrent monitors and restarts harmless.
 func (w *AlertWorker) CheckTick(ctx context.Context) (bool, error) {
-	accounts, err := w.accounts()
+	accounts, err := w.accounts(true)
 	if err != nil {
 		return false, err
 	}
@@ -181,7 +245,7 @@ func (w *AlertWorker) destination(a sqlc.DataPipelineAlert) (alertDestination, e
 // from immutable, whitelisted ledger fields. No URL, SQL, rows, or raw errors
 // are recorded in history. A lost HTTP acknowledgment can repeat an event.
 func (w *AlertWorker) DeliveryTick(ctx context.Context) (bool, error) {
-	accounts, err := w.accounts()
+	accounts, err := w.accounts(false)
 	if err != nil {
 		return false, err
 	}
@@ -250,19 +314,23 @@ func alertRetry(attempt int, header string, now time.Time) time.Duration {
 }
 
 func (w *AlertWorker) Run(ctx context.Context) error {
-	if _, err := w.accounts(); err != nil {
+	if _, err := w.accounts(false); err != nil {
 		return err
 	}
-	log := w.Log
-	if log == nil {
-		log = slog.Default()
-	}
+	log := w.logger()
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { return w.loop(ctx, log, true) })
 	for range api.DataPipelineAlertDeliveryConcurrency {
 		group.Go(func() error { return w.loop(ctx, log, false) })
 	}
 	return group.Wait()
+}
+
+// scopeStale reports a scope problem, which logScope logs once.
+func (w *AlertWorker) scopeStale() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.scopeFrom != nil
 }
 
 func (w *AlertWorker) loop(ctx context.Context, log *slog.Logger, monitor bool) error {
@@ -277,8 +345,13 @@ func (w *AlertWorker) loop(ctx context.Context, log *slog.Logger, monitor bool) 
 			} else {
 				more, err = w.DeliveryTick(ctx)
 			}
+			if errors.Is(err, ErrAlertScopeLost) {
+				return err
+			}
 			if err != nil {
-				log.Warn("data pipeline health worker operation unavailable", "monitor", monitor)
+				if !w.scopeStale() {
+					log.Warn("data pipeline health worker operation unavailable", "monitor", monitor)
+				}
 				break
 			}
 			if !more {
