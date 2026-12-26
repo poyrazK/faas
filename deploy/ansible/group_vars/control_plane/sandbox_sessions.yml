@@ -145,6 +145,17 @@ faas_sandbox_job_secrets: true
 # themselves have no switch and work on prod (checked 2026-12-21). Before
 # turning it off, follow runbook section 12.
 faas_sandbox_job_templates: true
+# ADR-20261223224611: saved sandbox jobs and pipelines started by GitHub (pull
+# requests, pushes, schedules, matrix runs, Re-run), reported as Checks. Sets
+# FAAS_SANDBOX_JOB_PULL_REQUESTS on apid and githubd. Shipped in rc.423; on by
+# hand on bhs-1 since 2026-12-26 (owner OK), checked the same day against a real
+# repository. Runbook section 14.
+faas_sandbox_job_pull_requests: true
+# ADR-20261027090010 §9: githubd forwards pull_request deliveries to apid
+# (FAAS_GITHUBD_AUTOMATION_EVENTS). Pull request runs of sandbox jobs need it. It
+# also feeds agent automations and Postgres rehearsals, for accounts that have
+# them. On since the same day.
+faas_githubd_automation_events: true
 
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them

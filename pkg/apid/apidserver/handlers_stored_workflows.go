@@ -587,6 +587,8 @@ func writeStoredWorkflowError(w http.ResponseWriter, err error) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeStoredWorkflowOwnershipConflict, "Confirm YAML ownership change", err.Error()))
 	case errors.Is(err, state.ErrStoredWorkflowInvalid):
 		api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeStoredWorkflowInvalid, "Invalid stored workflow", err.Error()))
+	case errors.Is(err, state.ErrStoredWorkflowNoLiveDeployment):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeNoLiveDeployment, "App has no live deployment", "deploy the app, then publish the workflow; the draft is saved"))
 	case errors.Is(err, state.ErrWorkflowEventTargetUnavailable):
 		api.WriteProblem(w, api.ErrWorkflowDeploymentUnavailable())
 	default:

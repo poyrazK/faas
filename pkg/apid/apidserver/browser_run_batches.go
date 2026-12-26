@@ -17,7 +17,7 @@ import (
 )
 
 func (s *server) browserRunsAllowed(acct state.Account) bool {
-	return s.capGate == nil || s.capGate.Enabled(desktopRunsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	return s.capGate == nil || s.capGate.Enabled(browserRunsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
 }
 
 // browserRunCaller is ctx for a request by a stored key as it is now, so its

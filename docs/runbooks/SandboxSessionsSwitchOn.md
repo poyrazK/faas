@@ -644,6 +644,25 @@ tokens (ADR-20261223213000). Before turning it on:
 Turning the switch off stops new tokens at once. Tokens already minted last up
 to five minutes.
 
+## 14. Sandbox jobs started by GitHub
+
+`faas_sandbox_job_pull_requests` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_JOB_PULL_REQUESTS` for apid and githubd
+(ADR-20261223224611). It turns on triggers, Checks, Re-run, pushes, schedules,
+matrix runs and pipelines. Pull request runs also need
+`faas_githubd_automation_events` (`FAAS_GITHUBD_AUTOMATION_EVENTS` on githubd),
+which feeds agent automations and Postgres rehearsals too.
+
+Before turning it on: apid runs rc.423 or later, and is restarted before githubd.
+
+Verify: `scripts/e2e-journeys.sh --tier full --run '^TestSandboxJobPullRequests$'
+--github-repo poyrazK/gregale-e2e-fixture` passes. The account's GitHub App must
+see that repository. Re-run needs GitHub's own button: its API refuses a user's
+token.
+
+Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
+finish, and open Checks still get their result.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -754,9 +773,11 @@ route, table and outboundd worker (section 7). Before turning them on:
 - `faas_sandbox_browser_help` and the live view are on.
 - `faas_sandbox_browser_type_secret` lets runs sign in with the session's
   typed credentials. It is separate: runs work without it, and ask a person.
-- The `desktop_runs` platform flag owns `POST /v1/browser-runs`, and `POST`
-  and `GET /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
-  rules must include Hobby before Hobby accounts can start one.
+- The `browser_runs` platform flag owns `POST /v1/browser-runs`. It is internal,
+  so no account has it until a rule names one; its rules must include Hobby
+  before Hobby accounts can start a run.
+- The `desktop_runs` flag owns `POST` and `GET /v1/sandboxes/{id}/runs`, so an
+  account needs it to start a run on a browser session it opened itself.
 
 Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
 
