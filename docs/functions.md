@@ -80,6 +80,7 @@ for an async result. Runtime-specific limits are in [plans](plans.md).
 - [Call one function from another](functions-call-another.md)
 - [Run a function as a durable workflow](functions-durable-workflow.md)
 - [Let one function worker serve several requests at once](functions-concurrency.md)
+- [Handle several requests in one function call](functions-batching.md)
 
 ## Several functions in one project
 
