@@ -11,6 +11,19 @@ faas_agentd_managed: "{{ (faas_environment | default('')) == 'production' }}"
 # the URL carries no secret.
 faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
 faas_agentd_concurrency: 4
+# ADR-20261224190100: one turn to fix a result its schema refuses, and pull
+# requests with a run's changes. On since every agent node runs rc.423. Before
+# a node goes back to a release without #9367, turn it off: its guest refuses
+# the request fields and those runs fail.
+faas_agentd_run_results: true
+# ADR-20261027090010 amendment 2: a run that did not succeed keeps what it left
+# in output/. On since 2026-12-26 under the same condition as above, and off
+# again before a node goes back to a release without #9333.
+faas_agentd_partial_outputs: true
+# ADR-20261225190100: a stopping agentd hands its runs to the next one. On
+# since 2026-12-26; schedd runs rc.423. Before schedd goes back to a release
+# without #9425, turn it off, or a stopping agentd waits 10 s and loses them.
+faas_agentd_run_handover: true
 faas_agentd_sandboxes: true
 faas_agentd_sandbox_concurrency: 500
 faas_agentd_sandbox_workspaces: true
