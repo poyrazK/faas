@@ -35,6 +35,7 @@ type fakeUpstreamProbeStore struct {
 	mu       sync.Mutex
 	targets  []state.DataUpstreamTarget
 	inserted []sqlc.InsertDataUpstreamProbeParams
+	pruned   []time.Time
 }
 
 func TestProbeDisabledIsNoop(t *testing.T) {
@@ -63,61 +64,63 @@ func (s *fakeUpstreamProbeStore) InsertDataUpstreamProbe(_ context.Context, arg 
 	return nil
 }
 
-func (s *fakeUpstreamProbeStore) PruneDataUpstreamProbesOlderThan(_ context.Context, _ time.Time) error {
+func (s *fakeUpstreamProbeStore) PruneDataUpstreamProbesOlderThan(_ context.Context, cutoff time.Time) error {
+	s.pruned = append(s.pruned, cutoff)
 	return nil
 }
 
-// TestProbeOnce_HappyPath drives a stub dialer that returns a
-// fake conn and asserts the probe attempts the TLS handshake.
-// The handshake on a net.Pipe() will fail (no real handshake
-// traffic is exchanged), so this test asserts the probe falls
-// into the error path with RTTMs nil — the §11 invariant is
-// that the probe never logs the plaintext host, regardless of
-// outcome.
-//
-// The full happy-path coverage (TCP+TLS handshake completes
-// + RTT is non-nil) lives in cmd/e2e/connection_aware_e2e_test.go
-// (C9) which spins up a real in-process TLS listener.
-func TestProbeOnce_HappyPath(t *testing.T) {
-	store := &fakeUpstreamProbeStore{}
-	p := NewProbe(store, "us-east-1", nil)
-	p.Now = func() time.Time { return time.Unix(1700000000, 0) }
-	p.Timeout = 100 * time.Millisecond
-	// Stub the dialer to return a fake conn that
-	// immediately closes — the TLS handshake will fail
-	// (EOF), and the probe will classify it as unreachable.
-	// The key check is that the probe writes a probe row
-	// (NOT the plaintext host).
-	p.Dialer = func(_ context.Context, _, _ string) (net.Conn, error) {
-		c1, c2 := net.Pipe()
-		go func() {
-			// Read from the server side and close so
-			// the client side gets an EOF.
-			buf := make([]byte, 1)
-			_, _ = c2.Read(buf)
-			c2.Close()
-		}()
-		return c1, nil
+// A plain TCP listener stands for Postgres, Redis and every other upstream
+// that does not speak TLS first: it is healthy.
+func TestProbeOnceReportsAPlainTCPUpstreamHealthy(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	res := p.ProbeOnce(context.Background(), state.DataUpstreamTarget{
+	defer ln.Close()
+	p := NewProbe(&fakeUpstreamProbeStore{}, "us-east-1", nil)
+	p.Dialer = (&net.Dialer{}).DialContext
+	res := p.ProbeOnce(t.Context(), state.DataUpstreamTarget{
 		HostRedactedHash: strings.Repeat("a", 64),
 		Kind:             state.DataUpstreamKind(api.DataUpstreamKindPostgres),
-		Port:             5432,
+		Host:             "127.0.0.1",
+		Port:             ln.Addr().(*net.TCPAddr).Port,
 	})
-	if res.OK {
-		t.Errorf("OK = true, want false (TLS handshake on a Pipe is not a real handshake)")
+	if !res.OK || res.RTTMs == nil || res.ErrorClass != nil {
+		t.Fatalf("result = %+v, want ok with an RTT", res)
 	}
-	if res.RTTMs != nil {
-		t.Errorf("RTTMs = %v, want nil on OK=false", *res.RTTMs)
+	if res.Region != "us-east-1" || res.SampledAt.IsZero() {
+		t.Fatalf("result = %+v", res)
 	}
-	if res.ErrorClass == nil {
-		t.Errorf("ErrorClass = nil, want non-nil on OK=false")
+}
+
+// meterd runs on the control plane: a customer's hostname must not make it
+// connect to a private or loopback address.
+func TestProbeOnceNeverDialsAPrivateAddress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if res.Region != "us-east-1" {
-		t.Errorf("Region = %q, want us-east-1", res.Region)
+	defer ln.Close()
+	p := NewProbe(&fakeUpstreamProbeStore{}, "us-east-1", nil)
+	for _, host := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1"} {
+		res := p.ProbeOnce(t.Context(), state.DataUpstreamTarget{Host: host, Port: ln.Addr().(*net.TCPAddr).Port})
+		if res.OK || res.ErrorClass == nil || *res.ErrorClass != UpstreamProbeOutcomeUnreachable {
+			t.Errorf("%s: result = %+v, want unreachable", host, res)
+		}
 	}
-	if res.SampledAt.IsZero() {
-		t.Errorf("SampledAt is zero")
+}
+
+func TestPruneUsesTheRetentionLimitAndTheGate(t *testing.T) {
+	store := &fakeUpstreamProbeStore{}
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	p := NewProbe(store, "r", nil).SetEnabled(false)
+	p.Now = func() time.Time { return now }
+	if err := p.Prune(t.Context()); err != nil || len(store.pruned) != 0 {
+		t.Fatalf("a disabled probe pruned: %v %v", store.pruned, err)
+	}
+	p.SetEnabled(true)
+	if err := p.Prune(t.Context()); err != nil || len(store.pruned) != 1 || !store.pruned[0].Equal(now.Add(-api.UpstreamProbeRetention)) {
+		t.Fatalf("pruned = %v, %v", store.pruned, err)
 	}
 }
 
@@ -187,13 +190,7 @@ func TestProbeOnce_RefusedError(t *testing.T) {
 	}
 }
 
-// TestRun_FansOutAndInserts asserts that Probe.Run fans out
-// one INSERT per target and surfaces the count. The stub
-// dialer always returns an immediately-closed pipe, so each
-// probe falls into the error path — but the test's load-
-// bearing claim is that the loop fans out and writes a row
-// per target, NOT that the probes succeed (the happy path
-// lives in C9's e2e with a real TLS listener).
+// Run writes one row per target, with the port it dialled.
 func TestRun_FansOutAndInserts(t *testing.T) {
 	store := &fakeUpstreamProbeStore{
 		targets: []state.DataUpstreamTarget{
@@ -225,5 +222,10 @@ func TestRun_FansOutAndInserts(t *testing.T) {
 	}
 	if len(store.inserted) != 3 {
 		t.Errorf("inserted = %d, want 3", len(store.inserted))
+	}
+	for _, row := range store.inserted {
+		if !row.Ok || !row.Port.Valid || row.Port.Int32 == 0 {
+			t.Errorf("row = %+v, want ok with its port", row)
+		}
 	}
 }
