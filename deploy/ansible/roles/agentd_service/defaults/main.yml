@@ -46,6 +46,15 @@ faas_agentd_outcome_checks: false
 # instead of losing them. Turn on only after schedd runs a release that knows
 # the frames; before that a stopping agentd waits 10 seconds and loses them.
 faas_agentd_run_handover: false
+# ADR-20261224110000: a run whose machine is lost before it acted outside its
+# VM starts again once. Turn on only after every outboundd, schedd and agentd
+# runs a release that counts read-only calls; before that no run restarts.
+faas_agentd_run_restarts: false
+# ADR-20261223080000: keeps the files of a finished run whose version asks for
+# it, so that another run can continue it. Turn on only after every agent
+# node's schedd, vmmd and agent guest run a release that saves workspaces, and
+# before the agent_run_workspaces platform flag.
+faas_agentd_run_workspaces: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

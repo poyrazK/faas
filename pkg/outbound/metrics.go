@@ -40,6 +40,7 @@ type Metrics struct {
 	aiBatches              *prometheus.CounterVec
 	aiUnmetered            *prometheus.CounterVec
 	aiUnpriced             *prometheus.CounterVec
+	supplierCalls          *prometheus.CounterVec
 	aiAccessTokenLookups   *prometheus.CounterVec
 	aiToolUses             *prometheus.CounterVec
 	aiRouteCalls           *prometheus.CounterVec
@@ -181,6 +182,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "outbound_ai_unpriced_calls_total",
 			Help: "Settled AI calls that cost zero because their model has no price, by integration (ADR 20261027132936).",
 		}, []string{"integration_id"}),
+		supplierCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "outbound_ai_supplier_calls_total",
+			Help: "Calls to the suppliers of Gregale's AI models by outcome: ok, request (the caller's request was refused), busy (429), refused (Gregale's account, key or model) or failed (5xx, no answer or one broken off). ADR-20261223123851.",
+		}, []string{"supplier", "outcome"}),
 		aiToolUses: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "outbound_ai_tool_uses_total",
 			Help: "Settled built-in tool uses by integration and tool (web_searches, file_searches, or code_session_gb) (ADR-1433).",
@@ -301,6 +306,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		m.aiBatches,
 		m.aiUnmetered,
 		m.aiUnpriced,
+		m.supplierCalls,
 		m.aiAccessTokenLookups,
 		m.aiToolUses,
 		m.aiRouteCalls,
@@ -491,6 +497,15 @@ func (m *Metrics) ObserveAIUnpriced(integrationID string) {
 		return
 	}
 	m.aiUnpriced.WithLabelValues(integrationID).Inc()
+}
+
+// ObserveSupplierCall counts one call to a supplier of Gregale's AI models
+// (ADR-20261223123851 amendment 1). An empty outcome counts nothing.
+func (m *Metrics) ObserveSupplierCall(supplier, outcome string) {
+	if m == nil || m.supplierCalls == nil || outcome == "" {
+		return
+	}
+	m.supplierCalls.WithLabelValues(supplier, outcome).Inc()
 }
 
 // ObserveAIUnmetered counts one write let through unmetered.

@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { APISandboxLibraryScenario } from '../models/APISandboxLibraryScenario.js';
 import type { APISandboxLibraryScenarioSaveRequest } from '../models/APISandboxLibraryScenarioSaveRequest.js';
+import type { APISandboxScenarioDraft } from '../models/APISandboxScenarioDraft.js';
 import type { APISandboxScenarioLibraryResponse } from '../models/APISandboxScenarioLibraryResponse.js';
 import type { APISandboxSuiteResponse } from '../models/APISandboxSuiteResponse.js';
 import type { APISandboxSuiteSaveRequest } from '../models/APISandboxSuiteSaveRequest.js';
@@ -23,6 +24,7 @@ import type { AppRestartNotRunningResponse } from '../models/AppRestartNotRunnin
 import type { AppRestartResponse } from '../models/AppRestartResponse.js';
 import type { AppScalingReceipt } from '../models/AppScalingReceipt.js';
 import type { AppScalingSnapshot } from '../models/AppScalingSnapshot.js';
+import type { AppSLOResponse } from '../models/AppSLOResponse.js';
 import type { AppsMetricsResponse } from '../models/AppsMetricsResponse.js';
 import type { AppStreamingStatus } from '../models/AppStreamingStatus.js';
 import type { AppUsageSummaryResponse } from '../models/AppUsageSummaryResponse.js';
@@ -42,15 +44,30 @@ import type { CreateDeployTokenRequest } from '../models/CreateDeployTokenReques
 import type { CreateIssueIngestTokenRequest } from '../models/CreateIssueIngestTokenRequest.js';
 import type { CreateQueueBindingCanaryRequest } from '../models/CreateQueueBindingCanaryRequest.js';
 import type { CreateRouteSplitRequest } from '../models/CreateRouteSplitRequest.js';
+import type { CreateSLORequest } from '../models/CreateSLORequest.js';
+import type { CreateSyntheticCheckRequest } from '../models/CreateSyntheticCheckRequest.js';
 import type { CustomMetricListResponse } from '../models/CustomMetricListResponse.js';
 import type { CustomMetricRequest } from '../models/CustomMetricRequest.js';
+import type { DebugCompareRequest } from '../models/DebugCompareRequest.js';
+import type { DebugCompareResponse } from '../models/DebugCompareResponse.js';
 import type { DebugCoverageResponse } from '../models/DebugCoverageResponse.js';
+import type { DebugCriticalPathHistoryResponse } from '../models/DebugCriticalPathHistoryResponse.js';
 import type { DebugDependencyLatencyResponse } from '../models/DebugDependencyLatencyResponse.js';
 import type { DebugRegressionActionRequest } from '../models/DebugRegressionActionRequest.js';
 import type { DebugRegressionActionResponse } from '../models/DebugRegressionActionResponse.js';
 import type { DebugRegressionReview } from '../models/DebugRegressionReview.js';
 import type { DebugRegressionsResponse } from '../models/DebugRegressionsResponse.js';
+import type { DebugReplayRequest } from '../models/DebugReplayRequest.js';
+import type { DebugReplayResponse } from '../models/DebugReplayResponse.js';
+import type { DebugRequestEvidenceResponse } from '../models/DebugRequestEvidenceResponse.js';
+import type { DebugRolloutExplanation } from '../models/DebugRolloutExplanation.js';
+import type { DebugRouteDiscovery } from '../models/DebugRouteDiscovery.js';
+import type { DebugRouteRecoveryEvidence } from '../models/DebugRouteRecoveryEvidence.js';
+import type { DebugRouteStartupGroup } from '../models/DebugRouteStartupGroup.js';
 import type { DebugRunningResponse } from '../models/DebugRunningResponse.js';
+import type { DebugStatusResponse } from '../models/DebugStatusResponse.js';
+import type { DebugTelemetryListResponse } from '../models/DebugTelemetryListResponse.js';
+import type { DebugTelemetryRequestItem } from '../models/DebugTelemetryRequestItem.js';
 import type { DeletedAppListResponse } from '../models/DeletedAppListResponse.js';
 import type { DeletedAppPurgeResponse } from '../models/DeletedAppPurgeResponse.js';
 import type { DeletedAppSummary } from '../models/DeletedAppSummary.js';
@@ -118,15 +135,18 @@ import type { SetBindingReleasePolicyRequest } from '../models/SetBindingRelease
 import type { SetObjectStorageBindingReleasePolicyRequest } from '../models/SetObjectStorageBindingReleasePolicyRequest.js';
 import type { SetQueueBindingReleasePolicyRequest } from '../models/SetQueueBindingReleasePolicyRequest.js';
 import type { SetServiceWakeAheadRequest } from '../models/SetServiceWakeAheadRequest.js';
+import type { SLOResponse } from '../models/SLOResponse.js';
 import type { SlowRoutesResponse } from '../models/SlowRoutesResponse.js';
 import type { SourceReviewRequest } from '../models/SourceReviewRequest.js';
 import type { SourceReviewResponse } from '../models/SourceReviewResponse.js';
 import type { StopAppScopeResponse } from '../models/StopAppScopeResponse.js';
+import type { SyntheticCheckResponse } from '../models/SyntheticCheckResponse.js';
 import type { UpdateAppRequest } from '../models/UpdateAppRequest.js';
 import type { UpdateIssueCompoundAlertPolicyRequest } from '../models/UpdateIssueCompoundAlertPolicyRequest.js';
 import type { UpdateIssueFrequencyAlertPolicyRequest } from '../models/UpdateIssueFrequencyAlertPolicyRequest.js';
 import type { UpdateIssueImpactAlertPolicyRequest } from '../models/UpdateIssueImpactAlertPolicyRequest.js';
 import type { UpdateIssueLifecycleAlertPolicyRequest } from '../models/UpdateIssueLifecycleAlertPolicyRequest.js';
+import type { UpdateSyntheticCheckRequest } from '../models/UpdateSyntheticCheckRequest.js';
 import type { WakeTimelineResponse } from '../models/WakeTimelineResponse.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
@@ -1199,6 +1219,284 @@ export class AppsService {
         'name': name,
       },
       errors: {
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * List the app's customer-defined SLOs
+   * Returns every SLO defined on the app, name-ordered. Distinct from GET /v1/apps/{slug}/slo, which reports the fixed 99.5% availability panel.
+   * @returns SLOResponse The app's SLO definitions.
+   * @throws ApiError
+   */
+  public static listSlOs({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Array<SLOResponse>> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/slos',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Define an SLO on the app
+   * Creates an availability or latency SLO with an objective between 90% and 99.99% over a rolling 7- or 30-day window. Latency thresholds are limited to the gateway histogram bucket bounds so attainment is exact. An app can hold at most 10 SLOs.
+   * @returns SLOResponse The SLO was created.
+   * @throws ApiError
+   */
+  public static createSlo({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateSLORequest,
+  }): CancelablePromise<SLOResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/slos',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `The app already has an SLO with this name.`,
+        422: `The app is at its SLO cap; the problem carries limit and observed.`,
+      },
+    });
+  }
+  /**
+   * Get one customer-defined SLO and its error budget
+   * Returns one SLO definition with its status: attainment and budget remaining over the window from hourly history, and live 1h/6h burn rates. An id belonging to another app returns 404.
+   * @returns SLOResponse The SLO definition.
+   * @throws ApiError
+   */
+  public static getSlo({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * SLO identifier returned when the SLO was created.
+     */
+    id: string,
+  }): CancelablePromise<SLOResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/slos/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Delete a customer-defined SLO
+   * Removes the SLO and frees a slot against the per-app cap.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSlo({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * SLO identifier returned when the SLO was created.
+     */
+    id: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/slos/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+    });
+  }
+  /**
+   * List the app's synthetic checks
+   * Returns every scheduled HTTP check defined on the app, name-ordered.
+   * @returns SyntheticCheckResponse The app's synthetic checks.
+   * @throws ApiError
+   */
+  public static listSyntheticChecks({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Array<SyntheticCheckResponse>> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/synthetics',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Define a synthetic check on the app
+   * Schedules a GET or HEAD request to a path on the app's own hostname every 5, 15, or 60 minutes, through the public edge. A probe that wakes a parked app is billed like any request. An app can have at most 5 checks.
+   * @returns SyntheticCheckResponse The check was created and will run within one interval.
+   * @throws ApiError
+   */
+  public static createSyntheticCheck({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateSyntheticCheckRequest,
+  }): CancelablePromise<SyntheticCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/synthetics',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `The app already has a synthetic check with this name.`,
+        422: `The app is at its synthetic check cap; the problem carries limit and observed.`,
+      },
+    });
+  }
+  /**
+   * Get one synthetic check and its recent results
+   * Returns one check definition with 24-hour and 7-day uptime, 24-hour p95 latency, and the last 20 runs. An id belonging to another app returns 404.
+   * @returns SyntheticCheckResponse The check definition.
+   * @throws ApiError
+   */
+  public static getSyntheticCheck({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Synthetic check identifier returned when the check was created.
+     */
+    id: string,
+  }): CancelablePromise<SyntheticCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/synthetics/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Pause or resume a synthetic check
+   * Sets whether the check runs. To change its path, schedule or expectations, delete and recreate it.
+   * @returns SyntheticCheckResponse The updated check.
+   * @throws ApiError
+   */
+  public static updateSyntheticCheck({
+    slug,
+    id,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Synthetic check identifier returned when the check was created.
+     */
+    id: string,
+    requestBody: UpdateSyntheticCheckRequest,
+  }): CancelablePromise<SyntheticCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/apps/{slug}/synthetics/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Delete a synthetic check
+   * Removes the check and its run history.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSyntheticCheck({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Synthetic check identifier returned when the check was created.
+     */
+    id: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/synthetics/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         404: `code: not_found`,
       },
     });
@@ -2545,6 +2843,74 @@ export class AppsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Per-app customer-facing SLO panel.
+   * Closed-set windowed SLO panel for one app — the
+   * customer-facing equivalent of AWS CloudWatch
+   * per-function / GCP Cloud Run per-service. Distinct from
+   * `GET /v1/apps/{slug}/metrics` which
+   * is the 5m-window dashboard panel. The /slo surface is the
+   * "yesterday's SLO" / "this week's SLO" summary, with the
+   * customer-facing SLO signals co-located with the
+   * billing-derivable `instance_hours` / `gb_hours` fields.
+   *
+   * The `window` parameter is a closed vocabulary, a strict
+   * subset of the /metrics range vocabulary:
+   *
+   * `1h` | `24h` (default) | `7d`
+   *
+   * `wake_queue_p95_ms` is null and `wake_queue_sample_status` is
+   * `unavailable` while the wake-queue histogram lacks tenant labels. On
+   * Prometheus failure the endpoint returns 200 with zeroed
+   * fields and `source: "degraded: <reason>"`, matching the
+   * public status page contract. When Postgres is down but
+   * the PromQL pass succeeded, only `instance_hours` /
+   * `gb_hours` are zeroed and `source` is
+   * `"degraded: postgres unavailable"`.
+   *
+   * This is a Hobby+ per-app observability surface. Free
+   * accounts receive 402 before the app slug is resolved.
+   *
+   * @returns AppSLOResponse The SLO panel.
+   * @throws ApiError
+   */
+  public static getAppSlo({
+    slug,
+    window = '24h',
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Window for the per-app SLO panel. Default `24h`.
+     */
+    window?: '1h' | '24h' | '7d',
+  }): CancelablePromise<AppSLOResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/slo',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'window': window,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_per_app_metrics_not_allowed — the account plan does not include per-app metrics or wake narratives; upgrade to Hobby or above.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -4395,6 +4761,513 @@ export class AppsService {
     });
   }
   /**
+   * Per-app request telemetry.
+   * Recent request telemetry rows for an app — status, latency_ms, route,
+   * method, deployment_id, cold_boot, trace_id, received_at, and the
+   * number of original requests represented by each collapsed row. Rows
+   * are split by bounded latency bucket so aggregate percentiles retain
+   * distribution signal; `latency_ms` is that bucket's inclusive upper
+   * bound (and can therefore be slightly conservative).
+   * The endpoint is plan-gated by
+   * `DebugTelemetryEnabled` (Free off; Hobby/Pro/Scale on).
+   * The window is clamped to `DebugTelemetryRetentionDays`
+   * (Hobby 3d, Pro 7d, Scale 14d). When the clamp fires, the
+   * effective `since` is returned in the response so the
+   * dashboard can render a "you widened past the cap" tile. Results are
+   * cursor-paginated in `(received_at DESC, id DESC)` order. The opaque
+   * cursor pins the effective window, route, and every supplied filter, so callers can safely
+   * walk pages while new telemetry arrives. `complete` is true only when
+   * every retained row in that bounded window is present in the page.
+   * Filters are applied before pagination and echoed in `filters` so an
+   * incident link can be reproduced exactly.
+   * Returns 200 with `requests: []` when no rows exist in the
+   * window — never 404. Cross-account slug is 404 (IDOR-safe;
+   * byte-identical to "no such app").
+   *
+   * @returns DebugTelemetryListResponse Page of recent request telemetry rows.
+   * @throws ApiError
+   */
+  public static listAppDebugRequests({
+    slug,
+    from,
+    until,
+    method,
+    minStatus,
+    since,
+    limit,
+    exactRoute = false,
+    warmOnly = false,
+    route,
+    deploymentId,
+    status,
+    coldBoot,
+    consumerId,
+    minLatencyMs,
+    cursor,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Inclusive start of a fixed window. Supply with until and without since.
+     */
+    from?: string,
+    /**
+     * Exclusive end of a fixed window, at or before now.
+     */
+    until?: string,
+    /**
+     * Normalized HTTP method. With a method, route is matched as an exact telemetry label.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Inclusive minimum HTTP response status.
+     */
+    minStatus?: number,
+    /**
+     * Duration or 'Nd' alias. Defaults to `24h`. Clamped to plan's `DebugTelemetryRetentionDays`.
+     */
+    since?: string | null,
+    /**
+     * Page size, default 20, max 200.
+     */
+    limit?: number | null,
+    /**
+     * Match only the supplied route label. Requires route.
+     */
+    exactRoute?: boolean,
+    /**
+     * Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+     */
+    warmOnly?: boolean,
+    /**
+     * Exact route-template filter.
+     */
+    route?: string | null,
+    /**
+     * Exact deployment UUID filter.
+     */
+    deploymentId?: string | null,
+    /**
+     * Exact HTTP status filter.
+     */
+    status?: number | null,
+    /**
+     * Filter cold-start requests when true, or warm requests when false.
+     */
+    coldBoot?: boolean | null,
+    /**
+     * Consumer UUID, or __anonymous__ for requests without a stable consumer identity.
+     */
+    consumerId?: string | null,
+    /**
+     * Minimum inclusive latency bucket bound in milliseconds.
+     */
+    minLatencyMs?: number | null,
+    /**
+     * Opaque next_cursor from a previous response. The cursor must be reused with the same app and filters.
+     */
+    cursor?: string | null,
+  }): CancelablePromise<DebugTelemetryListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'from': from,
+        'until': until,
+        'method': method,
+        'min_status': minStatus,
+        'since': since,
+        'limit': limit,
+        'exact_route': exactRoute,
+        'warm_only': warmOnly,
+        'route': route,
+        'deployment_id': deploymentId,
+        'status': status,
+        'cold_boot': coldBoot,
+        'consumer_id': consumerId,
+        'min_latency_ms': minLatencyMs,
+        'cursor': cursor,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Export retained request telemetry.
+   * Downloads a bounded, metadata-only request-log artifact for the app.
+   * The default format is newline-delimited JSON (`ndjson`); `csv` is
+   * available for spreadsheet and support workflows. The export uses the
+   * same plan retention boundary as the debugger list, never includes
+   * request bodies, headers, source IPs, or raw span attributes, and is
+   * capped at 10,000 rows. It takes the request list's filters.
+   * `X-Faas-Request-Log-Window` and `X-Faas-Request-Log-Retention-Clamped`
+   * describe the effective window applied to the artifact, and
+   * `X-Faas-Request-Log-Truncated` says whether the row limit cut it short.
+   * In CSV, a value that would start a spreadsheet formula is written
+   * with a leading apostrophe.
+   *
+   * @returns binary Metadata-only request telemetry export.
+   * @throws ApiError
+   */
+  public static exportAppDebugRequests({
+    slug,
+    from,
+    until,
+    method,
+    minStatus,
+    since,
+    exactRoute = false,
+    warmOnly = false,
+    route,
+    format = 'ndjson',
+    limit,
+    deploymentId,
+    status,
+    coldBoot,
+    consumerId,
+    minLatencyMs,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Include exported rows at or after this instant. Supply both export bounds instead of since.
+     */
+    from?: string,
+    /**
+     * Only export rows received before this instant, which must be at or before now.
+     */
+    until?: string,
+    /**
+     * Export this normalized HTTP method. A supplied route must match its full telemetry label.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'OTHER',
+    /**
+     * Only export rows whose HTTP status meets or exceeds this value.
+     */
+    minStatus?: number,
+    /**
+     * Lookback duration (for example `24h` or `3d`). Defaults to `24h` and is clamped to plan retention.
+     */
+    since?: string | null,
+    /**
+     * Export only exact matches for the route label supplied in route.
+     */
+    exactRoute?: boolean,
+    /**
+     * Export the rollout comparison cohort, excluding cold starts, platform refusals, pinned traffic, and long-lived streams.
+     */
+    warmOnly?: boolean,
+    /**
+     * Filter the exported rows by exact route template.
+     */
+    route?: string | null,
+    /**
+     * Export encoding.
+     */
+    format?: 'ndjson' | 'csv',
+    /**
+     * Maximum number of retained rows to export.
+     */
+    limit?: number | null,
+    /**
+     * Export only rows served by this deployment UUID.
+     */
+    deploymentId?: string | null,
+    /**
+     * Export only rows with this HTTP status.
+     */
+    status?: number | null,
+    /**
+     * Export only cold-start rows when true, or only warm rows when false.
+     */
+    coldBoot?: boolean | null,
+    /**
+     * Export only one consumer's rows (UUID), or __anonymous__ for rows without a stable consumer identity.
+     */
+    consumerId?: string | null,
+    /**
+     * Export only rows whose latency bucket bound is at least this many milliseconds.
+     */
+    minLatencyMs?: number | null,
+  }): CancelablePromise<Blob> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      responseType: 'blob',
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/export',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'from': from,
+        'until': until,
+        'method': method,
+        'min_status': minStatus,
+        'since': since,
+        'exact_route': exactRoute,
+        'warm_only': warmOnly,
+        'route': route,
+        'format': format,
+        'limit': limit,
+        'deployment_id': deploymentId,
+        'status': status,
+        'cold_boot': coldBoot,
+        'consumer_id': consumerId,
+        'min_latency_ms': minLatencyMs,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read observed request counts for an exact route.
+   * By default, reads a five-minute window of passive request telemetry for
+   * the selected app, environment, and currently serving deployments.
+   * Extended windows require complete coverage and one release serving
+   * at full traffic throughout the interval. Counts include the request
+   * weight of retained rows and exclude platform refusals and
+   * deployment-pinned traffic. Coverage reports whether the window can be
+   * used. The optional example points to a retained 5xx. Failure samples
+   * include up to five of the latest retained 5xx rows with weight one.
+   * An optional comparison reads the full route windows before and after
+   * the current release's recorded rollout within the past hour.
+   * The latency signal can include an individual request at or above p95
+   * from the same window, preferring HTTP 2xx.
+   * It includes warm and cold-start request counts and the weighted p95
+   * of each group when at least 100 requests were observed in that group.
+   * With startup_group, it can also include an individual request closest
+   * to that group's p95, regardless of the group's recovery verdict.
+   *
+   * @returns DebugRouteRecoveryEvidence Route recovery observation.
+   * @throws ApiError
+   */
+  public static getAppDebugRouteRecovery({
+    slug,
+    method,
+    path,
+    until,
+    windowMinutes,
+    compareRollout = false,
+    includeRuntime = false,
+    compareSuccess = false,
+    signal = 'errors',
+    startupGroup,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Exact telemetry method.
+     */
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
+    /**
+     * Exact normalized telemetry path without a query, fragment, or wildcard.
+     */
+    path: string,
+    /**
+     * Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+     */
+    until: string,
+    /**
+     * Observation length in minutes. Omit for five minutes.
+     */
+    windowMinutes?: number,
+    /**
+     * Include observed rollout windows and any reason they cannot be compared.
+     */
+    compareRollout?: boolean,
+    /**
+     * Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
+     */
+    includeRuntime?: boolean,
+    /**
+     * Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
+     */
+    compareSuccess?: boolean,
+    /**
+     * Select 5xx evidence or the exact route's count-weighted p95. Latency requires an unambiguous serving release and a window without telemetry gaps.
+     */
+    signal?: 'errors' | 'latency',
+    /**
+     * With signal=latency, select the startup group for the retained request nearest its p95.
+     */
+    startupGroup?: DebugRouteStartupGroup,
+    /**
+     * Registered environment slug. Omit for the default scope.
+     */
+    environment?: string,
+  }): CancelablePromise<DebugRouteRecoveryEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/route-recovery',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'until': until,
+        'window_minutes': windowMinutes,
+        'compare_rollout': compareRollout,
+        'include_runtime': includeRuntime,
+        'compare_success': compareSuccess,
+        'signal': signal,
+        'startup_group': startupGroup,
+        'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Find serving routes with recurring 5xx or a latency regression.
+   * Reads one closed five-minute window for the selected app, environment
+   * and currently serving deployments. Counts use retained request weights
+   * and exclude platform refusals and deployment-pinned traffic. Up to ten
+   * findings are returned with confirmed failures first, ordered by 5xx
+   * count. Sparse or unattributed traffic can make a finding inconclusive.
+   * With signal=latency, returns the largest verified count-weighted p95
+   * increase across comparable windows and a retained slow request when available.
+   * A faster sample, when available, is an individual 2xx below the current
+   * p95 with the same route, release, window, and cold-start status.
+   * The matched windows include request counts and p95 by cold-start status
+   * when enough requests were observed in a group.
+   * A cold-start sample can identify one individual request with a recorded
+   * wake from the same route, release, and current window.
+   * Supply method and path with signal=latency to compare one route across
+   * those windows, including when its p95 stayed within the baseline range.
+   * Supply startup_group with signal=latency to select a slow sample at or
+   * above the group's current p95 and a faster 2xx below it. With method
+   * and path, the group applies to that route. Without them, routes rank by
+   * the largest p95 increase in the group, with at least 100 group requests
+   * in each window. Both overall and startup-group measurements are returned.
+   * A verified startup-group regression can also include a retained
+   * baseline request closest to that group's baseline p95.
+   *
+   * @returns DebugRouteDiscovery Scoped route findings and evidence coverage.
+   * @throws ApiError
+   */
+  public static getAppDebugRouteDiscovery({
+    slug,
+    until,
+    environment,
+    signal = 'errors',
+    startupGroup,
+    method,
+    path,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * End of the discovery window at a minute boundary at least 30 seconds ago.
+     */
+    until: string,
+    /**
+     * Environment whose serving routes are ranked. Omit to rank the default scope.
+     */
+    environment?: string,
+    /**
+     * Select recurring 5xx or compare p95 latency.
+     */
+    signal?: 'errors' | 'latency',
+    /**
+     * Use this startup group with signal=latency for request samples and route ranking. Supply method and path to compare an exact route.
+     */
+    startupGroup?: DebugRouteStartupGroup,
+    /**
+     * Exact telemetry method. Supply with path and signal=latency.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
+    /**
+     * Exact normalized telemetry path without a query, fragment, or wildcard. Supply with method and signal=latency.
+     */
+    path?: string,
+  }): CancelablePromise<DebugRouteDiscovery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/route-discovery',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'until': until,
+        'environment': environment,
+        'signal': signal,
+        'startup_group': startupGroup,
+        'method': method,
+        'path': path,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * Read observed debugger signal coverage.
    * Returns bounded, weighted coverage for the debugger signals
    * attached to retained request telemetry in the requested window.
@@ -4500,6 +5373,60 @@ export class AppsService {
     });
   }
   /**
+   * Historical critical-path regressions.
+   * Returns bounded canonical critical paths reconstructed from retained,
+   * redacted span summaries. The result compares the newer and older
+   * halves of the selected window to flag a path regression. Raw span
+   * attributes, destinations, request bodies, and credentials are never
+   * returned. Each path includes up to three representative request
+   * identifiers (current slowest, baseline slowest, and an error sample
+   * when available) plus the largest uncovered segment attribution. Span
+   * evidence is sampled and the response marks row, path-cardinality, and
+   * incomplete-parent coverage explicitly.
+   * Plan-gated by `DebugTelemetryEnabled` and clamped to
+   * `DebugTelemetryRetentionDays`.
+   *
+   * @returns DebugCriticalPathHistoryResponse Historical critical-path aggregates.
+   * @throws ApiError
+   */
+  public static getAppDebugCriticalPaths({
+    slug,
+    since,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Optional critical-path lookback; defaults to the recent 24-hour window and is bounded by plan retention.
+     */
+    since?: string | null,
+  }): CancelablePromise<DebugCriticalPathHistoryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/critical-paths',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Explain why an app is still running.
    * Returns observed scheduler causes that prevented an application from
    * parking during the requested window. Causes are evidence-shaped: the
@@ -4552,6 +5479,252 @@ export class AppsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+      },
+    });
+  }
+  /**
+   * Summarize an app's health, release, regressions, and recent failures.
+   * One answer to "is this app healthy, and if not where do I look?": the
+   * serving deployments' requests, server errors, and p95 over the window,
+   * the canary rollout in flight or rolled back inside the window (with
+   * its request evidence), open debugger regressions, the newest
+   * server-error requests, and a verdict (`failing`, `rolled_back`,
+   * `degraded`, `releasing`, `healthy`, or `idle`) with a one-line
+   * headline. Plan-gated by `DebugTelemetryEnabled`; the window is clamped
+   * to `DebugTelemetryRetentionDays`.
+   *
+   * @returns DebugStatusResponse The app's debug status.
+   * @throws ApiError
+   */
+  public static getAppDebugStatus({
+    slug,
+    since,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Optional lookback window (e.g. 30m, 1h, 24h); defaults to 1h and is clamped by plan retention.
+     */
+    since?: string | null,
+  }): CancelablePromise<DebugStatusResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/status',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Explain why a release was rolled back or is held.
+   * Explains the app's newest canary rollout, or `deployment_id`, with
+   * request evidence: the safe-release decision that rolled it back, holds
+   * it, or advanced it; the candidate's routes compared with the stable
+   * deployment over the decision window, worst first; example requests
+   * that show the problem; and the candidate's open regressions. The
+   * evidence is read from request telemetry at request time and is not
+   * stored with the decision. `state` is `none` when no recent deployment
+   * had a canary rollout. Plan-gated by `DebugTelemetryEnabled`; the
+   * window is clamped to `DebugTelemetryRetentionDays`.
+   *
+   * @returns DebugRolloutExplanation The rollout explanation.
+   * @throws ApiError
+   */
+  public static getAppDebugRollout({
+    slug,
+    deploymentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Deployment to explain; defaults to the newest of the app's recent deployments with a canary rollout.
+     */
+    deploymentId?: string | null,
+  }): CancelablePromise<DebugRolloutExplanation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/rollout',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'deployment_id': deploymentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Get one request telemetry record.
+   * Resolves an exact public x-faas-request-id through the durable,
+   * app-scoped request-ID journal, then enriches it from detailed request
+   * telemetry when that sampled row exists. If only the identity mapping
+   * remains, the response sets `evidence_status` to `request_id_only` and
+   * includes the W3C `trace_id` separately when available. Internal
+   * telemetry row UUIDs remain accepted for compatibility. The lookup is
+   * scoped to the app resolved from `slug`, so an ID belonging to another
+   * app is returned as not found. This direct lookup is not limited to the
+   * first page of recent requests. Plan-gated by `DebugTelemetryEnabled`.
+   *
+   * @returns DebugTelemetryRequestItem Request telemetry record.
+   * @throws ApiError
+   */
+  public static getAppDebugRequest({
+    slug,
+    reqId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public x-faas-request-id from the response, or the internal telemetry row UUID for compatibility.
+     */
+    reqId: string,
+  }): CancelablePromise<DebugTelemetryRequestItem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Get request evidence and explanation.
+   * Returns a deterministic request/wake timeline plus bounded,
+   * redacted span evidence for one request and links it to a matching
+   * active regression observation when one exists. Database statements are sanitized fingerprints; raw
+   * attributes, status messages, request bodies, and headers are
+   * never returned. The explanation is deterministic and suitable
+   * as input to a future asynchronous synthesis layer. Plan-gated
+   * by DebugTelemetryEnabled.
+   *
+   * @returns DebugRequestEvidenceResponse Request evidence and deterministic explanation.
+   * @throws ApiError
+   */
+  public static getAppDebugRequestEvidence({
+    slug,
+    reqId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public x-faas-request-id whose evidence should be retrieved; internal telemetry row UUIDs remain accepted for compatibility.
+     */
+    reqId: string,
+  }): CancelablePromise<DebugRequestEvidenceResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}/evidence',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: debug_regressions_unavailable — the debugger regression table or read query is unavailable; check database migrations and readiness, then retry.`,
+      },
+    });
+  }
+  /**
+   * Draft an API sandbox scenario from a retained request.
+   * Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.
+   * @returns APISandboxScenarioDraft Starting metadata for a private scenario draft.
+   * @throws ApiError
+   */
+  public static getDebugApiSandboxScenarioDraft({
+    slug,
+    reqId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public request ID or internal telemetry row UUID.
+     */
+    reqId: string,
+  }): CancelablePromise<APISandboxScenarioDraft> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `The caller may not access the source app.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Request evidence or scenario storage is unavailable.`,
       },
     });
   }
@@ -4764,6 +5937,68 @@ export class AppsService {
     });
   }
   /**
+   * Per-route latency compare.
+   * Compares two deployments' per-route latency distributions and returns
+   * p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+   * Request trace_breakdown with one exact route label to inspect a bounded
+   * sample for database and outbound HTTP patterns on retained critical paths.
+   * The default is a shared one-hour window.
+   * Set an empty before_after object to compare the 30 minutes on each side
+   * of a verified full traffic handoff. Set both before_after end timestamps
+   * to select two manual windows of equal requested length. since overrides
+   * the duration in either mode. until applies only to a shared window.
+   * Use rollout_stage to list recorded traffic stages for the pair or to
+   * compare both releases over the same complete minutes of one stage.
+   * Rollout stage selection replaces since, until, and before_after.
+   * Set windows to replay the exact effective intervals of a saved comparison.
+   * A saved rollout also requires its recorded stage ID. The server validates
+   * the original handoff or stage and returns a conflict if a saved interval
+   * has fallen outside retention.
+   * Returns the effective UTC bounds, with retention and settling flags
+   * for each before/after window.
+   * Invalid lookbacks, invalid/future until values, and windows wholly
+   * outside current plan retention are rejected. Reads retained telemetry
+   * without replaying requests or writing platform state. Plan-gated by
+   * DebugTelemetryEnabled.
+   *
+   * @returns DebugCompareResponse Per-route compare stats.
+   * @throws ApiError
+   */
+  public static compareAppDebugDeployments({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DebugCompareRequest,
+  }): CancelablePromise<DebugCompareResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/debug/compare',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `The recorded handoff is unavailable, target telemetry is still settling, or the saved window has expired.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * List saved comparisons for a release.
    * The default view lists saved snapshots newest first. Select rollout_stages for recorded stages in start order, including capture status and links to saved snapshots.
    * @returns ReleasePerformanceSnapshotList Snapshot summaries or recorded canary stages and promotions, according to the selected view.
@@ -4879,6 +6114,60 @@ export class AppsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Replay a retained request through its mirror rule.
+   * Reissues the retained request metadata through the enabled mirror
+   * rule for the deployment that served it. Raw request bodies and
+   * credentials are not retained, so the mirror receives an empty body
+   * and platform-owned replay metadata only. The returned invocation ID
+   * can be polled for the comparison result. Plan-gated by
+   * DebugTelemetryEnabled; requires ScopesDeployWriteSurface.
+   *
+   * @returns DebugReplayResponse Replay invocation queued for mirror execution.
+   * @throws ApiError
+   */
+  public static replayAppDebugRequest({
+    slug,
+    reqId,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public x-faas-request-id to replay; internal telemetry row UUIDs remain accepted for compatibility.
+     */
+    reqId: string,
+    requestBody?: DebugReplayRequest,
+  }): CancelablePromise<DebugReplayResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}/replay',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        404: `code: not_found`,
+        409: `No enabled mirror rule targets the deployment that served the
+        retained request. Returns \`debug_replay_unsupported\`.
+        `,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
       },
     });
   }
