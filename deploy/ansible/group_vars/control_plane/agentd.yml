@@ -16,6 +16,12 @@ faas_agentd_concurrency: 4
 # a node goes back to a release without #9367, turn it off: its guest refuses
 # the request fields and those runs fail.
 faas_agentd_run_results: true
+# ADR-20261224213000: a conversation's next turn gets the files of the last
+# one. On since every agent node runs rc.423. Conversations need no other
+# switch; agent versions with keep_workspace also need the
+# agent_run_workspaces platform flag. Do not turn it off while conversations
+# hold files: their next turn fails with workspace_unavailable.
+faas_agentd_run_workspaces: true
 faas_agentd_sandboxes: true
 faas_agentd_sandbox_concurrency: 500
 faas_agentd_sandbox_workspaces: true
