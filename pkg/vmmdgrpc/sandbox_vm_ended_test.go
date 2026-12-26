@@ -6,6 +6,7 @@ package vmmdgrpc_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ type endingVMM struct {
 	guestMu sync.Mutex
 	guests  []net.Conn
 	hang    bool
+	dialErr error
 	dialed  chan struct{}
 }
 
@@ -40,6 +42,10 @@ func (v *endingVMM) SandboxVMEnded(string) <-chan struct{} { return v.ended }
 func (v *endingVMM) MeterSandbox(string) fcvm.SandboxUsageMeter { return &fakeSandboxMeter{} }
 
 func (v *endingVMM) DialSandboxSession(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
+	if v.dialErr != nil {
+		v.dialed <- struct{}{}
+		return nil, v.dialErr
+	}
 	if !v.hang {
 		return v.sandboxRunVMM.DialSandboxSession(ctx, instance, sandboxID)
 	}
@@ -144,8 +150,9 @@ func TestSandboxCallInFlightWhenTheVMExitsSaysItEnded(t *testing.T) {
 		<-vmm.dialed
 		vmm.die()
 	}()
-	if _, err := sandboxCall(t, cli, trueCall(t)); status.Code(err) != codes.NotFound {
-		t.Fatalf("the call in flight = %v, want NotFound", err)
+	// Not NotFound: the gateway would run the call again.
+	if _, err := sandboxCall(t, cli, trueCall(t)); status.Code(err) != codes.Aborted {
+		t.Fatalf("the call in flight = %v, want Aborted", err)
 	}
 }
 
@@ -166,5 +173,23 @@ func TestSandboxCallOnARunningVMKeepsUnavailable(t *testing.T) {
 	}()
 	if _, err := sandboxCall(t, cli, trueCall(t)); status.Code(err) != codes.Unavailable {
 		t.Fatalf("the broken call = %v, want Unavailable", err)
+	}
+}
+
+// A call that never reached the guest ran nowhere, so the gateway may resume
+// the session and send it again.
+func TestSandboxCallRefusedBeforeTheGuestIsNotFound(t *testing.T) {
+	vmm := newEndingVMM()
+	vmm.dialErr = errors.New("connection refused")
+	cli, _ := newReattachServer(t, vmm, time.Minute)
+	if _, _, ev, err := openSandbox(t, cli, detachableStart()); err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot = %v %v", ev, err)
+	}
+	go func() {
+		<-vmm.dialed
+		vmm.die()
+	}()
+	if _, err := sandboxCall(t, cli, trueCall(t)); status.Code(err) != codes.NotFound {
+		t.Fatalf("the refused call = %v, want NotFound", err)
 	}
 }

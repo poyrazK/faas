@@ -58,6 +58,7 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 	}
 	ctx := stream.Context()
 	instance := start.GetInstance()
+	sent := false // The guest may have the request.
 	if req.Passive {
 		// A passive watch is not activity (ADR-20261218140941 slice 4): it
 		// marks none, thaws nothing and fences no pause, so the VM freezes
@@ -79,7 +80,7 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 			if act.vmLost() {
 				return errSandboxVMEnded
 			}
-			defer func() { callErr = act.callErr(stream.Context(), callErr) }()
+			defer func() { callErr = act.callErr(stream.Context(), callErr, sent) }()
 			callCtx, end, ok := act.beginCall(ctx)
 			if !ok {
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
@@ -106,6 +107,7 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr erro
 	defer func() { _ = guest.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = guest.Close() })
 	defer stop()
+	sent = true
 	if err := guest.WriteJSON(ctx, sandboxproto.FrameRequest, req); err != nil {
 		return status.Error(codes.Unavailable, "the sandbox session closed")
 	}

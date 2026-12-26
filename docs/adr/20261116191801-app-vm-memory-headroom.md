@@ -125,10 +125,16 @@ was rare.
 the session: vmmd sent the exit to schedd as an app liveness failure, which
 schedd refuses for ever because sandbox sessions have no instance row, and
 callers were told to retry. Now the exit goes to the session's own stream in
-vmmd. It sends the final volume versions and usage, ends `NotFound`, and
+vmmd. It sends the last volume versions and usage, ends `NotFound`, and
 agentd records `vm_lost` (a session with a workspace volume is paused, as
-after any lost VM). A session waiting for a reattach is destroyed. Calls to
-it, including the one in flight, answer that the session has ended.
+after any lost VM). Those versions are not final, since a final one gives up
+the volume's writer lease, which a paused session needs when it resumes. A
+session waiting for a reattach is destroyed.
+
+A call that had not reached the guest answers `NotFound`, so the gateway may
+resume the session and send it again. A call the guest had answers `Aborted`,
+409 `sandbox_ended` to the caller, and is never replayed: it may have run in
+part.
 
 **Alternatives.** Lowering `memory.high` instead gives the customer less than
 they pay for before throttling. A larger fixed headroom is wasted on small

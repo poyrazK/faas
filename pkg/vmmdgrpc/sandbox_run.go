@@ -754,7 +754,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		squeezeTick = t.C
 	}
 	// finishClose sends the last records before the stream ends, so a
-	// closed session's domains and usage are complete.
+	// closed session's domains and usage are complete. A lost VM's volume
+	// versions are not final, as a final one gives up the writer lease: the
+	// session may be paused and resumed with its volumes. agentd's sweep
+	// takes the lease from one that ends.
 	finishClose := func(vmRuns bool) error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
@@ -769,7 +772,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		if vmRuns && len(act.namedWriters) > 0 {
 			s.syncSandboxGuest(ctx, instance, act)
 		}
-		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
+		for _, ev := range s.backupNamedVolumes(ctx, act, vmRuns, false) {
 			if err := stream.Send(ev); err != nil {
 				return err
 			}
