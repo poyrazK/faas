@@ -25362,6 +25362,73 @@ SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER
 
 Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s own machine; only the Anthropic and Bedrock formats report its failures.
 
+### agent telemetry
+
+list · add · update · rm
+
+#### agent telemetry list
+
+List where finished runs are sent as OpenTelemetry traces
+
+`gregale agent telemetry list`
+
+#### agent telemetry add
+
+Send every finished run to your observability tool
+
+`gregale agent telemetry add [--preset <NAME>] [--region <REGION>] [--project <PROJECT>] [--endpoint <URL>] [--secret <GROUP/KEY>] [--auth <KIND>] [--auth-header <NAME>] [--header <HEADER>] [--content] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--preset <NAME>` | a known tool: braintrust, grafana, honeycomb, langfuse or langsmith |  |
+| `--region <REGION>` | the tool&#39;s region |  |
+| `--project <PROJECT>` | the tool&#39;s project |  |
+| `--endpoint <URL>` | without a preset: the https base URL of an OTLP/HTTP receiver; /v1/traces is added |  |
+| `--secret <GROUP/KEY>` | the credential, a value of a secret group |  |
+| `--auth <KIND>` | how the secret is sent: bearer (default), basic or header |  |
+| `--auth-header <NAME>` | the header that carries the secret |  |
+| `--header <HEADER>` | another header, not secret, as &#39;Name: value&#39; (repeatable) |  |
+| `--content` | also send recorded prompts, answers and tool results |  |
+
+Examples:
+
+```sh
+gregale agent telemetry add honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
+gregale agent telemetry add collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN
+```
+
+Paid plans only. The credential is a value of one of your secret groups, read again for each delivery, so a rotated value is used at once.
+
+Prompts, answers and tool results are left out unless you add --content. They exist only for agent versions with record_content, already redacted.
+
+Langfuse and Braintrust need --project. For Grafana Cloud, the secret is INSTANCE_ID:TOKEN and --region the stack&#39;s, such as prod-us-east-0.
+
+#### agent telemetry update
+
+Change, pause or resume a destination
+
+`gregale agent telemetry update [--secret <GROUP/KEY>] [--content] [--no-content] [--enable] [--disable] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--secret <GROUP/KEY>` | the new credential, a value of a secret group |  |
+| `--content` | also send recorded prompts, answers and tool results |  |
+| `--no-content` | send steps only |  |
+| `--enable` | send again |  |
+| `--disable` | stop sending and drop the runs that wait |  |
+
+Examples:
+
+```sh
+gregale agent telemetry update honeycomb --disable
+```
+
+#### agent telemetry rm
+
+Delete a destination and what waits for it
+
+`gregale agent telemetry rm <name>`
+
 ### agent oauth
 
 list · create · delete
