@@ -26,21 +26,22 @@ type runFakeStore struct {
 	// A one-call run's session, and the error its create answers.
 	admitted   []agentstore.SandboxAdmission
 	startURL   string
+	typed      []agentstore.SandboxDesktopRunTypedCredential
 	oneCallErr error
 }
 
 func (f *runFakeStore) CreateSandboxDesktopRun(_ context.Context, _, _, _ string, req api.SandboxDesktopRunRequest,
-	_ []agentstore.SandboxDesktopRunTypedCredential, _, maxActive int) (string, bool, error) {
-	f.created, f.maxActive = append(f.created, req), maxActive
+	typed []agentstore.SandboxDesktopRunTypedCredential, _, maxActive int) (string, bool, error) {
+	f.created, f.maxActive, f.typed = append(f.created, req), maxActive, typed
 	return "run-1", false, nil
 }
 
 func (f *runFakeStore) CreateSandboxWithRun(_ context.Context, a agentstore.SandboxAdmission, req api.SandboxDesktopRunRequest,
-	startURL string, maxActive int) (agentstore.Sandbox, string, error) {
+	typed []agentstore.SandboxDesktopRunTypedCredential, startURL string, maxActive int) (agentstore.Sandbox, string, error) {
 	if f.oneCallErr != nil {
 		return agentstore.Sandbox{}, "", f.oneCallErr
 	}
-	f.created, f.maxActive, f.admitted, f.startURL = append(f.created, req), maxActive, append(f.admitted, a), startURL
+	f.created, f.maxActive, f.admitted, f.startURL, f.typed = append(f.created, req), maxActive, append(f.admitted, a), startURL, typed
 	return agentstore.Sandbox{ID: "sbx-new", AccountID: a.AccountID, State: agentstore.SandboxQueued, Browser: a.Browser}, "run-1", nil
 }
 
@@ -215,5 +216,45 @@ func TestOneCallBrowserRunRefusals(t *testing.T) {
 				t.Fatalf("= %d %s, %d sessions; want %s and none", w.Code, w.Body, len(store.admitted), tc.code)
 			}
 		})
+	}
+}
+
+// §3: a run signs in with typed credentials only, by name; their values are
+// sealed with the session's and never in the answer. The switch is
+// type_secret's own.
+func TestBrowserRunCredentials(t *testing.T) {
+	const start = `,"start_url":"https://shop.example.com","credentials":[`
+	const typed = `{"use":"type","name":"shop","hosts":["shop.example.com"],"value":"hunter2-value"}`
+	setup := func(t *testing.T, on bool) (*fixture, *runFakeStore) {
+		f, store := runsFixture(t)
+		f.h.Credentials, f.h.BrowserTypeSecret = true, on
+		f.h.SealCredentials = func(ns string, plain []byte) ([]byte, error) { return append([]byte(ns+"|"), plain...), nil }
+		return f, store
+	}
+	f, store := setup(t, true)
+	w := f.oneCallRun(pro(), start+typed+`]`)
+	if w.Code != http.StatusAccepted || strings.Contains(w.Body.String(), "hunter2-value") {
+		t.Fatalf("one call = %d %s", w.Code, w.Body)
+	}
+	if len(store.typed) != 1 || store.typed[0].Name != "shop" || len(store.admitted[0].CredentialsSealed) == 0 {
+		t.Fatalf("the run got %+v of %+v", store.typed, store.admitted[0].Credentials)
+	}
+	if w := f.oneCallRun(pro(), start+`{"env":"KEY","hosts":["shop.example.com"],"value":"v-secret"}]`); w.Code != http.StatusBadRequest || len(store.admitted) != 1 {
+		t.Fatalf("a brokered credential = %d %s", w.Code, w.Body)
+	}
+	off, offStore := setup(t, false)
+	if w := off.oneCallRun(pro(), start+typed+`]`); w.Code < 400 || len(offStore.admitted) != 0 {
+		t.Fatalf("switched off = %d %s", w.Code, w.Body)
+	}
+
+	// A run on an open session gets the session's, while the switch is on.
+	for on, want := range map[bool]int{true: 1, false: 0} {
+		f, store := setup(t, on)
+		f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: "sbx-signin", AccountID: account, State: agentstore.SandboxReady,
+			Browser: true, NetworkMode: api.SandboxNetworkWeb,
+			Credentials: []api.SandboxCredentialView{{Use: api.SandboxCredentialUseType, Name: "shop", Hosts: []string{"shop.example.com"}}}})
+		if w := f.startRun("sbx-signin", ""); w.Code != http.StatusAccepted || len(store.typed) != want {
+			t.Errorf("switch %v = %d %s with %+v, want %d", on, w.Code, w.Body, store.typed, want)
+		}
 	}
 }

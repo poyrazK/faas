@@ -221,8 +221,8 @@ const oneCallRunKey = "one-call"
 // CreateSandboxWithRun admits a session and the run it is opened for in one
 // transaction (ADR-20261223230500 §6): a run past maxActive leaves no
 // session. The session closes when the run ends.
-func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, req api.SandboxDesktopRunRequest, startURL string,
-	maxActive int) (Sandbox, string, error) {
+func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, req api.SandboxDesktopRunRequest,
+	typed []SandboxDesktopRunTypedCredential, startURL string, maxActive int) (Sandbox, string, error) {
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
 	if err != nil {
 		return Sandbox{}, "", fmt.Errorf("encode labels: %w", err)
@@ -234,7 +234,7 @@ func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, re
 		if err != nil {
 			return err
 		}
-		params, err := desktopRunParams(a.AccountID, id, oneCallRunKey, req, nil, 1)
+		params, err := desktopRunParams(a.AccountID, id, oneCallRunKey, req, typed, 1)
 		if err != nil {
 			return err
 		}

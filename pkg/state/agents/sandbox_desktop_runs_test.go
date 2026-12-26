@@ -413,15 +413,16 @@ func TestCreateSandboxWithRun(t *testing.T) {
 	a := sandboxAdmission(agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true})
 	req := api.SandboxDesktopRunRequest{Goal: "find the price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
 		Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmAsk}
+	typed := []agents.SandboxDesktopRunTypedCredential{{Name: "shop", Hosts: []string{"shop.example.com"}}}
 	const start = "https://shop.example.com/a"
-	held, heldRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	held, heldRun, err := s.CreateSandboxWithRun(ctx, a, req, typed, start, 2)
 	if err != nil || !held.Browser {
 		t.Fatalf("create = %+v, %v", held, err)
 	}
 	if run, err := s.GetSandboxDesktopRun(ctx, account, held.ID, heldRun); err != nil || run.StartURL != start || run.State != api.SandboxDesktopRunQueued {
 		t.Fatalf("run = %+v, %v", run, err)
 	}
-	waiting, waitingRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	waiting, waitingRun, err := s.CreateSandboxWithRun(ctx, a, req, typed, start, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,13 +434,14 @@ func TestCreateSandboxWithRun(t *testing.T) {
 	}
 	before := sessions()
 	var busy *agents.SandboxDesktopRunsBusyError
-	if _, _, err := s.CreateSandboxWithRun(ctx, a, req, start, 2); !errors.As(err, &busy) || busy.Active != 2 {
+	if _, _, err := s.CreateSandboxWithRun(ctx, a, req, typed, start, 2); !errors.As(err, &busy) || busy.Active != 2 {
 		t.Fatalf("a run past the cap = %v", err)
 	}
 	if after := sessions(); after != before {
 		t.Fatalf("a refused run left a session: %d, then %d", before, after)
 	}
-	if c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || !found || c.ID != heldRun || c.StartURL != start {
+	if c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || !found || c.ID != heldRun || c.StartURL != start ||
+		len(c.TypedCredentials) != 1 || c.TypedCredentials[0].Name != "shop" {
 		t.Fatalf("claim = %+v, %v, %v", c, found, err)
 	}
 
