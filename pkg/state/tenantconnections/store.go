@@ -181,6 +181,9 @@ type Start struct {
 	ReturnURL, ReturnOrigin  string
 	Scopes                   []string
 	TTL                      time.Duration
+	// HostedPage: the sign-in comes from Gregale's own page and returns to
+	// it, so the client need not list the origin.
+	HostedPage bool
 }
 
 // StartConnection records a pending connection and its single-use link.
@@ -204,7 +207,7 @@ func (s *Store) StartConnection(ctx context.Context, accountID string, in Start,
 		if err != nil {
 			return fmt.Errorf("read oauth client: %w", err)
 		}
-		if !contains(client.ReturnOrigins, in.ReturnOrigin) {
+		if !in.HostedPage && !contains(client.ReturnOrigins, in.ReturnOrigin) {
 			return ErrReturnURL
 		}
 		n, err := s.q.CountConnections(ctx, tx, accountID)
@@ -280,6 +283,34 @@ func (s *Store) Revoke(ctx context.Context, accountID, id, reason string) (Conne
 		return Connection{}, fmt.Errorf("revoke connection: %w", err)
 	}
 	return s.Connection(ctx, accountID, id)
+}
+
+// TenantConnections are the tenant's current connections, one per provider.
+func (s *Store) TenantConnections(ctx context.Context, accountID, tenantID string) ([]Connection, error) {
+	rows, err := s.q.LatestByProvider(ctx, s.pool, sqlc.LatestByProviderParams{AccountID: accountID, TenantID: tenantID})
+	if err != nil {
+		return nil, fmt.Errorf("list the tenant's connections: %w", err)
+	}
+	out := make([]Connection, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, connection(sqlc.ListConnectionsRow(r)))
+	}
+	return out, nil
+}
+
+// RevokeAtProvider ends what the tenant has at a provider, or only its
+// unfinished sign-ins, and returns how many ended.
+func (s *Store) RevokeAtProvider(ctx context.Context, accountID, tenantID, provider, reason string, pendingOnly bool) (int, error) {
+	ids, err := s.q.OpenAtProvider(ctx, s.pool, sqlc.OpenAtProviderParams{AccountID: accountID, TenantID: tenantID, Provider: provider, PendingOnly: pendingOnly})
+	if err != nil {
+		return 0, fmt.Errorf("list the tenant's connections: %w", err)
+	}
+	for i, id := range ids {
+		if _, err := s.Revoke(ctx, accountID, id, reason); err != nil {
+			return i, err
+		}
+	}
+	return len(ids), nil
 }
 
 // SignIn is what the page behind a link shows and sends to the provider.

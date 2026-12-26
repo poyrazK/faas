@@ -47,7 +47,14 @@ is off by default. Before turning it on:
 - each compute node needs the egress route `web` sandboxes use: an egress
   gateway, or `egress.sandbox_node_egress` in the manifest.
 
-These runs always cold boot. For an abuse report, search vmmd's log for
+These runs cold boot unless `faas_execution_networked_template_shapes`
+(compute nodes) captures their shape with a network device. It takes the same
+entries as `faas_execution_template_shapes`, is empty by default, and costs one
+more memory file of the shape's size per entry and node. Set it only after every
+node's schedd and vmmd run a release that has it. A shape removed and added back
+within one release stays cold until the next release changes the runtime.
+
+For an abuse report, search vmmd's log for
 `execution egress`: one line per run with the account and the domains it was
 granted or refused. Turning the switch off refuses new requests at once.
 

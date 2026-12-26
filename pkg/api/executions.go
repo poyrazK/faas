@@ -260,6 +260,10 @@ type ExecutionSnapshotShape struct {
 	Runtime         ExecutionRuntime `json:"runtime"`
 	MemoryMB        int              `json:"memory_mb"`
 	EphemeralDiskMB int              `json:"ephemeral_disk_mb"`
+	// Networked is whether the machine has a network device, as an allowlist
+	// Run's does (ADR-20261224160000 amendment 1). Operators configure these
+	// shapes separately, so it is not part of the shape's JSON.
+	Networked bool `json:"-"`
 }
 
 // SnapshotShape returns the fields that must not be silently changed between
@@ -275,6 +279,7 @@ func (r ResolvedExecutionRequest) SnapshotShape() ExecutionSnapshotShape {
 		Runtime:         r.Runtime,
 		MemoryMB:        r.Limits.MemoryMB,
 		EphemeralDiskMB: r.Limits.EphemeralDiskMB,
+		Networked:       r.Network.Mode == ExecutionNetworkAllowlist,
 	}
 }
 

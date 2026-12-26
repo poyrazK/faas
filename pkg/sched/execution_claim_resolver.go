@@ -116,6 +116,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 
 	shape := api.ExecutionSnapshotShape{
 		Profile: claim.Profile.Normalized(), Runtime: claim.Runtime, MemoryMB: claim.Limits.MemoryMB, EphemeralDiskMB: claim.Limits.EphemeralDiskMB,
+		Networked: claim.NetworkMode == api.ExecutionNetworkAllowlist,
 	}
 	artifacts, err := r.artifacts.ResolveExecutionArtifacts(ctx, claim.Runtime, shape)
 	if err != nil {
@@ -158,7 +159,7 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 	snapshotRequest := RuntimeSnapshotRequest{
 		FCVersion: artifacts.FCVersion, Shape: shape, Architecture: artifacts.Architecture,
 		KernelDigest: artifacts.KernelDigest, GuestExecutorDigest: artifacts.GuestExecutorDigest,
-		BaseImageDigest: artifacts.BaseImageDigest, FormatVersion: CurrentRuntimeSnapshotFormatVersion,
+		BaseImageDigest: artifacts.BaseImageDigest, FormatVersion: RuntimeSnapshotFormat(shape),
 	}
 	// Templates are node-local (ADR-171 amendment 2): this node's own capture
 	// first, then a fleet-wide row from a single local-backend node. A
@@ -196,15 +197,14 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 	if len(outboundIntegrationIDs) > 0 && claim.LeaseToken != nil {
 		request.LeaseToken = *claim.LeaseToken
 	}
-	// Templates have no network device, so an allowlist Run cold boots.
-	if plan.Mode == RuntimeSnapshotRestore && plan.Snapshot != nil && claim.NetworkMode == api.ExecutionNetworkNone {
+	if plan.Mode == RuntimeSnapshotRestore && plan.Snapshot != nil {
 		request.Snapshot = SnapshotRef{
 			DeploymentID:      claim.ID,
 			MemBytes:          plan.Snapshot.MemBytes,
 			FCVersion:         plan.Snapshot.Identity.FCVersion,
 			StorageKey:        plan.Snapshot.StorageKey,
 			VMStateStorageKey: runtimeSnapshotVMStateStorageKey(plan.Snapshot.StorageKey),
-			Networkless:       true,
+			Networkless:       !plan.Snapshot.Identity.Networked(),
 		}
 	}
 	return request, nil
@@ -269,7 +269,7 @@ func (a ExecutionRuntimeArtifacts) validate(runtime api.ExecutionRuntime, shape 
 		FCVersion: a.FCVersion,
 		Shape:     shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest,
 		GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest,
-		FormatVersion: CurrentRuntimeSnapshotFormatVersion,
+		FormatVersion: RuntimeSnapshotFormat(shape),
 	}.Identity()
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("%w: artifact identity: %w", ErrExecutionClaimInvalid, err)
