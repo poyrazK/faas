@@ -3227,11 +3227,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// shutdown deliver its request; net/http drops one it reads after
 	// Shutdown began (ADR-1736).
 	httpDrain := wire.NewHTTPDrain(httpSrv)
-	// Requests run under streamsCtx so a hand-off's old generation can end
-	// its SSE streams and long polls before its drain bound cuts them.
-	streamsCtx, endStreams := context.WithCancel(context.WithoutCancel(stopping))
-	defer endStreams()
-	httpSrv.BaseContext = func(net.Listener) context.Context { return streamsCtx }
+	// A stop ends SSE streams at once; ordinary requests get a short grace.
+	requests := newRequestLifetime(stopping)
+	defer requests.endRequests()
+	httpSrv.BaseContext = func(net.Listener) context.Context { return requests.base }
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("apid listening", "addr", listenBind)
@@ -3255,14 +3254,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
+			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, requests.end, log)
 		default:
-			// A plain stop (a restart, not a hand-off) ends SSE streams and
-			// long polls at once. Left open, they held Shutdown for its whole
-			// bound while faas-apid.socket queued new connections no one
-			// accepted: an apid restart stalled the public API ~10 s
-			// (2026-12-10, a host-config converge rolled back by the SLO gate).
-			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
+			// A plain stop (a restart, not a hand-off) ends SSE streams at
+			// once and long polls within restartRequestGrace. Left open, they
+			// held Shutdown for its whole bound while faas-apid.socket queued
+			// new connections no one accepted: an apid restart stalled the
+			// public API ~10 s (2026-12-10, a host-config converge rolled back
+			// by the SLO gate).
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, requests.end)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either
