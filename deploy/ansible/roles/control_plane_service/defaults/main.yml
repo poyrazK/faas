@@ -161,6 +161,14 @@ faas_workload_identity_source_dir: ""
 faas_workload_jwks_path: /etc/faas/workload-identity.jwks.json
 faas_workload_identity_issuer: ""
 
+# ADR-20261226130000: the key that signs browser sessions' requests
+# (tasks/browser_signing.yml). The same controller-side directory goes to
+# control_plane_service and vmmd_service; empty keeps an operator-placed key.
+# An empty agent keeps the default, https://api.gregale.dev.
+faas_browser_signing_source_dir: ""
+faas_browser_signing_key_path: /etc/faas/secrets/browser-signing.key
+faas_browser_signing_agent: ""
+
 # ADR-989 app outbound relay listener (tasks/outbound_relay.yml). Empty keeps
 # the relay off. A split box sets "tcp://0.0.0.0:8096", where compute vmmd
 # dials it (faas_vmmd_outbound_relay_target): this role then issues

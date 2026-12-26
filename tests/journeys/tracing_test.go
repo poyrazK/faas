@@ -55,7 +55,7 @@ func TestAutomaticTracing(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			slug := tg.app(t, "traced-"+tc.name)
+			slug := tg.app(t, "tr-"+tc.name)
 			receipt := tg.deploy(t, slug, append([]string{"--path", src}, tc.args...)...)
 			base := strings.TrimRight(str(receipt, "app_url"), "/")
 			if base == "" {

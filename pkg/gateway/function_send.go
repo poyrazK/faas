@@ -68,7 +68,7 @@ func NewFunctionSendAdmitter(store FunctionSendStore) ServiceProxyAsyncAdmitter 
 		// app rate limits; hold them to the target's plan rate so a function
 		// that sends to itself or fans out cannot flood its backlog
 		// (ADR-20261022105723 amendment 2026-11-13).
-		if limit, wait, ok := sends.allow(app.ID, account.Plan); !ok {
+		if limit, wait, ok := sends.allow(app.ID, account.Plan, 1); !ok {
 			api.WriteProblem(w, api.ErrFunctionSendRateLimited(limit, wait))
 			return true
 		}
@@ -135,9 +135,10 @@ type functionSendBucket struct {
 	plan    api.Plan
 }
 
-// allow takes one send from the target app's bucket. It reports the plan's
-// rate and, when refused, how long until a send fits.
-func (f *functionSendRate) allow(appID string, plan api.Plan) (int, time.Duration, bool) {
+// allow takes n sends from the target app's bucket, all or none; n above the
+// burst counts as the burst. It reports the plan's rate and, when refused, how
+// long until they fit.
+func (f *functionSendRate) allow(appID string, plan api.Plan, n int) (int, time.Duration, bool) {
 	limits, ok := api.LimitsFor(plan)
 	if !ok || limits.RateLimitRPS <= 0 {
 		return 0, 0, true
@@ -156,7 +157,7 @@ func (f *functionSendRate) allow(appID string, plan api.Plan) (int, time.Duratio
 	if f.now != nil {
 		now = f.now()
 	}
-	reservation := bucket.limiter.ReserveN(now, 1)
+	reservation := bucket.limiter.ReserveN(now, min(n, bucket.limiter.Burst()))
 	if delay := reservation.DelayFrom(now); !reservation.OK() || delay > 0 {
 		reservation.CancelAt(now)
 		return limits.RateLimitRPS, max(delay, time.Second/time.Duration(limits.RateLimitRPS)), false

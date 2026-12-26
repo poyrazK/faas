@@ -28,6 +28,9 @@ type fakeRunStore struct {
 	jobs     []SandboxDesktopRunJob
 	turns    map[string]SandboxDesktopRunTurn
 	outcomes map[string]SandboxDesktopRunOutcome
+	// stops is where each repeat of a recipe ended.
+	stops     map[string]desktoprun.ReplayStop
+	claimLost bool
 }
 
 func (s *fakeRunStore) ClaimSandboxDesktopRun(context.Context) (SandboxDesktopRunJob, bool, error) {

@@ -49,6 +49,6 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 - `get_metrics(start, end)` returns a running session's 5-second samples of the last hour; a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
 - Unsupported calls (`pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
-Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `folders` ([share a folder between sessions](https://gregale.dev/docs/sandbox-folders)), `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
 
 Tests: `make test-sandbox-e2b-python` (Python 3.12+).

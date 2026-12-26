@@ -5979,6 +5979,18 @@ type Querier interface {
 	ListReleaseEventRoutingRetryBatchItems(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchItemsParams) ([]ListReleaseEventRoutingRetryBatchItemsRow, error)
 	ListReleaseEventRoutingRetryBatches(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchesParams) ([]ListReleaseEventRoutingRetryBatchesRow, error)
 	ListReleaseFullTrafficSeeds(ctx context.Context, db DBTX, arg ListReleaseFullTrafficSeedsParams) ([]ListReleaseFullTrafficSeedsRow, error)
+	// One row per production release that first took traffic in the window.
+	// deployment_first_traffic misses three kinds of traffic:
+	//   * an app in an active project release: the project's activation receipt
+	//     says when its deployment began to serve;
+	//   * a project canary, which serves before its release is activated and may
+	//     never be: its policy keeps when it shared traffic;
+	//   * a canary's customer stage, which serves at 0%: it starts with the rollout.
+	// A release failed when traffic went back from it to an older one, or when it
+	// was aborted after its first traffic. Going back to a newer release undoes a
+	// rollback, so the older one did not fail. Nor did a canary that a newer
+	// release replaced.
+	ListReleaseOutcomes(ctx context.Context, db DBTX, arg ListReleaseOutcomesParams) ([]ListReleaseOutcomesRow, error)
 	ListReleasePerformanceRolloutHistory(ctx context.Context, db DBTX, arg ListReleasePerformanceRolloutHistoryParams) ([]ListReleasePerformanceRolloutHistoryRow, error)
 	ListReleasePerformanceSnapshots(ctx context.Context, db DBTX, arg ListReleasePerformanceSnapshotsParams) ([]ListReleasePerformanceSnapshotsRow, error)
 	ListReleasesUndoneByDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleasesUndoneByDatabaseSwitchesParams) ([]string, error)
@@ -6119,6 +6131,10 @@ type Querier interface {
 	// Filter account AND explicitly selected app IDs before ordering/limiting.
 	// Never read spans_summary, headers, request bodies or infrastructure metadata.
 	ListSelectedTraceRequests(ctx context.Context, db DBTX, arg ListSelectedTraceRequestsParams) ([]ListSelectedTraceRequestsRow, error)
+	ListSentInvocationResults(ctx context.Context, db DBTX, arg ListSentInvocationResultsParams) ([]ListSentInvocationResultsRow, error)
+	// ADR-20261225120000: which of these invocations one app sent, and how large
+	// a finished one's result is, so a map's poll reads no result it cannot return.
+	ListSentInvocationStates(ctx context.Context, db DBTX, arg ListSentInvocationStatesParams) ([]ListSentInvocationStatesRow, error)
 	ListServiceRecoveryApps(ctx context.Context, db DBTX, arg ListServiceRecoveryAppsParams) ([]pgtype.UUID, error)
 	ListServingGatewayPolicyProgress(ctx context.Context, db DBTX, arg ListServingGatewayPolicyProgressParams) ([]ListServingGatewayPolicyProgressRow, error)
 	ListServingGatewayTrafficRuntime(ctx context.Context, db DBTX, rowLimit int32) ([]ListServingGatewayTrafficRuntimeRow, error)
