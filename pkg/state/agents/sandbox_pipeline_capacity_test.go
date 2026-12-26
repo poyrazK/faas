@@ -281,7 +281,7 @@ func TestAccountMemoryLimit(t *testing.T) {
 	}
 	// With nothing live, one item larger than the whole limit starts.
 	exec(`UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE account_id=$1`, account)
-	exec(`UPDATE agent_runs SET state='cancelled' WHERE id=$1`, run.ID)
+	exec(`UPDATE agent_runs SET state='cancelled', finished_at=now(), lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1`, run.ID)
 	huge := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: limit + 512})
 	if id, found := claim(); !found || id != huge.ID {
 		t.Fatalf("an idle account's large session: %s %v", id, found)
