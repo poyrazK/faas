@@ -6498,6 +6498,15 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{{Name: "out", Short: "create a new local path here", Value: "PATH", Req: true},
 					{Name: "directory", Short: "export a directory and its contents", Bool: true}},
 				Examples: []string{"gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory"}},
+			{Name: "folder", Short: "Save a workspace folder and mount copies of it in other sessions", Subcommands: []cliSub{
+				{Name: "save", Short: "Save one workspace folder as a snapshot", Positionals: []string{"<id>", "<path>"},
+					Notes:    []string{"Prints the snapshot ID. Snapshots expire after the plan's retention and count toward its snapshot storage."},
+					Examples: []string{"gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules"}},
+				{Name: "mount", Short: "Unpack a saved folder into a running session", Positionals: []string{"<id>", "<snapshot-id>"},
+					Flags:    []cliFlag{{Name: "to", Short: "new or empty directory inside the sandbox workspace", Value: "PATH", Req: true}},
+					Notes:    []string{"The session gets its own writable copy. Its changes never reach the snapshot or another session."},
+					Examples: []string{"gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules"}},
+			}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -6545,8 +6554,9 @@ var cliCommands = []cliCommand{
 				{Name: "on-conflict", Short: "a path changed in both sessions: fail (default), from (take the first session's) or to (keep the second's)", Value: "POLICY", ClosedSet: []string{"fail", "from", "to"}},
 				{Name: "only", Short: "take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since", Value: "[VERSION=]PATH"},
 				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
+				{Name: "merge", Short: "merge a text file edited in both sessions when the edits are on different lines (default true)", Bool: true},
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
-			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
