@@ -2,6 +2,7 @@
 
 - **Status:** proposed
 - **Date:** 2026-10-30
+- **Amended by ADR-20261226200000** (proposed): D2 (no loop by Gregale) no longer holds for hosted agents written with the SDK. Stateless agents keep it.
 - **Builds on:** ADR-1322 (realtime channels as function triggers), ADR-1030 (lease-fenced realtime consumer groups), ADR-1039 (per-entity consumer-group ordering), ADR-974 (function idle timeout), ADR-1180 (long async invocations), ADR-989 (outbound relay), ADR-994 (AI gateway end-user limits), ADR-20261027090016 (agent capability gateway).
 - **Related:** ADR-20261027090010 (agent runs), ADR-20261027090013 (sandbox sessions), ADR-20261027090015 (agent memory tiering). AWS Infinity and its Reactive Agent Protocol (RAP), released 2026-10-23 as a research release (`hydro-project/infinity`).
 - **Decision:**
