@@ -1,4 +1,4 @@
--- filename: 20261226200100200_agent_run_memory_jobs.sql
+-- filename: 20261226230600200_agent_run_memory_jobs.sql
 -- migration-compat: expand
 
 -- +goose Up
