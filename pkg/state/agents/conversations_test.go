@@ -252,8 +252,8 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "done"}}); err != nil {
 		t.Fatal(err)
 	}
-	if runState(t, c.s, claim.RunID).NoResult {
-		t.Error("a turn that replied reads as a run without a result")
+	if run, err := c.s.Run(c.ctx, c.account, claim.RunID); err != nil || run.NoResult {
+		t.Errorf("a turn that replied reads as a run without a result: %v %v", run.NoResult, err)
 	}
 }
 
