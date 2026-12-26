@@ -99,7 +99,10 @@ func UnfinishedPromotionBlock(ctx context.Context, store state.Store, accountID,
 	if earlier.Status == "succeeded" || earlier.RollbackStatus == "rolled_back" || earlier.RollbackStatus == "rollback_failed" {
 		return "", nil
 	}
-	return fmt.Sprintf("promotion %s into %s did not finish; retry it with its idempotency key, or roll it back with `gregale environment rollback %s %s --to %s --yes`",
+	if earlier.Status == "running" && !Interrupted(earlier, time.Now()) {
+		return fmt.Sprintf("promotion %s into %s is still running; wait for it, then preview again", earlier.ID, environment), nil
+	}
+	return fmt.Sprintf("promotion %s into %s did not finish; roll it back with `gregale environment rollback %s %s --to %s --yes`, then promote again",
 		earlier.ID, environment, projectSlug, earlier.ID, environment), nil
 }
 

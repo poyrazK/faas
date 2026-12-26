@@ -41,6 +41,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`guide`](#guide) | Task pages, or search commands and docs for a task in your own words |
 | [`release`](#release) | Inspect releases and control rollouts: canary, traffic, approvals |
 | [`preview`](#preview) | Manage pull-request preview environments |
+| [`environment`](#environment) | Manage project environments, promotions and rollbacks |
 | [`project`](#project) | Inspect and recover repository projects |
 | [`build`](#build) | Inspect builds, their provenance and SBOMs |
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
@@ -3581,6 +3582,434 @@ Examples:
 ```sh
 gregale preview delete pr-42-my-api
 ```
+
+
+## environment
+
+Manage project environments, promotions and rollbacks
+
+`gregale environment [<subcommand>]`
+
+### environment env
+
+Set, list or remove an environment&#39;s variables
+
+`gregale environment env <list|set|push|unset|history|version> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment env set shop staging API_TOKEN=s3cr3t
+gregale environment env set shop staging LOG_LEVEL=debug --plain
+gregale environment env push shop staging --file .env.staging
+gregale environment env list shop staging
+```
+
+Variables are sealed unless --plain; plain ones go into the configuration document and must be upper case. A key is one kind: writing the other kind replaces it.
+
+#### environment env list
+
+List sealed and plain variables
+
+`gregale environment env list <project-slug> <environment-slug>`
+
+#### environment env set
+
+Set variables, sealed unless plain
+
+`gregale environment env set [--plain] [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | store readable values in the configuration document |  |
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a dotenv file |  |
+
+#### environment env push
+
+Set variables from a dotenv file
+
+`gregale environment env push --file <PATH> [--plain] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | dotenv file | required |
+| `--plain` | store readable values in the configuration document |  |
+
+#### environment env unset
+
+Remove variables (sealed unless plain)
+
+`gregale environment env unset [--plain] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | remove plain variables from the configuration document |  |
+
+#### environment env history
+
+List configuration versions and the plain keys each changed
+
+`gregale environment env history [--limit <N>] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | most versions to list, newest first (1-100, default 20) |  |
+
+Examples:
+
+```sh
+gregale environment env history shop staging --limit 5
+```
+
+#### environment env version
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version <purge>`
+
+##### environment env version purge
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version purge [--yes] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale environment env version purge shop production STRIPE_SECRET_KEY --yes
+```
+
+### environment list
+
+List environments
+
+`gregale environment list <project-slug>`
+
+### environment create
+
+Create or clone an environment
+
+`gregale environment create [--from <ENV>] [--protected] [--share-resources] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | source environment to clone |  |
+| `--protected` | require a signed-in approval to promote into the environment |  |
+| `--share-resources` | explicitly share managed database and object-storage data |  |
+
+### environment delete
+
+Delete a non-production environment
+
+`gregale environment delete [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete, stopping and removing the environment&#39;s deployments; without it the command lists what would go |  |
+
+### environment branch
+
+Branch an environment; workloads start on first request
+
+`gregale environment branch [--from <ENV>] [--ttl <DURATION>] [--list] [--egress <MODE>] [--private-networks <MODE>] [--status] [--extend <DURATION>] [--reset] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | parent environment (default production) |  |
+| `--ttl <DURATION>` | time to live, 1h to 720h (default 168h; 24h at most on the Free plan) |  |
+| `--list` | list the parent&#39;s branches |  |
+| `--egress <MODE>` | live (default), contained or simulated |  |
+| `--private-networks <MODE>` | off (default) or join |  |
+| `--status` | show the branch&#39;s expiry, data, copies and workloads |  |
+| `--extend <DURATION>` | move the branch&#39;s expiry to this long from now |  |
+| `--reset` | make the branch again from its parent |  |
+
+Deleted at its TTL or with `environment delete`.
+
+`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.
+
+A branch lives at most 30 days after its creation, 7 with database copies, 24 hours on the Free plan; `--reset` starts a new lifetime and gives its workloads new URLs.
+
+### environment protect
+
+Protect an environment
+
+`gregale environment protect [--expires-in <DURATION>] [--notify <CHANNEL,...>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expires-in <DURATION>` | how long a held change waits for a decision, 1h to 336h, or default (72h) |  |
+| `--notify <CHANNEL,...>` | Slack or email channels told when a change is held, decided or expires; &#34;&#34; tells none |  |
+
+### environment unprotect
+
+Remove environment protection
+
+### environment change
+
+List and decide changes held in a protected environment
+
+A protected environment holds a developer&#39;s or API key&#39;s deploy, staged with no traffic, until an owner or admin approves it.
+
+#### environment change list
+
+List held changes, newest first
+
+`gregale environment change list <project-slug> <environment-slug>`
+
+#### environment change get
+
+Show a held change
+
+`gregale environment change get [--wait] [--timeout <DURATION>] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait` | wait until the change is decided or expires; exits 3 while still pending |  |
+| `--timeout <DURATION>` | with --wait, stop waiting after this long |  |
+
+#### environment change approve
+
+Approve a held change and start its release
+
+`gregale environment change approve [--comment <TEXT>] [--no-start] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you approve |  |
+| `--no-start` | approve without starting the held release |  |
+
+#### environment change reject
+
+Reject a held change
+
+`gregale environment change reject --comment <TEXT> <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you reject | required |
+
+### environment get
+
+Inspect the active graph and environment deployments
+
+### environment releases
+
+List live workload deployments
+
+### environment history
+
+List environment promotions
+
+`gregale environment history [--before <CURSOR>] [--cursor <CURSOR>] [--all] [--limit <N>] [--from <ENV>] [--postgres] [--status <STATUS>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--all` | walk every page |  |
+| `--limit <N>` | page size (1..100) |  |
+| `--from <ENV>` | source environment filter |  |
+| `--postgres` | include PostgreSQL capture and delivery history |  |
+| `--status <STATUS>` | running\|succeeded\|failed |  |
+
+### environment config
+
+Read or update environment configuration
+
+`gregale environment config <set|apply> <project-slug> <environment-slug>`
+
+#### environment config set
+
+Update environment configuration with optimistic hash checking
+
+`gregale environment config set [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+#### environment config apply
+
+Alias for config set
+
+`gregale environment config apply [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+### environment secrets
+
+List or change secrets shared by an environment&#39;s services
+
+`gregale environment secrets <set|rotate|unset> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment secrets shop production
+printf 'DATABASE_PASSWORD=%s\n' "$PW" | gregale environment secrets set shop production --from-stdin
+```
+
+Values are write-only.
+
+#### environment secrets set
+
+Set secrets shared by every service of an environment
+
+`gregale environment secrets set [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+Services receive them at their next boot unless they set the key themselves.
+
+#### environment secrets rotate
+
+Replace the values of existing shared secrets
+
+`gregale environment secrets rotate [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+#### environment secrets unset
+
+Remove shared secrets
+
+`gregale environment secrets unset <project-slug> <environment-slug> <KEY...>`
+
+### environment routes
+
+Manage environment routes
+
+### environment policies
+
+Manage environment policies
+
+### environment queues
+
+Read or replace a stage workload&#39;s queue definitions
+
+`gregale environment queues [get|set] [--file <PATH>] [--stdin] <get|set> <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | set reads this JSON file (choose --file or --stdin) |  |
+| `--stdin` | set reads JSON from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+Consumer activation is unavailable. Set takes JSON with expected_revision and bindings; [] removes all definitions.
+
+#### environment queues get
+
+Read queue definitions and their workload revision as JSON
+
+`gregale environment queues get <project> <stage> <workload>`
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+```
+
+#### environment queues set
+
+Replace queue definitions from JSON
+
+`gregale environment queues set [--file <PATH>] [--stdin] <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON queue configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON queue configuration from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+The JSON contains expected_revision and bindings; [] removes all stage bindings.
+
+### environment diff
+
+Compare environments
+
+Examples:
+
+```sh
+gregale environment diff staging production
+gregale environment diff shop --from staging --to production
+```
+
+Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] with the linked project as the default.
+
+### environment promote
+
+Promote workloads or choose environments interactively
+
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--interactive` | choose source and destination, review changes, confirm, and follow progress |  |
+| `--from <ENV>` | source environment (required unless interactive) |  |
+| `--to <ENV>` | target environment (required unless interactive) |  |
+| `--override-freeze <REASON>` | promote into production during a deploy freeze; the reason is audited |  |
+| `--skip-release-command` | promote although the target does not run the services&#39; release commands |  |
+| `--yes` | confirm the promotion |  |
+| `--idempotency-key <KEY>` | stable key for retrying this promotion |  |
+| `--wait` | wait for the promotion to reach a terminal status |  |
+| `--progress` | print promotion transitions while waiting (human output only) |  |
+| `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--dry-run` | plan the promotion without running it |  |
+
+Examples:
+
+```sh
+gregale environment promote my-project --interactive
+```
+
+### environment status
+
+Inspect a promotion
+
+### environment rollback
+
+Roll back a promotion
+
+`gregale environment rollback --to <ENV> [--yes] [--idempotency-key <KEY>] <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+| `--yes` | confirm the rollback |  |
+| `--idempotency-key <KEY>` | stable key for retrying this rollback |  |
 
 
 ## project
