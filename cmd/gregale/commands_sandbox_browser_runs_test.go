@@ -85,6 +85,7 @@ func TestSandboxBrowserRunRefusesBeforeSending(t *testing.T) {
 		"no page":              {"run", "--goal", "g", "--integration", "i", "--model", "m"},
 		"a private page":       {"run", "http://10.0.0.1/", "--goal", "g", "--integration", "i", "--model", "m"},
 		"an unknown view":      {"run", "https://shop.example.com", "--goal", "g", "--integration", "i", "--model", "m", "--view", "video"},
+		"a list of runs":       {"runs", "list", "sbx-1"},
 		"mode with no profile": {"run", "https://shop.example.com", "--goal", "g", "--integration", "i", "--model", "m", "--profile-mode", "read_only"},
 	} {
 		if code := main.Run(append([]string{"sandbox-browser"}, args...)); code == 0 {

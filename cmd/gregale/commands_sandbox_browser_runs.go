@@ -3,7 +3,7 @@ package main
 // Browser runs in one call (ADR-20261223230500 §6): `gregale sandbox
 // browser run` opens a browser session on a page, gives it a goal and
 // prints the answer. The session closes when the run ends. `gregale sandbox
-// browser runs` reads a session's runs, as `sandbox desktop runs` does.
+// browser runs` reads and cancels one, as `sandbox desktop runs` does.
 
 import (
 	"context"
@@ -20,7 +20,7 @@ const (
 		"[--view text|screenshots] [--confirm ask|never] [--schema JSON|@FILE|-] [--max-steps N] " +
 		"[--profile NAME [--profile-mode read_write|read_only]] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... " +
 		"[--type-credential-value NAME=ENV@SITES[:totp]]... [--device NAME] [--record] [--lifetime DURATION] [--label K=V]... [--no-wait]"
-	sandboxBrowserRunsUsage = "usage: gregale sandbox browser runs <list|get|cancel> <sandbox-id> [<run-id>]"
+	sandboxBrowserRunsUsage = "usage: gregale sandbox browser runs <get|cancel> <sandbox-id> <run-id>"
 )
 
 // sandboxBrowserRunFlags are the run command's flags that need work before
@@ -134,6 +134,13 @@ func printSandboxBrowserRunQueued(run api.SandboxDesktopRun) int {
 	return code
 }
 
+// cmdSandboxBrowserRuns reads and cancels a run. It lists none: a session
+// opened by a run has that one, and the list route belongs to desktop runs,
+// which an account with browser runs may not have.
 func cmdSandboxBrowserRuns(args []string) int {
+	if len(args) > 0 && args[0] == subList {
+		PrintUsage(os.Stderr, sandboxBrowserRunsUsage, "sandbox-browser")
+		return 1
+	}
 	return sandboxSessionRuns(args, sandboxBrowserRunsUsage, "sandbox-browser", "gregale sandbox browser run <url> --goal ...")
 }

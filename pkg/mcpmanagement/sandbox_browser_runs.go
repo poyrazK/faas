@@ -73,6 +73,9 @@ func registerSandboxBrowserRuns(s *mcp.Server, m *management) {
 func browserRunRequest(a browserRunStartArgs) (api.SandboxBrowserRunRequest, error) {
 	req := api.SandboxBrowserRunRequest{SandboxDesktopRunRequest: api.SandboxDesktopRunRequest{Goal: a.Goal, IntegrationID: a.IntegrationID,
 		Model: a.Model, Schema: a.Schema, MaxSteps: a.MaxSteps, View: a.View, Confirm: a.Confirm}, StartURL: a.StartURL, Record: a.Record}
+	if a.BrowserProfile == "" && a.BrowserProfileMode != "" {
+		return req, invalid("invalid_argument", "browser_profile_mode needs browser_profile")
+	}
 	if a.BrowserProfile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: a.BrowserProfile, Mode: a.BrowserProfileMode}
 	}

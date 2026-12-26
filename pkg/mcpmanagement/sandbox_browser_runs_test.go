@@ -25,9 +25,10 @@ func TestBrowserRunRequest(t *testing.T) {
 		t.Errorf("credentials %+v", c)
 	}
 	for name, change := range map[string]func(*browserRunStartArgs){
-		"a private page":  func(a *browserRunStartArgs) { a.StartURL = "http://10.0.0.1/" },
-		"no goal":         func(a *browserRunStartArgs) { a.Goal = "" },
-		"an unknown view": func(a *browserRunStartArgs) { a.View = "video" },
+		"a private page":           func(a *browserRunStartArgs) { a.StartURL = "http://10.0.0.1/" },
+		"no goal":                  func(a *browserRunStartArgs) { a.Goal = "" },
+		"an unknown view":          func(a *browserRunStartArgs) { a.View = "video" },
+		"a mode without a profile": func(a *browserRunStartArgs) { a.BrowserProfile = "" },
 		"a login without a group": func(a *browserRunStartArgs) {
 			a.Credentials = []browserRunCredentialArgs{{Name: "shop", Key: "PASSWORD"}}
 		},

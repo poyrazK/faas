@@ -7013,8 +7013,7 @@ var cliCommands = []cliCommand{
 					{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 					{Name: "no-wait", Short: "print the queued run and return", Bool: true},
 				}, Examples: []string{"gregale sandbox browser run https://shop.example.com --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Find the cheapest blue mug and its price\""}},
-			{Name: "runs", Short: "List, read or cancel a browser session's runs", Subcommands: []cliSub{
-				{Name: subList, Short: "List the session's runs, newest first", Positionals: []string{"<sandbox-id>"}},
+			{Name: "runs", Short: "Read or cancel a browser run", Subcommands: []cliSub{
 				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
