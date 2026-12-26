@@ -344,6 +344,9 @@ New codes may be added, so treat one you do not know by its `ended_in_error`. A 
   - The history starts again after a pause and resume.
 - **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
 
+To send these numbers to Grafana, Datadog or your own collector every minute,
+see [Export sandbox telemetry](sandbox-telemetry.md).
+
 ### Compare use by label
 
 Label sessions when you create them (`"labels": {"team": "search"}`), then ask what each value used:

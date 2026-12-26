@@ -910,6 +910,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			if act.usage != nil {
 				u := act.usage.Snapshot()
 				ev = sandboxUsageEvent(&u)
+				ev.GetUsage().Reading = act.stats.reading()
 			}
 		}
 		if ev == nil {

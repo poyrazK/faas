@@ -1242,6 +1242,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if pool != nil {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 		startSandboxProfileNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
+		startSandboxTelemetry(ctx, agentstore.New(pool), evaluator.UnsealIdentities, log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)

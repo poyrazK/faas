@@ -29531,6 +29531,41 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_telemetry_destinations",
+    "columns": [
+      "account_id",
+      "created_at",
+      "dropped_total",
+      "enabled",
+      "endpoint",
+      "failing_since",
+      "header_names",
+      "headers_sealed",
+      "id",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "signals",
+      "started_total",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_telemetry_outbox",
+    "columns": [
+      "created_at",
+      "destination_id",
+      "id",
+      "kind",
+      "observed_at",
+      "payload"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_proxies",
     "columns": [
       "account_id",

@@ -291,6 +291,8 @@ These are built but switched off. Write to us if you need one.
   `shared` (IPv4) and `shared6` (IPv6) addresses.
 - [Private calls](sandbox-private-calls.md) from a session to your internal
   apps, and between the sessions of a group.
+- [OpenTelemetry export](sandbox-telemetry.md) of sandbox metrics and events to
+  your own endpoint (Hobby and up).
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

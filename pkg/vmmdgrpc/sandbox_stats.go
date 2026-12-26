@@ -64,13 +64,18 @@ type sandboxStats struct {
 	vcpus, memLimitMB int
 	interval          time.Duration
 
-	mu       sync.Mutex
-	samples  []sandboxStatsSample // ring, next at head once full
-	head     int
-	last     sandboxStatsCounters
-	disk     sandboxproto.FsUsageResult
-	diskAt   time.Time
-	diskNext time.Time
+	mu      sync.Mutex
+	samples []sandboxStatsSample // ring, next at head once full
+	head    int
+	last    sandboxStatsCounters
+	// startedAt is the first reading, and rxTotal and txTotal what the VM
+	// moved since; reportedMilli is the newest sample a usage record carried.
+	startedAt        time.Time
+	rxTotal, txTotal int64
+	reportedMilli    int64
+	disk             sandboxproto.FsUsageResult
+	diskAt           time.Time
+	diskNext         time.Time
 	// diskCalls is the end of the last call the newest disk reading saw.
 	diskCalls time.Time
 }
@@ -87,6 +92,9 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	defer st.mu.Unlock()
 	prev := st.last
 	st.last = c
+	if st.startedAt.IsZero() {
+		st.startedAt = c.at
+	}
 	if prev.at.IsZero() || !c.at.After(prev.at) {
 		return
 	}
@@ -97,6 +105,7 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	}
 	if c.netOK && prev.netOK && c.rx >= prev.rx && c.tx >= prev.tx {
 		smp.rx, smp.tx = int64(c.rx-prev.rx), int64(c.tx-prev.tx)
+		st.rxTotal, st.txTotal = st.rxTotal+smp.rx, st.txTotal+smp.tx
 	}
 	if len(st.samples) < api.SandboxStatsHistory {
 		st.samples = append(st.samples, smp)
@@ -160,6 +169,41 @@ func (st *sandboxStats) response(frozen bool) *vmmdpb.SandboxStatsResponse {
 		out.DiskUsedBytes, out.DiskTotalBytes, out.DiskAt = st.disk.UsedBytes, st.disk.TotalBytes, timestamppb.New(st.diskAt)
 	}
 	return out
+}
+
+// reading summarizes the samples since the last one it returned, for the
+// session's usage record (ADR-20261226103000 §2); nil when there are none.
+func (st *sandboxStats) reading() *vmmdpb.SandboxReading {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var (
+		sum, peak float64
+		n         int
+		newest    sandboxStatsSample
+	)
+	for i := len(st.samples) - 1; i >= 0; i-- {
+		smp := st.samples[(st.head+i)%len(st.samples)] // newest first
+		if smp.atUnixMilli <= st.reportedMilli {
+			break
+		}
+		if n == 0 {
+			newest = smp
+		}
+		n++
+		sum += float64(smp.cpuPct)
+		peak = max(peak, float64(smp.cpuPct))
+	}
+	if n == 0 {
+		return nil
+	}
+	st.reportedMilli = newest.atUnixMilli
+	return &vmmdpb.SandboxReading{At: timestamppb.New(time.UnixMilli(newest.atUnixMilli)), StartedAt: timestamppb.New(st.startedAt),
+		CpuPercent: sum / float64(n), CpuPeakPercent: peak, Vcpus: int32(st.vcpus), MemoryBytes: newest.mem,
+		MemoryLimitBytes: int64(st.memLimitMB) << 20, DiskUsedBytes: st.disk.UsedBytes, DiskTotalBytes: st.disk.TotalBytes,
+		ReceivedBytes: st.rxTotal, SentBytes: st.txTotal}
 }
 
 // startSandboxStats samples the session VM until act ends. It returns nil,

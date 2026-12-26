@@ -3248,6 +3248,27 @@ message AgentRunUsage {
   int64 frozen_ms = 11;
   // final marks a sandbox session's last record, sent at close.
   bool final = 12;
+  // reading is a sandbox session's live stats since the last record; unset
+  // when nothing was sampled, and for a run.
+  SandboxReading reading = 13;
+}
+
+// SandboxReading is a session VM's live stats over one usage interval
+// (ADR-20261226103000 §2). cpu_percent and cpu_peak_percent are shares of
+// the VM's vCPUs; received_bytes and sent_bytes count since started_at, when
+// this VM's counters began. disk_total_bytes is 0 until the guest answered.
+message SandboxReading {
+  google.protobuf.Timestamp at = 1;
+  google.protobuf.Timestamp started_at = 2;
+  double cpu_percent = 3;
+  double cpu_peak_percent = 4;
+  int32 vcpus = 5;
+  int64 memory_bytes = 6;
+  int64 memory_limit_bytes = 7;
+  int64 disk_used_bytes = 8;
+  int64 disk_total_bytes = 9;
+  int64 received_bytes = 10;
+  int64 sent_bytes = 11;
 }
 
 message RunAgentBooted {

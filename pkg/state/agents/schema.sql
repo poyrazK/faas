@@ -2522,3 +2522,38 @@ CREATE TABLE agent_page_sessions (
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_telemetry_destinations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    endpoint text NOT NULL,
+    header_names text[] NOT NULL DEFAULT '{}',
+    headers_sealed bytea,
+    signals text[] NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    started_total bigint DEFAULT 0 NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    lease_until timestamptz,
+    next_attempt_at timestamptz DEFAULT now() NOT NULL,
+    failing_since timestamptz,
+    last_success_at timestamptz,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamptz DEFAULT now() NOT NULL,
+    updated_at timestamptz DEFAULT now() NOT NULL,
+    UNIQUE (account_id, name),
+    CONSTRAINT sandbox_telemetry_destinations_chk CHECK (
+        name ~ '^[a-z0-9][a-z0-9-]{0,62}$'
+        AND endpoint LIKE 'https://%' AND char_length(endpoint) <= 2048
+        AND cardinality(signals) > 0 AND signals <@ ARRAY['metrics', 'logs']
+        AND (cardinality(header_names) > 0) = (headers_sealed IS NOT NULL)
+        AND started_total >= 0 AND dropped_total >= 0 AND char_length(last_error) <= 512)
+);
+CREATE TABLE sandbox_telemetry_outbox (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    destination_id uuid NOT NULL REFERENCES sandbox_telemetry_destinations(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    payload jsonb NOT NULL,
+    observed_at timestamptz NOT NULL,
+    created_at timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event') AND jsonb_typeof(payload) = 'object')
+);

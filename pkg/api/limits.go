@@ -14018,6 +14018,10 @@ var (
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
 
+	// SandboxTelemetryDestinationsMax bounds the OpenTelemetry destinations
+	// an account sends sandbox metrics and events to (ADR-20261226103000).
+	SandboxTelemetryDestinationsMax = [4]int{0, 1, 3, 10}
+
 	// AgentEgressHandshakeMaxAgeSec bounds how old the agent tunnel's latest
 	// WireGuard handshake may be when a sandbox session boots on it
 	// (ADR-20261117185346 §3). WireGuard rekeys every two minutes while
@@ -25263,4 +25267,17 @@ const (
 	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
 	// snapshots_sealed_key_check does.
 	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
+)
+
+// Sandbox telemetry export (ADR-20261226103000).
+const (
+	// SandboxTelemetryHeadersMax bounds a destination's request headers and
+	// SandboxTelemetryHeadersMaxBytes their JSON.
+	SandboxTelemetryHeadersMax      = 10
+	SandboxTelemetryHeadersMaxBytes = 8 << 10
+	// SandboxTelemetryRetentionSec is how long an undelivered row waits
+	// before it is dropped.
+	SandboxTelemetryRetentionSec = 3600
+	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
+	SandboxTelemetryErrorMaxBytes = 512
 )

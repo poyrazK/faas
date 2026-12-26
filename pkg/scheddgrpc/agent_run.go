@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // AgentRunRunner is the sched.AgentRunner surface RunAgent uses.
@@ -118,7 +119,16 @@ func agentRunUsageToProto(u sched.AgentRunUsage) *scheddpb.AgentRunUsage {
 	return &scheddpb.AgentRunUsage{Method: int32(u.Method), Samples: int32(u.Samples), ExpectedSamples: int32(u.ExpectedSamples),
 		MeasuredMs: u.MeasuredMillis, PausedMs: u.PausedMillis, PrivateMbMs: u.PrivateMBMillis,
 		UnpausedPrivateMbMs: u.UnpausedPrivateMBMillis, BillableMbMs: u.BillableMBMillis, PeakPrivateMb: u.PeakPrivateMB,
-		ColdBoot: u.ColdBoot, FrozenMs: u.FrozenMillis, Final: u.Final}
+		ColdBoot: u.ColdBoot, FrozenMs: u.FrozenMillis, Final: u.Final, Reading: sandboxReadingToProto(u.Reading)}
+}
+
+func sandboxReadingToProto(r *sched.SandboxReading) *scheddpb.SandboxReading {
+	if r == nil {
+		return nil
+	}
+	return &scheddpb.SandboxReading{At: timestamppb.New(r.At), StartedAt: timestamppb.New(r.StartedAt), CpuPercent: r.CPUPercent,
+		CpuPeakPercent: r.CPUPeakPercent, Vcpus: int32(r.VCPUs), MemoryBytes: r.MemoryBytes, MemoryLimitBytes: r.MemoryLimitBytes,
+		DiskUsedBytes: r.DiskUsedBytes, DiskTotalBytes: r.DiskTotalBytes, ReceivedBytes: r.ReceivedBytes, SentBytes: r.SentBytes}
 }
 
 func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmission, agentrunproto.Request, error) {

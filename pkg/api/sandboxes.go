@@ -1952,6 +1952,10 @@ const (
 	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
 	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
 	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
+	// CodeSandboxTelemetryNotFound: no telemetry destination of that name.
+	// CodeSandboxTelemetryExists: one of that name exists.
+	CodeSandboxTelemetryNotFound = "sandbox_telemetry_not_found"
+	CodeSandboxTelemetryExists   = "sandbox_telemetry_exists"
 )
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):

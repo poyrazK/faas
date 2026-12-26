@@ -6934,6 +6934,32 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261226103000.
+		Name:    "sandbox-telemetry",
+		DocSlug: "sandbox-telemetry",
+		Short:   "Send sandbox metrics and events to your OpenTelemetry endpoint",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List destinations, their last delivery and error"},
+			{Name: "add", Short: "Add an OTLP/HTTP endpoint", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the https base URL of an OTLP/HTTP receiver; /v1/metrics and /v1/logs are appended", Value: "URL"},
+				{Name: "headers-file", Short: "a file of request headers, one \"Name: value\" per line, or - for stdin", Value: "FILE"},
+				{Name: "signal", Short: "what to send: metrics or logs (repeatable; default both)", Value: "SIGNAL"},
+			}, Notes: []string{"Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.",
+				"Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted."},
+				Examples: []string{"gregale sandbox telemetry add grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt",
+					"gregale sandbox telemetry add collector --endpoint https://otel.example.com --signal metrics"}},
+			{Name: "update", Short: "Change, pause or resume a destination", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the new https base URL; give the headers again with it", Value: "URL"},
+				{Name: "headers-file", Short: "replace every header from a file of \"Name: value\" lines, or - for stdin", Value: "FILE"},
+				{Name: "no-headers", Short: "remove every header", Bool: true},
+				{Name: "signal", Short: "replace what is sent: metrics or logs (repeatable)", Value: "SIGNAL"},
+				{Name: "enable", Short: "send again", Bool: true},
+				{Name: "disable", Short: "stop sending and drop what is waiting", Bool: true},
+			}, Examples: []string{"gregale sandbox telemetry update grafana --headers-file - < headers.txt", "gregale sandbox telemetry update grafana --disable"}},
+			{Name: subRm, Short: "Delete a destination and what is waiting for it", Positionals: []string{"<name>"}},
+		},
+	},
+	{
 		// ADR-20261224140700 §2.
 		Name:    "sandbox-preview-policy",
 		DocSlug: "sandbox-preview-policy",

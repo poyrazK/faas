@@ -241,6 +241,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261226103000: OpenTelemetry destinations and their queue.
+		"20261226103000100_sandbox_telemetry_export.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

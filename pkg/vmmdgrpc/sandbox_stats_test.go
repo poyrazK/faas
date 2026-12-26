@@ -303,3 +303,33 @@ func TestSandboxStatsSkipsTheDiskOfAClosingSession(t *testing.T) {
 		t.Fatal("the fence brought back a forgotten instance")
 	}
 }
+
+// adr: 20261226103000 §2 — each usage record carries the CPU since the last
+// one, the newest memory and disk, and network counters that keep counting
+// when the host's own reset; a record without new samples carries none.
+func TestSandboxStatsReading(t *testing.T) {
+	st := newSandboxStats(2, 1024, 5*time.Second)
+	t0 := time.Unix(1_800_000_000, 0)
+	at := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Second) }
+	if (*sandboxStats)(nil).reading() != nil || st.reading() != nil {
+		t.Fatal("a VM without samples has a reading")
+	}
+	st.observe(sandboxStatsCounters{at: at(0), cpuOK: true, netOK: true, rx: 1000, tx: 1000})
+	st.observe(sandboxStatsCounters{at: at(1), cpuSec: 2, cpuOK: true, netOK: true, rx: 1100, tx: 1010, memBytes: 5})
+	st.observe(sandboxStatsCounters{at: at(2), cpuSec: 10, cpuOK: true, netOK: true, rx: 1200, tx: 1020, memBytes: 6})
+	st.setDisk(sandboxproto.FsUsageResult{UsedBytes: 3, TotalBytes: 30}, at(2))
+	r := st.reading()
+	if r == nil || math.Abs(r.GetCpuPercent()-50) > 1e-3 || math.Abs(r.GetCpuPeakPercent()-80) > 1e-3 || r.GetVcpus() != 2 || r.GetMemoryBytes() != 6 ||
+		r.GetMemoryLimitBytes() != 1<<30 || r.GetDiskUsedBytes() != 3 || r.GetDiskTotalBytes() != 30 || r.GetReceivedBytes() != 200 || r.GetSentBytes() != 20 ||
+		!r.GetAt().AsTime().Equal(at(2)) || !r.GetStartedAt().AsTime().Equal(at(0)) {
+		t.Fatalf("reading = %+v", r)
+	}
+	if again := st.reading(); again != nil {
+		t.Fatalf("a reading without new samples = %+v", again)
+	}
+	st.observe(sandboxStatsCounters{at: at(3), cpuSec: 10, cpuOK: true, netOK: true, rx: 5, tx: 5, memBytes: 7}) // counters reset
+	st.observe(sandboxStatsCounters{at: at(4), cpuSec: 11, cpuOK: true, netOK: true, rx: 15, tx: 6, memBytes: 8})
+	if r = st.reading(); r.GetReceivedBytes() != 210 || r.GetSentBytes() != 21 || math.Abs(r.GetCpuPercent()-5) > 1e-3 || r.GetMemoryBytes() != 8 {
+		t.Fatalf("reading after a reset = %+v", r)
+	}
+}

@@ -64,6 +64,7 @@ type SandboxStore interface {
 	DeleteReservedSandboxSnapshot(ctx context.Context, id, key string) error
 	SweepableSandboxSnapshots(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableSandboxSnapshot, error)
 	RecordSandboxUsage(ctx context.Context, id, token string, u agentstore.SandboxUsage) (bool, error)
+	RecordSandboxTelemetry(ctx context.Context, id, token string, r agentstore.SandboxReading) (int, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
 	// Persistent sessions (ADR-20261122132055).
@@ -1823,6 +1824,22 @@ func (s *Sandboxes) recordUsage(ctx context.Context, ss *session, u *scheddpb.Ag
 	}
 	if _, err := s.store.RecordSandboxUsage(ctx, ss.claim.ID, ss.claim.LeaseToken, usage); err != nil {
 		s.log.Warn("agentd: record sandbox usage", "sandbox_id", ss.claim.ID, "err", err)
+	}
+	s.recordTelemetry(ctx, ss, u.GetReading())
+}
+
+// recordTelemetry queues the session's reading for the account's
+// OpenTelemetry destinations, if it has any (ADR-20261226103000 §2). A
+// failed write loses one minute's reading, never the session.
+func (s *Sandboxes) recordTelemetry(ctx context.Context, ss *session, r *scheddpb.SandboxReading) {
+	if r == nil {
+		return
+	}
+	if _, err := s.store.RecordSandboxTelemetry(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxReading{At: r.GetAt().AsTime(),
+		StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(), CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()),
+		MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(), DiskUsedBytes: r.GetDiskUsedBytes(),
+		DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes()}); err != nil {
+		s.log.Warn("agentd: record sandbox telemetry", "sandbox_id", ss.claim.ID, "err", err)
 	}
 }
 

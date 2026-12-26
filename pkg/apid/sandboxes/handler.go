@@ -316,6 +316,15 @@ type Handler struct {
 	// under namespace; nil refuses registering one.
 	EgressProxies   bool
 	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+	// Telemetry is FAAS_SANDBOX_TELEMETRY: OpenTelemetry destinations
+	// (ADR-20261226103000), on once meterd, agentd, schedd and vmmd carry
+	// them. SealTelemetryHeaders seals a destination's headers to the
+	// alerting domain; nil refuses headers. CheckTelemetryEgress refuses an
+	// endpoint on a private address; nil skips the check, which delivery
+	// makes again.
+	Telemetry            bool
+	SealTelemetryHeaders func(namespace string, plain []byte) ([]byte, error)
+	CheckTelemetryEgress func(ctx context.Context, endpoint string) *api.Problem
 	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
 	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
 	// carry them. SealCredentials seals a session's credentials to the

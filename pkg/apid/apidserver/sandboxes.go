@@ -182,6 +182,17 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, agentproxy.UpstreamURLMaxBytes)
 		},
+		// ADR-20261226103000 rollout: telemetry destinations are on once
+		// meterd sends to them. meterd opens the alerting domain.
+		Telemetry:            strings.TrimSpace(getenv("FAAS_SANDBOX_TELEMETRY")) == "1",
+		CheckTelemetryEgress: resolveAndCheckEgress,
+		SealTelemetryHeaders: func(namespace string, plain []byte) ([]byte, error) {
+			recipients, err := alertingCredentialRecipients()
+			if err != nil {
+				return nil, err
+			}
+			return secretbox.SealBytesTo(recipients, namespace, plain, api.SandboxTelemetryHeadersMaxBytes)
+		},
 		// ADR-20261208174206 rollout: brokered credentials are on once
 		// agentproxyd, vmmd, schedd and agentd carry them.
 		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",

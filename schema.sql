@@ -32057,6 +32057,14 @@ BEGIN
      WHERE w.account_id = p_account AND w.scope = 'account' AND w.enabled
        AND p_type = ANY(w.event_filter)
     ON CONFLICT DO NOTHING;
+    -- ADR-20261226103000: the account's OpenTelemetry destinations. A
+    -- metrics-only one still counts started sessions.
+    INSERT INTO sandbox_telemetry_outbox (destination_id, kind, payload, observed_at)
+    SELECT d.id, 'event', jsonb_build_object('type', p_type, 'event_id', event_id::text, 'data', payload), now()
+      FROM sandbox_telemetry_destinations d
+     WHERE d.account_id = p_account AND d.enabled
+       AND (('logs' = ANY(d.signals) AND p_type <> 'sandbox.action.finished')
+         OR ('metrics' = ANY(d.signals) AND p_type = 'sandbox.ready'));
 END;
 $$;
 
@@ -81707,6 +81715,61 @@ CREATE TABLE public.sandbox_storage_sweeps (
 
 
 --
+-- Name: sandbox_telemetry_destinations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_telemetry_destinations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    endpoint text NOT NULL,
+    header_names text[] DEFAULT '{}'::text[] NOT NULL,
+    headers_sealed bytea,
+    signals text[] NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    started_total bigint DEFAULT 0 NOT NULL,
+    dropped_total bigint DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    failing_since timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_telemetry_destinations_chk CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048) AND (cardinality(signals) > 0) AND (signals <@ ARRAY['metrics'::text, 'logs'::text]) AND ((cardinality(header_names) > 0) = (headers_sealed IS NOT NULL)) AND (started_total >= 0) AND (dropped_total >= 0) AND (char_length(last_error) <= 512)))
+);
+
+
+--
+-- Name: sandbox_telemetry_outbox; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_telemetry_outbox (
+    id bigint NOT NULL,
+    destination_id uuid NOT NULL,
+    kind text NOT NULL,
+    payload jsonb NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_telemetry_outbox_chk CHECK (((kind = ANY (ARRAY['metric'::text, 'event'::text])) AND (jsonb_typeof(payload) = 'object'::text)))
+);
+
+
+--
+-- Name: sandbox_telemetry_outbox_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_telemetry_outbox ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_telemetry_outbox_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sandbox_templates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -104242,6 +104305,30 @@ ALTER TABLE ONLY public.sandbox_storage_sweeps
 
 
 --
+-- Name: sandbox_telemetry_destinations sandbox_telemetry_destinations_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_telemetry_destinations
+    ADD CONSTRAINT sandbox_telemetry_destinations_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_telemetry_destinations sandbox_telemetry_destinations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_telemetry_destinations
+    ADD CONSTRAINT sandbox_telemetry_destinations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_telemetry_outbox sandbox_telemetry_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_telemetry_outbox
+    ADD CONSTRAINT sandbox_telemetry_outbox_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_templates sandbox_templates_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -121186,6 +121273,27 @@ CREATE INDEX sandbox_sessions_queue_idx ON public.sandbox_sessions USING btree (
 --
 
 CREATE INDEX sandbox_storage_billing_progress_account_period_idx ON public.sandbox_storage_billing_progress USING btree (account_id, period_start);
+
+
+--
+-- Name: sandbox_telemetry_destinations_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_telemetry_destinations_due_idx ON public.sandbox_telemetry_destinations USING btree (next_attempt_at) WHERE enabled;
+
+
+--
+-- Name: sandbox_telemetry_outbox_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_telemetry_outbox_created_idx ON public.sandbox_telemetry_outbox USING btree (created_at);
+
+
+--
+-- Name: sandbox_telemetry_outbox_destination_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_telemetry_outbox_destination_idx ON public.sandbox_telemetry_outbox USING btree (destination_id, id);
 
 
 --
@@ -154042,6 +154150,22 @@ ALTER TABLE ONLY public.sandbox_storage_billing_progress
 
 ALTER TABLE ONLY public.sandbox_storage_hours
     ADD CONSTRAINT sandbox_storage_hours_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_telemetry_destinations sandbox_telemetry_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_telemetry_destinations
+    ADD CONSTRAINT sandbox_telemetry_destinations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_telemetry_outbox sandbox_telemetry_outbox_destination_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_telemetry_outbox
+    ADD CONSTRAINT sandbox_telemetry_outbox_destination_id_fkey FOREIGN KEY (destination_id) REFERENCES public.sandbox_telemetry_destinations(id) ON DELETE CASCADE;
 
 
 --

@@ -75,13 +75,36 @@ type AgentRunUsage struct {
 	MeasuredMillis, PausedMillis, FrozenMillis                                int64
 	PrivateMBMillis, UnpausedPrivateMBMillis, BillableMBMillis, PeakPrivateMB int64
 	ColdBoot, Final                                                           bool
+	// Reading is a sandbox session's live stats since the last record, or nil.
+	Reading *SandboxReading
+}
+
+// SandboxReading is vmmdpb.SandboxReading, whose comments give each field's
+// meaning (ADR-20261226103000 §2).
+type SandboxReading struct {
+	At, StartedAt                 time.Time
+	CPUPercent, CPUPeakPercent    float64
+	VCPUs                         int
+	MemoryBytes, MemoryLimitBytes int64
+	DiskUsedBytes, DiskTotalBytes int64
+	ReceivedBytes, SentBytes      int64
+}
+
+func sandboxReadingFromProto(r *vmmdpb.SandboxReading) *SandboxReading {
+	if r == nil {
+		return nil
+	}
+	return &SandboxReading{At: r.GetAt().AsTime(), StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(),
+		CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()), MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(),
+		DiskUsedBytes: r.GetDiskUsedBytes(), DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes()}
 }
 
 func agentRunUsageFromProto(u *vmmdpb.AgentRunUsage) AgentRunUsage {
 	return AgentRunUsage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()), ExpectedSamples: int(u.GetExpectedSamples()),
 		MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(), PrivateMBMillis: u.GetPrivateMbMs(),
 		UnpausedPrivateMBMillis: u.GetUnpausedPrivateMbMs(), BillableMBMillis: u.GetBillableMbMs(),
-		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot(), FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal()}
+		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot(), FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal(),
+		Reading: sandboxReadingFromProto(u.GetReading())}
 }
 
 type agentRunVMMClient interface {
