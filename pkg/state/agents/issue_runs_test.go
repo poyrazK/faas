@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -20,25 +18,14 @@ const (
 	issueTwo = "b0000000-0000-4000-8000-000000000002"
 )
 
-// openIssues adds the issue tables and the ADR-20261223090000 migrations.
+// openIssues adds an app with two issues.
 func openIssues(t *testing.T) (*pgxpool.Pool, *agents.Store) {
 	t.Helper()
 	pool := open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
-		INSERT INTO apps (id, account_id, slug) VALUES ('`+issueApp+`', '`+account+`', 'shop');
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug) VALUES ('`+issueApp+`', '`+account+`', 'shop');
 		INSERT INTO app_issues (id, app_id) VALUES ('`+issueOne+`', '`+issueApp+`'), ('`+issueTwo+`', '`+issueApp+`');`); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range []string{"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
-		raw, err := migrations.FS.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		if _, err := pool.Exec(ctx, up); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
 	}
 	s := agents.New(pool)
 	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
