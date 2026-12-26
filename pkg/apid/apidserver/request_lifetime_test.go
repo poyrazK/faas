@@ -46,7 +46,7 @@ func TestRestartFinishesRequestsInFlightAndEndsStreams(t *testing.T) {
 		<-ctx.Done()
 		streamEnded <- time.Now()
 	})
-	budget, err := reqbudget.NewMiddlewareConfig(reqbudget.MiddlewareConfig{Default: time.Minute, Route: "test"})
+	budget, err := reqbudget.NewMiddlewareConfig(reqbudget.MiddlewareConfig{Default: time.Minute, Max: time.Minute, Route: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
