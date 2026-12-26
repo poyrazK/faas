@@ -227,6 +227,7 @@ func (a *Agentd) AdoptOnce(ctx context.Context) (bool, error) {
 // resume drives an adopted run. It takes no claim slot: it was already
 // running, and waiting for a slot would lose it.
 func (a *Agentd) resume(ctx context.Context, handed agentstore.HandedRun) {
+	defer a.cancels.watch(handed.RunID)()
 	live, end := a.liveContext(ctx)
 	defer end()
 	runCtx, stop := context.WithCancel(live)

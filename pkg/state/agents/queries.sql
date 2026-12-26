@@ -9320,6 +9320,10 @@ SELECT taken.id, taken.seq, 'assistant', sqlc.arg(content)::text, sqlc.arg(trunc
 -- ADR-20261224213000 amendment 1: wakes agentd to claim a queued run at commit.
 SELECT pg_notify('agent_run_queued', '');
 
+-- name: NotifyAgentRunCancelRequested :exec
+-- Amendment 2: wakes the agentd that drives the run to stop it at commit.
+SELECT pg_notify('agent_run_cancel_requested', sqlc.arg(run_id)::text);
+
 -- name: NotifyAgentConversationChanged :exec
 -- Amendment 1: wakes the streams open on a conversation at commit.
 SELECT pg_notify('agent_conversation_changed', sqlc.arg(conversation_id)::text);

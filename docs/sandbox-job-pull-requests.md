@@ -115,11 +115,12 @@ run every combination.
 
 ## Run a pipeline
 
-A trigger can run a [pipeline of saved definitions](sandbox-jobs.md) instead of
-one job: for example unit tests, then a build, then tests of the built files.
-The pipeline is a stored workflow whose steps are all `sandbox` stages. Give the
-definition a `workflow` binding with the workflow's app and this repository, then
-name the workflow:
+A trigger can run a pipeline of saved definitions instead of one job: for example
+unit tests, then a build, then tests of the built files. The pipeline is a stored
+workflow whose steps are all `sandbox` stages. Deploy the workflow's app first: a
+workflow can be published only when its app has a live deployment. Give the
+definition a `workflow` binding with that app and this repository, then name the
+workflow:
 
 ```sh
 gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
