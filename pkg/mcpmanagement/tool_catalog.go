@@ -159,6 +159,7 @@ var capabilityParent = map[string]string{
 	"sandbox-named-volumes": sandboxCapability,
 	"agent-contexts":        sandboxCapability,
 	desktopRunsCapability:   sandboxCapability,
+	browserRunsCapability:   sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only

@@ -135,6 +135,10 @@ class FakeGregale {
       this.runRequest = JSON.parse(text);
       return json(202, this.runView('queued'));
     }
+    if (control && method === 'POST' && path === '/v1/browser-runs') {
+      this.runRequest = JSON.parse(text);
+      return json(202, this.runView('queued'));
+    }
     if (control && method === 'GET' && path === `${base}/runs/run-1`) {
       this.runQueries.push(url.search);
       return json(200, this.runView(this.runStates.shift() ?? 'succeeded'));
@@ -1174,6 +1178,22 @@ test('a resume from an older volume version needs acceptOlderVolumeVersions', as
   const resumed = await client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } });
   assert.deepEqual(fake.resumeBodies, [{}, { accept_older_volume_versions: true }]);
   assert.equal(await resumed.running(), true);
+});
+
+// adr: 20261223230500 §6
+test('browserRuns.run opens a run on a page and long-polls it on its session', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['thinking', 'succeeded'];
+  const run = await client.browserRuns.run({
+    startUrl: 'https://shop.example.com', goal: 'price', integrationId: 'int-1', model: 'claude-sonnet-5-5',
+    credentials: [{ name: 'shop', hosts: ['shop.example.com'], secret: { group: 'shop', key: 'PASSWORD' } }],
+  });
+  assert.deepEqual(fake.runRequest, {
+    start_url: 'https://shop.example.com', goal: 'price', integration_id: 'int-1', model: 'claude-sonnet-5-5',
+    credentials: [{ use: 'type', name: 'shop', hosts: ['shop.example.com'], secret: { group: 'shop', key: 'PASSWORD' } }],
+  });
+  assert.equal(run.state, 'succeeded');
+  assert.equal(fake.runQueries.length, 2);
 });
 
 // adr: 20261215080439 §1, §5, §8

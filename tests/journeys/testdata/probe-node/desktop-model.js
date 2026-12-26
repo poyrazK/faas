@@ -11,6 +11,11 @@
 //   claude-e2e-slow     waits and looks, for ever
 //   claude-e2e-help     asks a person for a CAPTCHA, types once they handed
 //                       the desktop back, then answers
+//   claude-e2e-browser-signin  a browser run (TestSandboxBrowserRuns): loads
+//                       the page, types the credential it is offered into the
+//                       password field, then answers what the page shows
+//   claude-e2e-browser-look    loads the page and answers its title
+//   claude-e2e-browser-slow    loads the page and waits, for ever
 //   gpt-e2e-desktop     OpenAI: looks, types in a terminal, clicks off the
 //                       screen, then answers as claude-e2e-desktop does
 // A history whose tool results do not match the calls is refused with 400,
@@ -57,6 +62,42 @@ function helpTurn(turn) {
   ][turn];
 }
 
+// browserAnswer is a text view run's turn: its tools are Gregale's own, and
+// every result is the page as text.
+function browserAnswer(body, marker) {
+  const seen = readHistory(body.messages);
+  if (seen.problem) return seen;
+  if (body.tools.some((t) => t.type)) return { problem: "a text view run offers a typed tool" };
+  const say = (text) => ({ content: [{ type: "text", text }] });
+  const call = (name, input) => ({
+    content: [
+      { type: "text", text: `Scripted turn ${seen.turns + 1}.` },
+      { type: "tool_use", id: `toolu_${seen.turns}_0`, name, input },
+    ],
+  });
+  if (seen.turns === 0) {
+    const start = /Start with navigate to (https:\/\/\S+)/.exec(body.messages[0].content[0].text)?.[1];
+    return start ? call("navigate", { url: start }) : { problem: "the goal names no start page" };
+  }
+  const results = body.messages.at(-1).content.filter((b) => b.type === "tool_result");
+  const page = results.flatMap((b) => b.content).map((b) => b.text ?? "").join("\n");
+  switch (body.model) {
+    case "claude-e2e-browser-look":
+      return say(`${marker} title=${/^Title: (.*)$/m.exec(page)?.[1]}`);
+    case "claude-e2e-browser-slow":
+      return call("wait", { seconds: 3 });
+    case "claude-e2e-browser-signin": {
+      if (seen.turns > 1) return say(`${marker} ${/signed-in:\d+:\d+/.exec(page)?.[0] ?? "not signed in"}`);
+      const name = body.tools.find((t) => t.name === "type_secret")?.input_schema.properties.name.enum[0];
+      const field = page.split("\n").find((line) => line.includes('"Password"'));
+      const ref = Number(/"ref":\s*(\d+)/.exec(field ?? "")?.[1]);
+      if (!name || !ref) return { problem: `no typed credential (${name}) or password field (${field})` };
+      return call("type_secret", { ref, name, submit: true });
+    }
+  }
+  return { problem: `no script for model ${body.model}` };
+}
+
 // readHistory counts what the platform sent back for the model's calls, or
 // says what is wrong with it.
 function readHistory(messages) {
@@ -94,6 +135,7 @@ function answer(body) {
   const goal = body.messages?.[0]?.content?.[0]?.text ?? "";
   const marker = /e2e-marker-[0-9a-f]{12}/.exec(goal)?.[0];
   if (!marker) return { problem: "the goal carries no e2e-marker" };
+  if (String(body.model).startsWith("claude-e2e-browser-")) return browserAnswer(body, marker);
   if (!body.tools?.some((t) => String(t.type).startsWith("computer_toolset_"))) {
     return { problem: "the request offers no computer toolset" };
   }

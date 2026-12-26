@@ -189,7 +189,7 @@ func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs"]}`))
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs","browser-runs"]}`))
 	}))
 	defer backend.Close()
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
@@ -198,8 +198,10 @@ func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := toolNamesOf(catalog.Tools)
-	if slices.Contains(names, desktopRunStartTool) {
-		t.Errorf("%s listed while desktop-runs is hidden", desktopRunStartTool)
+	for _, tool := range []string{desktopRunStartTool, browserRunStartTool} {
+		if slices.Contains(names, tool) {
+			t.Errorf("%s listed while its capability is hidden", tool)
+		}
 	}
 	for _, tool := range []string{desktopRunGetTool, desktopRunCancelTool, "gregale_create_sandbox"} {
 		if !slices.Contains(names, tool) {

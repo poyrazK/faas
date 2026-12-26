@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <run|runs|watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -31,6 +31,10 @@ func cmdSandboxBrowser(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case "run":
+		return cmdSandboxBrowserRun(args[1:])
+	case "runs":
+		return cmdSandboxBrowserRuns(args[1:])
 	case "watch", "live": // watch is the tree's verb, live the old name
 		return cmdSandboxBrowserLive(args[1:])
 	case "profiles":

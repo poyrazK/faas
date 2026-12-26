@@ -15,20 +15,26 @@
 package agentchain_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/desktoprun"
@@ -399,6 +405,164 @@ func runModelBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, sessi
 	}
 }
 
+// oneCallPage is a sign-in page at a public address, served by a request
+// rule. It answers with the password's length and character sum.
+const (
+	oneCallPageURL = "https://example.com/gregale-one-call"
+	oneCallPage    = `<!doctype html><title>Sign in</title><style>body{margin:0}*{position:absolute}#o{top:300px}</style><form id=f>` +
+		`<input id=p type=password aria-label="Password" style="left:100px;top:100px;width:300px;height:40px"></form><p id=o></p>` +
+		`<script>f.onsubmit=(e)=>{e.preventDefault();const v=p.value;` +
+		`o.textContent=document.title='in:'+v.length+':'+[...v].reduce((n,c)=>n+c.charCodeAt(0),0)}</script>`
+)
+
+// runOneCallBrowserRun opens a session and its run in one call (§6), signs in
+// with a typed credential, and checks that the session closed with the run
+// and that its recording is stored encrypted and reads back
+// (ADR-20261201081510 amendment 1).
+func runOneCallBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, root, view string) {
+	t.Helper()
+	const password = "one-call-&<9"
+	integration := uuid.NewString()
+	if _, err := d.h.Pool.Exec(ctx, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst,
+		max_in_flight, request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind, ai_provider)
+		VALUES ($1, $2, $3, 'https://api.example.com', sha256(convert_to($3, 'UTF8')), 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[],
+		ARRAY['/v1']::text[], 'customer_sealed', 'customer', 'anthropic')`, integration, d.account, "one-call-"+view); err != nil {
+		t.Fatalf("make an AI integration: %v", err)
+	}
+	raw, err := d.http(ctx, http.MethodPost, "/v1/browser-runs", map[string]any{"start_url": oneCallPageURL, "goal": "sign in", "view": view,
+		"integration_id": integration, "model": "scripted", "record": true,
+		"credentials": []map[string]any{{"use": "type", "name": "shop", "hosts": []string{"example.com"}, "value": password}},
+		"request_rules": []map[string]any{{"id": "page", "url": oneCallPageURL + "*", "action": "mock", "status": 200,
+			"headers": map[string]string{"Content-Type": "text/html"}, "body": oneCallPage}}}, http.StatusAccepted)
+	var run api.SandboxDesktopRun
+	if err != nil || json.Unmarshal(raw, &run) != nil || run.SandboxID == "" {
+		t.Fatalf("one-call run: %v %s", err, raw)
+	}
+	call := func(name string, in map[string]any) scriptedCall {
+		input, _ := json.Marshal(in)
+		return scriptedCall{Name: name, Input: input}
+	}
+	recorded := time.Now()
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: run.SandboxID, runID: run.ID, TimeoutS: 420,
+		turn: func(steps []agentstore.SandboxDesktopRunStep) []scriptedCall {
+			switch len(steps) {
+			case 0:
+				return []scriptedCall{call("navigate", map[string]any{"url": oneCallPageURL})}
+			case 1:
+				recorded = time.Now()
+				if view == api.SandboxBrowserRunViewText {
+					return []scriptedCall{call("type_secret", map[string]any{"ref": refOf(steps[0].Results[0].Text, "Password"), "name": "shop", "submit": true})}
+				}
+				click := call("left_click", map[string]any{"coordinate": []int{200, 120}})
+				click.Toolset = desktoprun.ToolsetName
+				return []scriptedCall{click, call("type_secret", map[string]any{"name": "shop", "submit": true})}
+			}
+			// A segment is 10 seconds: stay long enough to store some.
+			if time.Since(recorded) < 25*time.Second && view == api.SandboxBrowserRunViewText {
+				return []scriptedCall{call("wait", map[string]any{"seconds": 5})}
+			}
+			return nil
+		}})
+	steps, _ := d.agents.SandboxDesktopRunSteps(ctx, run.ID)
+	sum := 0
+	for _, c := range password {
+		sum += int(c)
+	}
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded || len(steps) < 2 {
+		logBrowserSteps(t, steps)
+		t.Fatalf("one-call run, view %s: %v %+v", view, err, res)
+	}
+	typed := steps[1].Results[len(steps[1].Results)-1]
+	if want := fmt.Sprintf("in:%d:%d", len(password), sum); typed.IsError || !strings.Contains(typed.Text, want) {
+		t.Errorf("view %s: type_secret answered %+v, want %q", view, typed, want)
+	}
+	if strings.Contains(fmt.Sprint(steps), password) {
+		t.Errorf("view %s: the password reached the run's steps", view)
+	}
+	closed := waitSandboxClosed(t, ctx, d, run.SandboxID)
+	if closed != "run_ended" {
+		t.Errorf("view %s: the session closed as %q", view, closed)
+	}
+	checkSealedRecording(t, ctx, d, root, run.SandboxID)
+	if t.Failed() {
+		logBrowserSteps(t, steps)
+	}
+	t.Logf("one-call run, view %s: %d steps, %.1f s with the session's start", view, len(steps), res.AgentS)
+}
+
+// waitSandboxClosed is the outcome code of a session that closes by itself.
+func waitSandboxClosed(t *testing.T, ctx context.Context, d *desktopTool, id string) string {
+	t.Helper()
+	var sb struct {
+		State   string `json:"state"`
+		Outcome struct {
+			Code string `json:"code"`
+		} `json:"outcome"`
+	}
+	for began := time.Now(); time.Since(began) < 2*time.Minute; time.Sleep(500 * time.Millisecond) {
+		raw, err := d.http(ctx, http.MethodGet, "/v1/sandboxes/"+id, nil, http.StatusOK)
+		if err != nil || json.Unmarshal(raw, &sb) != nil {
+			t.Fatalf("read the session: %v %s", err, raw)
+		}
+		if sb.State == "closed" || sb.State == "failed" {
+			return sb.Outcome.Code
+		}
+	}
+	t.Fatalf("session %s is %s 2 minutes after its run", id, sb.State)
+	return ""
+}
+
+// checkSealedRecording reads a finished recording back through apid and
+// checks that the store has only encrypted segments.
+func checkSealedRecording(t *testing.T, ctx context.Context, d *desktopTool, root, id string) {
+	t.Helper()
+	var rec api.SandboxBrowserRecording
+	for began := time.Now(); rec.EndedAt == nil; time.Sleep(time.Second) {
+		raw, err := d.http(ctx, http.MethodGet, "/v1/sandboxes/"+id+"/recording", nil, http.StatusOK)
+		if err != nil || json.Unmarshal(raw, &rec) != nil {
+			t.Fatalf("read the recording: %v %s", err, raw)
+		}
+		if time.Since(began) > 2*time.Minute {
+			t.Fatalf("the recording did not finish: %s", raw)
+		}
+	}
+	if len(rec.Segments) == 0 || rec.Frames == 0 {
+		t.Fatalf("the recording has no segments: %+v", rec)
+	}
+	for _, g := range rec.Segments {
+		var key, sum string
+		var sealed bool
+		if err := d.h.Pool.QueryRow(ctx, `SELECT g.storage_key, g.sha256, g.sealed FROM sandbox_browser_recording_segments g
+			JOIN sandbox_browser_recordings r ON r.id = g.recording_id WHERE r.sandbox_id = $1::uuid AND g.n = $2`, id, g.N).Scan(&key, &sum, &sealed); err != nil {
+			t.Fatalf("segment %d's row: %v", g.N, err)
+		}
+		if !sealed {
+			t.Errorf("segment %d is not encrypted", g.N)
+		}
+		if _, err := os.Stat(filepath.Join(root, key)); err == nil {
+			t.Errorf("segment %d is also stored in the clear", g.N)
+		}
+		stored, err := os.ReadFile(filepath.Join(root, key+".age"))
+		if err != nil || !strings.HasPrefix(string(stored), "age-encryption.org/v1") {
+			t.Errorf("segment %d's object is no age file (%v): %.24q", g.N, err, stored)
+		}
+		archive, err := d.http(ctx, http.MethodGet, fmt.Sprintf("/v1/sandboxes/%s/recording/segments/%d", id, g.N), nil, http.StatusOK)
+		if got := sha256.Sum256(archive); err != nil || hex.EncodeToString(got[:]) != sum {
+			t.Errorf("segment %d reads back as %x, want %s (%v)", g.N, got, sum, err)
+		}
+		if gz, err := gzip.NewReader(bytes.NewReader(archive)); err != nil {
+			t.Errorf("segment %d is no gzip: %v", g.N, err)
+		} else if _, err := tar.NewReader(gz).Next(); err != nil {
+			t.Errorf("segment %d is no tar: %v", g.N, err)
+		}
+	}
+	timeline, err := d.http(ctx, http.MethodGet, "/v1/sandboxes/"+id+"/recording/timeline", nil, http.StatusOK)
+	if err != nil || strings.Contains(string(timeline), `"gap"`) || strings.Contains(string(timeline), "one-call-&") {
+		t.Errorf("the timeline (%v): %.1500s", err, timeline)
+	}
+	t.Logf("recording: %d encrypted segments, %d frames, %d bytes", len(rec.Segments), rec.Frames, rec.Bytes)
+}
+
 func logBrowserSteps(t *testing.T, steps []agentstore.SandboxDesktopRunStep) {
 	t.Helper()
 	for i, st := range steps {
@@ -425,6 +589,8 @@ func TestMetalBrowserRun(t *testing.T) {
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_AGENTD_SANDBOXES=1", "FAAS_AGENTD_SANDBOX_WORKSPACES=1",
 		"FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1",
 		"FAAS_SANDBOX_BROWSER=1", "FAAS_SANDBOX_BROWSER_ACTIONS_API=1", "FAAS_SANDBOX_BROWSER_LIVE=1", "FAAS_SANDBOX_BROWSER_HELP=1",
+		"FAAS_SANDBOX_BROWSER_REQUEST_RULES=1", "FAAS_SANDBOX_BROWSER_TYPE_SECRET=1", "FAAS_SANDBOX_BROWSER_RECORDING=1",
+		"FAAS_SANDBOX_BROWSER_RECORDING_SEALED=1",
 		"FAAS_SANDBOX_BROWSER_RUNS=1", "FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1")
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd, env...)
@@ -453,5 +619,8 @@ func TestMetalBrowserRun(t *testing.T) {
 	}
 	if _, err := d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+id, nil, http.StatusOK); err != nil {
 		t.Errorf("close the session: %v", err)
+	}
+	for _, view := range api.SandboxBrowserRunViews {
+		runOneCallBrowserRun(t, ctx, d, root, view)
 	}
 }

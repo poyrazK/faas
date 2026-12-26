@@ -216,3 +216,38 @@ func TestBrowserRunScreenshotsView(t *testing.T) {
 		t.Fatalf("a point off the page ran %q: %+v", off.kinds, off.results)
 	}
 }
+
+// adr: 20261223230500 §3 — type_secret is recorded with the credential's
+// name, on a ref or on the focused field, and one no action takes is
+// refused before it is recorded.
+func TestBrowserRunTypesACredential(t *testing.T) {
+	page := map[string]string{api.SandboxBrowserActionTypeSecret: `{"url":"https://login.example.com/","title":"Sign in"}`}
+	for _, tc := range []struct {
+		view, input, selector string
+		ref                   int
+	}{
+		{api.SandboxBrowserRunViewText, `{"ref":3,"name":"shop","submit":true}`, "", 3},
+		{api.SandboxBrowserRunViewScreenshots, `{"name":"shop","submit":true}`, ":focus", 0},
+	} {
+		store := &browserRunStore{outputs: page}
+		run := acting(`[{"type":"tool_use","id":"t1","name":"type_secret","input":` + tc.input + `}]`)
+		run.View = tc.view
+		workBrowserRun(store, run)
+		if !slices.Equal(store.kinds, []string{api.SandboxBrowserActionTypeSecret}) || !store.done || store.results[0].IsError {
+			t.Fatalf("%s ran %q: %+v", tc.view, store.kinds, store.results)
+		}
+		if a := store.args[0]; a.Text != "shop" || a.Ref != tc.ref || a.Selector != tc.selector || !a.Submit {
+			t.Errorf("%s recorded %+v", tc.view, a)
+		}
+	}
+	// The text view names its field: without a ref it types nowhere.
+	for _, input := range []string{`{"ref":3,"name":"","submit":false}`, `{"name":"shop","submit":true}`} {
+		bad := &browserRunStore{}
+		run := acting(`[{"type":"tool_use","id":"t1","name":"type_secret","input":` + input + `}]`)
+		run.View = api.SandboxBrowserRunViewText
+		workBrowserRun(bad, run)
+		if len(bad.kinds) != 0 || !bad.results[0].IsError {
+			t.Errorf("type_secret %s ran %q: %+v", input, bad.kinds, bad.results)
+		}
+	}
+}
