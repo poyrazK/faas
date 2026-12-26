@@ -20,7 +20,7 @@ type sandboxCLIConn interface {
 }
 
 func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandboxCLIConn, error)) int {
-	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]\n       gregale [--json] identity-token --audience AUDIENCE"
+	const usage = "usage: gregale [--json] <whoami|status|deployments|logs> [--limit N]\n       gregale [--json] identity-token --audience AUDIENCE\n       gregale [--json] sign-request --authority HOST"
 	globalJSON := len(args) > 0 && args[0] == "--json"
 	if globalJSON {
 		args = args[1:]
@@ -39,6 +39,9 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 	}
 	if req.Command == sandboxproto.CLIIdentityToken {
 		fs.StringVar(&req.Audience, "audience", "", "who the token is for, such as sts.amazonaws.com")
+	}
+	if req.Command == sandboxproto.CLISignRequest {
+		fs.StringVar(&req.Authority, "authority", "", "the https host the request goes to, such as shop.example.com")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -97,6 +100,11 @@ func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply)
 		// The token alone, so a script can redirect it to a file.
 		if reply.IdentityToken != nil {
 			_, _ = fmt.Fprintln(out, reply.IdentityToken.AccessToken)
+		}
+	case sandboxproto.CLISignRequest:
+		// As curl -H @- reads them.
+		if h := reply.SignedRequest; h != nil {
+			_, _ = fmt.Fprintf(out, "Signature-Agent: %s\nSignature-Input: %s\nSignature: %s\n", h.Agent, h.Input, h.Signature)
 		}
 	case sandboxproto.CLIWhoami:
 		_, _ = fmt.Fprintf(out, "Sandbox %s\n", reply.SandboxID)

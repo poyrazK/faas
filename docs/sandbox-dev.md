@@ -121,7 +121,7 @@ the other changes wait for a later sync.
 
 ## Try ideas in forks
 
-Fork a running session, let each fork work, then bring the best one back:
+Fork a session, let each fork work, then bring the best one back:
 
 ```sh
 gregale sandbox session fork $SANDBOX_ID --count 3
@@ -129,13 +129,12 @@ gregale sandbox session transfer $FORK_ID $SANDBOX_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SANDBOX_ID
 ```
 
-Only files the fork changed are written or deleted. A file both sessions
-changed stops the transfer, and nothing changes until you pick a side with
-`--on-conflict from` or `--on-conflict to`. The files pass through your
-computer and are not kept on it.
-
-Fork the session while it is running. A fork of a paused session has no
-recorded starting point, so every file that differs is a conflict.
+Only files the fork changed are written or deleted. A small text file edited
+in both sessions is merged when the edits are on different lines. Any other
+file both changed stops the transfer, and nothing changes until you pick a
+side with `--on-conflict from` or `--on-conflict to`. Files that merge are still
+merged then, unless you add `--merge=false`. The files pass through
+your computer and are not kept on it.
 
 ## Options
 

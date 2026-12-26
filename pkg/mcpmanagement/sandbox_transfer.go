@@ -28,18 +28,19 @@ type transferSandboxFilesArgs struct {
 	To           string                `json:"to_sandbox_id" jsonschema:"Session to change"`
 	FromDir      string                `json:"from_dir,omitempty" jsonschema:"Directory in the first session; defaults to /workspace"`
 	ToDir        string                `json:"to_dir,omitempty" jsonschema:"Directory in the second session; defaults to from_dir"`
-	OnConflict   string                `json:"on_conflict,omitempty" jsonschema:"A path changed in both: fail (default, nothing changes), from (take the first session's) or to (keep the second's)"`
+	OnConflict   string                `json:"on_conflict,omitempty" jsonschema:"A path changed in both: fail (default, nothing changes), from (take the first session's) or to (keep the second's); it decides what does not merge"`
 	Only         []sandboxSyncSelected `json:"only,omitempty" jsonschema:"Take only these paths, each a file or a directory with everything under it, relative to from_dir; other changes are listed in left_out"`
 	AllowDeletes bool                  `json:"allow_deletes,omitempty" jsonschema:"Make deletes a transfer otherwise refuses: more than 50 files, or over a quarter of the common files. Ask the user first"`
+	NoMerge      bool                  `json:"no_merge,omitempty" jsonschema:"Report a text file edited in both as a conflict instead of merging edits on different lines"`
 	DryRun       bool                  `json:"dry_run,omitempty" jsonschema:"Report the changes and conflicts without changing anything"`
 }
 
 func registerSandboxTransfer(s *mcp.Server, m *management) {
-	registerTool(s, m, transferSandboxFilesTool, "Bring the file changes of one sandbox session into another, such as a fork's work back into the session it was forked from. Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay and are listed in kept. A file changed in both is a conflict: applied is then false, nothing was changed, and conflicts lists the paths. Read both versions with gregale_read_sandbox_file, write the joined text to the second session, and call again with only that path and on_conflict to; or pick a side for all of them. With first true the sessions have no common starting point on record, so every file that differs is a conflict. .git, node_modules and paths the first session's .gitignore files name are skipped, and empty directories are not brought.", false, m.transferSandboxFiles)
+	registerTool(s, m, transferSandboxFilesTool, "Bring the file changes of one sandbox session into another, such as a fork's work back into the session it was forked from. Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay and are listed in kept. A text file edited in both is merged when the edits are on different lines, and listed in merged. Any other file changed in both is a conflict: applied is then false, nothing was changed, and conflicts lists the paths. Read both versions with gregale_read_sandbox_file, write the joined text to the second session, and call again with only that path, on_conflict to and no_merge true; or pick a side for all of them, which still merges what is in merged unless no_merge is given. With first true the sessions have no common starting point on record, so every file that differs is a conflict. .git, node_modules and paths the first session's .gitignore files name are skipped, and empty directories are not brought.", false, m.transferSandboxFiles)
 }
 
 func (m *management) transferSandboxFiles(ctx context.Context, a transferSandboxFilesArgs) (any, error) {
-	o := sandboxtransfer.Options{OnConflict: a.OnConflict, AllowDeletes: a.AllowDeletes, DryRun: a.DryRun,
+	o := sandboxtransfer.Options{OnConflict: a.OnConflict, AllowDeletes: a.AllowDeletes, NoMerge: a.NoMerge, DryRun: a.DryRun,
 		MaxEntries: api.SandboxTransferEntriesMax, MaxBytes: api.SandboxTransferBytesMax}
 	switch a.OnConflict {
 	case "", sandboxtransfer.OnConflictFail, sandboxtransfer.OnConflictFrom, sandboxtransfer.OnConflictTo:
