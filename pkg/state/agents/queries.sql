@@ -1506,9 +1506,19 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
 -- resync action the store queues has run (restored says which). This
 -- agentd checked a disk-only start before it got here, so it records the
 -- disk-only boot; an older one never does (ADR-20261218142233 §5).
+-- network_recorded: also write what SetSandboxSessionNetworkLive and
+-- MarkSandboxSessionNetworkApplied do, so a start commits once
+-- (ADR-20261210094342 §3).
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   fork_capture_id=NULL, last_activity_at=now(), checkpoint_disk_only_booted=sb.checkpoint_disk_only,
-  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END,
+  network_live_update=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_live)::boolean ELSE sb.network_live_update END,
+  network_credentials_update=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_credentials)::boolean ELSE sb.network_credentials_update END,
+  network_ipv6=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_ipv6)::boolean ELSE sb.network_ipv6 END,
+  network_live_lease=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sb.lease_token ELSE sb.network_live_lease END,
+  network_applied_revision=CASE WHEN sqlc.arg(network_recorded)::boolean
+    THEN greatest(sb.network_applied_revision, least(sqlc.arg(network_revision)::bigint, sb.network_revision))
+    ELSE sb.network_applied_revision END, updated_at=now()
  FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
         WHERE o.id=sqlc.arg(session_id)::text::uuid FOR UPDATE) old
  WHERE sb.id=old.id AND sb.lease_token=sqlc.arg(lease_token)::text AND sb.state='starting'
@@ -3251,7 +3261,10 @@ SELECT account_id::text AS account_id, sum(bytes)::bigint AS bytes FROM sandbox_
 -- ADR-20261201081510: browser session recordings.
 
 -- name: SetSandboxSessionRecord :exec
-UPDATE sandbox_sessions SET record=true WHERE id=sqlc.arg(session_id)::text::uuid;
+-- key_sealed and recipient are the session's recording key
+-- (ADR-20261201081510 amendment 1), NULL when recordings are not encrypted.
+UPDATE sandbox_sessions SET record=true, record_recipient=sqlc.narg(recipient)::text, record_key_sealed=sqlc.narg(key_sealed)::bytea
+ WHERE id=sqlc.arg(session_id)::text::uuid;
 
 -- name: EnsureSandboxBrowserRecording :one
 -- A recording session's recording, made when agentd first starts it; a
@@ -3273,8 +3286,9 @@ SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_byt
 
 -- name: LockSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
-  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid FOR UPDATE;
+  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  coalesce((SELECT sb.record_recipient FROM sandbox_sessions sb WHERE sb.id = r.sandbox_id), '')::text AS recipient
+  FROM sandbox_browser_recordings r WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid FOR UPDATE OF r;
 
 -- name: GetSandboxBrowserRecordingSegment :one
 SELECT state, storage_key, reserved_bytes FROM sandbox_browser_recording_segments
@@ -3288,7 +3302,8 @@ VALUES (sqlc.arg(recording_id)::text::uuid, sqlc.arg(n)::integer, sqlc.arg(accou
 -- name: CompleteSandboxBrowserRecordingSegment :one
 -- A written segment becomes stored and counts toward its recording.
 WITH seg AS (
-  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text
+  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
+    sealed=sqlc.arg(sealed)::boolean
    WHERE g.recording_id=sqlc.arg(recording_id)::text::uuid AND g.n=sqlc.arg(n)::integer AND g.state='pending'
      AND g.reserved_bytes >= sqlc.arg(bytes)::bigint
      AND g.created_at >= now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision)
@@ -3335,12 +3350,13 @@ DELETE FROM sandbox_browser_recordings WHERE id=sqlc.arg(recording_id)::text::uu
 
 -- name: GetSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.max_bytes, r.bytes, r.frames, r.duration_ms, r.truncated,
-  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r
+  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  sb.record_recipient, sb.record_key_sealed
+  FROM sandbox_browser_recordings r LEFT JOIN sandbox_sessions sb ON sb.id=r.sandbox_id
  WHERE r.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListSandboxBrowserRecordingSegments :many
-SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_recording_segments
+SELECT n, bytes, start_ms, end_ms, frames, storage_key, sealed FROM sandbox_browser_recording_segments
  WHERE recording_id=sqlc.arg(recording_id)::text::uuid AND state='stored' ORDER BY n;
 
 -- name: ListSandboxBrowserRecordings :many
@@ -6358,10 +6374,11 @@ DELETE FROM agent_memory_calls m WHERE (m.endpoint_id,m.thread_id,m.tool_call_id
 -- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
 -- is not a desktop, or is full inserts nothing.
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session)
 SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
   sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
-  sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text
+  sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text,
+  sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean
  FROM sandbox_sessions sb
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -6396,7 +6413,7 @@ SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = sqlc.arg(s
 -- One run of the account's session.
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
-  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -6408,7 +6425,7 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
 -- The account's session's runs, newest first.
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
-  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm,
+  coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
@@ -6444,7 +6461,8 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
-  coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens;
+  coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
+  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens;
 
 -- name: InsertSandboxDesktopRunStep :execrows
 -- outboundd stores a claimed run's model turn as its next step (§3).
@@ -6480,7 +6498,7 @@ RETURNING session_id::text AS session_id;
 -- agentd's runs to work for the sessions it holds: acting ones, and ones
 -- waiting for a person, with their last step (§4, §5).
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
@@ -6524,11 +6542,31 @@ RETURNING session_id::text AS session_id;
 -- name: FailSandboxDesktopRunsOfEndedSessions :many
 -- Active runs whose session ended fail (§2).
 UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the desktop session ended before the run did'
+  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
 RETURNING r.id::text AS id, r.session_id::text AS session_id;
+
+-- name: CloseQueuedSessionsOfEndedOneCallRuns :execrows
+-- ADR-20261223230500 §6: a session a one-call run opened ends with the run.
+-- A queued one has no VM, so it closes here.
+UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
+  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+ WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+   WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'));
+
+-- name: RequestSessionsCloseOfEndedOneCallRuns :many
+-- ...and a claimed one is asked to close, which its agentd carries out.
+-- session_ids narrows the pass to the sessions a replica holds; empty is
+-- every live session.
+UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
+  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+ WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
+ AND (cardinality(sqlc.arg(session_ids)::text[]) = 0 OR sb.id = ANY(sqlc.arg(session_ids)::text[]::uuid[]))
+ AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
+   WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'))
+RETURNING sb.id::text AS id;
 
 -- name: ClearSandboxDesktopRunImages :exec
 -- An ended run's screenshots leave its steps; the actions keep theirs (§7).

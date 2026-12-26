@@ -18,7 +18,7 @@ gregale slos create --app shop --name checkout --objective 99.9
 gregale slos create --app shop --name fast-pages --sli latency \
   --latency-threshold-ms 250 --objective 99.5 --window-days 7
 gregale slos list --app shop
-gregale slos rm --app shop SLO_ID
+gregale slos rm --app shop checkout
 ```
 
 The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
@@ -26,7 +26,7 @@ The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
 
 | Field | Values |
 |---|---|
-| `sli` | `availability`: share of non-5xx responses among 2xx and 5xx responses (4xx are the client's error and do not count). `latency`: share of requests that finish within the threshold. |
+| `sli` | `availability`: share of non-5xx responses among 2xx and 5xx responses (4xx are the client's error and do not count). `latency`: share of requests that finish within the threshold and do not fail; a fast 5xx counts against the budget. |
 | `latency_threshold_ms` | Latency SLI only (a WebSocket, a server-sent event stream or another long-lived response counts the time until its response headers, not how long it stays open): 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000 or 10000. These are the gateway's histogram buckets, so attainment is counted exactly rather than estimated. |
 | `objective_pct` | 90 to 99.99, at most two decimals. |
 | `window_days` | 7 or 30; the budget is measured over this rolling window. |
@@ -34,7 +34,7 @@ The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
 ## Check the error budget
 
 ```sh
-gregale slos status --app shop SLO_ID
+gregale slos status --app shop checkout
 ```
 
 ```
@@ -67,18 +67,20 @@ Two alert metrics watch one SLO, named with `slo_id` (`--slo` in the CLI):
 # Page when the budget is burning fast: both the last hour at 14.4x and the
 # last six hours at 6x the sustainable rate.
 printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout burning" \
-  --metric slo_budget_burn --slo SLO_ID --comparison gt --threshold 14.4 --window-spec 1h \
+  --metric slo_budget_burn --slo checkout --comparison gt --threshold 14.4 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 
 # Warn when less than a quarter of the window's budget is left.
 printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout budget low" \
-  --metric slo_budget_remaining_pct --slo SLO_ID --comparison lt --threshold 25 --window-spec 1h \
+  --metric slo_budget_remaining_pct --slo checkout --comparison lt --threshold 25 --window-spec 1h \
   --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
 ```
 
 - `slo_budget_burn` is the 1-hour burn rate, with the 6-hour rate scaled onto
   the same threshold, so `gt 14.4` fires only when both windows burn fast. A
-  short spike that has already passed, or a slow leak, stays below it. This is
+  short spike that has already passed, or a slow leak, stays below it. A
+  window with fewer than 20 requests reads as no burn, so one failed request
+  on a quiet app does not alert. This is
   the same shape as the fixed `slo_burn_rate` alert, measured against your
   own objective.
 - `slo_budget_remaining_pct` is the budget-left figure from `gregale slos
@@ -86,6 +88,10 @@ printf '%s\n' "$ALERT_SECRET" | gregale alerts add --app shop --name "checkout b
   reading as 100%.
 - The rule's `window_spec` is required but ignored: the SLO defines the
   windows. Deleting the SLO deletes its alert rules.
+
+Without a rule, Gregale emails the app's owner when an SLO burns at 14.4x or
+more, at most once a day per SLO. An enabled `slo_budget_burn` rule on the SLO
+replaces that email; a budget-remaining rule does not.
 
 The dashboard's app page lists every SLO with its budget left and current
 burn rate under **Your SLOs**.

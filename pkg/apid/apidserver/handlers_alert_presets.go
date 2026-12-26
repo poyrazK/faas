@@ -181,6 +181,11 @@ func (s *server) enableAlertPresetFromForm(ctx context.Context, acct state.Accou
 	if req.Action != nil && !api.AlertRuleActionAllowedForMetric(preset.Metric, *req.Action) {
 		return state.AlertRule{}, api.ErrAlertPresetInvalid(api.AlertMetricActionRestriction(preset.Metric))
 	}
+	if req.Action != nil {
+		if prob := s.alertActionCapabilityProblem(platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}, *req.Action); prob != nil {
+			return state.AlertRule{}, prob
+		}
+	}
 	if !channelOnly {
 		if prob := resolveAndCheckEgress(ctx, req.WebhookURL); prob != nil {
 			return state.AlertRule{}, prob

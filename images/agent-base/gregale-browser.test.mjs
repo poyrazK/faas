@@ -2851,3 +2851,131 @@ test('type_secret types only into a field on the credential\'s own https pages, 
   await assert.rejects(tries('https://login.acme.test/', 'digit'), /takes only 1 characters/);
   assert.deepEqual(secrets.scrub(value), '[redacted]');
 });
+
+test('keyChord reads keys and chords as a desktop names them', async () => {
+  const { keyChord } = capture;
+  assert.deepEqual(keyChord('Return'), { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', modifiers: 0 });
+  assert.deepEqual(keyChord('ctrl+a'), { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+  assert.deepEqual(keyChord('shift+a'), { key: 'A', code: 'KeyA', windowsVirtualKeyCode: 65, text: 'A', modifiers: 8 });
+  assert.equal(keyChord('shift+Tab').modifiers, 8);
+  assert.equal(keyChord('Prior').key, 'PageUp');
+  assert.equal(keyChord('7').code, 'Digit7');
+  assert.equal(keyChord('slash').text, '/');
+  assert.throws(() => keyChord('hyper+a'), /not a modifier/);
+  assert.throws(() => keyChord('NoSuchKey'), /not a key/);
+});
+
+test('act reads points and keys as whole arguments', () => {
+  assert.deepEqual(actArgs(['click_at', '--at', '10,20', '--button', 'right', '--clicks', '2']).at, { x: 10, y: 20 });
+  assert.deepEqual(actArgs(['drag_to', '--at', '1,2', '--to-at', '3,4']).toAt, { x: 3, y: 4 });
+  assert.deepEqual(actArgs(['keys', '--', 'ctrl+a', 'Return']).values, ['ctrl+a', 'Return']);
+  for (const bad of [['click_at'], ['click_at', '--at', '1;2'], ['click_at', '--at', '-1,2'], ['click', '--ref', '1', '--at', '1,2'], ['type_text'],
+    ['keys', '--'], ['keys', '--', ...Array(17).fill('a')], ['scroll_at', '--direction', 'in'], ['scroll', '--direction', 'left'],
+    ['scroll_at', '--direction', 'up', '--amount', '51'], ['drag_to', '--at', '1,2']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('actions by position act where the screenshot shows', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gregale-at-'));
+  const log = 'const log = []; for (const e of ["mousedown", "mouseup", "dblclick", "contextmenu"]) addEventListener(e, (v) => log.push(e + v.button));';
+  const pages = {
+    'https://app.example/': `<style>body{margin:0}*{position:absolute}</style><script>${log}</script>
+      <button style="left:10px;top:10px;width:80px;height:30px" onclick="this.textContent = 'hit'">b</button>
+      <input id=i style="left:10px;top:60px;width:200px;height:30px"><textarea id=a style="left:10px;top:110px;width:200px;height:60px"></textarea>
+      <input id=r type=range min=0 max=100 value=0 style="left:300px;top:10px;width:200px;height:30px;margin:0">
+      <select id=s style="left:300px;top:60px;width:120px;height:30px"><option>White<option>Blue<option>Green</select>
+      <div id=src draggable=true style="left:300px;top:200px;width:60px;height:60px;background:red" ondragstart="event.dataTransfer.setData('text/plain','x')"></div>
+      <div id=dst style="left:500px;top:200px;width:80px;height:80px;background:blue" ondragover="event.preventDefault()" ondrop="event.preventDefault();this.textContent='dropped'"></div>
+      <div style="top:3000px;height:1px;width:1px"></div>`,
+    'https://shop.example/': '<style>body{margin:0}</style><iframe src="https://js.stripe.com/card" style="position:absolute;left:0;top:0;width:300px;height:100px;border:0"></iframe>',
+    'https://js.stripe.com/card': '<style>body{margin:0}</style><input id=n name=cardnumber style="width:200px;height:40px">',
+    'https://checkout.stripe.com/pay': '<style>body{margin:0}*{position:absolute}</style><input id=n name=cardNumber style="left:0;top:0;width:200px;height:40px"><input id=e name=email style="left:0;top:60px;width:200px;height:40px">',
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  const browser = await open((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  browser.on('Fetch.requestPaused', (p) => browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+    responseHeaders: [{ name: 'content-type', value: 'text/html' }], body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url] || ''}`).toString('base64') }).catch(() => {}));
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = (...argv) => capture.actOn(port, actArgs(argv));
+  const top = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page');
+  const cdp = await open(top.webSocketDebuggerUrl);
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+
+  await act('navigate', '--', 'https://app.example/');
+  assert.match((await act('click_at', '--at', '50,25')).text, /hit/);
+  await act('click_at', '--at', '700,400', '--clicks', '2');
+  await act('click_at', '--at', '700,400', '--button', 'right');
+  const seen = await ev('log.join()');
+  assert.match(seen, /dblclick0/);
+  assert.match(seen, /mousedown2,contextmenu2/);
+
+  await act('click_at', '--at', '50,75');
+  await act('type_text', '--', 'a--b\tline 1\nline 2');
+  assert.equal(await ev('i.value'), 'a--b');
+  assert.equal(await ev('a.value'), 'line 1\nline 2', 'a tab moves the focus and a line break is Enter');
+  await act('click_at', '--at', '50,75', '--clicks', '3');
+  await act('keys', '--', 'BackSpace', 'x', 'shift+y', 'space', 'slash');
+  assert.equal(await ev('i.value'), 'xY /');
+
+  // A slider by drag, then by press, move and release across actions.
+  await act('drag_to', '--at', '308,25', '--to-at', '400,25');
+  const half = Number(await ev('r.value'));
+  assert.ok(half > 40 && half < 60, `the slider is at ${half}`);
+  await act('move_to', '--at', '400,25');
+  await act('mouse_down');
+  await act('move_to', '--at', '450,25');
+  await act('move_to', '--at', '490,25');
+  await act('mouse_up');
+  assert.ok(Number(await ev('r.value')) > 90, `the slider is at ${await ev('r.value')}`);
+  await act('move_to', '--at', '320,25');
+  assert.ok(Number(await ev('r.value')) > 90, 'the button is up');
+  await act('drag_to', '--at', '330,230', '--to-at', '540,240');
+  assert.equal(await ev('dst.textContent'), 'dropped');
+
+  // A drop-down is chosen with keys: its open list is not in a screenshot.
+  await ev('s.focus()');
+  await act('keys', '--', 'b');
+  assert.equal(await ev('s.value'), 'Blue');
+
+  await act('scroll_at', '--direction', 'down', '--amount', '5', '--at', '700,400');
+  for (let i = 0; i < 40 && await ev('scrollY') < 500; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(await ev('scrollY'), 500);
+
+  // Card details stay with a person, in a provider's frame and on its page.
+  await act('navigate', '--', 'https://shop.example/');
+  await act('click_at', '--at', '50,20');
+  await assert.rejects(act('type_text', '--', '4242'), /payment frame on js\.stripe\.com/);
+  await assert.rejects(act('keys', '--', '4'), /payment frame/);
+  await assert.rejects(act('keys', '--', 'ctrl+v'), /payment frame/);
+  await act('navigate', '--', 'https://checkout.stripe.com/pay');
+  await act('click_at', '--at', '50,80');
+  await act('type_text', '--', 'a@b.c');
+  assert.equal(await ev('e.value'), 'a@b.c');
+  await act('click_at', '--at', '50,20');
+  await assert.rejects(act('type_text', '--', '4242'), /card field on checkout\.stripe\.com/);
+  await act('keys', '--', 'Tab');
+  await act('keys', '--', 'shift+Tab');
+  await assert.rejects(act('keys', '--', 'Tab', 'shift+Tab', '4'), /card field/);
+  assert.equal(await ev('n.value'), '');
+});

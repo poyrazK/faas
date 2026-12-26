@@ -174,3 +174,35 @@ func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
 		t.Fatalf("update of a pausing session without live updates = %v", err)
 	}
 }
+
+// A start's ready write also records what its VM's network can do and runs,
+// so a change made as soon as the session is ready is accepted. Under
+// another lease it changes nothing.
+func TestMarkSandboxReadyWithNetwork(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web"})
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"pypi.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || !found {
+		t.Fatalf("claim = %v, %v", found, err)
+	}
+	boot := agents.SandboxNetworkBoot{Live: true, IPv6: true}
+	if err := s.MarkSandboxReadyWithNetwork(ctx, sb.ID, "other", "node-1", "inst-1", boot, 1); !errors.Is(err, agents.ErrLeaseLost) {
+		t.Fatalf("ready under another lease = %v", err)
+	}
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || n.LiveUpdate || n.AppliedRevision != 0 {
+		t.Fatalf("state after a lost lease = %+v, %v", n, err)
+	}
+	// A revision newer than the row's is never recorded as applied.
+	if err := s.MarkSandboxReadyWithNetwork(ctx, sb.ID, "tok", "node-1", "inst-1", boot, 9); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || !n.LiveUpdate || n.CredentialsUpdate || !n.IPv6 || n.AppliedRevision != 1 {
+		t.Fatalf("state = %+v, %v", n, err)
+	}
+	if rev, st, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1, EgressAllow: []string{"npmjs.org"}}); err != nil || rev != 2 || st != agents.SandboxReady {
+		t.Fatalf("update once ready = %d %q %v", rev, st, err)
+	}
+}
