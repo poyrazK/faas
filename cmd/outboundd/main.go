@@ -379,6 +379,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
 	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
 	go draftWorker.Run(ctx)
+	startAgentContextEmbeddingWorkers(ctx, pool, backend, handler, log)
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)
