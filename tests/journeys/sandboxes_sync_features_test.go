@@ -174,12 +174,16 @@ func (j *sandboxJourney) workspaceSyncReview(t *testing.T) {
 // (ADR-20261218140941 amendments 13 and 16):
 //   - a fork's first sync starts from its source's last one: the fork's edit
 //     comes here and the local edit goes there, with no conflict;
+//   - `compare` lists the fork's changes and how a program ends in it;
 //   - `transfer --dry-run` lists the fork's changes and makes none, then
 //     `transfer` brings them into the source, whose own edit stays;
-//   - a file changed in both stops the transfer until a side is picked, and
-//     the Gregale MCP tool, on a remote connection, picks one.
+//   - a text file edited in both on different lines is merged;
+//   - any other file changed in both stops the transfer until a side is picked, and
+//     the Gregale MCP tool, on a remote connection, picks one;
+//   - an edit in a large file sends only its parts, and an empty directory
+//     comes along.
 func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
-	d := j.newSyncDir(t, "fork", map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
+	d := j.newSyncDir(t, "fork", map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n", "m.txt": "1\n2\n3\n4\n5\n6\n7\n"})
 	// The record's time is compared with the fork's, which counts whole
 	// seconds.
 	time.Sleep(2 * time.Second)
@@ -201,6 +205,19 @@ func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
 		t.Helper()
 		return j.tg.run(t, 3*time.Minute, append([]string{"sandbox", "session", "transfer", fork, j.id, "--from-dir", d.remote, "--json"}, extra...)...)
 	}
+	// The forks are found, and a program that fails in one is an answer.
+	got = j.report(t, "compare", j.tg.run(t, 3*time.Minute, "sandbox", "session", "compare", j.id, "--dir", d.remote, "--json", "--", "grep", "-q", "source", "a.txt"), 0)
+	compared := map[string]any{}
+	forks, _ := field(got, "forks").([]any)
+	for _, f := range forks {
+		if f, ok := f.(map[string]any); ok && str(f, "sandbox_id") == fork {
+			compared = f
+		}
+	}
+	wantPaths(t, "compare", compared, "changes", "a.txt", "b.txt")
+	if num(compared, "command.exit_code") != 1 {
+		t.Errorf("compare ran the program with %v, want exit code 1", field(compared, "command"))
+	}
 	got = j.report(t, "transfer --dry-run", transfer("--dry-run"), 0)
 	wantPaths(t, "transfer --dry-run", got, "changes", "a.txt", "b.txt")
 	if field(got, "first") == true {
@@ -215,6 +232,15 @@ func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
 		t.Errorf("the source holds %q after the transfer: %v", s, got)
 	}
 
+	// Edits on different lines merge, from the text the fork started with.
+	j.mustRunIn(t, fork, token, "sed -i 1s/1/fork/ "+d.remote+"/m.txt")
+	j.mustRunIn(t, j.id, j.token, "sed -i 7s/7/source/ "+d.remote+"/m.txt")
+	got = j.report(t, "a merging transfer", transfer(), 0)
+	wantPaths(t, "a merging transfer", got, "merged", "m.txt")
+	if m := j.mustRunIn(t, j.id, j.token, "cat "+d.remote+"/m.txt"); m != "fork\n2\n3\n4\n5\n6\nsource" {
+		t.Errorf("the merged file holds %q", m)
+	}
+
 	j.mustRunIn(t, fork, token, "echo a-fork2 > "+d.remote+"/a.txt")
 	j.mustRunIn(t, j.id, j.token, "echo a-source2 > "+d.remote+"/a.txt")
 	got = j.report(t, "a conflicting transfer", transfer(), 1)
@@ -225,6 +251,20 @@ func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
 	got = j.transferOverMCP(t, map[string]any{"from_sandbox_id": fork, "to_sandbox_id": j.id, "from_dir": d.remote, "on_conflict": "from"})
 	if s := source(); field(got, "applied") != true || s != "a-fork2\nb-local\nc-source" {
 		t.Errorf("the source holds %q after the MCP transfer: %v", s, got)
+	}
+
+	// Of a large file only the changed parts are sent, and an empty directory
+	// is brought.
+	j.mustRunIn(t, fork, token, "cd "+d.remote+" && head -c 4194304 /dev/urandom > big.bin && mkdir -p empty")
+	j.report(t, "a transfer of a large file", transfer(), 0)
+	j.mustRunIn(t, fork, token, "cd "+d.remote+" && printf edited | dd of=big.bin bs=1 seek=2000000 conv=notrunc 2>/dev/null")
+	got = j.report(t, "a transfer of an edit in a large file", transfer(), 0)
+	if num(got, "chunks.reused") == 0 || num(got, "chunks.transferred") == 0 {
+		t.Errorf("an edit in a large file was sent as %v, want few of its chunks", field(got, "chunks"))
+	}
+	sum := "cd " + d.remote + " && sha256sum big.bin && test -d empty"
+	if a, b := j.mustRunIn(t, fork, token, sum), j.mustRunIn(t, j.id, j.token, sum); a != b {
+		t.Errorf("the large file differs after the transfer: %q and %q", a, b)
 	}
 }
 

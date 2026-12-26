@@ -346,6 +346,9 @@ func BrokeJSON(p string, merged []byte, from ...[]byte) bool {
 	return true
 }
 
+// HashText is the hash an entry of a file with these contents has.
+func HashText(data []byte) string { return hashBytes(data) }
+
 func hashBytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
