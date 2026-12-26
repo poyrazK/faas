@@ -90,7 +90,7 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 	if len(opened) > 0 {
 		return githubdgrpc.AgentResult{ID: opened[0].Number, URL: opened[0].HTMLURL}, nil
 	}
-	base, err := g.pullRequestBase(ctx, t)
+	base, err := g.pullRequestBase(ctx, t, pr.Base)
 	if err != nil {
 		return githubdgrpc.AgentResult{}, err
 	}
@@ -107,8 +107,8 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 }
 
 // pullRequestBase is the branch the changes are for: the target pull
-// request's own branch, or the default branch.
-func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTarget) (string, error) {
+// request's own branch, the branch the caller asked for, or the default one.
+func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTarget, asked string) (string, error) {
 	if t.Number > 0 {
 		pr, err := g.pullRequest(ctx, t.Number)
 		switch {
@@ -125,6 +125,9 @@ func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTar
 		default:
 			return pr.Head.Ref, nil
 		}
+	}
+	if asked != "" {
+		return asked, nil
 	}
 	var repo struct {
 		DefaultBranch string `json:"default_branch"`

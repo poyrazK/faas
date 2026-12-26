@@ -3,6 +3,7 @@
 // stays in the developer's process; commands and files run in a microVM on
 // Gregale.
 
+import { BrowserRuns } from './browser-runs.js';
 import {
   Manifest,
   SandboxConfigurationError,
@@ -520,6 +521,11 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** Deletes a named volume and its versions; refused while a live session attaches it. */
   async deleteVolume(nameOrId: string): Promise<void> {
     await this.#api.control('DELETE', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`);
+  }
+
+  /** Browser runs in one call: a page and a goal in, an answer out. */
+  get browserRuns(): BrowserRuns {
+    return new BrowserRuns(this.#api);
   }
 
   /** The account's saved browser profiles, by name. */
