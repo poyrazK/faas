@@ -167,3 +167,13 @@ Two rules keep a kept workspace from ending a conversation:
   conversation that wrote files ended up failing every turn with `output_limit`. Files the
   run left as they were stay in the workspace, and are neither returned nor counted. This
   holds for every run that continues another (ADR-20261223080000).
+
+## Amendment 4 (2026-12-26): commands and a chat page
+
+- `gregale agent conversation` covers every backend route. `start` and `send` wait for
+  the reply. A message refused or cancelled while it waited has no reply and no event of
+  its own, so a client reads it again when the state changes. The routes stay out of the
+  OpenAPI spec and the SDKs.
+- The unlisted starter `agent-chat-node` is a chat page on a browser token. Its server
+  starts the conversation as untrusted and keeps its ID in a cookie signed for the
+  visitor, so it needs no database. Its client is one file without page code.
