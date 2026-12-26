@@ -30,7 +30,7 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', status text NOT NULL DEFAULT 'active');
 		INSERT INTO accounts (id) VALUES ('`+acct+`'), ('`+other+`'), ('`+free+`');
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
