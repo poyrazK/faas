@@ -353,7 +353,7 @@ func (q *Queries) MoveProjectReleaseStartBuckets(ctx context.Context, db DBTX, a
 
 const moveProjectReleaseStartSyncs = `-- name: MoveProjectReleaseStartSyncs :exec
 WITH moved AS (
-  UPDATE secret_syncs SET scope = 'production', updated_at = now()
+  UPDATE secret_syncs SET scope = 'production', lease_owner = NULL, lease_until = NULL, updated_at = now()
   WHERE app_id = ANY($1::uuid[]) AND scope = 'default'
   RETURNING id, app_id
 )
@@ -362,7 +362,8 @@ FROM moved WHERE k.sync_id = moved.id AND k.target = 'app:' || moved.app_id::tex
 `
 
 // A sync's values are ordinary secrets the start already copied; from here on
-// it owns and updates the production ones.
+// it owns and updates the production ones. Dropping an expired lease keeps a run
+// that lost it from recording its outcome.
 func (q *Queries) MoveProjectReleaseStartSyncs(ctx context.Context, db DBTX, appIds []pgtype.UUID) error {
 	_, err := db.Exec(ctx, moveProjectReleaseStartSyncs, appIds)
 	return err

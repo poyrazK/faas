@@ -7044,7 +7044,8 @@ type Querier interface {
 	// Deploys, clones and new bindings look for a bucket in their own scope.
 	MoveProjectReleaseStartBuckets(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
 	// A sync's values are ordinary secrets the start already copied; from here on
-	// it owns and updates the production ones.
+	// it owns and updates the production ones. Dropping an expired lease keeps a run
+	// that lost it from recording its outcome.
 	MoveProjectReleaseStartSyncs(ctx context.Context, db DBTX, appIds []pgtype.UUID) error
 	NativeIssueTicketClaim(ctx context.Context, db DBTX, arg NativeIssueTicketClaimParams) (NativeIssueTicketReceipt, error)
 	// Completed links and explicit provider rejections remain as durable

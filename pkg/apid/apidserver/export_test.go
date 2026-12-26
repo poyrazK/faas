@@ -3269,3 +3269,8 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
+
+// RestartSecretSyncTargetForTest restarts what reads a shared sync target.
+func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
+	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
+}

@@ -118,8 +118,10 @@ Option 3, as `gregale environment release-sets start <project>`:
 - A secret sync's values are copied like other secrets. The switch then moves
   the sync itself, with the keys it owns, to `production`; the old `default`
   values stay as ordinary secrets until slice 3. A run in progress could still
-  write `default`, so the switch answers 409 while one holds the sync, and new
-  syncs and runs wait until it commits. A sync saved for `default` just after
+  write `default`, so a start answers 409 before it changes anything when one
+  holds the sync, and the switch waits a few seconds for one that began since.
+  A run ends before its lease does, and new syncs and runs wait until the
+  switch commits. A sync saved for `default` just after
   the switch is removed again with 409. A sync that already writes
   `production` stops the plan.
 - It cannot be undone. Deactivating a release set needs an older weighted

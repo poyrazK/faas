@@ -32,6 +32,10 @@ const (
 	// unbindTimeout bounds the wait for logins to be revoked. Those not done
 	// by then are already marked and are revoked in the background.
 	unbindTimeout = 8 * time.Second
+	// syncWait bounds the wait for a secret sync that runs just when the
+	// release is published. A run takes a few seconds.
+	syncWait      = 5 * time.Second
+	syncRetry     = 500 * time.Millisecond
 	checkParallel = 8
 )
 
@@ -284,6 +288,33 @@ func changedProblem() *api.Problem {
 		"an app, value or deployment changed after the plan, or a secret sync is running; production still serves as before. Plan again")
 }
 
+// syncRunning names a secret sync that is running, or answers "".
+func syncRunning(start state.ProjectReleaseStart) string {
+	for _, app := range start.Apps {
+		for _, y := range app.Syncs {
+			if y.Running {
+				return y.ID
+			}
+		}
+	}
+	return ""
+}
+
+// publish makes the release current. A secret sync's run refuses it, so when
+// that is all that changed since the plan it waits for the run to end.
+func (s Service) publish(ctx context.Context, project state.Project, preview Preview, members []state.ProjectReleaseMember) (state.ProjectReleaseSet, error) {
+	for deadline := time.Now().Add(syncWait); ; {
+		release, err := s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
+		if !errors.Is(err, state.ErrConflict) || !time.Now().Before(deadline) {
+			return release, err
+		}
+		now, readErr := s.Starts.ProjectReleaseStart(ctx, project.AccountID, project.ID)
+		if readErr != nil || now.Hash != preview.Start.Hash || now.ActiveReleaseID != "" || syncRunning(now) == "" || !sleep(ctx, syncRetry) {
+			return release, err
+		}
+	}
+}
+
 // Apply runs a ready preview. Until the final transaction production keeps
 // serving the default lane, and a failure removes what the start created.
 func (s Service) Apply(ctx context.Context, project state.Project, preview Preview) (state.ProjectReleaseSet, *api.Problem) {
@@ -291,6 +322,10 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 		if problem := s.Steps.Admit(ctx, preview.apps[item.AppID]); problem != nil {
 			return state.ProjectReleaseSet{}, problem
 		}
+	}
+	if id := syncRunning(preview.Start); id != "" {
+		return state.ProjectReleaseSet{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "Secret sync running",
+			"the secret sync "+id+" is running and nothing was changed; start again when it is done, usually in a few seconds")
 	}
 	copied, err := s.Starts.CopyProjectReleaseStartValues(ctx, project.AccountID, project.ID, preview.Start, preview.Replace)
 	if errors.Is(err, state.ErrConflict) {
@@ -308,7 +343,7 @@ func (s Service) Apply(ctx context.Context, project state.Project, preview Previ
 	}
 	if problem == nil {
 		var release state.ProjectReleaseSet
-		release, err = s.Starts.PublishFirstProjectRelease(ctx, project.AccountID, project.ID, preview.Start.Hash, preview.Plan.TTLSeconds, members)
+		release, err = s.publish(ctx, project, preview, members)
 		if err == nil {
 			return release, nil
 		}

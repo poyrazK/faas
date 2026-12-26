@@ -19,7 +19,10 @@ const (
 	// leaseFor bounds one run: a provider read (30 s timeout) plus the
 	// writes. An apid that dies mid-run frees the sync after it.
 	leaseFor = 5 * time.Minute
-	// claimBatch is how many due syncs one tick takes.
+	// runFor ends a run before its lease does: a release start moves a sync
+	// whose lease expired, and a run must not write the old scope after that.
+	runFor = leaseFor - 30*time.Second
+	// claimBatch is how many due syncs one tick runs.
 	claimBatch = 20
 	// backoffCap caps the wait after failures (ADR §6).
 	backoffCap = time.Hour
@@ -63,26 +66,32 @@ type RunOptions struct {
 	Token string
 }
 
-// Tick claims due syncs and runs each. A failed run is recorded on its sync
-// and never stops the others.
+// Tick runs due syncs, leasing each one just before its run so none waits
+// under a lease that is running out. A failed run is recorded on its sync and
+// never stops the others.
 func (r Runner) Tick(ctx context.Context) (int, error) {
-	due, err := r.Host.Store().ClaimDueSecretSyncs(ctx, r.Owner, r.now(), leaseFor, claimBatch)
-	if err != nil {
-		return 0, fmt.Errorf("secret sync: claim due: %w", err)
-	}
-	for _, sync := range due {
+	for n := range claimBatch {
 		if ctx.Err() != nil {
-			return len(due), ctx.Err()
+			return n, ctx.Err()
 		}
-		r.Run(ctx, sync, RunOptions{})
+		due, err := r.Host.Store().ClaimDueSecretSyncs(ctx, r.Owner, r.now(), leaseFor, 1)
+		if err != nil {
+			return n, fmt.Errorf("secret sync: claim due: %w", err)
+		}
+		if len(due) == 0 {
+			return n, nil
+		}
+		r.Run(ctx, due[0], RunOptions{})
 	}
-	return len(due), nil
+	return claimBatch, nil
 }
 
 // Run reads the source, plans and applies one run under a lease the caller
 // holds, then records it.
 func (r Runner) Run(ctx context.Context, sync state.SecretSync, opts RunOptions) Outcome {
-	out := r.run(ctx, sync, opts)
+	runCtx, cancel := context.WithTimeout(ctx, runFor)
+	defer cancel()
+	out := r.run(runCtx, sync, opts)
 	r.record(ctx, sync, out)
 	return out
 }

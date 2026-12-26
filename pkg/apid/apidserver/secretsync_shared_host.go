@@ -242,7 +242,9 @@ func (h secretSyncHost) applyGroup(ctx context.Context, c secretsync.SharedChang
 // RestartShared restarts each app scope a group reaches, as
 // `env import --secret-group --restart` does. A project environment's
 // services read new values at their next boot; create refuses
-// restart_on_change for one.
+// restart_on_change for one. An app takes one restart at a time, so scopes with
+// nothing to restart are left out, as is default for an app that serves from a
+// production release: only pinned old revisions still run there.
 func (h secretSyncHost) RestartShared(ctx context.Context, owner state.Account, sync state.SecretSync) error {
 	if sync.TargetKind != state.SecretSyncTargetSecretGroup {
 		return nil
@@ -261,7 +263,16 @@ func (h secretSyncHost) RestartShared(ctx context.Context, owner state.Account, 
 	}
 	var failed []string
 	for _, row := range reach {
+		if row.Stale == 0 {
+			continue
+		}
 		app, err := h.s.store.AppByID(ctx, row.AppID)
+		if err == nil && row.Scope == state.DefaultEnvScope {
+			var released bool
+			if released, err = state.AppInProductionRelease(ctx, h.s.store, app); released {
+				continue
+			}
+		}
 		if err == nil {
 			err = h.RestartApp(ctx, owner, app, row.Scope)
 		}

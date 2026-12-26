@@ -206,10 +206,11 @@ WHERE a.account_id = sqlc.arg(account_id)::uuid AND a.project_id = sqlc.arg(proj
 ORDER BY y.id FOR NO KEY UPDATE OF y;
 
 -- A sync's values are ordinary secrets the start already copied; from here on
--- it owns and updates the production ones.
+-- it owns and updates the production ones. Dropping an expired lease keeps a run
+-- that lost it from recording its outcome.
 -- name: MoveProjectReleaseStartSyncs :exec
 WITH moved AS (
-  UPDATE secret_syncs SET scope = 'production', updated_at = now()
+  UPDATE secret_syncs SET scope = 'production', lease_owner = NULL, lease_until = NULL, updated_at = now()
   WHERE app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND scope = 'default'
   RETURNING id, app_id
 )

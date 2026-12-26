@@ -89,8 +89,14 @@ func projectReleaseStartSyncs(t *testing.T, store state.Store) {
 	}
 	must(syncs.RecordSecretSyncRun(ctx, state.SecretSyncRun{SyncID: leased.ID, LeaseOwner: "runner", Status: state.SecretSyncActive, Succeeded: true, At: now, NextRunAt: now.Add(time.Hour)}))
 
+	// A run that outlived its lease does not stop the start and records nothing.
+	_, err = syncs.ClaimSecretSync(ctx, f.acct.ID, served.ID, "lost", now.Add(-time.Hour), time.Minute)
+	must(err)
 	if err := publish(); err != nil {
 		t.Fatalf("publish: %v", err)
+	}
+	if err := syncs.RecordSecretSyncRun(ctx, state.SecretSyncRun{SyncID: served.ID, LeaseOwner: "lost", Status: state.SecretSyncActive, At: now, NextRunAt: now.Add(time.Hour)}); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("record of a run that lost its lease = %v, want ErrNotFound", err)
 	}
 	for id, want := range map[string]string{served.ID: "production", staging.ID: "staging"} {
 		got, err := syncs.GetSecretSync(ctx, f.acct.ID, id)

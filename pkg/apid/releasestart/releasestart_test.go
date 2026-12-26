@@ -129,6 +129,8 @@ type startStore struct {
 	discardErr                    error
 	discarded                     []string
 	discardedKeys                 []state.ProjectReleaseStartBucketKey
+	copies, publishes             int
+	publish                       func() error
 }
 
 func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
@@ -136,10 +138,15 @@ func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state
 }
 
 func (s *startStore) CopyProjectReleaseStartValues(context.Context, string, string, state.ProjectReleaseStart, bool) (state.ProjectReleaseStartCopy, error) {
+	s.copies++
 	return state.ProjectReleaseStartCopy{}, nil
 }
 
 func (s *startStore) PublishFirstProjectRelease(context.Context, string, string, string, int, []state.ProjectReleaseMember) (state.ProjectReleaseSet, error) {
+	s.publishes++
+	if s.publish != nil {
+		return state.ProjectReleaseSet{ID: "release"}, s.publish()
+	}
 	return state.ProjectReleaseSet{}, state.ErrConflict
 }
 
@@ -235,4 +242,47 @@ func TestFailedStartBindings(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A running secret sync stops a start before it changes anything; one that
+// starts meanwhile is waited for, but only for a while.
+func TestStartDuringASecretSyncRun(t *testing.T) {
+	start := func(running bool) state.ProjectReleaseStart {
+		return state.ProjectReleaseStart{Hash: "h", Apps: []state.ProjectReleaseStartApp{{AppID: "a", Slug: "api",
+			Syncs: []state.ProjectReleaseStartSync{{ID: "sync-1", Source: "doppler:shop/prd", Running: running}}}}}
+	}
+	t.Run("before", func(t *testing.T) {
+		store := &startStore{start: start(true)}
+		if _, _, problem := bindingStart(t.Context(), t, store, nil); problem == nil || !strings.Contains(problem.Detail, "sync-1") || store.copies != 0 {
+			t.Fatalf("problem %+v after %d copies, want a refusal that names the sync and no copy", problem, store.copies)
+		}
+	})
+	for _, tc := range []struct {
+		name          string
+		runs, publish int // publications the run refuses, and how many are made
+		changed, ok   bool
+	}{
+		{name: "ends", runs: 3, publish: 4, ok: true},
+		{name: "keeps running", runs: 1000, publish: 11},
+		{name: "plan changed", runs: 1000, publish: 1, changed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := &startStore{start: start(true)}
+				if tc.changed {
+					store.start.Hash = "other"
+				}
+				store.publish = func() error {
+					if store.publishes <= tc.runs {
+						return state.ErrConflict
+					}
+					return nil
+				}
+				_, err := Service{Starts: store}.publish(t.Context(), state.Project{}, Preview{Start: start(false)}, nil)
+				if (err == nil) != tc.ok || store.publishes != tc.publish {
+					t.Fatalf("publish = %v after %d tries, want ok %v after %d", err, store.publishes, tc.ok, tc.publish)
+				}
+			})
+		})
+	}
 }

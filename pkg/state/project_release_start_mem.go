@@ -151,6 +151,7 @@ func (m *MemStore) moveReleaseStartSyncsLocked(app ProjectReleaseStartApp) {
 		y := m.secretSyncs[item.ID]
 		y.Scope, y.UpdatedAt = "production", time.Now().UTC()
 		m.secretSyncs[item.ID] = y
+		delete(m.secretSyncLeases, item.ID)
 		for ref, owner := range m.secretSyncKeys {
 			if owner.syncID == item.ID {
 				delete(m.secretSyncKeys, ref)
