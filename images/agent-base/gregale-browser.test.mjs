@@ -56,6 +56,21 @@ test('live input becomes only the CDP input it names, inside the viewport', () =
   }
 });
 
+// adr: 20261223230500 §4
+test('a run waits for a hand-back only while its request is open', async () => {
+  const { HELP_HOLD_MS, armHelp, helpHandedBack, helpStatus } = await import('./gregale-browser.mjs');
+  const dir = join(mkdtempSync(join(tmpdir(), 'gb-help-')), 'state');
+  helpHandedBack(dir);
+  assert.deepEqual(helpStatus(dir), { pending: false, controlled: false, ended: 'expired' }, 'nothing was asked');
+  armHelp(dir, 1000);
+  assert.deepEqual(helpStatus(dir, 2000, true), { pending: true, controlled: true });
+  assert.equal(helpStatus(dir, 1001 + HELP_HOLD_MS).ended, 'expired');
+  helpHandedBack(dir);
+  assert.deepEqual(helpStatus(dir, 2000), { pending: false, controlled: false, ended: 'handed_back' });
+  armHelp(dir, 3000);
+  assert.deepEqual(helpStatus(dir, 3000), { pending: true, controlled: false }, 'a new request forgets the last end');
+});
+
 test('control is held only by a live server, and only inside its grace', async () => {
   const { mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

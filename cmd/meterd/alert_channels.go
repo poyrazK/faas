@@ -8,10 +8,12 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentapprovalnotify"
 	"github.com/onebox-faas/faas/pkg/agentpausenotify"
+	"github.com/onebox-faas/faas/pkg/agentschedulenotify"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/sandboxchallengenotify"
+	"github.com/onebox-faas/faas/pkg/sandboxprofilenotify"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -117,6 +119,32 @@ func startMissionBudgetNotifications(ctx context.Context, notices agentapprovaln
 		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
 	if m != nil {
 		n.Mail = meterdChannelMailer{m}
+	}
+	go n.Run(ctx)
+}
+
+// startAgentScheduleNotifications emails an account when a hosted agent stops
+// working on its schedule and when it works again (ADR-20261225110748 §5).
+// Without a mail transport, or on a store without hosted agents, it is off.
+func startAgentScheduleNotifications(ctx context.Context, store any, m mail.Sender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+	notifyStore, ok := store.(agentschedulenotify.Store)
+	if !ok || m == nil {
+		log.Info("meterd: agent schedule notifications off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_schedule_notifications_total",
+		Help: "Emails about a scheduled agent that stopped or works again, by outcome: sent, skipped (no verified email), retry or failed. ADR-20261225110748.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentschedulenotify.OutcomeSent, agentschedulenotify.OutcomeSkipped, agentschedulenotify.OutcomeRetry, agentschedulenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentschedulenotify.Notifier{
+		Store: notifyStore, Mail: meterdChannelMailer{m}, Log: log, Allowed: release.agentSchedules,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
 	}
 	go n.Run(ctx)
 }
@@ -233,5 +261,31 @@ func startSandboxChallengeNotifications(ctx context.Context, challenges sandboxc
 	if hasChannels {
 		n.ChannelList, n.Channels = lister, channels
 	}
+	go n.Run(ctx)
+}
+
+// startSandboxProfileNotifications emails the owners of saved browser and
+// desktop profiles that are about to be deleted for lack of use
+// (ADR-20261128180713 §2 amendment 1). Without a mail transport nobody is
+// warned: the API and CLI still show when each is deleted.
+func startSandboxProfileNotifications(ctx context.Context, notices sandboxprofilenotify.Notices, store any, m mail.Sender,
+	reg prometheus.Registerer, log *slog.Logger) {
+	people, ok := store.(sandboxprofilenotify.People)
+	if !ok || m == nil {
+		log.Info("meterd: sandbox profile expiry notices off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_sandbox_profile_expiry_notices_total",
+		Help: "Owners due an email about saved sandbox profiles close to deletion, by outcome: sent, skipped (nobody with a verified email) or failed (tried again within the hour). ADR-20261128180713.",
+	}, []string{"outcome"})
+	for _, o := range []string{sandboxprofilenotify.OutcomeSent, sandboxprofilenotify.OutcomeSkipped, sandboxprofilenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &sandboxprofilenotify.Notifier{Notices: notices, People: people, Mail: meterdChannelMailer{m}, Log: log,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
 	go n.Run(ctx)
 }

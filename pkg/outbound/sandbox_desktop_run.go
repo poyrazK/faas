@@ -42,6 +42,11 @@ type SandboxDesktopRunJob struct {
 	MaxSteps      int
 	Typed         []desktoprun.TypedCredential
 	Steps         []desktoprun.Step
+	// View and Confirm are a browser run's (ADR-20261223230500 §1).
+	View    string
+	Confirm string
+	// StartURL is a one-call browser run's first page (§6).
+	StartURL string
 	// Claim is the store's own token for the claim; the worker hands it
 	// back unchanged.
 	Claim any
@@ -184,7 +189,8 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "schema "+err.Error(), usage)
 		}
 	}
-	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps}
+	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps,
+		View: job.View, Confirm: job.Confirm, StartURL: job.StartURL}
 	build, parse, path := desktoprun.Request, desktoprun.ParseResponse, "/v1/messages"
 	if integration.AIProvider == api.OutboundAIProviderOpenAI {
 		// Amendment 3: OpenAI's computer tool through the Responses API.
@@ -260,7 +266,7 @@ func (w *SandboxDesktopRunWorker) integration(ctx context.Context, job SandboxDe
 			"the AI integration "+job.IntegrationID+" is not one of this account's AI gateway integrations", usage)
 	case !desktoprun.Provider(integration.AIProvider):
 		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
-			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; desktop runs use Anthropic's or OpenAI's computer use", usage)
+			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; runs use Anthropic's or OpenAI's models", usage)
 	}
 	return integration, nil
 }

@@ -133,7 +133,7 @@ env:
 # labelled run-mcp-contract. ci-light still tests a changed pkg/mcpmanagement.
 jobs:
   task-binding-contract:
-    if: ${{ !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
+    if: ${{ github.event.pull_request.draft != true && !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -146,7 +146,7 @@ jobs:
       - name: Validate the release evidence gate
         run: python3 -m unittest discover -s scripts/ci -p 'test_mcp_qualification*.py'
   management-client:
-    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-mcp-contract')) && !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-mcp-contract')) && !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
     runs-on: ubuntu-latest
     # Allow for a cold build, the race-enabled suite and the real Codex checks.
     timeout-minutes: 60
@@ -256,7 +256,7 @@ jobs:
           if-no-files-found: error
 
   go-contracts:
-    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-mcp-contract')) && !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-mcp-contract')) && !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
     runs-on: ubuntu-latest
     # A cold race build took 43 minutes before the final PostgreSQL contracts;
     # allow both unchanged test steps to finish without the job deadline racing exit.

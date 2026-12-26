@@ -401,7 +401,7 @@ func runtimeConfigRefreshTarget(app state.App, serviceTarget int) int {
 // traffic weight), every deployment counts as routed.
 func splitRoutedDeployments(live []state.Deployment) (routed, unrouted []state.Deployment) {
 	for _, deployment := range live {
-		if deployment.TrafficPercent > 0 {
+		if deployment.CanaryServes() {
 			routed = append(routed, deployment)
 		} else {
 			unrouted = append(unrouted, deployment)

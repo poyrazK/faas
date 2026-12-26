@@ -53,6 +53,8 @@ type GitHubEvents struct {
 	Observe func(context.Context, state.Account, api.GitHubPullRequestEvent) error
 	// Reruns receives requests to run an account's Checks again.
 	Reruns func(context.Context, state.Account, api.GitHubCheckRerunEvent) error
+	// Pushes receives pushes to branches.
+	Pushes func(context.Context, state.Account, api.GitHubPushEvent) error
 	Now    func() time.Time
 }
 
@@ -86,26 +88,50 @@ func (g *GitHubEvents) Publish(ctx context.Context, deliveryID string, installat
 	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) {
 		return GitHubEventResult{AccountID: acct.ID, Skipped: GitHubEventSkippedNotEnabled}, nil
 	}
-	payload, err := gitHubEventPayload(acct.ID, deliveryID, event, g.now())
+	duplicate, err := g.accept(ctx, acct.ID, deliveryID, event.Type(), event)
 	if err != nil {
 		return GitHubEventResult{}, err
-	}
-	accepted, err := g.Store.AcceptPublishedEvent(ctx, "githubd", acct.ID, payload)
-	if errors.Is(err, state.ErrConflict) {
-		return GitHubEventResult{}, ErrGitHubEventConflict
-	}
-	if err != nil {
-		return GitHubEventResult{}, fmt.Errorf("publish github event: %w", err)
-	}
-	if !accepted.Duplicate && g.Notify != nil {
-		g.Notify(ctx)
 	}
 	if g.Subscriptions != nil {
 		if err := g.Subscriptions(ctx, acct.ID, deliveryID, event); err != nil {
 			return GitHubEventResult{}, fmt.Errorf("publish github event to subscriptions: %w", err)
 		}
 	}
-	return GitHubEventResult{AccountID: acct.ID, Published: true, Duplicate: accepted.Duplicate}, nil
+	return GitHubEventResult{AccountID: acct.ID, Published: true, Duplicate: duplicate}, nil
+}
+
+// Comment publishes a person's request to an agent (ADR-20261225190000). Only
+// workflows start from it: it is no pull request activity.
+func (g *GitHubEvents) Comment(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
+	var event api.GitHubPullRequestCommentEvent
+	published, duplicate := false, false
+	result, err := g.handOver(ctx, deliveryID, installationID, data, &event, func() (int64, error) { return event.InstallationID, event.Validate() },
+		func(acct state.Account) (err error) {
+			duplicate, err = g.accept(ctx, acct.ID, deliveryID, api.GitHubPullRequestCommentEventType, event)
+			published = err == nil
+			return err
+		})
+	result.Published, result.Duplicate = published, duplicate
+	return result, err
+}
+
+// accept stores the event and wakes the fanout, unless it is a repeat.
+func (g *GitHubEvents) accept(ctx context.Context, accountID, deliveryID, eventType string, event any) (duplicate bool, err error) {
+	payload, err := gitHubEventPayload(accountID, deliveryID, eventType, event, g.now())
+	if err != nil {
+		return false, err
+	}
+	accepted, err := g.Store.AcceptPublishedEvent(ctx, "githubd", accountID, payload)
+	if errors.Is(err, state.ErrConflict) {
+		return false, ErrGitHubEventConflict
+	}
+	if err != nil {
+		return false, fmt.Errorf("publish github event: %w", err)
+	}
+	if !accepted.Duplicate && g.Notify != nil {
+		g.Notify(ctx)
+	}
+	return accepted.Duplicate, nil
 }
 
 // account resolves the installation's account, or reports false without one.
@@ -131,13 +157,39 @@ func (g *GitHubEvents) account(ctx context.Context, installationID int64) (state
 // publishes nothing: no automation starts from a re-run.
 func (g *GitHubEvents) Rerun(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
 	var event api.GitHubCheckRerunEvent
-	if err := decodeGitHubEventData(deliveryID, data, &event); err != nil {
+	return g.handOver(ctx, deliveryID, installationID, data, &event, func() (int64, error) { return event.InstallationID, event.Validate() },
+		func(acct state.Account) error {
+			if g.Reruns == nil {
+				return nil
+			}
+			return g.Reruns(ctx, acct, event)
+		})
+}
+
+// Push hands a push to a branch to Pushes. It publishes nothing either.
+func (g *GitHubEvents) Push(ctx context.Context, deliveryID string, installationID int64, data []byte) (GitHubEventResult, error) {
+	var event api.GitHubPushEvent
+	return g.handOver(ctx, deliveryID, installationID, data, &event, func() (int64, error) { return event.InstallationID, event.Validate() },
+		func(acct state.Account) error {
+			if g.Pushes == nil {
+				return nil
+			}
+			return g.Pushes(ctx, acct, event)
+		})
+}
+
+// handOver decodes an unpublished event and gives it to its feature when the
+// installation's account may use agents.
+func (g *GitHubEvents) handOver(ctx context.Context, deliveryID string, installationID int64, data []byte, event any,
+	check func() (int64, error), handle func(state.Account) error) (GitHubEventResult, error) {
+	if err := decodeGitHubEventData(deliveryID, data, event); err != nil {
 		return GitHubEventResult{}, err
 	}
-	if err := event.Validate(); err != nil {
+	named, err := check()
+	if err != nil {
 		return GitHubEventResult{}, err
 	}
-	if event.InstallationID != installationID {
+	if named != installationID {
 		return GitHubEventResult{}, fmt.Errorf("%w: data does not match the installation", api.ErrGitHubEventInvalid)
 	}
 	acct, found, err := g.account(ctx, installationID)
@@ -147,11 +199,11 @@ func (g *GitHubEvents) Rerun(ctx context.Context, deliveryID string, installatio
 	if !found {
 		return GitHubEventResult{Skipped: GitHubEventSkippedNoAccount}, nil
 	}
-	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) || g.Reruns == nil {
+	if !acct.Active() || g.Allowed == nil || !g.Allowed(acct) {
 		return GitHubEventResult{AccountID: acct.ID, Skipped: GitHubEventSkippedNotEnabled}, nil
 	}
-	if err := g.Reruns(ctx, acct, event); err != nil {
-		return GitHubEventResult{}, fmt.Errorf("run checks again: %w", err)
+	if err := handle(acct); err != nil {
+		return GitHubEventResult{}, fmt.Errorf("handle github event: %w", err)
 	}
 	return GitHubEventResult{AccountID: acct.ID}, nil
 }
@@ -191,12 +243,12 @@ func decodeGitHubEventData(deliveryID string, data []byte, event any) error {
 	return nil
 }
 
-func gitHubEventPayload(accountID, deliveryID string, event api.GitHubPullRequestEvent, now time.Time) ([]byte, error) {
+func gitHubEventPayload(accountID, deliveryID, eventType string, event any, now time.Time) ([]byte, error) {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return nil, err
 	}
-	envelope, err := (eventcontract.Envelope{ID: deliveryID, Source: api.GitHubEventSource, Type: event.Type(), Data: data}).Normalize(accountID, now)
+	envelope, err := (eventcontract.Envelope{ID: deliveryID, Source: api.GitHubEventSource, Type: eventType, Data: data}).Normalize(accountID, now)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", api.ErrGitHubEventInvalid, err)
 	}
