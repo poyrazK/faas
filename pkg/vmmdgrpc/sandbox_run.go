@@ -165,6 +165,9 @@ type sandboxActivity struct {
 	// ended and it waits for a reattach (ADR-20261122132055 §7).
 	gone     atomic.Bool
 	detached atomic.Bool
+	// vmEnded closes when the VM's process exits by itself; nil when the
+	// VMM cannot tell (sandbox_vm_ended.go).
+	vmEnded <-chan struct{}
 	// closing: the owner asked to close; a stream that breaks while the
 	// last records go out leaves nothing to reattach to.
 	closing atomic.Bool
@@ -603,6 +606,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
 	act.stats = s.startSandboxStats(wake, act)
+	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
@@ -750,8 +754,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		squeezeTick = t.C
 	}
 	// finishClose sends the last records before the stream ends, so a
-	// closed session's domains and usage are complete.
-	finishClose := func() error {
+	// closed session's domains and usage are complete. A lost VM's volume
+	// versions are not final, as a final one gives up the writer lease: the
+	// session may be paused and resumed with its volumes. agentd's sweep
+	// takes the lease from one that ends.
+	finishClose := func(vmRuns bool) error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
 		}
@@ -762,10 +769,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		}
 		// The VM still runs: what the session wrote last is flushed to
 		// its drives before the final version reads them.
-		if len(act.namedWriters) > 0 {
+		if vmRuns && len(act.namedWriters) > 0 {
 			s.syncSandboxGuest(ctx, instance, act)
 		}
-		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
+		for _, ev := range s.backupNamedVolumes(ctx, act, vmRuns, false) {
 			if err := stream.Send(ev); err != nil {
 				return err
 			}
@@ -793,8 +800,15 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return nil
 			}
 			return err
+		case <-act.vmEnded:
+			// Its records so far go out as for a close, then the owner
+			// hears that the VM is gone rather than that the stream broke.
+			if err := finishClose(false); err != nil {
+				return err
+			}
+			return errSandboxVMEnded
 		case <-closeSaved:
-			return finishClose()
+			return finishClose(true)
 		case <-act.handoff:
 			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
@@ -805,7 +819,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				}
 				act.closing.Store(true)
 				if act.saveProfile == nil && act.uploadRecording == nil {
-					return finishClose()
+					return finishClose(true)
 				}
 				closeSaved = make(chan struct{})
 				go s.saveOnClose(ctx, instance, act, closeSaved)

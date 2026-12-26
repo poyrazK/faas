@@ -175,6 +175,12 @@ func clampMB(v int) uint32 {
 func ownedFailureReportSender(mgr *fcvm.Manager, target string, tlsConfig func() *tls.Config) failureoutbox.Sender {
 	var reconciled sync.Map
 	return func(ctx context.Context, r failureoutbox.Report) error {
+		// schedd keeps no instance row for a sandbox session and refuses the
+		// report for ever; the session's own stream tells its owner. Reports
+		// an older vmmd spooled end here.
+		if fcvm.IsSandboxSessionInstance(r.InstanceID) {
+			return nil
+		}
 		if r.Recovered {
 			if _, ok := reconciled.Load(r.InstanceID); !ok {
 				if !mgr.HasInstanceOwnership(r.InstanceID) {
