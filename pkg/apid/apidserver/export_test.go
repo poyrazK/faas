@@ -3275,3 +3275,9 @@ var ValidateSpareInstancesForTest = validateSpareInstances
 
 // LocalSpansWriterTarget exposes localSpansWriterTarget.
 var LocalSpansWriterTarget = localSpansWriterTarget
+
+// BrowserRunCaller is ctx for a stored key's browser run
+// (ADR-20261226110000 §3).
+func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
+	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
