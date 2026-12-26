@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -26,6 +28,7 @@ func TestSandboxSessionCompare(t *testing.T) {
 	writeFiles(t, fork, map[string]string{"app/a.txt": "one", "app/b.txt": "one"})
 	writeFiles(t, target, map[string]string{"app/a.txt": "one"})
 	exit := 3
+	interrupt := false
 	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		sb := api.Sandbox{ID: transferSourceID, Token: "sandbox-sync-token", State: "ready", ForkedFrom: commandSandboxID}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/sandboxes" {
@@ -55,6 +58,18 @@ func TestSandboxSessionCompare(t *testing.T) {
 				t.Errorf("exec %+v, %v", req, err)
 			}
 			_ = json.NewEncoder(w).Encode(sandboxproto.Command{Handle: commandHandle, Argv: req.Cmd, Running: true})
+		case interrupt && r.Method == http.MethodGet && r.URL.Path == commandSandbox+"/exec/"+commandHandle:
+			// As Ctrl-C while the program runs.
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Error(err)
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			interrupt = false
+		case r.Method == http.MethodDelete && r.URL.Path == commandSandbox+"/exec/"+commandHandle:
+			_, _ = w.Write([]byte("{}"))
 		case r.Method == http.MethodGet && r.URL.Path == commandSandbox+"/exec/"+commandHandle:
 			page := sandboxproto.ExecOutput{WaitedFor: sandboxproto.ExecWaitOutput, StdoutOffset: 9}
 			page.Handle, page.ExitCode = commandHandle, &exit
@@ -78,6 +93,10 @@ func TestSandboxSessionCompare(t *testing.T) {
 	if code := compare(commandSandboxID, transferSourceID, "--dir", "/workspace/app", "--", "npm", "test"); code != 0 ||
 		!strings.Contains(stdout.String(), "the program exited 3") || !strings.Contains(stdout.String(), "| 1 failed") {
 		t.Fatalf("with a program: exit %d %s %s", code, stdout, stderr)
+	}
+	interrupt = true
+	if code := compare(commandSandboxID, transferSourceID, "--dir", "/workspace/app", "--", "npm", "test"); code != 130 {
+		t.Fatalf("interrupted: exit %d %s %s", code, stdout, stderr)
 	}
 	for _, bad := range [][]string{nil, {commandSandboxID, commandSandboxID}, {commandSandboxID, "--dir", "/etc"}, {commandSandboxID, "--timeout", "1m"}, {commandSandboxID, "--"}} {
 		if code := compare(bad...); code != 1 {

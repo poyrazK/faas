@@ -8,7 +8,8 @@ package main
 // Programs of the source run on in the fork, and may write between the
 // capture and the scan here. Counting such a write as the source's would
 // hide it from a transfer, so only files whose change time is before the
-// capture are recorded.
+// capture are recorded. The others, and directories that may have lost a
+// file since, are recorded as unknown: a transfer asks about those.
 
 import (
 	"context"
@@ -38,6 +39,9 @@ const (
 	forkPointMaxBytes   = 2 << 30
 	// forkPointRecordBytes bounds a fork point file read back.
 	forkPointRecordBytes = wsync.MaxForkPoints * forkPointMaxEntries * 512
+	// forkPointMarkAge is how old a client's mark may be to answer for the
+	// workspace at the capture.
+	forkPointMarkAge = 30 * time.Second
 	// forkPointMargin is more than a restored guest runs before its resume
 	// hook reads the clock.
 	forkPointMargin = time.Second
@@ -45,26 +49,28 @@ const (
 
 // clockBeforeRestore is the wall clock, in Unix nanoseconds, that the last
 // restore's resume hook found: the capture's, and what the guest ran since.
+// It is less forkPointMargin when a program that could write ran then.
 var clockBeforeRestore atomic.Int64
 
-// noteRestoreClock keeps the clock a restore is about to step to host.
-func noteRestoreClock(before time.Time, host int64) {
+// recordsForkPoints is set in a guest that serves a sandbox session; other
+// guests' restores need not look for programs.
+var recordsForkPoints atomic.Bool
+
+// noteRestoreClock keeps the clock a restore is about to step to host. busy
+// is whether a program ran; it is asked here, and not when the fork point is
+// taken, because one that wrote may have ended by then.
+func noteRestoreClock(before time.Time, host int64, busy bool) {
+	if busy {
+		before = before.Add(-forkPointMargin)
+	}
 	// Files written from now on are dated host or later.
 	clockBeforeRestore.Store(min(before.UnixNano(), host-1))
 }
 
-// captureClock answers a time the capture was not before, less a margin when
-// a program that could write meanwhile runs.
+// captureClock answers a time the capture was not before.
 func captureClock() (time.Time, bool) {
 	ns := clockBeforeRestore.Load()
-	if ns == 0 {
-		return time.Time{}, false
-	}
-	at := time.Unix(0, ns)
-	if otherProcesses("/proc") {
-		at = at.Add(-forkPointMargin)
-	}
-	return at, true
+	return time.Unix(0, ns), ns != 0
 }
 
 // otherProcesses reports whether anything but this process and the kernel's
@@ -133,35 +139,70 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 	if reserved := s.syncReserved("."); reserved != "" {
 		matcher.Reserve(reserved)
 	}
+	var listed, unknownDirs []string
+	moved, altered := map[string]bool{}, map[string]bool{}
 	res, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: s.syncCache, ReadIgnoreFiles: true, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: forkPointMaxEntries, MaxBytes: forkPointMaxBytes}})
+		Limits: wsync.ScanLimits{MaxEntries: forkPointMaxEntries, MaxBytes: forkPointMaxBytes},
+		// Listing is quick, so this mostly runs before the fork's commands
+		// do. A file they change or delete later is then known to have been.
+		Walked: func(files, dirs []string) {
+			listed = files
+			for _, d := range dirs {
+				changed, renamed := wsync.DirChanged(root, d, captured)
+				if changed {
+					unknownDirs = append(unknownDirs, d)
+				}
+				altered[d] = changed
+				moved[d] = renamed && d != "." || moved[path.Dir(d)]
+			}
+		}})
 	if err != nil {
 		return 0, 0, err
 	}
-	same, changed := wsync.UntouchedSince(root, res.Entries, captured)
+	if len(unknownDirs) > forkPointMaxEntries {
+		return 0, 0, wsync.ErrScanLimit
+	}
+	same, _ := wsync.UntouchedSince(root, res.Entries, captured)
+	same = slices.DeleteFunc(same, func(e wsync.Entry) bool { return moved[path.Dir(e.Path)] })
+	known := wsync.NewIndex(same)
+	empty := slices.DeleteFunc(res.Dirs.List(), func(p string) bool { return res.Dirs[p] || moved[p] || altered[p] })
 
-	points := wsync.DecodeRecords(readForkPointFile(root, wsync.RecordFile), forkPointRecordBytes)
+	limits := wsync.RecordLimits{Entries: forkPointMaxEntries, Bytes: forkPointRecordBytes}
+	points := wsync.DecodeRecords(readForkPointFile(root, wsync.RecordFile), limits, nil)
 	// A client marks the source just before it forks it (MarkFork). That is
-	// also a state both had: it answers for the files not known here, and
-	// this point replaces it.
-	older := func(r wsync.Record) bool { return r.SandboxID == source }
-	if i := slices.IndexFunc(points, older); i >= 0 {
+	// also a state both had: it answers for the files not known here.
+	if i := slices.IndexFunc(points, func(r wsync.Record) bool { return r.SandboxID == source }); i >= 0 {
 		marked := wsync.NewIndex(points[i].Entries)
-		for _, p := range changed {
+		for _, p := range listed {
+			if _, ok := known[p]; ok {
+				continue
+			}
 			if e, ok := marked[p]; ok {
+				known[p] = e
 				same = append(same, e)
 			}
 		}
+		// A new mark also lists what was deleted since.
+		if info, err := root.Lstat(path.Join(wsync.ForkRecordDir, wsync.RecordFile)); err == nil && info.ModTime().After(captured.Add(-forkPointMarkAge)) {
+			for p, e := range marked {
+				if _, ok := known[p]; !ok {
+					known[p] = e
+					same = append(same, e)
+				}
+			}
+			unknownDirs = nil
+			empty = slices.Compact(slices.Sorted(slices.Values(append(empty, points[i].Dirs...))))
+		}
 	}
-	points = slices.DeleteFunc(points, older)
-	points = append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same,
-		Dirs: wsync.DirsUntouchedSince(root, res.Dirs, captured)}}, points...)
-	points = points[:min(len(points), wsync.MaxForkPoints)]
+	unknown := slices.DeleteFunc(listed, func(p string) bool { _, ok := known[p]; return ok })
+	// The marks stay: another fork may hold the same one.
+	points = wsync.KeepForkPoints(append([]wsync.Record{{ID: uuid.NewString(), SandboxID: source, At: s.now().UnixMilli(), Entries: same, Dirs: empty,
+		Unknown: unknown, UnknownDirs: unknownDirs}}, points...))
 	record, err := wsync.EncodeRecords(points)
 	if err != nil {
 		return 0, 0, err
 	}
-	texts, err := wsync.EncodeTexts(forkPointTexts(root, same))
+	texts, err := wsync.EncodeTexts(forkPointTexts(root, points))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -169,28 +210,42 @@ func (s *sandboxServer) recordForkPoint(ctx context.Context, source string, capt
 	for _, f := range []struct {
 		name string
 		data []byte
-	}{{wsync.TextsFile, texts}, {wsync.RecordFile, record}} {
-		if err := s.writeForkPointFile(root, f.name, f.data); err != nil {
+		mode os.FileMode
+	}{{wsync.RecordIgnoreFile, []byte(wsync.RecordIgnore), sandboxFileMode}, {wsync.TextsFile, texts, 0o600}, {wsync.RecordFile, record, sandboxFileMode}} {
+		if err := s.writeForkPointFile(root, f.name, f.data, f.mode); err != nil {
 			return 0, 0, err
 		}
 	}
-	return len(same), len(changed), nil
+	return len(same), len(unknown), nil
 }
 
-// forkPointTexts are the contents of the small text files recorded, then of
-// earlier points' as far as there is room.
-func forkPointTexts(root *os.Root, entries []wsync.Entry) map[string][]byte {
+// forkPointTexts are the contents of the small text files the points list,
+// the newest point's first, as far as there is room. Texts that no point
+// lists any more are dropped, and files of secrets are left out.
+func forkPointTexts(root *os.Root, points []wsync.Record) map[string][]byte {
+	secret, live := map[string]bool{}, map[string]bool{}
+	for _, r := range points {
+		for _, e := range r.Entries {
+			live[e.Hash] = true
+			if wsync.SecretFile(e.Path) {
+				secret[e.Hash] = true
+			}
+		}
+	}
 	var texts wsync.Texts
-	for i := range entries {
-		if !wsync.Mergeable(&entries[i]) {
+	for i := range points[0].Entries {
+		e := &points[0].Entries[i]
+		if !wsync.Mergeable(e) || secret[e.Hash] {
 			continue
 		}
-		if data, ok := wsync.ReadEntry(root, entries[i]); ok {
-			texts.Add(entries[i].Hash, data)
+		if data, ok := wsync.ReadEntry(root, *e); ok {
+			texts.Add(e.Hash, data)
 		}
 	}
 	for hash, data := range wsync.DecodeTexts(readForkPointFile(root, wsync.TextsFile)) {
-		texts.Add(hash, data)
+		if live[hash] && !secret[hash] {
+			texts.Add(hash, data)
+		}
 	}
 	return texts.Map()
 }
@@ -210,13 +265,13 @@ func readForkPointFile(root *os.Root, name string) []byte {
 	return data
 }
 
-func (s *sandboxServer) writeForkPointFile(root *os.Root, name string, data []byte) error {
+func (s *sandboxServer) writeForkPointFile(root *os.Root, name string, data []byte, mode os.FileMode) error {
 	if err := s.mkdirAll(root, wsync.ForkRecordDir); err != nil {
 		return err
 	}
 	name = path.Join(wsync.ForkRecordDir, name)
 	tmp := name + "." + uuid.NewString()
-	err := root.WriteFile(tmp, data, sandboxFileMode)
+	err := root.WriteFile(tmp, data, mode)
 	if err == nil {
 		err = s.chown(root, tmp)
 	}

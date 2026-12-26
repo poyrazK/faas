@@ -1192,7 +1192,8 @@ A typical loop:
    work back into its source. A small text file edited in both is merged when
    the edits are on different lines, and listed in `merged`. Any other file
    changed in both answers `applied: false` with the `conflicts` and changes
-   nothing; pick a side with `on_conflict` `from` or `to`.
+   nothing; pick a side with `on_conflict` `from` or `to`. That decides only
+   what does not merge, unless `no_merge` is given.
    `gregale_compare_sandbox_forks` helps to choose among forks: it lists what
    each fork of `source_sandbox_id` changed and which files several of them
    changed, and with `shell`, such as `npm test`, how that command ended in
