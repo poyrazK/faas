@@ -33,7 +33,7 @@
   }
 
   function show(id) {
-    for (const view of ["gate", "home", "run"]) $(view).hidden = view !== id;
+    for (const view of ["gate", "home", "run", "chat"]) $(view).hidden = view !== id;
   }
 
   // gate shows a message instead of the page, with a button when there is
@@ -84,11 +84,13 @@
 
   async function call(method, path, body) {
     const headers = {};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    // The browser names a form's own type, with the boundary of its parts.
+    const files = body instanceof FormData;
+    if (body !== undefined && !files) headers["Content-Type"] = "application/json";
     if (method !== "GET" && session) headers["X-Gregale-CSRF"] = session.csrf_token;
     let res;
     try {
-      res = await fetch(base + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body),
+      res = await fetch(base + path, { method: method, headers: headers, body: body === undefined || files ? body : JSON.stringify(body),
         credentials: "same-origin", cache: "no-store" });
     } catch (e) {
       return { ok: false, status: 0, data: {}, error: "Could not reach the server. Check your connection and try again." };
@@ -109,6 +111,8 @@
   const self = (method, path, body) => call(method, "/self" + path, body);
   const may = (what) => session !== null && session.scopes.includes("platform_tenant:agents:" + what);
   const runPath = (id) => "/agent-runs/" + encodeURIComponent(id);
+  const chatPath = (id) => "/agent-conversations/" + encodeURIComponent(id);
+  const agentPath = (agent, what) => "/agents/" + encodeURIComponent(agent.agent) + "/" + what;
 
   // --- values -----------------------------------------------------------
 
@@ -178,38 +182,98 @@
     return { node: el("div", {}, el("label", { htmlFor: id, textContent: label + (required ? "" : " (optional)") }), help, input), read: read };
   }
 
-  function startForm(agent, index) {
+  // inputFields asks for what the agent's input_schema names. read throws on
+  // text that cannot be a value.
+  function inputFields(agent, prefix) {
     const schema = agent.input_schema || {};
     const properties = Object.entries(schema.properties || {}).filter(([, p]) => p && typeof p === "object");
     const required = Array.isArray(schema.required) ? schema.required : [];
-    const id = (i) => "agent-" + index + "-" + i;
+    const id = (i) => prefix + "-" + i;
     // A schema that lists no properties still takes an object: ask for it.
     const whole = properties.length ? null : field(id(0), "Input", { type: "object" }, false);
     const fields = properties.map(([name, p], i) => [name, field(id(i), name, p, required.includes(name))]);
-    const problem = el("p", { className: "error", hidden: true });
-    problem.setAttribute("role", "alert");
-    const button = el("button", { type: "submit", textContent: "Start run" });
-    const plan = planFields("agent-" + index, (now) => (button.textContent = now ? "Start run" : "Save schedule"));
-    const form = el("form", {}, ...(whole ? [whole.node] : fields.map(([, f]) => f.node)), plan.node, problem, button);
-    // The same key goes with every retry of one submission, so a lost
-    // answer cannot start, and charge for, a second run.
+    return {
+      nodes: whole ? [whole.node] : fields.map(([, f]) => f.node),
+      read: () => (whole ? whole.read() || {} : Object.fromEntries(fields.map(([name, f]) => [name, f.read()]).filter(([, v]) => v !== undefined))),
+    };
+  }
+
+  // fileField lets the customer send files along. upload sends them once and
+  // returns the upload's id; the same files are not sent again on a retry.
+  function fileField(agent, prefix) {
+    if (!agent.files || agent.files === "none") return { nodes: [], chosen: () => false, upload: async () => ({ ok: true, id: "" }) };
+    const required = agent.files === "required";
+    const input = el("input", { id: prefix + "-files", type: "file", multiple: true, required: required });
+    let id = "";
+    input.addEventListener("change", () => (id = ""));
+    return {
+      nodes: [el("div", {}, el("label", { htmlFor: input.id, textContent: "Files" + (required ? "" : " (optional)") }),
+        el("p", { className: "muted", textContent: "At most 10 files and 25 MB together." }), input)],
+      chosen: () => input.files.length > 0,
+      forget: () => (id = ""),
+      upload: async () => {
+        if (id || !input.files.length) return { ok: true, id: id };
+        const form = new FormData();
+        for (const file of input.files) form.append("file", file, file.name);
+        const res = await self("POST", agentPath(agent, "files"), form);
+        if (res.ok) id = res.data.id;
+        return { ok: res.ok, id: id, error: res.error };
+      },
+    };
+  }
+
+  // sayRefusal shows why a start was refused, with a way to a bigger plan
+  // when that would help.
+  function sayRefusal(node, res) {
+    say(node, res.error);
+    const upgrade = outside(res.data.upgrade_url, "See other plans", true);
+    if (upgrade) node.append(" ", upgrade);
+  }
+
+  // sender keeps the same key on every retry of one submission, so a lost
+  // answer cannot start, and charge for, a second run.
+  function sender() {
     let key = "";
     let sent = "";
+    return {
+      key: (body) => {
+        const now = JSON.stringify(body);
+        if (!key || now !== sent) key = crypto.randomUUID();
+        sent = now;
+        return key;
+      },
+      done: () => (key = ""),
+    };
+  }
+
+  function startForm(agent, index) {
+    const prefix = "agent-" + index;
+    const inputsOf = inputFields(agent, prefix);
+    const files = fileField(agent, prefix);
+    const problem = alertLine();
+    const button = el("button", { type: "submit", textContent: "Start run" });
+    // A schedule has no files, so an agent that needs some runs only now.
+    const plan = planFields(prefix, agent.files !== "required", (now) => (button.textContent = now ? "Start run" : "Save schedule"));
+    const form = el("form", {}, ...inputsOf.nodes, ...files.nodes, plan.node, problem, button);
+    const send = sender();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       problem.hidden = true;
       let inputs;
       try {
-        inputs = whole ? whole.read() || {} : Object.fromEntries(fields.map(([name, f]) => [name, f.read()]).filter(([, v]) => v !== undefined));
+        inputs = inputsOf.read();
       } catch (e) {
-        problem.textContent = e.message;
-        problem.hidden = false;
+        say(problem, e.message);
         return;
       }
       const schedule = plan.read();
+      if (schedule && files.chosen()) {
+        say(problem, "A schedule cannot send files. Remove them, or run the agent now.");
+        return;
+      }
       if (schedule) {
         button.disabled = true;
-        const res = await self("POST", "/agents/" + encodeURIComponent(agent.agent) + "/schedules", { schedule: schedule, timezone: timezone(), inputs: inputs });
+        const res = await self("POST", agentPath(agent, "schedules"), { schedule: schedule, timezone: timezone(), inputs: inputs });
         button.disabled = false;
         if (res.ok) {
           details.open = false;
@@ -218,24 +282,69 @@
         } else say(problem, res.error);
         return;
       }
-      const body = JSON.stringify(inputs);
-      if (!key || body !== sent) key = crypto.randomUUID();
-      sent = body;
       button.disabled = true;
-      const res = await self("POST", "/agents/" + encodeURIComponent(agent.agent) + "/runs", { inputs: inputs, dedupe_key: key });
+      const res = await withFiles(files, async (id) => {
+        const body = { inputs: inputs };
+        if (id) body.files_id = id;
+        return self("POST", agentPath(agent, "runs"), { ...body, dedupe_key: send.key(body) });
+      });
       button.disabled = false;
       if (res.ok) {
-        key = "";
+        send.done();
         location.hash = "run=" + res.data.id;
         return;
       }
-      problem.textContent = res.error;
-      const upgrade = outside(res.data.upgrade_url, "See other plans", true);
-      if (upgrade) problem.append(" ", upgrade);
-      problem.hidden = false;
+      sayRefusal(problem, res);
     });
-    const details = el("details", {}, el("summary", { textContent: "Start or schedule a run" }), form);
+    const details = el("details", {}, el("summary", { textContent: agent.files === "required" ? "Start a run" : "Start or schedule a run" }), form);
     return details;
+  }
+
+  // withFiles uploads the chosen files, then starts with them.
+  async function withFiles(files, start) {
+    const up = await files.upload();
+    if (!up.ok) return { ok: false, data: {}, error: up.error };
+    const res = await start(up.id);
+    // The upload expired: the next try sends the files again.
+    if (!res.ok && up.id && res.data.code === "agent_files_not_found") files.forget();
+    return res;
+  }
+
+  function chatForm(agent, index) {
+    const prefix = "chat-" + index;
+    const inputsOf = inputFields(agent, prefix);
+    const files = fileField(agent, prefix);
+    const message = el("textarea", { id: prefix + "-message", required: true });
+    const problem = alertLine();
+    const button = el("button", { type: "submit", textContent: "Send" });
+    const send = sender();
+    const form = el("form", {}, ...inputsOf.nodes, ...files.nodes, el("label", { htmlFor: message.id, textContent: "Your message" }), message,
+      el("p", { className: "muted", textContent: "Each message is one run." }), problem, button);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      say(problem, "");
+      let inputs;
+      try {
+        inputs = inputsOf.read();
+      } catch (e) {
+        say(problem, e.message);
+        return;
+      }
+      button.disabled = true;
+      const res = await withFiles(files, async (id) => {
+        const body = { inputs: inputs, message: message.value };
+        if (id) body.files_id = id;
+        return self("POST", agentPath(agent, "conversations"), { ...body, dedupe_key: send.key(body) });
+      });
+      button.disabled = false;
+      if (res.ok) {
+        send.done();
+        location.hash = "chat=" + res.data.id;
+        return;
+      }
+      sayRefusal(problem, res);
+    });
+    return el("details", {}, el("summary", { textContent: "Start a conversation" }), form);
   }
 
   // --- schedules --------------------------------------------------------
@@ -245,9 +354,9 @@
 
   // planFields asks when to run. read returns a cron expression, empty for
   // a run now.
-  function planFields(id, changed) {
+  function planFields(id, repeats, changed) {
     const often = el("select", { id: id + "-when" }, ...[["now", "Now"], ["hour", "Every hour"], ["day", "Every day"], ["week", "Every week"], ["month", "Every month"]]
-      .map(([value, label]) => el("option", { value: value, textContent: label })));
+      .slice(0, repeats ? undefined : 1).map(([value, label]) => el("option", { value: value, textContent: label })));
     const day = el("select", { id: id + "-day" }, ...weekdays.map((name, i) => el("option", { value: String(i), textContent: name, selected: i === 1 })));
     const date = el("input", { id: id + "-date", type: "number", min: "1", max: "28", step: "1", value: "1", required: true });
     const time = el("input", { id: id + "-time", type: "time", value: "09:00", required: true });
@@ -265,7 +374,7 @@
     often.addEventListener("change", update);
     update();
     return {
-      node: el("fieldset", {}, part(often, "When"), parts.day, parts.date, parts.time),
+      node: el("fieldset", { hidden: !repeats }, part(often, "When"), parts.day, parts.date, parts.time),
       read: () => {
         const [hour, minute] = time.value.split(":").map(Number);
         const at = minute + " " + hour;
@@ -433,6 +542,56 @@
     return form;
   }
 
+  // --- webhook ----------------------------------------------------------
+
+  const webhookEvents = [["platform_tenant.agent_run.finished", "A run finished"], ["platform_tenant.agent_schedule.paused", "A schedule was paused"],
+    ["platform_tenant.agent_limit.reached", "You reached a limit"]];
+
+  async function loadWebhook() {
+    const view = shown;
+    const res = await self("GET", "/agent-webhook");
+    if (view !== shown) return;
+    if (!res.ok && res.status !== 404) {
+      fail(res.error);
+      return;
+    }
+    $("webhook").replaceChildren(webhookForm(res.ok ? res.data : null));
+    $("webhook-section").hidden = false;
+  }
+
+  function webhookForm(stored) {
+    const input = el("input", { id: "webhook-url", type: "url", required: true, placeholder: "https://", value: stored ? stored.url : "" });
+    const boxes = webhookEvents.map(([id]) => el("input", { type: "checkbox", value: id, checked: !stored || stored.events.includes(id) }));
+    const problem = alertLine();
+    const form = el("form", {}, el("p", { className: "muted", textContent: "Each event is a signed POST request to your address. " +
+        (stored ? "Saving again makes a new signing secret; the old one stops working." : "You get its signing secret once, after you save.") }),
+      el("label", { htmlFor: input.id, textContent: "Address" }), input,
+      ...boxes.map((box, i) => el("label", { className: "check" }, box, webhookEvents[i][1])), problem,
+      el("div", { className: "buttons" }, el("button", { type: "submit", textContent: "Save" }),
+        stored ? el("button", { type: "button", className: "quiet", textContent: "Remove", onclick: async () => {
+          const res = await self("DELETE", "/agent-webhook");
+          if (res.ok) loadWebhook();
+          else say(problem, res.error);
+        } }) : null));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      say(problem, "");
+      const events = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!events.length) {
+        say(problem, "Choose at least one event.");
+        return;
+      }
+      const res = await self("PUT", "/agent-webhook", { url: input.value.trim(), events: events });
+      if (!res.ok) {
+        say(problem, res.error);
+        return;
+      }
+      $("webhook").replaceChildren(el("p", { textContent: "Saved. Copy the signing secret now; it is not shown again." }), el("pre", { textContent: res.data.secret }),
+        el("button", { type: "button", className: "quiet", textContent: "I stored it", onclick: loadWebhook }));
+    });
+    return form;
+  }
+
   // --- home -------------------------------------------------------------
 
   function priceLines(pricing) {
@@ -448,18 +607,20 @@
     if (typeof agent.max_runs_per_day === "number") lines.push("Up to " + agent.max_runs_per_day + " runs a day");
     if (typeof agent.max_concurrent === "number") lines.push("Up to " + agent.max_concurrent + " at once");
     if (agent.model_key === "customer") lines.push("Runs on your own model key");
+    const ready = agent.can_start && may("run") && !(agent.needs_connections || []).length;
     return el("section", { className: "card" }, el("h3", { textContent: agent.title }),
       agent.description ? el("p", { className: "text", textContent: agent.description }) : null,
       el("p", { className: "muted", textContent: lines.join(" · ") }),
       (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account above to use this agent." })
-        : agent.can_start && may("run") ? startForm(agent, index) : null);
+        : null,
+      ready && agent.chat ? chatForm(agent, index) : null, ready ? startForm(agent, index) : null);
   }
 
   function runRow(run) {
     const badge = el("span");
     stateBadge(badge, run);
     return el("li", {}, el("div", { className: "row" }, el("a", { href: "#run=" + run.id, textContent: run.title || run.agent }), badge),
-      el("span", { className: "muted", textContent: [when(run.queued_at), run.scheduled ? "Scheduled" : "", cost(run)].filter(Boolean).join(" · ") }));
+      el("span", { className: "muted", textContent: [when(run.queued_at), run.scheduled ? "Scheduled" : "", run.conversation_id ? "Conversation" : "", cost(run)].filter(Boolean).join(" · ") }));
   }
 
   async function loadRuns(before) {
@@ -475,6 +636,28 @@
     else $("runs").replaceChildren(...(rows.length ? rows : [el("li", { className: "muted", textContent: "No runs yet." })]));
     $("more").hidden = !res.data.next_before;
     $("more").onclick = () => loadRuns(res.data.next_before);
+  }
+
+  function chatRow(chat) {
+    return el("li", {}, el("div", { className: "row" }, el("a", { href: "#chat=" + chat.id, textContent: chat.title }),
+      el("span", { className: "state", textContent: chat.state === "working" ? "Answering" : "Open" })),
+      el("span", { className: "muted", textContent: when(chat.last_message_at || chat.created_at) }));
+  }
+
+  async function loadChats(before) {
+    const view = shown;
+    const res = await self("GET", "/agent-conversations?limit=10" + (before ? "&before=" + encodeURIComponent(before) : ""));
+    if (view !== shown) return;
+    if (!res.ok) {
+      fail(res.error);
+      return;
+    }
+    const rows = res.data.items.map(chatRow);
+    if (before) $("chats").append(...rows);
+    else $("chats").replaceChildren(...rows);
+    if (!before) $("chats-section").hidden = rows.length === 0;
+    $("more-chats").hidden = !res.data.next_before;
+    $("more-chats").onclick = () => loadChats(res.data.next_before);
   }
 
   function drawUsage(usage) {
@@ -537,9 +720,11 @@
     $("agents").replaceChildren(...(cards.length ? cards : [el("p", { className: "card muted", textContent: "Your plan has no agents." })]));
     show("home");
     loadRuns("");
+    loadChats("");
     loadConnections();
     loadSchedules();
     if (may("run")) loadEmail();
+    if (may("run")) loadWebhook();
     if (may("keys")) loadKeys();
   }
 
@@ -665,6 +850,7 @@
       stateBadge($("run-state"), run);
       facts($("run-facts"), [["Requested", when(run.queued_at)], run.started_at && ["Started", when(run.started_at)],
         run.finished_at && ["Finished", when(run.finished_at)], cost(run) && ["Charge", cost(run)]]);
+      if (run.conversation_id) $("run-facts").append(el("dt", { textContent: "Conversation" }), el("dd", {}, el("a", { href: "#chat=" + run.conversation_id, textContent: "Open" })));
       $("cancel").hidden = finished(run) || !run.started_by_customer || Boolean(run.cancel_requested_at) || !may("run");
       $("cancel").onclick = async () => {
         $("cancel").disabled = true;
@@ -675,6 +861,7 @@
         else fail(res.error);
       };
       if (run.inputs) $("inputs").textContent = text(run.inputs);
+      $("sent-files").replaceChildren(...(run.files || []).map((f) => el("li", { textContent: f.name + " (" + f.size.toLocaleString() + " bytes)" })));
       $("inputs-section").hidden = !run.inputs;
     }
 
@@ -692,14 +879,167 @@
     await refresh();
   }
 
+  // --- one conversation -------------------------------------------------
+
+  const messageStates = { queued: "Waiting", working: "Answering", failed: "No answer", cancelled: "Cancelled" };
+
+  function messageItem(message) {
+    const mine = message.role === "user";
+    const notes = [when(message.created_at)];
+    if (mine && messageStates[message.state]) notes.push(messageStates[message.state]);
+    if (message.error) notes.push(message.error.message);
+    if (message.truncated) notes.push("Shortened");
+    return el("li", { className: mine ? "user" : "agent" }, message.content || (mine ? "" : "The agent sent no text."),
+      el("span", { className: "muted" }, notes.join(" · "), " ", !mine && message.run_id ? el("a", { href: "#run=" + message.run_id, textContent: "Details" }) : null));
+  }
+
+  async function showChat(id) {
+    const view = ++shown;
+    clearTimeout(timer);
+    fail("");
+    say($("chat-problem"), "");
+    $("messages").replaceChildren();
+    $("chat-approvals").replaceChildren();
+    for (const part of ["composer", "chat-stop", "chat-delete"]) $(part).hidden = true;
+    const drawn = new Map(); // the messages on the page, by seq
+    const draft = el("li", { className: "agent" });
+    const send = sender();
+    let settled = 0; // every message up to here is final
+    let seen = "";
+    let waiting = "";
+    let busy = false;
+    let again = false;
+
+    // One load at a time, as on a run's page.
+    async function refresh() {
+      if (view !== shown) return;
+      again = true;
+      if (busy) return;
+      busy = true;
+      try {
+        while (again && view === shown) {
+          again = false;
+          clearTimeout(timer);
+          await load();
+        }
+      } finally {
+        busy = false;
+      }
+    }
+
+    async function load() {
+      const res = await self("GET", chatPath(id));
+      if (view !== shown) return;
+      if (!res.ok) {
+        fail(res.error);
+        if (res.status !== 404) timer = setTimeout(refresh, pollMs * 3);
+        return;
+      }
+      fail("");
+      const chat = res.data;
+      const working = chat.state === "working";
+      $("chat-title").textContent = chat.title;
+      $("chat-state").textContent = working ? "Answering" : "Your turn";
+      $("composer").hidden = $("chat-delete").hidden = !may("run");
+      $("chat-stop").hidden = !working;
+      $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + " unless you write again.";
+      show("chat");
+      const now = [chat.messages, chat.state, chat.run_id].join();
+      if (now !== seen && (await loadMessages())) seen = now;
+      if (view !== shown) return;
+      drawDraft(chat.draft);
+      if (may("approve")) await drawApprovals(chat.run_id);
+      if (view === shown && (working || now !== seen)) timer = setTimeout(refresh, pollMs / 2);
+    }
+
+    async function loadMessages() {
+      let after = settled;
+      while (view === shown) {
+        const res = await self("GET", chatPath(id) + "/messages?limit=100&after=" + after);
+        if (view !== shown || !res.ok) return false;
+        for (const message of res.data.items) {
+          const node = messageItem(message);
+          const old = drawn.get(message.seq);
+          if (old) old.replaceWith(node);
+          else $("messages").append(node);
+          drawn.set(message.seq, node);
+          const open = message.state === "queued" || message.state === "working";
+          if (!open && message.seq === settled + 1) settled = message.seq;
+        }
+        if (!res.data.next_after) break;
+        after = res.data.next_after;
+      }
+      return true;
+    }
+
+    function drawDraft(content) {
+      draft.textContent = content || "";
+      if (content) $("messages").append(draft);
+      else draft.remove();
+    }
+
+    async function drawApprovals(run) {
+      let open = [];
+      if (run) {
+        const res = await self("GET", runPath(run) + "/approvals");
+        if (view !== shown || !res.ok) return;
+        open = res.data.items.filter((a) => a.state === "pending");
+      }
+      // Redrawing would take the button from under a click.
+      const now = open.map((a) => a.id).join();
+      if (now === waiting) return;
+      waiting = now;
+      $("chat-approvals").replaceChildren(...(open.length ? [el("h3", { textContent: "Needs your decision" }),
+        el("p", { className: "muted", textContent: "The agent wrote these requests. Read what it asks to do before you approve." })] : []), ...open.map((a) => approvalCard(run, a, refresh)));
+    }
+
+    $("composer").onsubmit = async (event) => {
+      event.preventDefault();
+      const body = { message: $("message").value };
+      if (!body.message.trim()) return;
+      say($("chat-problem"), "");
+      const button = $("composer").querySelector("button[type=submit]");
+      button.disabled = true;
+      const res = await self("POST", chatPath(id) + "/messages", { ...body, dedupe_key: send.key(body) });
+      button.disabled = false;
+      if (view !== shown) return;
+      if (!res.ok) {
+        sayRefusal($("chat-problem"), res);
+        return;
+      }
+      send.done();
+      $("message").value = "";
+      refresh();
+    };
+    $("message").onkeydown = (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) $("composer").requestSubmit();
+    };
+    const act = async (button, method, path, done) => {
+      button.disabled = true;
+      const res = await self(method, path);
+      button.disabled = false;
+      if (view !== shown) return;
+      if (res.ok) done();
+      else say($("chat-problem"), res.error);
+    };
+    $("chat-stop").onclick = () => act($("chat-stop"), "POST", chatPath(id) + "/stop", refresh);
+    $("chat-delete").onclick = () => act($("chat-delete"), "DELETE", chatPath(id), () => (location.hash = ""));
+
+    $("message").value = "";
+    await refresh();
+  }
+
   // --- the session ------------------------------------------------------
 
   function route() {
     if (takeLink()) return;
     if (!session) return;
-    const run = new URLSearchParams(location.hash.slice(1)).get("run");
-    if (run) say($("notice"), "");
+    const at = new URLSearchParams(location.hash.slice(1));
+    const run = at.get("run");
+    const chat = at.get("chat");
+    if (run || chat) say($("notice"), "");
     if (run) showRun(run);
+    else if (chat) showChat(chat);
     else home();
   }
 

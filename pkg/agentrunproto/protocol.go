@@ -181,6 +181,11 @@ type Request struct {
 // CheckoutDir is where a checkout lands, under the input directory.
 const CheckoutDir = "repo"
 
+// CustomerFilesDir is the folder in it that holds what a platform tenant sent
+// along. A folder of their own keeps a file named like a harness's settings
+// from being read as such.
+const CustomerFilesDir = "files"
+
 // Validate applies the guest-boundary checks; both sides call it.
 func (r Request) Validate() error {
 	switch {

@@ -253,6 +253,12 @@ gregale agent rollout rollback pr-triage   # all runs to the old version
 - An agent's first version, and a version that took all runs before, take all
   runs at once.
 
+## Sell the agent
+
+An `offer` block sells the agent to your [platform tenants](platform-tenants.md)
+at a price you set. See [Sell an agent to your
+customers](sell-agents.md#keep-the-offer-in-your-repository).
+
 ## Check the result
 
 ```yaml

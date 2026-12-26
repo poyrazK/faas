@@ -74,6 +74,29 @@ Each customer's first three runs cost nothing. They do not use the runs its
 plan includes, and a run that fails does not use one up. To let people try the
 agent before they pay, add it to your free plan too.
 
+### Take files
+
+```sh
+gregale agent offer set contract-review --files required
+```
+
+The customer sends up to 10 files, 25 MB together, with a run. The agent finds
+them in `/input/repo/files`, and Gregale adds their names to the prompt. Use
+`--files optional` when a run can do without them. Files are deleted 24 hours
+after their last use. A scheduled run cannot have files.
+
+### Let customers chat
+
+```sh
+gregale agent offer set contract-review --chat
+```
+
+A customer can then hold a conversation with the agent on its page. **Each
+message is one run**, with the same price, limits and approvals. Files go with
+the first message and stay for the whole conversation. A conversation ends 30
+days after its last message. Hosted conversations must be enabled for your
+account.
+
 ### Work on the customer's own accounts
 
 If the agent uses [connections](agent-run-tools.md), name the accounts and the
@@ -87,6 +110,42 @@ gregale agent offer link create --tenant "$TENANT_ID" --allow run,connect
 
 Register your OAuth client for each provider first. A customer connects each
 provider once, for all your agents.
+
+### Keep the offer in your repository
+
+If your agent is in [`gregale.yaml`](agents-as-code.md), put its offer there
+too. A deploy checks it. Once the release is live, the offer changes with the
+agent, and a rollback brings the old offer back:
+
+```yaml
+agents:
+  - name: contract-review
+    # harness, prompt, ...
+    offer:
+      title: Contract review
+      price_usd: 2.50
+      customer_start: true
+      trial_runs: 3
+      files: required
+      chat: true
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          focus: { type: string, title: What to look for }
+```
+
+For usage pricing, replace `price_usd`:
+
+```yaml
+      usage:
+        compute_usd_per_gb_hour: 0.10
+        ai_markup_percent: 20
+        charge_failed_runs: false
+```
+
+`gregale agent offer set` cannot change such an offer. A release without the
+block withdraws the offer. Plans, limits and the page stay outside the file.
 
 ## 3. Open the customer's page
 
@@ -138,6 +197,18 @@ gregale agent offer schedule delete <schedule-id> --tenant "$TENANT_ID"
 Scheduled runs count toward the customer's limits. A schedule pauses after
 three starts in a row that were refused, or five failed runs in a row.
 
+### Send events to other systems
+
+[Account webhooks](webhooks.md) tell you when a customer's run finishes
+(`agent_run.finished`), when a schedule pauses by itself
+(`agent_schedule.paused`), and when a customer reaches a daily or monthly
+limit (`agent_customer_limit.reached`, once per period).
+
+A customer can set one webhook of its own on the page. It gets the same three
+events about itself, with the result of a run but nothing about your costs. You
+see it with the tenant's other webhooks and can delete it there. It does not
+count toward your webhook limit.
+
 ### Build your own page
 
 To build your own page instead, give the customer a
@@ -146,7 +217,7 @@ To build your own page instead, give the customer a
 | Scope | Allows |
 |---|---|
 | `platform_tenant:agents:read` | See agents, runs, results and charges |
-| `platform_tenant:agents:run` | Start and schedule runs, and cancel the ones it started |
+| `platform_tenant:agents:run` | Start and schedule runs, send files and messages, set its webhook, and cancel the runs it started |
 | `platform_tenant:agents:approve` | Decide the tool calls you left to the customer |
 | `platform_tenant:agents:keys` | Store its own model key |
 
@@ -154,6 +225,13 @@ To build your own page instead, give the customer a
 curl -fsS -X POST https://api.gregale.dev/v1/platform-tenant-self/agents/contract-review/runs \
   -H "Authorization: Bearer $TENANT_TOKEN" -H 'Content-Type: application/json' \
   -d '{"inputs": {"contract": "..."}, "dedupe_key": "contract-42"}'
+```
+
+To send files, upload them first and name the upload in `files_id`:
+
+```sh
+curl -fsS -X POST https://api.gregale.dev/v1/platform-tenant-self/agents/contract-review/files \
+  -H "Authorization: Bearer $TENANT_TOKEN" -F file=@contract.pdf
 ```
 
 Your backend can also start a run for a customer: send `"tenant"` with

@@ -8,6 +8,7 @@
 
 -- +goose Up
 SET lock_timeout = '5s';
+SET statement_timeout = 0;
 -- customer_owned: the tenant set the receiver itself. It has one, which takes
 -- none of the seller's webhook quota.
 ALTER TABLE app_webhooks ADD COLUMN IF NOT EXISTS customer_owned boolean NOT NULL DEFAULT false;
@@ -54,6 +55,8 @@ CREATE TABLE IF NOT EXISTS agent_customer_limit_events (
     CONSTRAINT agent_customer_limit_events_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS agent_customer_limit_events_account_idx ON agent_customer_limit_events (account_id, tenant_id);
+
+RESET statement_timeout;
 
 -- +goose Down
 -- Receivers that name the events keep them, and queued deliveries stay.

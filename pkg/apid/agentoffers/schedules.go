@@ -326,6 +326,7 @@ func (s *Service) startScheduled(ctx context.Context, store Store, d agentstore.
 		return runID, "", scheduleStarted
 	}
 	c := customer{s: s, acct: acct, tenantID: d.TenantID, store: store, agent: d.AgentName}
+	c.limitReached(ctx, err)
 	prob := c.startProblem(ctx, err)
 	if prob == nil {
 		s.Host.Log().Warn("agent schedules: start run", "schedule_id", d.ID, "err", err)

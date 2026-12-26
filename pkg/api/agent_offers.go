@@ -109,7 +109,7 @@ type AgentOfferRequest struct {
 	// customer connects them before it starts the agent.
 	Connections []AgentOfferConnection `json:"connections,omitempty"`
 	// Files is none (the default), optional or required: whether a customer
-	// sends files along, which the run finds in /input/repo.
+	// sends files along, which the run finds in /input/repo/files.
 	Files string `json:"files,omitempty"`
 	// Chat lets customers hold conversations with the agent. Each message is
 	// one run, and is charged as one.

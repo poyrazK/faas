@@ -39,6 +39,10 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
 		}
+		if agent.Spec.Offer, prob = h.deployedOffer(ctx, acct, &m.Agents[i]); prob != nil {
+			prob.Detail = fmt.Sprintf("agents.%s.offer: %s", m.Agents[i].Name, prob.Detail)
+			return nil, prob
+		}
 		declared = append(declared, agent)
 	}
 	target.AccountID = acct.ID
@@ -51,6 +55,26 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 		return nil, h.problem(acct, "agent.deploy", err)
 	}
 	return raw, nil
+}
+
+// deployedOffer checks how the agent is sold; nil when it is not
+// (ADR-20261222164500 amendment 9).
+func (h *Handler) deployedOffer(ctx context.Context, acct state.Account, a *gregalemanifest.AgentConfig) (*agentstore.OfferSpec, *api.Problem) {
+	if a.Offer == nil {
+		return nil, nil
+	}
+	if h.CheckOffer == nil {
+		return nil, api.ErrValidation("agent offers are not available on this account yet; remove the block")
+	}
+	in, err := a.Offer.Request()
+	if err != nil {
+		return nil, api.ErrValidation(err.Error())
+	}
+	spec, prob := h.CheckOffer(ctx, acct, a.Name, in)
+	if prob != nil {
+		return nil, prob
+	}
+	return &spec, nil
 }
 
 // deployedAgent validates one declared agent as the API validates a version.

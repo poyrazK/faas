@@ -41,6 +41,7 @@ func TestValidPlatformTenantWebhookFilter(t *testing.T) {
 			state.PlatformTenantSurfaceCertificateChangedEvent, state.PlatformTenantSurfaceDeploymentChangedEvent,
 			state.PlatformTenantCustomerLinkedEvent, state.PlatformTenantCustomerOffboardedEvent,
 			state.PlatformTenantReconciliationAppliedEvent}, valid: true},
+		{name: "customer agent events", events: api.CustomerAgentWebhookEvents, valid: true},
 		{name: "empty", events: []string{}, valid: false},
 		{name: "unknown", events: []string{"platform_tenant.hostname.failed"}, valid: false},
 		{name: "duplicate", events: []string{state.PlatformTenantHostnameVerifiedEvent, state.PlatformTenantHostnameVerifiedEvent}, valid: false},

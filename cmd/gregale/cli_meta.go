@@ -7404,6 +7404,8 @@ var cliCommands = []cliCommand{
 						{Name: "input-schema", Short: "JSON Schema file of the inputs a customer sends", Value: "FILE"},
 						{Name: "customer-start", Short: "let customers whose plan lists the agent start runs", Bool: true},
 						{Name: "trial-runs", Short: "runs each customer gets free, once; 0 for none", Value: "N"},
+						{Name: "files", Short: "whether customers send files with a run", Value: "WHEN", ClosedSet: []string{"none", "optional", "required"}},
+						{Name: "chat", Short: "let customers hold conversations; each message is one run", Bool: true},
 						{Name: "connect", Short: "account a customer connects first, as provider:scope,scope; repeatable, or none", Value: "ACCOUNT"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},

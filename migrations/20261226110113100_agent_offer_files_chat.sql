@@ -8,6 +8,7 @@
 
 -- +goose Up
 SET lock_timeout = '5s';
+SET statement_timeout = 0;
 -- One upload: the files as one archive in the run input store. apid is the
 -- only writer. account_id and tenant_id have no foreign key: a row must
 -- outlive both until the sweep has removed the stored archive.
@@ -72,6 +73,8 @@ ALTER TABLE agent_conversations
     ADD COLUMN IF NOT EXISTS customer_files_id uuid;
 DROP INDEX CONCURRENTLY IF EXISTS agent_conversations_customer_files_idx;
 CREATE INDEX CONCURRENTLY agent_conversations_customer_files_idx ON agent_conversations (customer_files_id) WHERE customer_files_id IS NOT NULL;
+
+RESET statement_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';

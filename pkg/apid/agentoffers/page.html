@@ -43,6 +43,11 @@
       <h2>Agents</h2>
       <div id="agents"></div>
     </section>
+    <section id="chats-section" class="card" hidden>
+      <h2>Conversations</h2>
+      <ul id="chats" class="runs"></ul>
+      <button id="more-chats" type="button" class="quiet" hidden>Show older conversations</button>
+    </section>
     <section id="schedules-section" class="card" hidden>
       <h2>Schedules</h2>
       <ul id="schedules" class="runs"></ul>
@@ -55,6 +60,10 @@
     <section id="email-section" class="card" hidden>
       <h2>Email me when a run finishes</h2>
       <div id="email"></div>
+    </section>
+    <section id="webhook-section" class="card" hidden>
+      <h2>Send events to your system</h2>
+      <div id="webhook"></div>
     </section>
     <section id="keys-section" class="card" hidden>
       <h2>Your model keys</h2>
@@ -86,10 +95,35 @@
     <section id="inputs-section" class="card" hidden>
       <h2>What you sent</h2>
       <pre id="inputs"></pre>
+      <ul id="sent-files"></ul>
     </section>
     <section class="card">
       <h2>Progress</h2>
       <ol id="events" class="events"></ol>
+    </section>
+  </div>
+
+  <div id="chat" hidden>
+    <p><a href="#">Back to your agents</a></p>
+    <section class="card">
+      <div class="row">
+        <h2 id="chat-title"></h2>
+        <span id="chat-state" class="state" role="status"></span>
+      </div>
+      <ol id="messages" class="messages" aria-live="polite"></ol>
+      <div id="chat-approvals"></div>
+      <form id="composer" hidden>
+        <label for="message">Your message</label>
+        <textarea id="message" required></textarea>
+        <p class="muted">Each message is one run. Press Ctrl or ⌘ and Enter to send.</p>
+        <p id="chat-problem" class="error" role="alert" hidden></p>
+        <div class="buttons">
+          <button type="submit">Send</button>
+          <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
+        </div>
+      </form>
+      <button id="chat-delete" type="button" class="quiet" hidden>Delete conversation</button>
+      <p id="chat-ends" class="muted"></p>
     </section>
   </div>
 </main>

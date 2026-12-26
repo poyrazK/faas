@@ -246,7 +246,7 @@ func conversationJSON(c agentstore.Conversation) api.AgentConversation {
 }
 
 func messageJSON(m agentstore.Message) api.AgentConversationMessage {
-	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: messageState(m), Content: m.Content, Truncated: m.Truncated,
+	out := api.AgentConversationMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated,
 		ReplyTo: m.ReplyTo, RunID: m.RunID, CreatedAt: m.CreatedAt}
 	switch {
 	case m.ErrorCode != "" && m.ErrorCode != agentstore.StateCancelled:
@@ -263,28 +263,17 @@ func messageJSON(m agentstore.Message) api.AgentConversationMessage {
 
 // refusedMessages explain why a waiting message got no turn.
 var refusedMessages = map[string]string{
-	"limit_reached":        "the account reached an agent run limit of its plan before the message's turn came",
-	"spend_cap_reached":    "the account reached its monthly spend cap before the message's turn came",
-	"agent_not_found":      "the agent was deleted before the message's turn came",
-	"offer_unavailable":    "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
-	"tenant_inactive":      "the tenant was suspended before the message's turn came",
-	"checkout_unavailable": "the GitHub installation of the conversation's repository is gone",
-}
-
-func messageState(m agentstore.Message) string {
-	switch {
-	case m.ErrorCode == agentstore.StateCancelled || m.RunState == agentstore.StateCancelled:
-		return api.AgentMessageCancelled
-	case m.ErrorCode != "":
-		return api.AgentMessageFailed
-	case m.RunID == "":
-		return api.AgentMessageQueued
-	case m.RunState == agentstore.StateSucceeded:
-		return api.AgentMessageDone
-	case agentstore.Run{State: m.RunState}.Terminal():
-		return api.AgentMessageFailed
-	}
-	return api.AgentMessageWorking
+	"limit_reached":          "the account reached an agent run limit of its plan before the message's turn came",
+	"spend_cap_reached":      "the account reached its monthly spend cap before the message's turn came",
+	"agent_not_found":        "the agent was deleted before the message's turn came",
+	"offer_unavailable":      "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",
+	"tenant_inactive":        "the tenant was suspended before the message's turn came",
+	"customer_limit_reached": "the tenant reached one of its limits before the message's turn came",
+	"connection_required":    "the tenant has not connected an account the agent works on",
+	"spend_held":             "the tenant reached its spend cap or has an overdue invoice",
+	"starts_paused":          "the tenant's new runs are paused",
+	"files_missing":          "the files the tenant sent are gone",
+	"checkout_unavailable":   "the GitHub installation of the conversation's repository is gone",
 }
 
 // conversationStore is the store, or one that has no conversations.
@@ -327,6 +316,9 @@ func conversationProblem(err error) *api.Problem {
 	case errors.Is(err, agentstore.ErrConversationNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentConversationNotFound, "Conversation not found",
 			fmt.Sprintf("the account has no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
+	case errors.Is(err, agentstore.ErrCustomerConversation):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Customer's conversation",
+			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send one")
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
 			fmt.Sprintf("a conversation holds at most %d messages, replies included; start another", api.AgentConversationMessagesMax))

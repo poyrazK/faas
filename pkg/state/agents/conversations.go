@@ -56,6 +56,8 @@ type Conversation struct {
 	// else sends messages. CustomerFilesID is the upload it sent along.
 	CustomerStarted bool
 	CustomerFilesID string
+	// Title is what the agent's customers read, or its name.
+	Title string
 
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
@@ -76,6 +78,23 @@ type Message struct {
 	OutcomeMessage string
 	ReplyTo        int64 // the message a reply answers
 	CreatedAt      time.Time
+}
+
+// State is the message's state as the API names it.
+func (m Message) State() string {
+	switch {
+	case m.ErrorCode == StateCancelled || m.RunState == StateCancelled:
+		return api.AgentMessageCancelled
+	case m.ErrorCode != "":
+		return api.AgentMessageFailed
+	case m.RunID == "":
+		return api.AgentMessageQueued
+	case m.RunState == StateSucceeded:
+		return api.AgentMessageDone
+	case Run{State: m.RunState}.Terminal():
+		return api.AgentMessageFailed
+	}
+	return api.AgentMessageWorking
 }
 
 // Reply is what a run's harness answered.
@@ -491,7 +510,7 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
-		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
+		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID = row.LastRunID
 	}

@@ -2,6 +2,7 @@ package agentoffers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,9 @@ import (
 type CustomerStore interface {
 	CustomerAgents(ctx context.Context, accountID, tenantID string) ([]agentstore.CustomerAgent, error)
 	CustomerUsage(ctx context.Context, accountID, tenantID string) (agentstore.CustomerUsage, error)
-	AdmitCustomerRun(ctx context.Context, accountID, tenantID, agent, dedupeKey string, inputs json.RawMessage, plan api.Plan,
-		checkInputs func(schema string) error) (agentstore.CustomerRun, bool, error)
+	AdmitCustomerRun(ctx context.Context, accountID, tenantID string, in agentstore.NewCustomerRun, plan api.Plan) (agentstore.CustomerRun, bool, error)
+	RecordCustomerLimit(ctx context.Context, accountID, tenantID, agent string, refusal error) error
+	PruneCustomerLimits(ctx context.Context) error
 	CustomerRun(ctx context.Context, accountID, tenantID, runID string) (agentstore.CustomerRun, error)
 	CustomerRuns(ctx context.Context, accountID, tenantID, agent, before string, limit int) ([]agentstore.CustomerRun, error)
 	CancelCustomerRun(ctx context.Context, accountID, tenantID, runID string) (agentstore.CustomerRun, error)
@@ -106,7 +108,7 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 		item := api.CustomerAgent{Agent: a.AgentName, Title: a.Title, Description: a.Description,
 			Pricing: customerPricing(a), ModelKey: a.ModelKey, CanStart: a.CanStart,
 			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent,
-			TrialRunsLeft: a.TrialRunsLeft}
+			TrialRunsLeft: a.TrialRunsLeft, Files: cmp.Or(a.Files, api.AgentOfferFilesNone), Chat: a.Chat && s.Host.ChatOn(acct)}
 		if a.InputSchema != "" {
 			item.InputSchema = json.RawMessage(a.InputSchema)
 		}
@@ -165,9 +167,10 @@ func (s *Service) CreateSelfRun(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, prob)
 		return
 	}
-	run, existing, err := c.store.AdmitCustomerRun(r.Context(), acct.ID, c.tenantID, r.PathValue("agent"), body.DedupeKey, inputs, acct.Plan,
-		func(schema string) error { return checkInputs(schema, inputs) })
+	run, existing, err := c.store.AdmitCustomerRun(r.Context(), acct.ID, c.tenantID, agentstore.NewCustomerRun{Agent: c.agent, DedupeKey: body.DedupeKey,
+		Inputs: inputs, FilesID: body.FilesID, CheckInputs: func(schema string) error { return checkInputs(schema, inputs) }}, acct.Plan)
 	if err != nil {
+		c.limitReached(r.Context(), err)
 		c.fail(r.Context(), "customer_agent_run.create", err)
 		return
 	}
@@ -177,6 +180,14 @@ func (s *Service) CreateSelfRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	s.Host.Audit(r.Context(), "agent_run.created", acct.ID, map[string]any{"run_id": run.ID, "agent": run.AgentName, "tenant_id": c.tenantID, "by": "tenant"})
 	c.write(http.StatusAccepted, customerRunJSON(run))
+}
+
+// limitReached tells the seller and the customer over webhooks that a limit
+// refused a run. The refusal stands whether or not that works.
+func (c customer) limitReached(ctx context.Context, refusal error) {
+	if err := c.store.RecordCustomerLimit(ctx, c.acct.ID, c.tenantID, c.agent, refusal); err != nil {
+		c.s.Host.Log().Warn("agent offers: announce a reached limit", "account_id", c.acct.ID, "tenant_id", c.tenantID, "err", err)
+	}
 }
 
 // customerInputs checks the parts of a start that need no offer. It returns
@@ -438,7 +449,7 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 
 func customerRunJSON(run agentstore.CustomerRun) api.CustomerAgentRun {
 	out := api.CustomerAgentRun{ID: run.ID, Agent: run.AgentName, Title: run.Title, State: agentstore.CustomerRunState(run.State, run.OutcomeCode),
-		StartedByCustomer: run.CustomerStarted, Scheduled: run.Scheduled, Inputs: run.Inputs, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
+		StartedByCustomer: run.CustomerStarted, Scheduled: run.Scheduled, Inputs: run.Inputs, Files: filesJSON(run.Files), ConversationID: run.ConversationID, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
 		QueuedAt: run.QueuedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
 	if ch := run.Charge; ch != nil {
 		out.Charge = &api.CustomerAgentRunCharge{AmountMillicents: ch.AmountMillicents, Reason: ch.Reason, Waived: ch.Waived}
@@ -513,6 +524,12 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 	switch {
 	case errors.Is(err, agentstore.ErrScheduleNotFound):
 		return refuse(http.StatusNotFound, api.CodeAgentScheduleNotFound, "Schedule not found", "you have no such schedule")
+	case errors.Is(err, agentstore.ErrConversationNotFound):
+		return refuse(http.StatusNotFound, api.CodeAgentConversationNotFound, "Conversation not found",
+			fmt.Sprintf("you have no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
+	case errors.Is(err, agentstore.ErrConversationFull):
+		return refuse(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
+			fmt.Sprintf("a conversation holds at most %d messages, replies included; start another", api.AgentConversationMessagesMax))
 	case errors.Is(err, agentstore.ErrEmailNotFound):
 		return refuse(http.StatusNotFound, api.CodeAgentEmailNotFound, "No email address", "you set no address for run emails")
 	case errors.Is(err, agentstore.ErrBeforeNotFound):
@@ -567,6 +584,14 @@ func (c customer) startProblem(ctx context.Context, err error) *api.Problem {
 		return api.NewProblem(http.StatusPaymentRequired, api.CodeAgentSpendHeld, "Spending on hold", "you reached your spend cap or have an overdue invoice")
 	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Account not active", "your account is suspended")
+	case errors.Is(err, agentstore.ErrCustomerFilesOff):
+		return filesInvalid(http.StatusConflict, "the agent takes no files")
+	case errors.Is(err, agentstore.ErrCustomerFilesRequired):
+		return filesInvalid(http.StatusUnprocessableEntity, "the agent needs files; upload them and name the upload in files_id")
+	case errors.Is(err, agentstore.ErrCustomerFilesNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentFilesNotFound, "Upload not found", "you have no such upload, or it expired; upload the files again")
+	case errors.Is(err, agentstore.ErrCustomerChatOff):
+		return chatOff("this agent is not offered for conversations; start a run instead")
 	case errors.Is(err, agentstore.ErrCustomerStartOff), errors.Is(err, agentstore.ErrOfferNotFound):
 		return offerNotFound()
 	case errors.Is(err, agentstore.ErrNotFound) && c.agent != "":

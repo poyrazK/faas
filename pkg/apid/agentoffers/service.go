@@ -6,10 +6,12 @@
 package agentoffers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -54,6 +56,9 @@ type Store interface {
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
 	ScheduleStore
+	FileStore
+	ChatStore
+	ManagedStore
 	EmailStore
 	CustomerStore
 }
@@ -91,6 +96,17 @@ type Host interface {
 	// OffersOn reports whether the account may use agent offers now, for
 	// work that no request started.
 	OffersOn(acct state.Account) bool
+	// ChatOn reports whether the account's agents can hold conversations.
+	ChatOn(acct state.Account) bool
+	// StoreRunFiles stores an archive as a run's input drive, and
+	// RemoveRunFiles deletes it.
+	StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error
+	RemoveRunFiles(ctx context.Context, accountID, digest string) error
+	// Webhooks is nil on a host without them.
+	Webhooks() state.CustomerAgentWebhookStore
+	// CheckWebhookURL refuses an address deliveries may not go to.
+	CheckWebhookURL(ctx context.Context, rawURL string) *api.Problem
+	SealWebhookSecret(secret string) ([]byte, *api.Problem)
 	// Connections is nil while tenant connections are switched off.
 	Connections() Connections
 	// SellerPages is nil on a host without one.
@@ -126,7 +142,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !httpkit.DecodeJSONLimit(w, r, &body, offerMaxBytes) {
 		return
 	}
-	spec, prob := offerSpec(body)
+	spec, prob := OfferSpec(body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -144,13 +160,14 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
 		"pricing_model": offer.PricingModel, "price_millicents": offer.PriceMillicents, "ai_markup_basis_points": offer.AIMarkupBasisPoints,
 		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns, "model_key": offer.ModelKey,
-		"trial_runs": offer.TrialRuns})
+		"trial_runs": offer.TrialRuns, "files": offer.Files, "chat": offer.Chat})
 	out := offerJSON(offer)
 	out.Warnings = append(priceWarnings(offer, version, acct.Plan), warnings...)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
-func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+// OfferSpec checks an offer as far as its text alone allows.
+func OfferSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
 	spec := agentstore.OfferSpec{Title: strings.TrimSpace(body.Title), Description: strings.TrimSpace(body.Description), PricingModel: body.Pricing.Model}
 	if n := utf8.RuneCountInString(spec.Title); n < 1 || n > offerTitleMax {
 		return spec, api.ErrValidation(fmt.Sprintf("title must be 1 to %d characters", offerTitleMax))
@@ -190,8 +207,29 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 		return spec, api.ErrValidation(fmt.Sprintf("trial_runs must be 0 to %d", api.AgentOfferTrialRunsMax))
 	}
 	spec.TrialRuns = body.TrialRuns
+	if prob := offerWays(body, &spec); prob != nil {
+		return spec, prob
+	}
 	spec.Connections, prob = offerConnections(body.Connections)
 	return spec, prob
+}
+
+// offerWays checks what customers may do besides starting runs.
+func offerWays(body api.AgentOfferRequest, spec *agentstore.OfferSpec) *api.Problem {
+	spec.Files, spec.Chat = cmp.Or(body.Files, api.AgentOfferFilesNone), body.Chat
+	switch spec.Files {
+	case api.AgentOfferFilesNone:
+	case api.AgentOfferFilesOptional, api.AgentOfferFilesRequired:
+		if !body.CustomerStart {
+			return api.ErrValidation("files needs customer_start: customers send files with the runs they start")
+		}
+	default:
+		return api.ErrValidation("files must be none, optional or required")
+	}
+	if spec.Chat && !body.CustomerStart {
+		return api.ErrValidation("chat needs customer_start: each message a customer sends starts a run")
+	}
+	return nil
 }
 
 // offerPricing checks the pricing against its model. A field of the other
@@ -475,7 +513,11 @@ func (s *Service) fail(w http.ResponseWriter, acct state.Account, operation stri
 
 func (s *Service) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
+	var managed *agentstore.ManagedError
 	switch {
+	case errors.As(err, &managed):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentManaged, "Offer managed by an app",
+			fmt.Sprintf("the gregale.yaml of app %q sets this offer; change it there and deploy the app", managed.App))
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):
@@ -536,10 +578,14 @@ func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
 func offerJSON(o agentstore.Offer) api.AgentOffer {
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
 		Pricing: pricingJSON(o.OfferSpec), MaxRunMillicents: o.MaxRunMillicents, ModelKey: o.ModelKey,
-		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Files: cmp.Or(o.Files, api.AgentOfferFilesNone), Chat: o.Chat, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version
+	}
+	if o.ManagedVersion != 0 {
+		version := o.ManagedVersion
+		out.ManagedVersion = &version
 	}
 	if o.InputSchema != "" {
 		out.InputSchema = json.RawMessage(o.InputSchema)

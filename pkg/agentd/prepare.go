@@ -214,5 +214,5 @@ func customerFilesNote(claim agentstore.Claim) string {
 	if err != nil { // strings always encode
 		return ""
 	}
-	return "\n\nFiles sent with this request, in /input/" + agentrunproto.CheckoutDir + ": " + string(list)
+	return "\n\nFiles sent with this request, in /input/" + agentrunproto.CheckoutDir + "/" + agentrunproto.CustomerFilesDir + ": " + string(list)
 }

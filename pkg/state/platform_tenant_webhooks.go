@@ -35,7 +35,8 @@ func ValidPlatformTenantWebhookFilter(events []string) bool {
 		case PlatformTenantStatementFinalizedEvent, PlatformTenantHostnameVerifiedEvent,
 			PlatformTenantSurfaceCertificateChangedEvent, PlatformTenantSurfaceDeploymentChangedEvent,
 			PlatformTenantCustomerLinkedEvent, PlatformTenantCustomerOffboardedEvent,
-			PlatformTenantReconciliationAppliedEvent, OperationEffectEvent:
+			PlatformTenantReconciliationAppliedEvent, OperationEffectEvent,
+			api.CustomerAgentRunFinishedWebhookEvent, api.CustomerAgentSchedulePausedWebhookEvent, api.CustomerAgentLimitWebhookEvent:
 		default:
 			return false
 		}

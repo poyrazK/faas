@@ -312,6 +312,12 @@ func applyPlatformTenantOffboardingTx(ctx context.Context, tx pgx.Tx, accountID,
 		`delete from agent_customer_schedules where account_id = $1::uuid and tenant_id = $2::uuid`,
 		`delete from agent_run_notices where account_id = $1::uuid and tenant_id = $2::uuid`,
 		`delete from agent_customer_emails where account_id = $1::uuid and tenant_id = $2::uuid`,
+		// Amendment 9: its conversations and own webhook end, and the sweep
+		// removes the files it sent.
+		`update agent_conversations set deleted_at = now() where account_id = $1::uuid and tenant_id = $2::uuid and customer_started and deleted_at is null`,
+		`update agent_customer_files set expires_at = now() where account_id = $1::uuid and tenant_id = $2::uuid and expires_at > now()`,
+		`delete from app_webhooks where account_id = $1::uuid and platform_tenant_id = $2::uuid and customer_owned`,
+		`delete from agent_customer_limit_events where account_id = $1::uuid and tenant_id = $2::uuid`,
 	} {
 		if _, err := tx.Exec(ctx, query, accountID, tenantID); err != nil {
 			return err
