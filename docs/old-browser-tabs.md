@@ -44,12 +44,18 @@ send those to the old release too, set the
 Apps on Next.js 14 or later that Gregale builds without a Dockerfile need no
 change; deploy once after turning the setting on. With your own Dockerfile,
 page data and server actions go to the current release, and files are still
-protected.
+protected. The same is true when `next` is not in the `package.json` of the
+folder you deploy, as in some monorepos.
 
 ## Limits and cost
 
 - Gregale looks in at most 3 other releases, newest first.
 - A release you rolled back or aborted is never used.
+- When the old release cannot start, because the current one uses all of
+  `--max-concurrency`, the current release answers.
+- A canary that only [chosen customers](rollouts.md#start-with-chosen-customers) get gives
+  its files only to them. A file requested without the customer's sign-in, as
+  from another domain, gets 404 until the canary reaches everyone else.
 - An old release that answers is billed while it runs, like any other
   instance.
 

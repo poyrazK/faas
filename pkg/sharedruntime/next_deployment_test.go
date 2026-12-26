@@ -25,6 +25,11 @@ func TestStampNextDeploymentID(t *testing.T) {
 	if got := out["deploy"].(map[string]any)["variables"].(map[string]any)[NextDeploymentIDEnv]; got != id {
 		t.Fatalf("deploy variable = %v", got)
 	}
+	for _, pkg := range []string{`{"dependencies":{"next":"latest"}}`, `{"dependencies":{"next":"catalog:"}}`, `{"devDependencies":{"next":"^15.1.0"}}`} {
+		if _, err := StampNextDeploymentID(plan, []byte(pkg), id); err != nil {
+			t.Errorf("%s: %v", pkg, err)
+		}
+	}
 	for name, tc := range map[string]struct {
 		plan []byte
 		pkg  string

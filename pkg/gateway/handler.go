@@ -6425,9 +6425,16 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.oldTabs != nil && browserFileRequest(r) && h.oldTabs.follows(r.Host) {
-		h.serveOldTabFile(w, r)
-		return
+	if h.oldTabs != nil {
+		file := browserFileRequest(r)
+		if (file || nextTabRequest(r)) && h.oldTabs.follows(r.Host) {
+			if file {
+				h.serveOldTabFile(w, r)
+			} else {
+				h.serveTabRequest(w, r, &oldTabRequest{})
+			}
+			return
+		}
 	}
 	h.serveRequest(w, r)
 }
@@ -7487,7 +7494,13 @@ haveApp:
 	if !app.APISandboxRun && !deploymentSmoke && asyncRule == nil && sidecarName == "" {
 		h.selectOldTabRelease(r, app, projectReleaseScope)
 	}
-	if h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil)) {
+	unpinned := r.Context()
+	refused := h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil))
+	if !refused && h.dropExpiredOldTabRelease(r, app, projectReleaseScope) {
+		*r = *r.WithContext(unpinned)
+		refused = h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, false))
+	}
+	if refused {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
@@ -10769,6 +10782,7 @@ func writeRequestWakeError(w http.ResponseWriter, r *http.Request, err error) {
 	if wakeCapacityRefusal(err) {
 		markCapacityRefused(r)
 	}
+	markOldTabRefused(r)
 	writeWakeError(w, err)
 }
 

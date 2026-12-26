@@ -16,14 +16,25 @@ const nextDeploymentIDMinMajor = 14
 // ErrNotNextBuild reports a plan or package that does not build Next.js.
 var ErrNotNextBuild = errors.New("not a Next.js build")
 
+// readsDeploymentID reports whether the app builds with a Next.js that reads
+// NextDeploymentIDEnv. A version that names no number, such as "latest" or
+// "catalog:", counts: an older Next.js ignores the variable.
+func (p nextPackage) readsDeploymentID() bool {
+	spec, ok := p.Dependencies["next"]
+	if !ok {
+		spec, ok = p.DevDependencies["next"]
+	}
+	major := nextMajor(spec)
+	return ok && (major == 0 || major >= nextDeploymentIDMinMajor)
+}
+
 // StampNextDeploymentID sets NextDeploymentIDEnv in a Railpack plan's build
 // step and in the image it deploys (ADR-20261225160000). Next compiles the
 // value into the browser's code and reads it again when the server starts,
 // and the two must agree. A value the app sets itself is kept.
 func StampNextDeploymentID(planJSON, packageJSON []byte, id string) ([]byte, error) {
 	var pkg nextPackage
-	if err := json.Unmarshal(packageJSON, &pkg); err != nil || id == "" ||
-		nextMajor(pkg.Dependencies["next"]) < nextDeploymentIDMinMajor {
+	if err := json.Unmarshal(packageJSON, &pkg); err != nil || id == "" || !pkg.readsDeploymentID() {
 		return nil, ErrNotNextBuild
 	}
 	var plan map[string]any

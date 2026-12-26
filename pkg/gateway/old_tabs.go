@@ -4,10 +4,12 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -113,6 +115,13 @@ type oldTabRequest struct {
 	appID, scope string
 	// fallback marks a retry in another release, whose miss is never sent.
 	fallback bool
+	// pinned is set when the tab's own release was chosen for the request, and
+	// refused when no instance of it could take the request.
+	pinned, refused bool
+	// current keeps a second try away from the tab's release.
+	current bool
+	// bodyRead reports that the request's body cannot be sent again.
+	bodyRead atomic.Bool
 }
 
 type oldTabRequestKey struct{}
@@ -130,6 +139,13 @@ func browserFileRequest(r *http.Request) bool {
 		return false
 	}
 	return !oldTabPinned(r)
+}
+
+// nextTabRequest reports whether a Next.js client's own request names the
+// release of its tab.
+func nextTabRequest(r *http.Request) bool {
+	return (r.Header.Get(nextDeploymentHeader) != "" || strings.Contains(r.URL.RawQuery, nextDeploymentQuery+"=")) &&
+		r.Header.Get("Upgrade") == "" && !oldTabPinned(r)
 }
 
 func oldTabPinned(r *http.Request) bool {
@@ -165,7 +181,7 @@ func (h *Handler) selectOldTabRelease(r *http.Request, app App, scope string) {
 	if tab != nil {
 		tab.appID, tab.scope = app.ID, scope
 	}
-	if oldTabPinned(r) {
+	if oldTabPinned(r) || tab != nil && tab.current {
 		return
 	}
 	id := r.Header.Get(nextDeploymentHeader)
@@ -181,6 +197,113 @@ func (h *Handler) selectOldTabRelease(r *http.Request, app App, scope string) {
 	}
 	if id = parsed.String(); slices.Contains(h.oldTabs.known(r.Context(), app.ID, scope), id) {
 		r.Header.Set(api.RevisionHeader, id)
+		if tab != nil {
+			tab.pinned = true
+		}
+	}
+}
+
+// dropExpiredOldTabRelease takes back selectOldTabRelease's choice when that
+// release stopped being reachable since the list was read, and reports
+// whether it did. The app never asked for the pin, so it gets no error.
+func (h *Handler) dropExpiredOldTabRelease(r *http.Request, app App, scope string) bool {
+	tab, _ := r.Context().Value(oldTabRequestKey{}).(*oldTabRequest)
+	if tab == nil || !tab.pinned {
+		return false
+	}
+	if _, ok := h.backend.(revisionPinResolver); !ok && h.publicRoutingPolicy == nil {
+		return false
+	}
+	if held, err := h.resolvePublicRevisionPin(r.Context(), app.ID, scope, r.Header.Get(api.RevisionHeader)); held && err == nil {
+		return false
+	}
+	r.Header.Del(api.RevisionHeader)
+	tab.pinned = false
+	return true
+}
+
+// markOldTabRefused records that no instance could take the request.
+func markOldTabRefused(r *http.Request) {
+	if r == nil {
+		return
+	}
+	if tab, _ := r.Context().Value(oldTabRequestKey{}).(*oldTabRequest); tab != nil {
+		tab.refused = true
+	}
+}
+
+// serveTabRequest serves a request that may name its tab's release. When no
+// instance of that release can take it, as when the serving release uses all
+// of the app's instances, the serving release answers, as it would without
+// protection.
+func (h *Handler) serveTabRequest(w http.ResponseWriter, r *http.Request, tab *oldTabRequest) {
+	r = r.WithContext(context.WithValue(r.Context(), oldTabRequestKey{}, tab))
+	if !nextTabRequest(r) {
+		h.serveRequest(w, r)
+		return
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = &oldTabBody{ReadCloser: r.Body, tab: tab}
+	}
+	again, headers := r.Clone(r.Context()), w.Header().Clone()
+	first := &oldTabRefusalWriter{ResponseWriter: w, tab: tab, visitor: r.Context()}
+	h.serveRequest(first, r)
+	if !first.held {
+		return
+	}
+	tab.pinned, tab.refused, tab.current = false, false, true
+	resetHeader(w.Header(), headers)
+	h.serveRequest(w, again)
+}
+
+type oldTabBody struct {
+	io.ReadCloser
+	tab *oldTabRequest
+}
+
+func (b *oldTabBody) Read(p []byte) (int, error) {
+	b.tab.bodyRead.Store(true)
+	return b.ReadCloser.Read(p)
+}
+
+// oldTabRefusalWriter drops the answer that no instance of the tab's release
+// could take the request, and passes every other answer through untouched.
+type oldTabRefusalWriter struct {
+	http.ResponseWriter
+	tab     *oldTabRequest
+	visitor context.Context
+
+	decided, held bool
+}
+
+func (w *oldTabRefusalWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *oldTabRefusalWriter) WriteHeader(status int) {
+	if !w.decided && (status >= http.StatusOK || status == http.StatusSwitchingProtocols) {
+		w.decided = true
+		w.held = w.tab.pinned && w.tab.refused && !w.tab.bodyRead.Load() && w.visitor.Err() == nil
+	}
+	if !w.held {
+		w.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (w *oldTabRefusalWriter) Write(p []byte) (int, error) {
+	if !w.decided {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.held {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *oldTabRefusalWriter) Flush() {
+	if !w.decided {
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.held {
+		_ = http.NewResponseController(w.ResponseWriter).Flush()
 	}
 }
 
@@ -193,7 +316,7 @@ func (h *Handler) serveOldTabFile(w http.ResponseWriter, r *http.Request) {
 	headers := w.Header().Clone()
 	tab := &oldTabRequest{}
 	first := &oldTabWriter{ResponseWriter: w, handler: h, request: original, tab: tab}
-	h.serveRequest(first, r.WithContext(context.WithValue(r.Context(), oldTabRequestKey{}, tab)))
+	h.serveTabRequest(first, r, tab)
 	if !first.held {
 		return
 	}

@@ -261,3 +261,72 @@ func TestOldTabsNeedRoomForTwoReleases(t *testing.T) {
 		}
 	}
 }
+
+// refusingOldTabBackend has no instance of the old release and no room to
+// start one.
+type refusingOldTabBackend struct {
+	*weightedOldTabBackend
+	oldID string
+}
+
+func (b *refusingOldTabBackend) PickForDeployment(appID, deploymentID string) PickResult {
+	if deploymentID == b.oldID {
+		return PickResult{}
+	}
+	return b.weightedOldTabBackend.PickForDeployment(appID, deploymentID)
+}
+
+// A tab's release that cannot take a request must not fail it: the serving
+// release answers, as it would without protection.
+//
+// adr: 20261225160000
+func TestNextRequestFallsBackToTheServingRelease(t *testing.T) {
+	t.Run("the release expired since the list was read", func(t *testing.T) {
+		f := newOldTabFixture(t)
+		f.backend.allowed = []string{f.newID}
+		if rec := f.get("/dashboard?_rsc=1", "", "X-Deployment-Id", f.oldID); rec.Code != http.StatusOK || rec.Body.String() != "from new" {
+			t.Fatalf("page data = %d %q", rec.Code, rec.Body)
+		}
+	})
+	t.Run("no instance of the release can start", func(t *testing.T) {
+		f := newOldTabFixture(t)
+		f.h.backend = &refusingOldTabBackend{weightedOldTabBackend: f.h.backend.(*weightedOldTabBackend), oldID: f.oldID}
+		f.backend.wakeErr = ErrConcurrencyQueueFull
+		if rec := f.get("/dashboard", "", api.RevisionHeader, f.oldID); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("an explicit pin = %d %q, want the refusal", rec.Code, rec.Body)
+		}
+		rec := f.get("/dashboard?_rsc=1", "", "X-Deployment-Id", f.oldID)
+		if rec.Code != http.StatusOK || rec.Body.String() != "from new" || rec.Header().Get("Retry-After") != "" || rec.Header().Get(api.RevisionHeader) != f.newID {
+			t.Fatalf("page data = %d %q, headers %v", rec.Code, rec.Body, rec.Header())
+		}
+	})
+}
+
+// adr: 20261225160000
+func TestOldTabRefusalWriterKeepsWhatCannotBeRepeated(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tab      func(*oldTabRequest)
+		gone     bool
+		wantHeld bool
+	}{
+		"refused":             {tab: func(r *oldTabRequest) { r.pinned, r.refused = true, true }, wantHeld: true},
+		"an answer":           {tab: func(r *oldTabRequest) { r.pinned = true }},
+		"not pinned":          {tab: func(r *oldTabRequest) { r.refused = true }},
+		"the body was read":   {tab: func(r *oldTabRequest) { r.pinned, r.refused = true, true; r.bodyRead.Store(true) }},
+		"the visitor is gone": {tab: func(r *oldTabRequest) { r.pinned, r.refused = true, true }, gone: true},
+	} {
+		visitor, cancel := context.WithCancel(context.Background())
+		if tc.gone {
+			cancel()
+		}
+		tab := &oldTabRequest{}
+		tc.tab(tab)
+		rec := httptest.NewRecorder()
+		w := &oldTabRefusalWriter{ResponseWriter: rec, tab: tab, visitor: visitor}
+		http.Error(w, "busy", http.StatusTooManyRequests)
+		if w.held != tc.wantHeld || (rec.Body.Len() == 0) != tc.wantHeld {
+			t.Errorf("%s: held = %t, body %q", name, w.held, rec.Body)
+		}
+		cancel()
+	}
+}

@@ -36,7 +36,9 @@ header itself. Browsers do not send headers for scripts, styles or images.
    `NEXT_DEPLOYMENT_ID` to the deployment ID, at build and at run time, for
    Next.js 14 and later. Next sends it back as `x-deployment-id` or `?dpl=`,
    and the gateway routes such a request to that release while it is kept.
-   An unknown or expired ID routes as usual and never fails the request.
+   An unknown or expired ID routes as usual and never fails the request. When
+   no instance of that release can take the request, the serving release does,
+   unless a firewall check already read the request's body.
 4. **Every other request, including the app's own API calls, goes to the
    serving release.** Old page code calling a new API is the app's contract
    to keep.
@@ -67,6 +69,9 @@ header itself. Browsers do not send headers for scripts, styles or images.
 - A build that reuses an earlier build's output keeps that deployment's ID.
   Its requests reach the earlier release while it is kept, which runs the same
   code.
+- A canary's customer stage is not asked for files: whoever is not one of its
+  customers must not get its unreleased code. Its customers reach it by the
+  identity on the request itself.
 - Next.js apps built from a Dockerfile get files only, unless they set
   `NEXT_DEPLOYMENT_ID` themselves.
 - **Version skew:** an older guest-init ignores the new build field, and an
