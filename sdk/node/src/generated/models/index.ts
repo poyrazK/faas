@@ -839,6 +839,7 @@ export type { CreateQueueBindingCanaryRequest } from './CreateQueueBindingCanary
 export type { CreateQueueBindingRequest } from './CreateQueueBindingRequest.js';
 export type { CreateReleaseFreezeRequest } from './CreateReleaseFreezeRequest.js';
 export type { CreateReleaseGateRequest } from './CreateReleaseGateRequest.js';
+export type { CreateReleaseNotesSummaryRequest } from './CreateReleaseNotesSummaryRequest.js';
 export type { CreateReleaseRecoveryRequest } from './CreateReleaseRecoveryRequest.js';
 export type { CreateReleaseRecoveryValidationCohortRequest } from './CreateReleaseRecoveryValidationCohortRequest.js';
 export type { CreateReleaseRecoveryValidationRequest } from './CreateReleaseRecoveryValidationRequest.js';
@@ -4201,6 +4202,10 @@ export type { ReleaseGitHubProductionSmoke } from './ReleaseGitHubProductionSmok
 export type { ReleaseGitHubProductionSmokeAttempt } from './ReleaseGitHubProductionSmokeAttempt.js';
 export type { ReleaseGitHubWorkflowDelivery } from './ReleaseGitHubWorkflowDelivery.js';
 export type { ReleaseNextAction } from './ReleaseNextAction.js';
+export type { ReleaseNotes } from './ReleaseNotes.js';
+export type { ReleaseNotesCommit } from './ReleaseNotesCommit.js';
+export type { ReleaseNotesPullRequest } from './ReleaseNotesPullRequest.js';
+export type { ReleaseNotesSummary } from './ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './ReleasePerformanceCaptureSource.js';
 export type { ReleasePerformanceCaptureStatus } from './ReleasePerformanceCaptureStatus.js';

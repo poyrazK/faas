@@ -845,6 +845,7 @@ export type { CreateQueueBindingCanaryRequest } from './models/CreateQueueBindin
 export type { CreateQueueBindingRequest } from './models/CreateQueueBindingRequest.js';
 export type { CreateReleaseFreezeRequest } from './models/CreateReleaseFreezeRequest.js';
 export type { CreateReleaseGateRequest } from './models/CreateReleaseGateRequest.js';
+export type { CreateReleaseNotesSummaryRequest } from './models/CreateReleaseNotesSummaryRequest.js';
 export type { CreateReleaseRecoveryRequest } from './models/CreateReleaseRecoveryRequest.js';
 export type { CreateReleaseRecoveryValidationCohortRequest } from './models/CreateReleaseRecoveryValidationCohortRequest.js';
 export type { CreateReleaseRecoveryValidationRequest } from './models/CreateReleaseRecoveryValidationRequest.js';
@@ -4207,6 +4208,10 @@ export type { ReleaseGitHubProductionSmoke } from './models/ReleaseGitHubProduct
 export type { ReleaseGitHubProductionSmokeAttempt } from './models/ReleaseGitHubProductionSmokeAttempt.js';
 export type { ReleaseGitHubWorkflowDelivery } from './models/ReleaseGitHubWorkflowDelivery.js';
 export type { ReleaseNextAction } from './models/ReleaseNextAction.js';
+export type { ReleaseNotes } from './models/ReleaseNotes.js';
+export type { ReleaseNotesCommit } from './models/ReleaseNotesCommit.js';
+export type { ReleaseNotesPullRequest } from './models/ReleaseNotesPullRequest.js';
+export type { ReleaseNotesSummary } from './models/ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './models/ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './models/ReleasePerformanceCaptureSource.js';
 export type { ReleasePerformanceCaptureStatus } from './models/ReleasePerformanceCaptureStatus.js';

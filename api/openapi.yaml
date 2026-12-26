@@ -46813,6 +46813,91 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/deployments/{id}/release-notes:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+      - name: against
+        in: query
+        required: false
+        description: Start from this release of the app instead of the one that served before.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotes
+      summary: List what a release brought.
+      description: "Returns the commits, pull requests and authors since the release before it, and the release diff. Commits need the project's GitHub repository to be connected; otherwise commits_known is false and commits_note says why."
+      responses:
+        '200':
+          description: The release notes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotes' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/release-notes/summary:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotesSummary
+      summary: Read a release's newest AI summary.
+      parameters:
+        - name: against
+          in: query
+          required: false
+          description: The earlier release the summary starts from.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The newest summary, which may still be written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [deployments]
+      operationId: createReleaseNotesSummary
+      summary: Ask an AI model to summarize a release's commits.
+      description: "Sends commit subjects and pull request titles to a model. A Gregale-supplied model is paid from the account's AI allowance; integration_id uses the account's own provider key. An unfinished summary is returned instead of starting another."
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReleaseNotesSummaryRequest' }
+      responses:
+        '200':
+          description: The summary that exists already.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '202':
+          description: The summary is being written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: There are no commits to summarize, or they cannot be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: No usable AI model was named.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/deployments/{id}/check-retries:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -166325,6 +166410,71 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    ReleaseNotes:
+      description: "What a release brought since the release before it."
+      type: object
+      required: [app, commits, total_commits, pull_requests, authors, commits_known, changes]
+      properties:
+        app: { type: string }
+        commits:
+          type: array
+          maxItems: 250
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        removed_commits:
+          type: array
+          maxItems: 250
+          description: "Commits the earlier release had and this one does not."
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        total_commits: { type: integer, minimum: 0, description: "Every new commit, including those not listed." }
+        pull_requests:
+          type: array
+          items: { $ref: '#/components/schemas/ReleaseNotesPullRequest' }
+        authors:
+          type: array
+          items: { type: string }
+        commits_known: { type: boolean }
+        commits_note: { type: string, description: "Why the commits are not listed." }
+        changes: { $ref: '#/components/schemas/ReleaseDiff' }
+        summary: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+    ReleaseNotesCommit:
+      description: "One commit of a release."
+      type: object
+      required: [sha, subject, url]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+        author: { type: string, description: "GitHub login or commit author name; never an email address." }
+        url: { type: string, format: uri }
+        pull_request: { type: integer, minimum: 1 }
+    ReleaseNotesPullRequest:
+      description: "A pull request the release's commits name."
+      type: object
+      required: [number, title, url]
+      properties:
+        number: { type: integer, minimum: 1 }
+        title: { type: string }
+        author: { type: string }
+        url: { type: string, format: uri }
+    ReleaseNotesSummary:
+      description: "A short text an AI model wrote from the commit subjects."
+      type: object
+      required: [id, state, model, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [writing, ready, failed] }
+        text: { type: string }
+        model: { type: string }
+        error_code: { type: string }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    CreateReleaseNotesSummaryRequest:
+      description: "Without integration_id, a model Gregale supplies writes the summary."
+      type: object
+      properties:
+        against: { type: string, format: uuid }
+        integration_id: { type: string, format: uuid }
+        model: { type: string, maxLength: 200, description: "Required with integration_id." }
+        regenerate: { type: boolean }
     ReleaseDiffCode:
       description: "How the releases' source and image differ."
       type: object

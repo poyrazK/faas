@@ -1521,6 +1521,7 @@ from .create_release_gate_request import CreateReleaseGateRequest
 from .create_release_gate_request_comparison import CreateReleaseGateRequestComparison
 from .create_release_gate_request_kind import CreateReleaseGateRequestKind
 from .create_release_gate_request_labels import CreateReleaseGateRequestLabels
+from .create_release_notes_summary_request import CreateReleaseNotesSummaryRequest
 from .create_release_recovery_request import CreateReleaseRecoveryRequest
 from .create_release_recovery_validation_cohort_request import CreateReleaseRecoveryValidationCohortRequest
 from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
@@ -7664,6 +7665,11 @@ from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmok
 from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
 from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
+from .release_notes import ReleaseNotes
+from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_summary import ReleaseNotesSummary
+from .release_notes_summary_state import ReleaseNotesSummaryState
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -11028,6 +11034,7 @@ __all__ = (
     "CreateReleaseGateRequestComparison",
     "CreateReleaseGateRequestKind",
     "CreateReleaseGateRequestLabels",
+    "CreateReleaseNotesSummaryRequest",
     "CreateReleaseRecoveryRequest",
     "CreateReleaseRecoveryValidationCohortRequest",
     "CreateReleaseRecoveryValidationRequest",
@@ -16818,6 +16825,11 @@ __all__ = (
     "ReleaseGitHubWorkflowDelivery",
     "ReleaseNextAction",
     "ReleaseNextActionKind",
+    "ReleaseNotes",
+    "ReleaseNotesCommit",
+    "ReleaseNotesPullRequest",
+    "ReleaseNotesSummary",
+    "ReleaseNotesSummaryState",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",

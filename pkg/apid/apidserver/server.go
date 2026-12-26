@@ -24,6 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
+	"github.com/onebox-faas/faas/pkg/apid/releasenotes"
 
 	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -292,9 +293,10 @@ type server struct {
 	postReleaseCursor      state.ReleaseScanCursor
 	scheduledReleaseMu     sync.Mutex
 	scheduledReleaseCursor state.ReleaseScanCursor
-	gregaleModels          gregalemodels.Service  // Host wired in newServer
-	outboundAI             outboundai.Service     // ADR-977; Host wired in newServer
-	profileCaptures        profilecapture.Service // ADR-1155; Host wired in newServer
+	gregaleModels          gregalemodels.Service    // Host wired in newServer
+	compareCommits         releasenotes.CompareFunc // nil asks GitHub; tests set it
+	outboundAI             outboundai.Service       // ADR-977; Host wired in newServer
+	profileCaptures        profilecapture.Service   // ADR-1155; Host wired in newServer
 	// releaseGateEvidence overrides the store's release gate evidence
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
@@ -6689,6 +6691,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deployments/{id}/release-outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recordReleaseOutcomeCheck)))))
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
+	s.registerReleaseNotesRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))
 	// ADR-20261022120744: one release's phase and history.
 	mux.HandleFunc("GET /v1/deployments/{id}/timeline", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseTimeline)))

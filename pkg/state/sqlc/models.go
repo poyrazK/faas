@@ -20721,6 +20721,22 @@ type ReleaseGateProbeResult struct {
 	Failures     int32
 }
 
+type ReleaseNoteSummary struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	DeploymentID  pgtype.UUID
+	BaselineID    pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Facts         string
+	Status        string
+	Summary       string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type ReleaseOutcomeCheck struct {
 	TaskID       pgtype.UUID
 	AccountID    pgtype.UUID

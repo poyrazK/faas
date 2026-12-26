@@ -4824,6 +4824,18 @@ See [Deploys](deploys.md), [Fix a failed release command](release-command-failur
 
 HTTP 409 Conflict · Release cannot be scheduled
 
+### `release_notes_commits_unavailable`
+
+HTTP 409 Conflict · No commits to summarize
+
+### `release_notes_model_required`
+
+HTTP 422 Unprocessable Entity · AI model needed
+
+### `release_notes_summary_limit`
+
+HTTP 429 Too Many Requests · Daily summary limit reached
+
 ### `release_outcome_uncertain`
 
 HTTP 409 Conflict · Release outcome unknown

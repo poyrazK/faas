@@ -1768,6 +1768,34 @@ Covers code, config keys, packages, runtime settings and the release command.
 
 With --rollback-impact, the positional release is expected to serve all traffic and the comparison baseline is the rollback target. The check is read-only.
 
+### release notes
+
+Show the commits, pull requests and changes a release brought
+
+`gregale release notes [--against <ID|vN>] [--app <SLUG>] [--markdown] [--summary] [--regenerate] [--integration <ID>] [--model <NAME>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--against <ID|vN>` | release to start from (default: the release that served before it) |  |
+| `--app <SLUG>` | app slug, to resolve vN revisions |  |
+| `--markdown` | print Markdown for a changelog or a GitHub release |  |
+| `--summary` | ask an AI model for a short summary of the commits |  |
+| `--regenerate` | with --summary, write a new summary when one exists |  |
+| `--integration <ID>` | with --summary, use this AI integration instead of Gregale&#39;s models |  |
+| `--model <NAME>` | with --summary, the model that writes it |  |
+
+Examples:
+
+```sh
+gregale release notes v42 --app my-api
+gregale release notes v42 --app my-api --markdown
+gregale release notes v42 --app my-api --summary
+```
+
+Commits need the project&#39;s GitHub repository to be connected.
+
+--summary sends the commit subjects to an AI model and spends the account&#39;s AI allowance.
+
 ### release timeline
 
 Show a release&#39;s rollout, gates, approvals and history
