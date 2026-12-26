@@ -9,9 +9,10 @@ import (
 
 // statusHostLost closes a call whose gateway host died before finishing it
 // (ADR-20261223121730 amendment 2). It is the platform's failure, so it does
-// not count toward the automatic stop. A host that was only slow overwrites
-// it when it finishes the call.
-const statusHostLost = 598
+// not count toward the automatic stop, and it is no HTTP status, so no
+// provider answer can look like it. Its spend may be incomplete. A host that
+// was only slow overwrites it when it finishes the call.
+const statusHostLost = -1
 
 // CloseLostCalls closes the open calls that started at least grace ago and
 // have no provider attempt left to settle: an attempt's lease lives as long

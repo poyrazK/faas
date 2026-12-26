@@ -5,7 +5,9 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +46,37 @@ func TestLostAICallReservation(t *testing.T) {
 	}
 	if got := newAILostCall(withInternalPrincipal(ctx, internalPrincipal{caller: AIUsageCallerEvaluation}), Integration{}, "app", "", ""); got.Caller != AIUsageCallerEvaluation {
 		t.Fatalf("internal caller = %q", got.Caller)
+	}
+}
+
+// flakyRelease fails its first releases, as a short Postgres outage does.
+type flakyRelease struct {
+	Backend
+	failures atomic.Int64
+	released chan string
+}
+
+func (b *flakyRelease) Release(_ context.Context, _, leaseID string) error {
+	if b.failures.Add(-1) >= 0 {
+		return errors.New("postgres is away")
+	}
+	b.released <- leaseID
+	return nil
+}
+
+func TestReleaseLeaseIsRetried(t *testing.T) {
+	backend := &flakyRelease{released: make(chan string, 1)}
+	backend.failures.Store(2)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the caller is gone
+	(&Handler{Backend: backend}).releaseLease(ctx, "integration", "lease")
+	select {
+	case got := <-backend.released:
+		if got != "lease" {
+			t.Fatalf("released %q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the release was not retried")
 	}
 }
 
@@ -140,8 +173,17 @@ func TestPostgresLostAICalls(t *testing.T) {
 	small.lost.Session = upgrade.LeaseID
 	response := admit(small)
 	expire(response.LeaseID)
-	sweep(0)
+	// Another admission deletes the session's expired lease; the session
+	// still renews its response.
 	expire(upgrade.LeaseID)
+	if err := backend.Release(ctx, f.offer.ID, admit(session).LeaseID); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.RenewLease(ctx, f.offer.ID, upgrade.LeaseID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	sweep(0)
+	expire(response.LeaseID)
 	sweep(1)
 	usage(2, 110)
 
@@ -227,11 +269,40 @@ func TestPostgresLostAgentRunSpend(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE outbound_admission_leases SET expires_at=$2 WHERE lease_id=$1`, lease.LeaseID, past); err != nil {
 		t.Fatal(err)
 	}
-	if settled, _, err := (&AILostCallWorker{Backend: backend}).Sweep(ctx); err != nil || settled != 1 {
-		t.Fatalf("settled %d, %v", settled, err)
+	// The run's cap lowered the call after its admission.
+	lowered := aiReservation{tokens: 60, cost: 250, estimate: AIUsage{InputTokens: 60}}
+	(&Handler{Backend: backend}).lowerLostReservation(ctx, admittedAgentRunCall{lost: call, leaseID: lease.LeaseID,
+		integration: Integration{ID: f.offer.ID}, plan: &aiCallPlan{reserve: lowered, facts: aiCallFacts{model: "gpt-4o"}}})
+	lost, err := backend.lostAICalls(ctx)
+	if err != nil || len(lost) != 1 || lost[0].record.CostMillicents != 250 || lost[0].record.Usage.BudgetTokens() != 60 || !lost[0].record.AgentRun {
+		t.Fatalf("lost calls %+v, %v", lost, err)
 	}
-	// The host was only slow: the run is not charged twice.
-	if err := runs.SettleAgentRunSpend(ctx, run, lease.LeaseID, 90); err != nil {
+	// The host was only slow, and settles the run's spend while the sweep
+	// has settled the call but not committed: the run is charged once.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	integrationID, leaseID := uuid.MustParse(f.offer.ID), uuid.MustParse(lease.LeaseID)
+	opened, err := openAISettlement(ctx, tx, integrationID, leaseID, lost[0].record)
+	if err != nil || opened.settled {
+		t.Fatalf("claim %+v, %v", opened, err)
+	}
+	if _, err := backend.settleAIUsageRows(ctx, tx, integrationID, leaseID, lost[0].record, opened); err != nil {
+		t.Fatal(err)
+	}
+	settled := make(chan error, 1)
+	go func() { settled <- runs.SettleAgentRunSpend(ctx, run, lease.LeaseID, 90) }()
+	select {
+	case err := <-settled:
+		t.Fatalf("the slow host did not wait for the sweep: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-settled; err != nil {
 		t.Fatal(err)
 	}
 	var spent, calls int64
@@ -288,6 +359,18 @@ func TestPostgresLostCanaryCalls(t *testing.T) {
 	review, err := store.Review(ctx, scope)
 	if err != nil || review.OpenCalls != 1 {
 		t.Fatalf("%d open calls, %v", review.OpenCalls, err)
+	}
+	// An earlier attempt whose cost is known does not make the lost one's known.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO outbound_ai_rollout_charges(lease_id,call_id,target_position,integration_id,model,cost_millicents,attempts,failed,uncertain)
+		VALUES(gen_random_uuid(),$1,1,$2,'gpt-4o',5,1,true,false)`, lost[1].ID, f.offer.ID); err != nil {
+		t.Fatal(err)
+	}
+	var task string
+	if err := f.pool.QueryRow(ctx, `SELECT task_id::text FROM outbound_ai_rollout_calls WHERE id=$1`, lost[1].ID).Scan(&task); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := store.Receipt(ctx, scope, task); err != nil || !receipt.Uncertain || receipt.Open != 0 {
+		t.Fatalf("receipt %+v, %v", receipt, err)
 	}
 	// The slow host finishes one after all, and lost calls stop no canary.
 	if err := store.FinishCall(ctx, scope, lost[0], 200, 0); err != nil || status(lost[0]) != 200 {

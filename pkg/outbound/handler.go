@@ -779,13 +779,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
+	var unsettled atomic.Bool
 	defer func() {
 		h.Metrics.DecInFlight(metricIntegrationID)
-		_ = h.Backend.Release(context.WithoutCancel(ctx), integration.ID, decision.LeaseID)
+		if unsettled.Load() && spec.lost != nil {
+			// Its settlement failed; the lost call sweep settles it.
+			return
+		}
+		h.releaseLease(ctx, integration.ID, decision.LeaseID)
 	}()
 	if isAgentRun {
 		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
-			ai: aiReq, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
+			ai: aiReq, lost: spec.lost, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
 		}
 		// Settlement, deferred later, runs first and turns the reservation
@@ -1130,7 +1135,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		settlement := aiSettlement{
 			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()), taskTrace: taskTrace,
 			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
-			instanceID: callerInstance,
+			instanceID: callerInstance, unsettled: &unsettled,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),
 			moderation: moderation,

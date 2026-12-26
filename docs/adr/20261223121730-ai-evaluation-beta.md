@@ -137,9 +137,9 @@ This closes the two gaps of Amendment 1.
 3. **The reservation holds until then.** An expired AI lease frees its in-flight
    slot as before, but its tokens and cost keep counting against the caps until
    it is settled. A host that was only cut off from Postgres renews its lease
-   and keeps its call. A call that cannot be settled for an hour is dropped,
-   with a warning and the `lost_dropped` event.
-4. **The canary call is closed as failed**, with status 598, once no attempt of
+   and keeps its call, and a realtime session renews its open responses with
+   it. A call that cannot be settled for an hour is dropped, with a warning and the `lost_dropped` event.
+4. **The canary call is closed as failed**, with status -1, once no attempt of
    it is left to settle. Losing a host is not the candidate's fault, so these
    calls do not count toward the automatic stop.
 
@@ -150,7 +150,11 @@ any other answer without usage. Whether such tasks may be left out of the
 comparison is a separate decision.
 
 A call that died before its request reached the provider is charged too, because
-the lease cannot tell. Provider batches keep their own reservation (ADR-1431).
+the lease cannot tell. A call the gateway refuses releases its lease, and retries
+that for a minute, so it is not taken for a lost one. A call whose settlement
+failed keeps its lease, and the sweep settles it. A usage-priced agent run is
+billed only after its lost calls settle. Provider batches keep their own
+reservation (ADR-1431).
 
 General availability still needs a decision on a second outboundd and the load
 test on production-like hardware.

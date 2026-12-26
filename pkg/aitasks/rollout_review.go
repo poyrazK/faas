@@ -134,7 +134,7 @@ func measuredTasks(ctx context.Context, tx pgx.Tx, id string, out *Review) ([]Ta
 	rows, err := tx.Query(ctx, `WITH calls AS (
  SELECT c.id,c.task_id, c.finished_at IS NULL AS pending,count(b.lease_id) AS charges,
  coalesce(sum(b.attempts),0) AS attempts,count(*) FILTER(WHERE b.failed) AS failed,
- coalesce(sum(b.cost_millicents),0) AS spend, (coalesce(bool_or(b.uncertain),true) OR c.status=599) AS uncertain,
+ coalesce(sum(b.cost_millicents),0) AS spend, (coalesce(bool_or(b.uncertain),true) OR c.status IN(599,-1)) AS uncertain,
  bool_or(b.target_position>1) AS fallback
  FROM outbound_ai_rollout_calls c LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id
  WHERE c.rollout_id=$1 GROUP BY c.id)

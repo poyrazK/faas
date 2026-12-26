@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/retry"
 )
 
 // aiLostCall is what a billable call's lease keeps so the call can be settled
@@ -24,7 +25,7 @@ type aiLostCall struct {
 	Label  string  `json:"label"` // the integration's metric label
 	Usage  AIUsage `json:"usage"`
 	// Session is the lease of the realtime session a response belongs to:
-	// while it lives, so does the response, whose own lease is not renewed.
+	// renewing the session renews its responses.
 	Session     string           `json:"session,omitempty"`
 	Supplier    string           `json:"supplier,omitempty"`
 	AgentRun    bool             `json:"agent_run,omitempty"`
@@ -97,6 +98,55 @@ func (c *aiLostCall) reserving(reserve aiReservation, model string) *aiLostCall 
 	return &call
 }
 
+// lowerLostReservation lowers what the lease of an agent run's call would
+// settle at when the run's cap lowered the call's output ceiling after its
+// admission. A failure leaves the higher reservation, an upper bound.
+func (h *Handler) lowerLostReservation(ctx context.Context, call admittedAgentRunCall) {
+	backend, ok := h.Backend.(*PostgresBackend)
+	if !ok || call.lost == nil {
+		return
+	}
+	reserve := call.plan.reserve
+	if err := backend.lowerAIReservation(ctx, call.integration.ID, call.leaseID, reserve, call.lost.reserving(reserve, call.plan.facts.model)); err != nil {
+		h.Metrics.ObserveAIUsageRecord(call.metricID, "agent_run_spend_error")
+	}
+}
+
+func (b *PostgresBackend) lowerAIReservation(ctx context.Context, integrationID, leaseID string, reserve aiReservation, call *aiLostCall) error {
+	raw, err := json.Marshal(call)
+	if err != nil {
+		return err
+	}
+	_, err = b.pool.Exec(ctx, `
+		UPDATE outbound_admission_leases SET ai_reserved_tokens = $3, ai_reserved_cost_millicents = $4, ai_call = $5
+		 WHERE integration_id = $1 AND lease_id = $2`, integrationID, leaseID, reserve.tokens, reserve.cost, raw)
+	return err
+}
+
+// releaseLease drops a finished call's lease. A lease that stays looks like
+// a lost host's call, and would be charged, so a failed release is retried in
+// the background until the sweep could take it.
+func (h *Handler) releaseLease(ctx context.Context, integrationID, leaseID string) {
+	release := func(ctx context.Context) error {
+		attempt, cancel := context.WithTimeout(ctx, aiUsageRecordAttemptTimeout)
+		defer cancel()
+		return h.Backend.Release(attempt, integrationID, leaseID)
+	}
+	ctx = context.WithoutCancel(ctx)
+	if release(ctx) == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, api.OutboundAILostCallGraceSeconds*time.Second)
+		defer cancel()
+		for attempt := 1; retry.Wait(ctx, aiUsageRecordRetryBackoff, 5*time.Second, attempt) == nil; attempt++ {
+			if release(ctx) == nil {
+				return
+			}
+		}
+	}()
+}
+
 // aiLostLease is an expired lease whose call nobody settled.
 type aiLostLease struct {
 	record AIUsageRecord
@@ -116,9 +166,6 @@ func (b *PostgresBackend) lostAICalls(ctx context.Context) ([]aiLostLease, error
 		       lease.expires_at <= now() - make_interval(secs => $2)
 		  FROM outbound_admission_leases lease
 		 WHERE lease.ai_call IS NOT NULL AND lease.expires_at <= now() - make_interval(secs => $1)
-		   AND NOT EXISTS (SELECT 1 FROM outbound_admission_leases session
-		                    WHERE session.lease_id = (lease.ai_call->>'session')::uuid
-		                      AND session.expires_at > now() - make_interval(secs => $1))
 		 ORDER BY lease.expires_at, lease.lease_id
 		 LIMIT $3`, aiLostCallGrace.Seconds(), float64(api.OutboundAILostCallGiveUpSeconds), api.OutboundAILostCallBatch)
 	if err != nil {

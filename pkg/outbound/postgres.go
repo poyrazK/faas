@@ -1145,7 +1145,8 @@ func (b *PostgresBackend) Release(ctx context.Context, integrationID, leaseID st
 
 // RenewLease moves a live lease's expiry to ttl from now (ADR
 // 20261027132936). An expired or released lease stays gone, except an AI
-// call's: until it is settled its host may still be running it.
+// call's: until it is settled its host may still be running it. Renewing a
+// realtime session renews its open responses.
 func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID string, ttl time.Duration) error {
 	integrationUUID, err := uuid.Parse(integrationID)
 	if err != nil {
@@ -1157,7 +1158,8 @@ func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID
 	}
 	_, err = b.pool.Exec(ctx, `
 		UPDATE outbound_admission_leases SET expires_at = now() + make_interval(secs => $3)
-		 WHERE integration_id = $1 AND lease_id = $2 AND (expires_at > now() OR ai_call IS NOT NULL)`,
+		 WHERE integration_id = $1 AND ((lease_id = $2 AND (expires_at > now() OR ai_call IS NOT NULL))
+		                              OR ai_call->>'session' = $2::uuid::text)`,
 		integrationUUID, leaseUUID, ttl.Seconds())
 	return err
 }

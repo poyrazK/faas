@@ -408,7 +408,7 @@ func TestAIGatewayHostLoss(t *testing.T) {
 		}
 		var lostCalls, charged int
 		if err := f.pool.QueryRow(t.Context(), `SELECT count(DISTINCT c.id), count(b.lease_id) FROM outbound_ai_rollout_calls c
-			LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id AND b.uncertain WHERE c.rollout_id=$1 AND c.status=598`, canary).Scan(&lostCalls, &charged); err != nil {
+			LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id AND b.uncertain WHERE c.rollout_id=$1 AND c.status=-1`, canary).Scan(&lostCalls, &charged); err != nil {
 			t.Fatal(err)
 		}
 		if review.OpenCalls != 0 || lostCalls != hostLossStreams || charged != hostLossStreams || review.Rollout.State != "running" {

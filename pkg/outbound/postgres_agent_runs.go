@@ -151,20 +151,23 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 	return decision, nil
 }
 
-// SettleAgentRunSpend adds the call's cost and drops its reservation in one
-// statement. The handler settles each call once, before its usage; a call
-// already settled from its lease, as a lost host's, is not added again.
+// SettleAgentRunSpend drops the call's reservation and adds its cost. The
+// handler settles each call once, before its usage; a call the lost call
+// sweep already settled is not added again. The reservation goes first: the
+// sweep holds it until it commits, so the second statement, which has its own
+// snapshot, sees that settlement.
 func (a *PostgresAgentRuns) SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error {
 	if _, err := uuid.Parse(runID); err != nil || cost < 0 {
 		return fmt.Errorf("settle agent run spend: invalid run or cost")
 	}
-	_, err := a.pool.Exec(ctx, `
-		WITH released AS (DELETE FROM agent_run_ai_reservations WHERE lease_id = $2)
+	batch := &pgx.Batch{} // one implicit transaction
+	batch.Queue(`DELETE FROM agent_run_ai_reservations WHERE lease_id = $1`, leaseID)
+	batch.Queue(`
 		UPDATE agent_run_ai_spend
-		   SET spent_millicents = spent_millicents + $3, calls = calls + 1, updated_at = now()
-		 WHERE run_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM outbound_ai_settlements WHERE lease_id = $4::uuid)`,
-		runID, leaseID, cost, taskUUID(leaseID))
-	if err != nil {
+		   SET spent_millicents = spent_millicents + $2, calls = calls + 1, updated_at = now()
+		 WHERE run_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM outbound_ai_settlements WHERE lease_id = $3::uuid)`,
+		runID, cost, taskUUID(leaseID))
+	if err := a.pool.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("settle agent run spend: %w", err)
 	}
 	return nil
