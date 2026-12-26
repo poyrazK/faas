@@ -468,7 +468,7 @@ func (s *server) sendQueueBatch(ctx context.Context, requestHeaders http.Header,
 	}
 	const detail = "enqueue application message"
 	if batcher, ok := s.store.(state.InvocationBatchEnqueuer); ok && keyed == nil {
-		rows, err := batcher.EnqueueInvocationBatch(ctx, template, payloads)
+		rows, err := batcher.EnqueueInvocationBatch(ctx, template, payloads, nil)
 		if !errors.Is(err, state.ErrInvocationBatchUnsupported) {
 			return rows, traceID, s.enqueueProblem(ctx, template, err, detail)
 		}

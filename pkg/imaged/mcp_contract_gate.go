@@ -386,6 +386,9 @@ func discoverCandidateContract(ctx context.Context, session *apihostingreceipt.C
 		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, err
 	}
 	client.HTTP = session.Client()
+	if token == "" {
+		client.HTTP = session.MCPContractClient()
+	}
 	if err := client.OpenStateless(ctx); err != nil {
 		return mcphosting.Contract{}, nil, mcphosting.Catalog{}, fmt.Errorf("initialize: %w", err)
 	}

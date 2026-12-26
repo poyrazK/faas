@@ -2843,11 +2843,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		artifactCatalog.withNodeBases(vmmRouter, executionNodeID)
 		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
+		// The template loop's full checks spare each claim from hashing the
+		// template again (ADR-171 amendment 13).
+		templateChecks := sched.NewRuntimeSnapshotVerificationCache(templateReader)
+		if err := startExecutionTemplates(ctx, log, store, templateReader, templateChecks, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
-		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)
-		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), catalogVerifier)
+		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), templateChecks)
 		resolver := sched.NewExecutionClaimResolver(
 			store,
 			catalog,
