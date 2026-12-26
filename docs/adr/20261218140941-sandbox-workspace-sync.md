@@ -549,24 +549,42 @@ file.
 - **Only what the capture held.** Programs of the source run on in the fork
   and may write before the scan; recorded as the source's, such a write would
   be hidden from a transfer. The resume hook keeps the clock it finds before
-  it steps it, and a file is recorded only when its change time, and that of
-  each directory above it, is not later. While any other process runs, a
-  second is taken off that clock, which is more than a guest runs before its
-  hook. A file left out is at worst a conflict; a client's own mark, still
-  made before a fork, answers for it when there is one.
+  it steps it, and a file is recorded only when its change time is not later
+  and no directory above it was renamed since. While another process runs in
+  the hook, a second is taken off that clock, which is more than a guest runs
+  before it.
+- **What is not known is recorded too.** The guest lists the workspace before
+  it reads any file. A listed file it cannot vouch for goes to `unknown`, and
+  a directory that changed since the capture, which may have lost a file, to
+  `unknown_dirs`. A path that only one sandbox has, and that the record does
+  not rule out, is a conflict in either direction: it may be one side's new
+  file or the other's delete. A client's own mark, still made before a fork,
+  answers for these files, and for the directories when it is under 30
+  seconds old.
 - **Bounds.** A fork's start waits at most 300 ms for it; the scan ends after
   30 s, 50,000 files or 2 GiB, and the fork then has none.
 - **Two forks of one session** each hold their own point. A file that both
   list with one version is what they had in common, also when the forks were
-  made at different times.
+  made at different times. For a file the session changed in between, the
+  newest client mark both hold answers, so the guest keeps the marks; without
+  one it is a conflict.
+- **No clock orders the records.** Laptops, gateways and guests date them. A
+  transfer needs both sandboxes, so a pair record is always newer than a fork
+  point, and fork points are listed newest first.
 - **Merging.** As a sync does: a UTF-8 text file under 256 KiB edited in both
   is merged by lines from the common version when the edits are apart and a
-  JSON file stays JSON. `--merge=false` (MCP `no_merge`) turns it off, and
-  `--on-conflict from|to` still picks whole files. The source is not changed;
+  JSON file stays JSON. `--on-conflict from|to` decides only the files that do
+  not merge, so that settling one file does not undo the edits of another.
+  `--merge=false` (MCP `no_merge`) picks whole files. One transfer merges at
+  most 16 MiB of text, which it holds until it is sent. The source is not changed;
   its version is what the two now agree on.
 - **The common version's text** is kept beside the records, `texts.json.gz`,
   by hash and at most 8 MiB: by the guest at the fork, and by each transfer
-  for what it sent. A text that is not there leaves a conflict.
+  for what it sent. A text that is not there leaves a conflict. Files that
+  commonly hold secrets (`.env`, keys, credentials) are never kept there, and
+  a text goes once no record lists it.
+- **Git.** A record's directory holds a `.gitignore` of `*`, so a repository
+  at `/workspace` does not see it.
 
 ### Large files and empty directories in a transfer (amendment 18, owner 2026-12-25)
 

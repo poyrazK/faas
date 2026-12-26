@@ -17,13 +17,15 @@ import (
 // merges are the conflicts that merged.
 type merges struct {
 	ops []wsync.Op
-	// made are the merged texts by path, theirs the source's by hash.
-	made, theirs map[string][]byte
+	// made are the merged texts by path; a dry run keeps none of them.
+	made map[string][]byte
 }
 
 // mergeConflicts merges what it can of the conflicts; it changes nothing.
-func mergeConflicts(ctx context.Context, client *api.Client, o Options, base, ours, theirs wsync.Index, conflicts []wsync.Conflict) (merges, error) {
-	out := merges{made: map[string][]byte{}, theirs: map[string][]byte{}}
+// The source's version of each merged file goes to seen.
+func mergeConflicts(ctx context.Context, client *api.Client, o Options, base, ours, theirs wsync.Index, conflicts []wsync.Conflict, seen func(string, []byte)) (merges, error) {
+	out := merges{made: map[string][]byte{}}
+	kept := 0
 	at := func(idx wsync.Index, p string) *wsync.Entry {
 		if e, ok := idx[p]; ok {
 			return &e
@@ -70,23 +72,37 @@ func mergeConflicts(ctx context.Context, client *api.Client, o Options, base, ou
 			if !ok || int64(len(text)) > wsync.MergeMaxBytes || wsync.BrokeJSON(p, text, baseTexts[b.Hash], mine, yours) {
 				continue
 			}
-			out.made[p], out.theirs[r.Hash] = text, yours
+			// Counted in a dry run too, so that it answers as the transfer.
+			if kept += len(text); kept > mergeMaxBytes {
+				return out, refused("the files edited in both are over the %d MiB one transfer merges; take some with only", mergeMaxBytes>>20)
+			}
+			if out.made[p] = nil; !o.DryRun {
+				out.made[p] = text
+				seen(r.Hash, yours)
+			}
 			out.ops = append(out.ops, wsync.Op{Kind: wsync.OpPut, Path: p, Entry: wsync.MergedEntry(b, l, r, text), Base: l.Version()})
 		}
 	}
 	return out, nil
 }
 
-// mergeBatchBytes bounds the texts of one side read at a time.
-const mergeBatchBytes = 16 << 20
+const (
+	// mergeBatchBytes bounds the texts of one side read at a time.
+	mergeBatchBytes = 4 << 20
+	// mergeMaxBytes bounds the merged texts, which are held until they are
+	// sent: a server may run several transfers.
+	mergeMaxBytes = 16 << 20
+)
 
-// into is the plan with the merged files written instead of in conflict.
+// into is the plan with the merged files written, whatever it did with them.
 func (m merges) into(plan wsync.SyncPlan) wsync.SyncPlan {
 	if len(m.ops) == 0 {
 		return plan
 	}
-	plan.Conflicts = slices.DeleteFunc(plan.Conflicts, func(c wsync.Conflict) bool { _, ok := m.made[c.Path]; return ok })
-	plan.Pull = append(slices.Clone(plan.Pull), m.ops...)
+	done := func(p string) bool { _, ok := m.made[p]; return ok }
+	plan.Conflicts = slices.DeleteFunc(plan.Conflicts, func(c wsync.Conflict) bool { return done(c.Path) })
+	plan.LeftLocal = slices.DeleteFunc(plan.LeftLocal, done)
+	plan.Pull = append(slices.DeleteFunc(slices.Clone(plan.Pull), func(op wsync.Op) bool { return done(op.Path) }), m.ops...)
 	return plan
 }
 

@@ -1192,7 +1192,8 @@ A typical loop:
    work back into its source. A small text file edited in both is merged when
    the edits are on different lines, and listed in `merged`. Any other file
    changed in both answers `applied: false` with the `conflicts` and changes
-   nothing; pick a side with `on_conflict` `from` or `to`.
+   nothing; pick a side with `on_conflict` `from` or `to`. That decides only
+   what does not merge, unless `no_merge` is given.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,

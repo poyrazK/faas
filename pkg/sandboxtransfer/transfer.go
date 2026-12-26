@@ -27,7 +27,7 @@ import (
 // Conflict policies.
 const (
 	OnConflictFail = "fail"
-	// OnConflictFrom takes the source's version.
+	// OnConflictFrom takes the source's version of what does not merge.
 	OnConflictFrom = "from"
 	// OnConflictTo keeps the target's, and records the source's as seen.
 	OnConflictTo = "to"
@@ -84,6 +84,7 @@ type Conflict struct {
 	Path string `json:"path"`
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Base is Absent also when it is not known.
 	Base string `json:"base"`
 }
 
@@ -171,8 +172,9 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		return res, fmt.Errorf("read the target sandbox: %w", err)
 	}
 	theirs, ours := source.files, target.files
-	base, baseDirs, found := ancestor(ctx, client, o)
-	res.First = !found
+	from := ancestor(ctx, client, o)
+	res.First = from == nil
+	base := from.base(ours, theirs)
 	for p := range base { // a fork point holds what the source ignores since
 		if matcher.Ignored(p, false) {
 			delete(base, p)
@@ -184,15 +186,27 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	// The target is the plan's local side.
 	local, remote, left := o.Only.Narrow(base, ours, theirs)
 	plan := wsync.PlanSync(base, local, remote, wsync.DirectionPull, policy)
-	res.InSync, res.Kept, res.LeftOut = plan.InSync-left.Agreed, plan.LeftLocal, left.Paths
+	res.InSync, res.LeftOut = plan.InSync-left.Agreed, left.Paths
+	var texts wsync.Texts
+	secret := secretHashes(local, remote)
+	seen := func(hash string, data []byte) {
+		if !secret[hash] {
+			texts.Add(hash, data)
+		}
+	}
 	var merged merges
-	if policy == wsync.OnConflictFail && !o.NoMerge {
-		if merged, err = mergeConflicts(ctx, client, o, base, local, remote, plan.Conflicts); err != nil {
-			return res, fmt.Errorf("read the files edited in both: %w", err)
+	if !o.NoMerge {
+		// Whichever side the policy takes, what merges is merged first: it
+		// decides the files that do not.
+		conflicts := wsync.PlanSync(base, local, remote, wsync.DirectionPull, wsync.OnConflictFail).Conflicts
+		if merged, err = mergeConflicts(ctx, client, o, base, local, remote, conflicts, seen); err != nil {
+			return res, fmt.Errorf("merge the files edited in both: %w", err)
 		}
 		plan = merged.into(plan)
 		res.Merged = merged.paths()
 	}
+	res.Kept = plan.LeftLocal
+	baseDirs := from.baseDirs()
 	dirs := wsync.DirPlan{Base: baseDirs}
 	if source.dirs != nil && target.dirs != nil && o.Only == nil {
 		localAfter, remoteAfter := plan.After(local, remote)
@@ -216,7 +230,7 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		res.Changes = append(res.Changes, Change{Op: op.Kind, Path: op.Path})
 	}
 	for _, c := range plan.Conflicts {
-		res.Conflicts = append(res.Conflicts, Conflict{Path: c.Path, From: c.Remote, To: c.Local, Base: c.Base})
+		res.Conflicts = append(res.Conflicts, Conflict{Path: c.Path, From: c.Remote, To: c.Local, Base: knownVersion(c.Base)})
 	}
 	if held := plan.BulkDeletes(base); len(held) > 0 && !o.AllowDeletes {
 		res.HeldDeletes = &held[0]
@@ -224,12 +238,8 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 	if len(res.Conflicts) > 0 || res.HeldDeletes != nil || o.DryRun {
 		return res, nil
 	}
-	var texts wsync.Texts
-	for hash, data := range merged.theirs {
-		texts.Add(hash, data)
-	}
 	if ops := append(slices.Clone(plan.Pull), dirs.PullOps()...); len(ops) > 0 {
-		sent, chunks, err := send(ctx, client, o, ops, local, merged.made, texts.Add)
+		sent, chunks, err := send(ctx, client, o, ops, local, merged.made, seen)
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			// Written in the target since it was read.
@@ -253,6 +263,14 @@ func Run(ctx context.Context, client *api.Client, o Options) (Result, error) {
 		res.Note = "the files were transferred, but the record of it could not be kept, so the next transfer may report conflicts: " + err.Error()
 	}
 	return res, nil
+}
+
+// knownVersion is a conflict's common version, absent when it is not known.
+func knownVersion(v string) string {
+	if strings.Contains(v, unknownHash) {
+		return wsync.Absent
+	}
+	return v
 }
 
 // settle records the source's version of each path the target keeps, so a

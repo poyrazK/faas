@@ -24,7 +24,7 @@ func (f *fakeSandboxes) guestPoint(fork, source string, texts bool) {
 	}
 	r := newRecord(source, t.files, emptyDirs(t.dirs))
 	r.At = time.Now().UnixMilli()
-	if err := writeRecords(ctx, f.client, all, wsync.ForkRecordDir, []wsync.Record{r}); err != nil {
+	if err := writeRecords(ctx, f.client, all, wsync.ForkRecordDir, wsync.KeepForkPoints(append([]wsync.Record{r}, readRecords(ctx, f.client, all, wsync.ForkRecordDir, 100, nil)...))); err != nil {
 		f.t.Fatal(err)
 	}
 	if !texts {
