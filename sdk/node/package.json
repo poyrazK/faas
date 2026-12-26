@@ -40,6 +40,10 @@
       "types": "./dist/workflows.d.ts",
       "import": "./dist/workflows.js"
     },
+    "./preview/agents/host": {
+      "types": "./dist/hosted-agent-runner.d.ts",
+      "import": "./dist/hosted-agent-runner.js"
+    },
     "./preview/agents": {
       "types": "./dist/hosted-agents.d.ts",
       "import": "./dist/hosted-agents.js"
@@ -191,7 +195,6 @@
     "typescript": "5.6.3"
   },
   "bin": {
-    "gregale-agent": "./dist/hosted-agent-runner.js",
     "gregale-issue-source-maps": "./dist/issue-source-map-build.js",
     "gregale-job-types": "./dist/job-types.js",
     "gregale-event-types": "./dist/event-types.js",

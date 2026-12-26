@@ -164,8 +164,11 @@ agents:
   build therefore also records a digest of the bundle, its native packages and
   the definition. When it equals that of the version that takes all runs, the
   test results of that version count and no rollout starts.
-- The image holds the bundle and its native packages, not `node_modules`: the
-  SDK alone has 34,791 files.
+- **One bundle.** The agent, its packages and the SDK's program around it become
+  one file, from an entry that Gregale generates (`pkg/agentcode`). The image
+  holds that file and not `node_modules`: the SDK alone has 34,791 files. The
+  CLI bundles the same way. Packages with native code do not work yet; the build
+  says so.
 - `gregale agent validate` builds the bundle and reads the definition on the
   developer's machine.
 

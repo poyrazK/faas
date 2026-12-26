@@ -1,14 +1,17 @@
-#!/usr/bin/env node
-// The command a hosted agent runs (ADR-20261226200000 §2, §3):
+// The program around a hosted agent (ADR-20261226200000 §2, §3). Gregale
+// bundles it with the agent into one file, from an entry it generates:
 //
-//   gregale-agent definition agent.js   writes the agent's settings as JSON
-//   gregale-agent run agent.js          runs it on /input, writes output/result.json
+//   import agent from './agents/support.ts';
+//   import { hostAgent } from '@gregale/sdk-node/preview/agents/host';
+//   hostAgent(agent);
+//
+//   node agent.mjs definition   writes the agent's settings as JSON
+//   node agent.mjs run          runs it on /input, writes output/result.json
 
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runAgentLocally } from './hosted-agent-run.js';
 import { agentDefinition, isHostedAgent, platformPolicy, type HostedAgent } from './hosted-agents.js';
 import { NonRetryableError, type Tool } from './workflows.js';
@@ -19,13 +22,6 @@ const PROTOCOL_VERSION = '2025-06-18';
 
 export interface RunnerPaths { input: string; work: string }
 const GUEST: RunnerPaths = { input: '/input', work: '/work' };
-
-/** Imports an agent's file and returns its default export. */
-export async function loadAgent(file: string): Promise<HostedAgent> {
-  const module = (await import(pathToFileURL(path.resolve(file)).href)) as { default?: unknown };
-  if (!isHostedAgent(module.default)) throw new Error(`${file} must export an agent as its default: export default defineAgent({ ... })`);
-  return module.default;
-}
 
 /** Runs `agent` on a run's files and leaves its result where Gregale reads it. */
 export async function runHosted(agent: HostedAgent, paths: RunnerPaths = GUEST, env: NodeJS.ProcessEnv = process.env): Promise<void> {
@@ -63,7 +59,7 @@ async function savedMessages(file: string, provider: string): Promise<unknown[]>
     const saved = JSON.parse(await readFile(file, 'utf8')) as { version?: number; provider?: string; messages?: unknown };
     if (saved.version === 1 && saved.provider === provider && Array.isArray(saved.messages)) return saved.messages;
   } catch { /* no conversation was kept */ }
-  console.error('gregale-agent: no earlier conversation to go on from; starting a new one');
+  console.error('agent: no earlier conversation to go on from; starting a new one');
   return [];
 }
 
@@ -73,12 +69,12 @@ interface MCPTool { name: string; description?: string; inputSchema?: Record<str
 async function platformTools(agent: HostedAgent, url: string | undefined): Promise<Tool[]> {
   const wanted = Object.keys(platformPolicy(agent.options.platformTools));
   if (!url) {
-    if (wanted.length) console.error(`gregale-agent: ${wanted.join(', ')} not available in this run`);
+    if (wanted.length) console.error(`agent: ${wanted.join(', ')} not available in this run`);
     return [];
   }
   const listed = ((await callGateway(url, 'tools/list', {})) as { tools?: MCPTool[] }).tools ?? [];
   const missing = wanted.filter((name) => !listed.some((tool) => tool.name === name));
-  if (missing.length) console.error(`gregale-agent: ${missing.join(', ')} not available in this run`);
+  if (missing.length) console.error(`agent: ${missing.join(', ')} not available in this run`);
   return listed.map((tool) => ({
     name: tool.name, description: tool.description ?? '', inputSchema: tool.inputSchema ?? { type: 'object' },
     // The gateway may have acted before an answer was lost.
@@ -122,19 +118,22 @@ function callGateway(url: string, method: string, params: unknown): Promise<unkn
   });
 }
 
-async function main(args: string[]): Promise<void> {
-  const [command, file, ...rest] = args;
-  if ((command !== 'definition' && command !== 'run') || !file || rest.length) {
-    throw new Error('usage: gregale-agent definition|run FILE');
-  }
-  const agent = await loadAgent(file);
-  if (command === 'run') return runHosted(agent);
-  process.stdout.write(JSON.stringify(agentDefinition(agent)));
-}
-
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).then(() => process.exit(0), (error: unknown) => {
-    console.error(`gregale-agent: ${error instanceof Error ? error.message : String(error)}`);
+/** Answers the command line of a bundled agent, then ends the process. */
+export function hostAgent(agent: unknown, args: string[] = process.argv.slice(2), env: NodeJS.ProcessEnv = process.env): void {
+  hostCommand(agent, args, env).then(() => process.exit(0), (error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   });
+}
+
+async function hostCommand(agent: unknown, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  if (!isHostedAgent(agent)) throw new Error('the file must export an agent as its default: export default defineAgent({ ... })');
+  if (args.length === 1 && args[0] === 'definition') {
+    const text = JSON.stringify(agentDefinition(agent));
+    await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
+    return;
+  }
+  if (args.length !== 1 || args[0] !== 'run') throw new Error('usage: definition | run');
+  // Outside a run, gregale agent dev --local names folders of its own.
+  await runHosted(agent, { input: env.GREGALE_AGENT_INPUT_DIR ?? GUEST.input, work: env.GREGALE_AGENT_WORK_DIR ?? GUEST.work }, env);
 }

@@ -56,6 +56,10 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 // deployedAgent validates one declared agent as the API validates a version.
 // Integrations and buckets stay names; the store resolves them.
 func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
+	if a.Code != "" {
+		// Gregale does not build these yet (ADR-20261226200000 slice 1).
+		return agentstore.DeployedAgent{}, api.ErrValidation("code: agents written in TypeScript cannot be deployed yet")
+	}
 	timeout, err := a.TimeoutSeconds()
 	if err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())

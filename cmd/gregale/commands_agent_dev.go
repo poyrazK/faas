@@ -40,6 +40,12 @@ func cmdAgentDev(args []string) int {
 		PrintUsage(os.Stderr, agentDevUsage, "agents")
 		return 1
 	}
+	if a, ok := localCodeAgent(o); ok {
+		if !o.local {
+			return printErr("Could not start the run", errors.New("agents written in TypeScript run only with --local for now"))
+		}
+		return cmdAgentDevCode(o, a)
+	}
 	if o.local {
 		return cmdAgentDevLocal(o)
 	}
@@ -74,6 +80,21 @@ func cmdAgentDev(args []string) int {
 	return printAgentDevResult(client, run.ID)
 }
 
+// localCodeAgent finds the agent when it is written in code. Any error of the
+// manifest is left to the path of the other agents.
+func localCodeAgent(o agentDevOptions) (gregalemanifest.AgentConfig, bool) {
+	m, ok, err := gregalemanifest.Load(o.dir)
+	if err != nil || !ok || m.ValidateForPlan(api.PlanScale) != nil {
+		return gregalemanifest.AgentConfig{}, false
+	}
+	for _, a := range m.Agents {
+		if a.Name == o.name && a.Code != "" {
+			return a, true
+		}
+	}
+	return gregalemanifest.AgentConfig{}, false
+}
+
 func parseAgentDev(args []string) (agentDevOptions, bool) {
 	var o agentDevOptions
 	fs := newFlagSet("agents dev", flag.ContinueOnError)
@@ -84,7 +105,7 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.github, "github", "", "issue or pull request for GitHub deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
-	fs.BoolVar(&o.local, "local", false, "run in a container on this machine, with your own model key")
+	fs.BoolVar(&o.local, "local", false, "run on this machine with your own model key, in a container unless the agent is written in TypeScript")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || fs.Arg(0) == "" || o.noFiles && o.checkout != "" {
 		return o, false
 	}
