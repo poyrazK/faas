@@ -49,7 +49,7 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 				   AND run.lease_expires_at > clock_timestamp()
 				   AND run.state = 'running' AND run.cancel_requested_at IS NULL AND run.running_at IS NOT NULL
 				   AND (SELECT count(*) FROM agent_run_approvals p
-				         WHERE p.run_id = run.id AND p.expires_at > now()
+				         WHERE p.run_id = run.id AND p.expires_at > now() AND p.created_at >= run.running_at
 				           AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id = p.id)) < $8::int
 			)
 			INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, arguments_summary, reason, expires_at)

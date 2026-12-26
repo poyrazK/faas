@@ -1168,6 +1168,17 @@ const (
 	// to resume (ADR-20261124075005 amendment 21). agentd claims at once
 	// rather than on its next poll, which stays the fallback.
 	NotifySandboxSessionClaimable = "sandbox_session_claimable"
+
+	// NotifyAgentRunQueued is sent, with no payload, in the transaction that
+	// queues an agent run (ADR-20261224213000 amendment 1). agentd claims at
+	// once; its poll stays the fallback for a lost one.
+	NotifyAgentRunQueued = "agent_run_queued"
+
+	// NotifyAgentConversationChanged carries a conversation id, in the
+	// transaction that saves a message or a reply (ADR-20261224213000
+	// amendment 1). It wakes the streams apid has open on the conversation;
+	// their polls stay the fallback for a lost one.
+	NotifyAgentConversationChanged = "agent_conversation_changed"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

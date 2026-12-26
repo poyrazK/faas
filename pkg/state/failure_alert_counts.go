@@ -123,8 +123,13 @@ func validAlertFailureFilter(r AlertRule) bool {
 			return false
 		}
 	}
+	agentMetric := api.IsAgentAlertMetric(string(r.Metric))
+	if r.AgentName != "" && (!agentMetric || !api.ValidAgentName(r.AgentName)) {
+		return false // alert_rules_agent_name_chk
+	}
+	// alert_rules_agent_metrics_chk (ADR-20261225110748) and
 	// alert_rules_cron_missed_runs_chk (ADR-045 amendment 2).
-	if r.Metric == AlertMetricCronMissedRuns {
+	if agentMetric || r.Metric == AlertMetricCronMissedRuns {
 		return (r.Action == "" || r.Action == AlertActionWebhook) && r.AppID != "" && r.EnvironmentID == "" &&
 			(r.Comparison == AlertGt || r.Comparison == AlertGte)
 	}

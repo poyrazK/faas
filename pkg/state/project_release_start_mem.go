@@ -3,6 +3,7 @@ package state
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -62,6 +63,8 @@ func (m *MemStore) projectReleaseStartLocked(accountID, projectID string) (Proje
 			}
 		}
 		row.connections = m.releaseStartConnectionsLocked(appID)
+		row.buckets, row.bucketClashes = m.releaseStartBucketsLocked(appID)
+		row.bucketsCloning = m.releaseStartBucketsCloningLocked(projectID, appID)
 		rows = append(rows, row)
 	}
 	return buildProjectReleaseStart(m.activeProjectReleaseSets[releaseKey(projectID, "production")], rows)
@@ -77,13 +80,62 @@ func memReleaseStartBinding(scope string, v AppSecret) releaseStartBinding {
 	return b
 }
 
-func (m *MemStore) releaseStartConnectionsLocked(appID string) []string {
-	found := map[string]bool{}
+func (m *MemStore) releaseStartBucketsLocked(appID string) (bindings []releaseStartBucket, clashes []string) {
+	keys := map[string]int{}
+	binding := func(c ObjectS3Credential) bool {
+		return c.Status == ObjectS3CredentialStatusActive && c.RotationParentID == "" && c.URL == nil
+	}
 	for _, c := range m.objectS3Credentials {
-		if _, production := releaseStartScope(c.ManagedScope); c.ManagedAppID == appID && production && c.Status == "active" {
-			found["object_storage"] = true
+		if binding(c) {
+			keys[c.BucketID]++
 		}
 	}
+	for _, c := range m.objectS3Credentials {
+		scope, production := releaseStartScope(c.ManagedScope)
+		if c.ManagedAppID != appID || !production || !binding(c) {
+			continue
+		}
+		b := m.objectBuckets[c.BucketID]
+		bindings = append(bindings, releaseStartBucket{ID: c.ID, Scope: scope, Key: c.ManagedPrefix, Bucket: b.ID, Name: b.Name, Permission: c.Permission,
+			KeyPrefix: c.KeyPrefix, Keyless: c.Keyless, Ready: b.State == "ready", BucketKeys: keys[c.BucketID]})
+	}
+	for _, d := range m.objectBuckets {
+		if !releaseStartMovesBucket(d, appID) {
+			continue
+		}
+		for _, p := range m.objectBuckets {
+			if p.AppID == appID && p.Name == d.Name && p.Scope == "production" && p.State != "deleted" {
+				clashes = append(clashes, d.Name)
+			}
+		}
+	}
+	slices.Sort(clashes)
+	return bindings, clashes
+}
+
+// releaseStartBucketsCloningLocked matches the query's buckets_cloning.
+func (m *MemStore) releaseStartBucketsCloningLocked(projectID, appID string) bool {
+	cloning := false
+	for _, op := range m.projectEnvironmentCloneOperations {
+		_, production := releaseStartScope(op.SourceEnvironment)
+		cloning = cloning || op.ProjectID == projectID && production &&
+			!slices.Contains([]string{CloneOperationReady, CloneOperationFailed, CloneOperationCompensated}, op.Status)
+	}
+	for id, b := range m.objectBuckets {
+		if _, fenced := m.objectWriteFences[id]; releaseStartMovesBucket(b, appID) && (cloning || fenced) {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseStartMovesBucket reports whether a start moves b to production.
+func releaseStartMovesBucket(b ObjectBucket, appID string) bool {
+	return b.AppID == appID && b.Scope == DefaultEnvScope && b.State != "deleting" && b.State != "deleted"
+}
+
+func (m *MemStore) releaseStartConnectionsLocked(appID string) []string {
+	found := map[string]bool{}
 	for _, l := range m.secretGroupLinks {
 		if _, production := releaseStartScope(l.Target.Scope); l.Target.AppID == appID && production {
 			found["secret_group"] = true
@@ -173,6 +225,12 @@ func (m *MemStore) PublishFirstProjectRelease(ctx context.Context, accountID, pr
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
+	for id, b := range m.objectBuckets {
+		if slices.ContainsFunc(plan.Apps, func(a ProjectReleaseStartApp) bool { return releaseStartMovesBucket(b, a.AppID) }) {
+			b.Scope = "production"
+			m.objectBuckets[id] = b
+		}
+	}
 	for _, member := range release.Members {
 		for id, d := range m.deployments {
 			if d.AppID == member.AppID && normalizedDeploymentScope(d.Scope) == DefaultEnvScope && d.Status == DeployLive {
@@ -192,6 +250,11 @@ func (m *MemStore) DiscardProjectReleaseStartValues(_ context.Context, accountID
 	}
 	if plan.ActiveReleaseID != "" {
 		return ErrConflict
+	}
+	for _, key := range copied.BucketKeys {
+		if _, err := m.revokeObjectS3ComputeBindingLocked(accountID, key.BucketID, key.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
 	}
 	for _, c := range copied.Variables {
 		delete(m.envs, envKey{c.AppID, "production", c.Key})

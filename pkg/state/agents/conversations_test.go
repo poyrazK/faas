@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -233,8 +234,8 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	c.claim()
 	c.send(conv.ID, "five")
 	c.exec(`UPDATE agent_runs SET lease_expires_at=now() - interval '1 minute' WHERE state='running'`)
-	if _, failed, err := c.s.ExpireLeases(c.ctx); err != nil || failed != 1 {
-		t.Fatalf("expired %d %v", failed, err)
+	if got, err := c.s.ExpireLeases(c.ctx, 1); err != nil || got.Failed != 1 {
+		t.Fatalf("expired %+v %v", got, err)
 	}
 	if err := c.s.AdvanceConversations(c.ctx); err != nil {
 		t.Fatal(err)
@@ -530,5 +531,47 @@ func TestConversationTurnsStopAtTheSpendCap(t *testing.T) {
 	var refused *agents.SpendCapError
 	if !errors.As(err, &refused) || refused.CapCents != 500 || refused.ObservedCents != 512 {
 		t.Fatalf("a new conversation's message at the cap: %v, want the spend cap refusal", err)
+	}
+}
+
+// Amendment 1: a message queues its run aloud, and each message and reply
+// names its conversation once.
+func TestConversationChangesAreAnnounced(t *testing.T) {
+	c := openConversations(t)
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	conv := c.start("")
+	changed, err := c.s.ConversationNudges(ctx, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := c.s.QueuedRunNudges(ctx, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(what string) {
+		t.Helper()
+		select {
+		case id := <-changed:
+			if id != conv.ID {
+				t.Fatalf("%s announced %s, want %s", what, id, conv.ID)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s was not announced", what)
+		}
+	}
+	c.send(conv.ID, "one")
+	expect("the message")
+	select {
+	case <-queued:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued run was not announced")
+	}
+	c.end(c.claim(), agents.StateSucceeded, "ONE", false)
+	expect("the reply")
+	select {
+	case id := <-changed:
+		t.Fatalf("one reply was announced again for %s", id)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

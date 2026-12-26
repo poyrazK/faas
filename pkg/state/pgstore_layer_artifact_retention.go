@@ -82,6 +82,15 @@ func (s *PgStore) ClaimLayerArtifactDeletion(ctx context.Context, key string) (L
 		return row, true, nil
 	}
 	q := new(sqlc.Queries)
+	shared := storagekey.IsSharedImageLayer(key)
+	if shared && row.State == LayerArtifactRetained {
+		// Checked before the request is recorded: PendingLayerArtifactDeletions
+		// retries every recorded request, and a shared copy in use is not one.
+		inUse, err := sharedImageLayerInUse(ctx, tx, key)
+		if err != nil || inUse {
+			return row, false, err
+		}
+	}
 	if err := q.RequestLayerArtifactDeletion(ctx, tx, key); err != nil {
 		return row, false, mapErr(err)
 	}
@@ -97,6 +106,19 @@ func (s *PgStore) ClaimLayerArtifactDeletion(ctx context.Context, key string) (L
 		}
 		if referenced.Bool {
 			return row, false, tx.Commit(ctx)
+		}
+		if shared {
+			retained, err := q.CustomerOperationJobSnapshotRetained(ctx, tx, key)
+			if err != nil {
+				return row, false, mapErr(err)
+			}
+			if retained {
+				return row, false, tx.Commit(ctx)
+			}
+			// No account can pick the copy up once it is being deleted.
+			if err := q.DeleteSharedImageLayer(ctx, tx, key); err != nil {
+				return row, false, mapErr(err)
+			}
 		}
 		if jobID, ok := storagekey.JobLayerJobID(key); ok {
 			jobReferenced, err := q.JobArtifactReferenced(ctx, tx, sqlc.JobArtifactReferencedParams{

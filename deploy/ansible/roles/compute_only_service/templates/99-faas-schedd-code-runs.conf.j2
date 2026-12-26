@@ -10,4 +10,7 @@ Environment=FAAS_EXECUTION_KERNEL_DIGEST={{ faas_code_runs_kernel_digest }}
 Environment=FAAS_EXECUTION_TEMPLATE_CAPTURE=1
 Environment=FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID={{ faas_execution_template_account_id }}
 Environment='FAAS_EXECUTION_TEMPLATE_SHAPES={{ faas_execution_template_shapes | to_json }}'
+{% if faas_execution_networked_template_shapes | default([]) | length > 0 %}
+Environment='FAAS_EXECUTION_NETWORKED_TEMPLATE_SHAPES={{ faas_execution_networked_template_shapes | to_json }}'
+{% endif %}
 {% endif %}

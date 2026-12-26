@@ -1,6 +1,13 @@
 # Environment promotion
 
-Promote what you tested: move an artifact and its pinned configuration from one environment (such as staging) to the next, with health checks, migrations and queue workers handled together.
+Promote what you tested: put the exact build that serves one [project
+environment](project-environments.md), such as staging, live in another, and
+go back if it was wrong.
+
+Promoting services and rolling a promotion back are in beta on the Hobby, Pro
+and Scale plans. Everything from [Preview: promote configuration, health and
+migrations](#preview-promote-configuration-health-and-migrations) on is in
+preview and not yet available to every account.
 
 ## Promote services
 
@@ -28,7 +35,7 @@ A preview is blocked when:
 - a service has a canary or a traffic split running in the target. Finish or
   abort it first, because a rollback could not bring that split back.
 - an earlier promotion into the target did not finish. The message names the
-  promotion and the command that rolls it back.
+  promotion and the command that rolls it back; then promote again.
 - another promotion into the target is still running.
 
 In a script, `--json` prints the blocked preview and exits 1.
@@ -43,17 +50,22 @@ environment first, then repeat with `--skip-release-command`. API clients read
 
 ### Interrupted promotions and rollback
 
-A promotion continues when your terminal or network disconnects. Repeat the
-same command with the same `--idempotency-key` to resume one that stopped part
-way, or go back:
+A promotion continues when your terminal or network disconnects. `gregale
+environment history my-project production` shows how it ended. If one stopped
+part way, or the new release is wrong, go back:
 
 ```sh
 gregale environment rollback my-project PROMOTION_ID --to production --yes
 ```
 
 A rollback is also possible for a promotion that has shown `running` for more
-than two minutes without a health check. A promotion you rolled back cannot be
-resumed; start a new one.
+than two minutes without a health check. After a rollback, promote again to
+start a new promotion. An API client can also resume an unfinished promotion:
+send the same request again with the same `promotion_token` and
+`Idempotency-Key`.
+
+A rollback restores the release each service ran before. It does not undo
+changes to data, such as a migration you ran in the target.
 
 ### Protected environments
 
@@ -61,7 +73,13 @@ Promoting into a protected environment needs an approval from a person signed
 in with MFA. Removing the protection needs one too: `gregale environment
 unprotect` refuses API keys, deploy tokens and agent keys.
 
-## Promote a tested HTTP configuration snapshot
+## Preview: promote configuration, health and migrations
+
+The rest of this page, and the guides it links, describe preview features:
+`--sync-config`, `--verify`, `--migrate`, `--workers` and
+`--release-secrets-file` need an active release set in both environments.
+
+### Promote a tested HTTP configuration snapshot
 
 Use the existing environment promotion command to transfer a tested artifact and
 its pinned non-secret variables together:
@@ -92,7 +110,7 @@ require the opt-in
 [verified service graph mode](environment-promotion-health.md#promote-a-complete-http-service-graph). Environment-owned
 bindings remain at the destination.
 
-## Guides
+### Guides
 
 - [Check PostgreSQL before an environment promotion](environment-promotion-postgres-checks.md):
   restore drills, staged writer evidence and destination schema baselines.
@@ -105,7 +123,7 @@ bindings remain at the destination.
 - [Promote a release with a database migration](environment-promotion-migrations.md):
   run a backward-compatible migration and recover an interrupted one.
 
-## Promotion admission
+### Promotion admission
 
 Verified environment promotions start immediately when capacity is available.
 An account can run up to eight active promotions, within a platform-wide limit.

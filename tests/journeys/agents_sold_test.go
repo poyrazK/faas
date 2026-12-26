@@ -2,6 +2,7 @@ package journeys
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -106,6 +107,9 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("waived_run_leaves_the_bill", j.waive)
 	s.check("margin_counts_memory", j.margin)
 	s.check("page_opens_once", j.page)
+	s.check("trial_run_is_free", j.trialRun)
+	s.check("schedule_starts_a_run", j.schedule)
+	s.check("page_carries_the_seller", j.sellerPage)
 }
 
 func (j *agentsSoldJourney) customers() []*soldCustomer { return []*soldCustomer{j.fixed, j.usage} }
@@ -516,5 +520,83 @@ func (j *agentsSoldJourney) page(t *testing.T) {
 	j.tg.ok(t, time.Minute, "agent", "offer", "link", "revoke", "--tenant", j.fixed.tenant)
 	if r := runs(); r.status != http.StatusUnauthorized {
 		t.Fatalf("a revoked session still reads: status %d, want 401", r.status)
+	}
+}
+
+// trialRun: the offer gains one free run. The customer has bought runs
+// before, but had no free one yet, so its next run is free.
+func (j *agentsSoldJourney) trialRun(t *testing.T) {
+	doc := j.offerCLI(t, "set", j.fixed.name, "--trial-runs", "1")
+	if num(doc, "trial_runs") != 1 || num(doc, "pricing.price_millicents") != soldPriceMillicents {
+		t.Fatalf("offer: %s", compact(doc))
+	}
+	if r := j.fixed.self(http.MethodGet, "/agents", nil); !strings.Contains(string(r.body), `"trial_runs_left":1`) {
+		t.Fatalf("the customer is not told of its free run: %s", r)
+	}
+	wantCharge(t, j.fixed.finished(t, j.fixed.startRun(t, 0), "succeeded"), "trial", 0)
+	wantCharge(t, j.fixed.finished(t, j.fixed.startRun(t, 0), "succeeded"), "succeeded", soldPriceMillicents)
+}
+
+// schedule: a run starts by itself at the time the customer planned.
+func (j *agentsSoldJourney) schedule(t *testing.T) {
+	c, at := j.usage, time.Now().UTC().Add(2*time.Minute)
+	r := c.self(http.MethodPost, "/agents/"+c.name+"/schedules", map[string]any{"schedule": fmt.Sprintf("%d %d * * *", at.Minute(), at.Hour()),
+		"inputs": map[string]any{"note": c.ref, "exit": 0}})
+	id := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || id == "" {
+		t.Fatalf("schedule a run: %s", r)
+	}
+	t.Cleanup(func() {
+		if r := c.self(http.MethodDelete, "/agent-schedules/"+id, nil); r.status != http.StatusNoContent && r.status != http.StatusNotFound {
+			t.Errorf("delete the schedule: %s", r)
+		}
+	})
+	if r := j.fixed.self(http.MethodDelete, "/agent-schedules/"+id, nil); r.status != http.StatusNotFound {
+		t.Fatalf("another customer's token deleted the schedule: %s", r)
+	}
+	// A refusal that passes, such as a busy account, is tried again after ten
+	// minutes.
+	eventually(t, "the scheduled run finished", 20*time.Minute, 15*time.Second, func() (bool, string) {
+		r := c.self(http.MethodGet, "/agent-runs?limit=10", nil)
+		for _, run := range asList(jsonBody(t, r)["items"]) {
+			if field(run, "scheduled") == true {
+				return str(run, "state") == "succeeded", compact(run)
+			}
+		}
+		return false, c.self(http.MethodGet, "/agent-schedules", nil).String()
+	})
+	doc := j.offerCLI(t, "schedule", "list", "--tenant", c.tenant)
+	for _, s := range issueObjects(field(doc, "items")) {
+		if str(s, "id") == id && str(s, "last_run_id") != "" && str(s, "state") == "active" {
+			j.tg.ok(t, time.Minute, "agent", "offer", "schedule", "delete", id, "--tenant", c.tenant)
+			return
+		}
+	}
+	t.Fatalf("the seller does not see the schedule: %s", compact(doc))
+}
+
+// sellerPage: the name set for the page is what the customer reads. The
+// account's own settings come back afterwards.
+func (j *agentsSoldJourney) sellerPage(t *testing.T) {
+	before := j.offerCLI(t, "page", "get")
+	name := str(before, "seller_name")
+	if name == "" {
+		name = "none"
+	}
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "agent", "offer", "page", "set", "--seller-name", name) })
+	doc := j.offerCLI(t, "page", "set", "--seller-name", "E2E Page Seller")
+	if str(doc, "seller_name") != "E2E Page Seller" || str(doc, "home_url") != str(before, "home_url") || str(doc, "domain") != str(before, "domain") {
+		t.Fatalf("page = %s, was %s", compact(doc), compact(before))
+	}
+	link, err := url.Parse(str(j.offerCLI(t, "link", "create", "--tenant", j.fixed.tenant), "url"))
+	if err != nil {
+		t.Fatal("the link is not a URL")
+	}
+	secret := strings.TrimPrefix(link.Fragment, "link=")
+	j.tg.addSensitive(secret)
+	body, _ := json.Marshal(map[string]string{"link": secret})
+	r := send(http.MethodPost, "https://"+link.Host+"/v1/customer-agents/session", map[string]string{"Content-Type": "application/json"}, body)
+	if r.status != http.StatusCreated || str(jsonBody(t, r), "seller_name") != "E2E Page Seller" {
+		t.Fatalf("open the page: status %d", r.status)
 	}
 }

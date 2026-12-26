@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -141,13 +142,16 @@ func TestManifestDatabaseCreateWaitsForProvisioningInsteadOfRecreating(t *testin
 
 // creatingBucketClient adds bucket creation to the manifest bucket client.
 type creatingBucketClient struct {
-	buckets  []api.ObjectBucket
-	created  []api.CreateObjectBucketRequest
-	bindings []api.CreateObjectStorageComputeBindingRequest
+	buckets []api.ObjectBucket
+	// scope and answer are the list's default scope and the scope a new
+	// bucket gets instead of the requested one.
+	scope, answer string
+	created       []api.CreateObjectBucketRequest
+	bindings      []api.CreateObjectStorageComputeBindingRequest
 }
 
 func (f *creatingBucketClient) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
-	return api.ObjectBucketList{Items: f.buckets}, nil
+	return api.ObjectBucketList{Items: f.buckets, DefaultScope: f.scope}, nil
 }
 func (f *creatingBucketClient) ListObjectStorageComputeBindings(context.Context, string, string) (api.ObjectStorageComputeBindingList, error) {
 	return api.ObjectStorageComputeBindingList{}, nil
@@ -158,7 +162,7 @@ func (f *creatingBucketClient) CreateObjectStorageComputeBinding(_ context.Conte
 }
 func (f *creatingBucketClient) CreateObjectBucket(_ context.Context, _ string, request api.CreateObjectBucketRequest) (api.ObjectBucket, error) {
 	f.created = append(f.created, request)
-	return api.ObjectBucket{ID: "bucket-" + request.Name, Name: request.Name, Scope: request.Scope, State: "ready"}, nil
+	return api.ObjectBucket{ID: "bucket-" + request.Name, Name: request.Name, Scope: cmp.Or(f.answer, request.Scope), State: "ready"}, nil
 }
 
 func TestManifestBucketCreateCreatesThenBinds(t *testing.T) {
@@ -179,6 +183,31 @@ func TestManifestBucketCreateCreatesThenBinds(t *testing.T) {
 	}
 	if len(fake.bindings) != 2 {
 		t.Fatalf("bindings %+v", fake.bindings)
+	}
+}
+
+// adr: 20261223170000 — a deploy without --env finds the buckets of an app in a
+// production release, also when the release starts during the deploy.
+func TestManifestBucketsOfAReleasedApp(t *testing.T) {
+	quietManifestCreate(t)
+	dir := writeTestManifest(t, "buckets:\n  - bucket: exports\n  - bucket: segments\n    create: true\n")
+	exports := []api.ObjectBucket{{ID: "bucket-exports", Name: "exports", Scope: "production", State: "ready"}}
+	fake := &creatingBucketClient{buckets: exports, scope: "production"}
+	if err := deployManifestObjectStorageBindings(context.Background(), fake, "store", dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.created) != 1 || fake.created[0].Scope != "production" || len(fake.bindings) != 2 {
+		t.Fatalf("created %+v, bindings %+v", fake.created, fake.bindings)
+	}
+	dir = writeTestManifest(t, "buckets:\n  - bucket: segments\n    create: true\n")
+	fake = &creatingBucketClient{scope: api.DefaultEnvScope, answer: "production"}
+	if err := deployManifestObjectStorageBindings(context.Background(), fake, "store", dir); err != nil || len(fake.bindings) != 1 {
+		t.Fatalf("release started during the deploy: %v, bindings %+v", err, fake.bindings)
+	}
+	// A production bucket of an app without a release is not the default one.
+	dir = writeTestManifest(t, "buckets:\n  - bucket: exports\n")
+	if err := deployManifestObjectStorageBindings(context.Background(), &creatingBucketClient{buckets: exports}, "store", dir); err == nil {
+		t.Fatal("bound a production bucket for a default deployment")
 	}
 }
 

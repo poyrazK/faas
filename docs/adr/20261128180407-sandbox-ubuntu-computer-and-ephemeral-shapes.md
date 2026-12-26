@@ -142,3 +142,20 @@ A warm snapshot was compressed and uploaded to the shared store before its captu
 Pause, fork and checkpoint captures are customer data and are still uploaded. Agent-run preset snapshots are unchanged.
 
 Rollout: nothing to migrate. Release vmmd with this before switching warm snapshots on. An older vmmd keeps uploading, and both kinds are deleted the same way.
+
+## Amendment 5 (2026-12-25): warm snapshots in production, without desktops
+
+The goal is a default sandbox session ready in under 200 ms of server time. Production starts took about 360 ms (`created_at` to ready, p50, one at a time) and all of them cold-booted. From vmmd's journal, 239 plain starts on 2026-12-25:
+
+| Step | p50 | p95 |
+|---|---:|---:|
+| Before the network (mostly the agent egress gateway's checks) | 35 ms | 53 ms |
+| Host launches the VM, network build included | 48 ms | 63 ms |
+| Guest boots, answers and grows its workspace | 256 ms | 279 ms |
+| vmmd total | 344 ms | 396 ms |
+
+Thirteen sandbox tool sessions that restored a snapshot since the day before took vmmd about 91 ms p50 (an estimate from histogram buckets) and 135 ms in total on average. They restore a checkpoint, not a preset's warm snapshot, so the preset's own time is still to be measured.
+
+1. **The production group_vars turn warm snapshots on** and list the default shapes: `agent:1024:2:registries`, `agent:1024:1:registries`, `agent:1024:2:web`, `browser:1024:2:web` and `docker:1024:2:registries`. They also turn on prepared networks for sessions (ADR-149 amendment 2026-12-21).
+2. **A desktop is captured only when the prewarm list names its shape**, and production's list does not. This changes amendment 2 §5, where any cold session's capture filled its slot, and ADR-20261124075005 amendment 5 §2, which listed the desktop. That ADR's amendment 21 later measured a warm desktop slower than a cold one on a node whose page cache holds the desktop's files (3.5-4.1 s against 3.0-3.3 s).
+3. **After the switch,** compare `sandbox_session_start_seconds{source="preset",method="restore"}` with the table above. Turning both settings off brings cold boots back; a missing or failed snapshot already falls back to one (ADR-005).

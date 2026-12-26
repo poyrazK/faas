@@ -112,6 +112,7 @@ func TestMemStoreManagedPostgresSecretMutationsRefreshRuntimeConfig(t *testing.T
 	}
 	deployment, err := store.CreateDeployment(ctx, state.Deployment{
 		AppID:       app.ID,
+		Scope:       "production",
 		Kind:        state.DeploymentKindImage,
 		ImageDigest: "sha256:managed-postgres-freshness",
 		Status:      state.DeployLive,

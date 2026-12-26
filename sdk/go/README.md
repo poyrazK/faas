@@ -76,6 +76,9 @@ preview capability only to the accounts it is released to; elsewhere its
 calls answer `404 no such API route`. The examples below that use preview
 capabilities import `preview` and use a `preview.Client`.
 
+Events, broker triggers, dead letters and core realtime are beta, but their Go
+methods are still on `preview.Client`.
+
 ## Quick start
 
 Set `GREGALE_TOKEN` to your existing credential. This request only reads your

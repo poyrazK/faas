@@ -90,6 +90,7 @@ func explainRunning(now time.Time, instances []InstanceInfo) map[string]runningR
 		configuredFloor      int
 		effectiveFloor       int
 		prewarmFloor         int
+		spareFloor           int
 		idleTimeoutSeconds   int
 		running              int
 		degraded             bool
@@ -139,6 +140,7 @@ func explainRunning(now time.Time, instances []InstanceInfo) map[string]runningR
 		if in.MinInstances > g.effectiveFloor {
 			g.effectiveFloor = in.MinInstances
 		}
+		g.spareFloor = max(g.spareFloor, in.SpareMinInstances)
 		if in.PrewarmMinInstances > g.prewarmFloor {
 			g.prewarmFloor = in.PrewarmMinInstances
 		}
@@ -248,9 +250,13 @@ func explainRunning(now time.Time, instances []InstanceInfo) map[string]runningR
 			}
 			held := g.staleCandidates - allowed
 			if held > 0 {
+				summary := fmt.Sprintf("An effective minimum of %d warm instance(s) is keeping %d idle instance(s) resident.", g.effectiveFloor, held)
+				if g.spareFloor == g.effectiveFloor && g.spareFloor > max(g.configuredFloor, g.prewarmFloor) {
+					summary = fmt.Sprintf("Current traffic plus the app's spare_instances hold %d instance(s) ready, %d of them idle.", g.spareFloor, held)
+				}
 				causes = append(causes, runningReasonCause{
 					Code:          api.DebugRunningReasonMinInstances,
-					Summary:       fmt.Sprintf("An effective minimum of %d warm instance(s) is keeping %d idle instance(s) resident.", g.effectiveFloor, held),
+					Summary:       summary,
 					InstanceCount: held,
 				})
 				if g.prewarmFloor > g.configuredFloor && g.prewarmFloor == g.effectiveFloor {

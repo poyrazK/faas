@@ -155,3 +155,7 @@ func TestPgProjectReleaseStartPostgresBindings(t *testing.T) {
 		t.Fatalf("discard after a release = %v, binding %s", err, bindingState())
 	}
 }
+
+func TestPgProjectReleaseStartBuckets(t *testing.T) {
+	projectReleaseStartBuckets(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}

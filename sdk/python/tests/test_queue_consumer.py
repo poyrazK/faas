@@ -5,7 +5,7 @@ import time
 import httpx
 import pytest
 
-from gregale.preview.queue_consumer import QueueConsumer
+from gregale.queue_consumer import QueueConsumer
 
 
 class FakeQueue:

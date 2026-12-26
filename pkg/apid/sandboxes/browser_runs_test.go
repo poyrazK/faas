@@ -23,18 +23,32 @@ type runFakeStore struct {
 	created   []api.SandboxDesktopRunRequest
 	maxActive int
 	active    string
+	// A one-call run's session, and the error its create answers.
+	admitted   []agentstore.SandboxAdmission
+	startURL   string
+	typed      []agentstore.SandboxDesktopRunTypedCredential
+	oneCallErr error
 }
 
 func (f *runFakeStore) CreateSandboxDesktopRun(_ context.Context, _, _, _ string, req api.SandboxDesktopRunRequest,
-	_ []agentstore.SandboxDesktopRunTypedCredential, _, maxActive int) (string, bool, error) {
-	f.created, f.maxActive = append(f.created, req), maxActive
+	typed []agentstore.SandboxDesktopRunTypedCredential, _, maxActive int) (string, bool, error) {
+	f.created, f.maxActive, f.typed = append(f.created, req), maxActive, typed
 	return "run-1", false, nil
+}
+
+func (f *runFakeStore) CreateSandboxWithRun(_ context.Context, a agentstore.SandboxAdmission, req api.SandboxDesktopRunRequest,
+	typed []agentstore.SandboxDesktopRunTypedCredential, startURL string, maxActive int) (agentstore.Sandbox, string, error) {
+	if f.oneCallErr != nil {
+		return agentstore.Sandbox{}, "", f.oneCallErr
+	}
+	f.created, f.maxActive, f.admitted, f.startURL, f.typed = append(f.created, req), maxActive, append(f.admitted, a), startURL, typed
+	return agentstore.Sandbox{ID: "sbx-new", AccountID: a.AccountID, State: agentstore.SandboxQueued, Browser: a.Browser}, "run-1", nil
 }
 
 func (f *runFakeStore) GetSandboxDesktopRun(_ context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error) {
 	req := f.created[len(f.created)-1]
 	return agentstore.SandboxDesktopRun{ID: id, SessionID: sessionID, AccountID: accountID, State: api.SandboxDesktopRunQueued, Goal: req.Goal,
-		View: req.View, Confirm: req.Confirm}, nil
+		View: req.View, Confirm: req.Confirm, StartURL: f.startURL}, nil
 }
 
 func (f *runFakeStore) ListSandboxDesktopRuns(context.Context, string, string, int) ([]agentstore.SandboxDesktopRun, error) {
@@ -62,7 +76,7 @@ func runsFixture(t *testing.T) (*fixture, *runFakeStore) {
 	f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: "sbx-desk", AccountID: account, State: agentstore.SandboxReady,
 		DesktopResolution: "1280x800", NetworkMode: api.SandboxNetworkWeb})
 	store := &runFakeStore{fakeStore: f.store}
-	f.h.Store, f.h.BrowserRuns, f.h.DesktopRuns = store, true, true
+	f.h.Store, f.h.Browser, f.h.WebNetwork, f.h.BrowserRuns, f.h.DesktopRuns = store, true, true, true, true
 	return f, store
 }
 
@@ -92,7 +106,6 @@ func TestCreateBrowserRun(t *testing.T) {
 		id, extra, code string
 		off             func()
 	}{
-		"screenshots":         {id: "sbx-web", extra: `,"view":"screenshots"`, code: api.CodeSandboxUnsupported},
 		"an unknown view":     {id: "sbx-web", extra: `,"view":"html"`, code: api.CodeValidation},
 		"an unknown confirm":  {id: "sbx-web", extra: `,"confirm":"maybe"`, code: api.CodeValidation},
 		"a view on a desktop": {id: "sbx-desk", extra: `,"view":"text"`, code: api.CodeValidation},
@@ -152,5 +165,96 @@ func TestBrowserRunLimitNamesItself(t *testing.T) {
 		fmt.Errorf("create: %w", &agentstore.SandboxDesktopRunsBusyError{Active: limit}))
 	if p.Status != http.StatusTooManyRequests || !strings.Contains(p.Detail, "SandboxBrowserRunsActiveMax of 2") {
 		t.Fatalf("problem = %d %s", p.Status, p.Detail)
+	}
+}
+
+func (f *fixture) oneCallRun(acct state.Account, extra string) *httptest.ResponseRecorder {
+	body := `{"goal":"find the price","integration_id":"4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11","model":"claude-sonnet-5-5"` + extra + `}`
+	w := httptest.NewRecorder()
+	f.h.CreateBrowserRun(w, httptest.NewRequest(http.MethodPost, "/v1/browser-runs", strings.NewReader(body)), acct)
+	return w
+}
+
+// §6: one call opens a browser session on the web for the run and answers
+// the run, which names it.
+func TestOneCallBrowserRun(t *testing.T) {
+	f, store := runsFixture(t)
+	w := f.oneCallRun(pro(), `,"start_url":"https://shop.example.com/a","locale":"de-DE","labels":{"job":"price"}`)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"start_url":"https://shop.example.com/a"`) ||
+		!strings.Contains(w.Body.String(), `"result_url":"/v1/sandboxes/sbx-new/runs/run-1"`) {
+		t.Fatalf("one call = %d %s", w.Code, w.Body)
+	}
+	a, idx := store.admitted[0], api.PlanPro.PlanIndex()
+	if !a.Browser || a.NetworkMode != api.SandboxNetworkWeb || a.Locale.Locale != "de-DE" || a.Labels["job"] != "price" || len(a.Ports) != 0 ||
+		time.Until(a.ExpiresAt) < time.Duration(api.SandboxMaxLifetimeSec[idx]-60)*time.Second || store.maxActive != api.SandboxBrowserRunsActiveMax[idx] ||
+		store.created[0].View != "text" || store.created[0].Confirm != "ask" {
+		t.Fatalf("admitted %+v with cap %d for %+v", a, store.maxActive, store.created[0])
+	}
+}
+
+func TestOneCallBrowserRunRefusals(t *testing.T) {
+	const start = `,"start_url":"https://shop.example.com"`
+	for name, tc := range map[string]struct {
+		extra, code string
+		setup       func(*fixture, *runFakeStore)
+	}{
+		"no start_url":        {code: api.CodeValidation},
+		"a private start_url": {extra: `,"start_url":"http://10.0.0.1/"`, code: api.CodeValidation},
+		"no network":          {extra: start + `,"network":{"mode":"none"}`, code: api.CodeValidation},
+		"a lifetime too long": {extra: start + `,"lifetime_s":99999999`, code: api.CodeAgentLimit},
+		"too many active runs": {extra: start, code: api.CodeAgentLimit, setup: func(_ *fixture, s *runFakeStore) {
+			s.oneCallErr = fmt.Errorf("create the session's run: %w", &agentstore.SandboxDesktopRunsBusyError{Active: 5})
+		}},
+		"switched off": {extra: start, code: api.CodeSandboxDesktopRunUnavailable, setup: func(f *fixture, _ *runFakeStore) { f.h.BrowserRuns = false }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, store := runsFixture(t)
+			if tc.setup != nil {
+				tc.setup(f, store)
+			}
+			if w := f.oneCallRun(pro(), tc.extra); !strings.Contains(w.Body.String(), `"`+tc.code+`"`) || len(store.admitted) != 0 {
+				t.Fatalf("= %d %s, %d sessions; want %s and none", w.Code, w.Body, len(store.admitted), tc.code)
+			}
+		})
+	}
+}
+
+// §3: a run signs in with typed credentials only, by name; their values are
+// sealed with the session's and never in the answer. The switch is
+// type_secret's own.
+func TestBrowserRunCredentials(t *testing.T) {
+	const start = `,"start_url":"https://shop.example.com","credentials":[`
+	const typed = `{"use":"type","name":"shop","hosts":["shop.example.com"],"value":"hunter2-value"}`
+	setup := func(t *testing.T, on bool) (*fixture, *runFakeStore) {
+		f, store := runsFixture(t)
+		f.h.Credentials, f.h.BrowserTypeSecret = true, on
+		f.h.SealCredentials = func(ns string, plain []byte) ([]byte, error) { return append([]byte(ns+"|"), plain...), nil }
+		return f, store
+	}
+	f, store := setup(t, true)
+	w := f.oneCallRun(pro(), start+typed+`]`)
+	if w.Code != http.StatusAccepted || strings.Contains(w.Body.String(), "hunter2-value") {
+		t.Fatalf("one call = %d %s", w.Code, w.Body)
+	}
+	if len(store.typed) != 1 || store.typed[0].Name != "shop" || len(store.admitted[0].CredentialsSealed) == 0 {
+		t.Fatalf("the run got %+v of %+v", store.typed, store.admitted[0].Credentials)
+	}
+	if w := f.oneCallRun(pro(), start+`{"env":"KEY","hosts":["shop.example.com"],"value":"v-secret"}]`); w.Code != http.StatusBadRequest || len(store.admitted) != 1 {
+		t.Fatalf("a brokered credential = %d %s", w.Code, w.Body)
+	}
+	off, offStore := setup(t, false)
+	if w := off.oneCallRun(pro(), start+typed+`]`); w.Code < 400 || len(offStore.admitted) != 0 {
+		t.Fatalf("switched off = %d %s", w.Code, w.Body)
+	}
+
+	// A run on an open session gets the session's, while the switch is on.
+	for on, want := range map[bool]int{true: 1, false: 0} {
+		f, store := setup(t, on)
+		f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: "sbx-signin", AccountID: account, State: agentstore.SandboxReady,
+			Browser: true, NetworkMode: api.SandboxNetworkWeb,
+			Credentials: []api.SandboxCredentialView{{Use: api.SandboxCredentialUseType, Name: "shop", Hosts: []string{"shop.example.com"}}}})
+		if w := f.startRun("sbx-signin", ""); w.Code != http.StatusAccepted || len(store.typed) != want {
+			t.Errorf("switch %v = %d %s with %+v, want %d", on, w.Code, w.Body, store.typed, want)
+		}
 	}
 }

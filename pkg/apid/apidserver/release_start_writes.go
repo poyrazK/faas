@@ -23,14 +23,14 @@ func (s *server) duringReleaseStart(next accountHandler) accountHandler {
 			next(w, r, acct)
 			return
 		}
-		if released, err := s.appInProductionRelease(r.Context(), app); err != nil || released {
+		if released, err := state.AppInProductionRelease(r.Context(), s.store, app); err != nil || released {
 			next(w, r, acct)
 			return
 		}
 		answer := &undoRecorder{header: w.Header().Clone()}
 		next(answer, r, acct)
 		if answer.status < http.StatusBadRequest {
-			released, err := s.appInProductionRelease(r.Context(), app)
+			released, err := state.AppInProductionRelease(r.Context(), s.store, app)
 			if err != nil {
 				api.WriteProblem(w, api.ErrCapacity("the change was saved, but its environment could not be confirmed; save it again"))
 				return

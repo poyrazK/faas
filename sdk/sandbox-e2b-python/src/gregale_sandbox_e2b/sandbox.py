@@ -153,6 +153,17 @@ def _resume_if_paused(conn: Connection, accept_older_volume_versions: bool = Fal
         conn.control("POST", "/resume", json_body={"accept_older_volume_versions": True} if accept_older_volume_versions else {})
 
 
+def _pause_body(mode: Optional[str], keep_memory: Optional[bool]) -> Dict[str, Any]:
+    """The pause request of E2B's mode, or of its older keep_memory."""
+    if mode is not None and keep_memory is not None:
+        raise InvalidArgumentException("pass mode or keep_memory, not both")
+    if mode is None and keep_memory is not None:
+        mode = "full" if keep_memory else "filesystem"
+    if mode not in (None, "full", "filesystem"):
+        raise InvalidArgumentException(f'mode must be "full" or "filesystem"; got {mode!r}')
+    return {"mode": mode} if mode else {}
+
+
 def _check_id(sandbox_id: str) -> None:
     if not _SANDBOX_ID.match(sandbox_id):
         raise InvalidArgumentException(f'"{sandbox_id}" is not a Gregale sandbox ID')
@@ -624,12 +635,17 @@ class Sandbox:
         except NotFoundException:
             return False
 
-    def _pause(self) -> bool:
+    def _pause(self, mode: Optional[str] = None, keep_memory: Optional[bool] = None) -> bool:
         """Pauses a persistent session: its memory and /workspace are kept and
         Sandbox.connect resumes it (ADR-20261122132055). Returns once it is
         paused; False when it already was. An ephemeral session cannot pause:
         it freezes on its own when idle.
+
+        mode="filesystem" keeps the files alone: it pauses faster, whatever
+        the session's memory, and its processes start again on resume.
+        keep_memory=False is E2B's older spelling of it.
         """
+        body = _pause_body(mode, keep_memory)
         view = self._conn.read()
         if view.get("kind") != "persistent":
             raise UnsupportedException(
@@ -638,7 +654,7 @@ class Sandbox:
             )
         if view.get("state") == "paused":
             return False
-        self._conn.control("POST", "/pause")
+        self._conn.control("POST", "/pause", json_body=body)
         deadline = time.monotonic() + self._conn.ready_timeout
         delay = 0.25
         while True:
@@ -656,9 +672,11 @@ class Sandbox:
             delay = min(delay * 2, 2.0)
 
     @staticmethod
-    def _pause_by_id(cls: Any, sandbox_id: str, **opts: Any) -> bool:
+    def _pause_by_id(
+        cls: Any, sandbox_id: str, mode: Optional[str] = None, keep_memory: Optional[bool] = None, **opts: Any
+    ) -> bool:
         _check_id(sandbox_id)
-        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause()
+        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause(mode, keep_memory)
 
     pause = _ClassOrInstance(_pause, _pause_by_id)
     beta_pause = _ClassOrInstance(_pause, _pause_by_id)
@@ -690,7 +708,7 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
@@ -701,12 +719,22 @@ class Sandbox:
         TCP port is open to anyone who knows its address, whatever the
         visibility; a paused session refuses its connections until it
         resumes.
+
+        allowed_ips lets only these client addresses or CIDR ranges reach
+        the port, over its preview and its TCP port; a private port still
+        needs its token. Left out, the port keeps its list; [] removes it. A
+        network with IPv6 needs its IPv6 range in the list too.
         """
         body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
         if tcp is not None:
             body["tcp"] = tcp
+        if allowed_ips is not None:
+            body["allowed_ips"] = list(allowed_ips)
         view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if allowed_ips and not view.get("allowed_ips"):
+            # An apid that ignores allowed_ips leaves the port open.
+            raise SandboxException(f"this Gregale did not restrict sandbox port {port} to allowed_ips; the port stays exposed without the restriction")
         if tcp is True and not view.get("tcp_address"):
             raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port; the port stays exposed at its preview URL")
         if tcp is False and view.get("tcp_address"):

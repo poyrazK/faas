@@ -34,7 +34,7 @@ func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
 	if subject, _ := analyticsSubjectUnit(kind); subject {
 		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
 	}
-	return AnalyticsUnitRef{CustomerID: e.customerID}, true
+	return AnalyticsUnitRef{CustomerID: e.customerID}, e.customerID != ""
 }
 
 // unitEventsLocked returns events with each subject replaced by the user
@@ -91,14 +91,17 @@ func (m *MemStore) memAddAnalyticsLocked(in FlagEventIngest, events []FlagConver
 		fe.propertyKeys[in.Scope.EnvironmentID] = keys
 	}
 	for _, e := range events {
-		props := map[string]string{}
-		names := slices.Sorted(maps.Keys(e.Properties))
-		for _, k := range names {
-			if !keys[k] && len(keys) < in.MaxPropertyKeys {
+		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
+			if !in.keepsAnonymous(e) && !keys[k] && len(keys) < in.MaxPropertyKeys {
 				keys[k] = true
 			}
+		}
+	}
+	for _, e := range events {
+		props := map[string]string{}
+		for k, v := range e.Properties {
 			if keys[k] {
-				props[k] = e.Properties[k]
+				props[k] = v
 			}
 		}
 		var subject []byte

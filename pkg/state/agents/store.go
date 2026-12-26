@@ -177,6 +177,9 @@ type VersionSpec struct {
 	// Tests run before a deployment that pins the version is released
 	// (ADR-20261223120000 §5). Only a deploy sets them.
 	Tests []api.AgentTest `json:",omitempty"`
+	// Rollout has the version take only a share of the runs at first
+	// (ADR-20261223120000 §11). Only a deploy sets it.
+	Rollout *api.AgentRolloutSettings `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
@@ -288,6 +291,10 @@ type Admission struct {
 	// (ADR-20261223080000). Its version, tenant, checkout and delivery
 	// target come from that run, and its inputs too unless Inputs is set.
 	ContinueFrom string
+	// FollowUp continues the last run of the same version about the same
+	// GitHub target and commit, if its workspace is kept
+	// (ADR-20261225190000). Without one the run starts afresh.
+	FollowUp bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// AIBudgetMillicents caps the run's model spend in place of its
@@ -304,6 +311,8 @@ type Admission struct {
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
 	Limits   AdmitLimits
+	// versionFixed: neither the app's release nor a rollout chose the version.
+	versionFixed bool
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -323,6 +332,8 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
+	// Wait is how long the step waits for the run.
+	Wait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -480,6 +491,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var rollout []byte
+	if spec.Rollout != nil {
+		if rollout, err = json.Marshal(spec.Rollout); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -491,7 +508,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -691,16 +708,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
-		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		offer, choice, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
 			return err
 		}
-		if a.Customer != nil {
-			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
-				return err
-			}
-		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
+		id, err = s.admitChosen(ctx, tx, a, agent.ID, choice, offer)
 		return err
 	})
 	if err != nil {
@@ -714,6 +726,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 // inserts the run with its links. The run is charged under offer; an offer
 // of revision 0 charges nothing.
 func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
+	if a.Customer != nil {
+		if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
@@ -857,7 +874,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
-		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil,
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -872,6 +889,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if w := a.Workflow; w != nil {
 		params.WorkflowRunID, params.WorkflowStep, params.WorkflowEvent = optText(w.RunID), optText(w.Step), optText(w.Event)
+		params.WorkflowWaitSeconds = pgtype.Float8{Float64: w.Wait.Seconds(), Valid: w.Wait > 0}
 	}
 	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
 	if err != nil {
@@ -881,10 +899,26 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	if err != nil {
 		return "", fmt.Errorf("insert agent run: %w", err)
 	}
+	if err := s.q.NotifyAgentRunQueued(ctx, tx); err != nil {
+		return "", fmt.Errorf("announce queued run: %w", err)
+	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
+		trial, err := s.trialRun(ctx, tx, a.TenantID, offer)
+		if err != nil {
+			return "", err
+		}
+		if trial {
+			maxRun = 0
+		}
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
+	}
+	if a.Customer != nil {
+		if err := s.q.QueueAgentRunNotice(ctx, tx, sqlc.QueueAgentRunNoticeParams{RunID: id, AccountID: a.AccountID, TenantID: a.TenantID,
+			Scheduled: a.Customer.Scheduled}); err != nil {
+			return "", fmt.Errorf("queue run notice: %w", err)
 		}
 	}
 	return id, nil

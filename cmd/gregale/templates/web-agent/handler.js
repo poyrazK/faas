@@ -9,17 +9,28 @@
 //                       set by `gregale add ai --app <slug> --provider anthropic`,
 //                       which keeps your real key out of the app. A plain
 //                       ANTHROPIC_API_KEY also works, without the gateway's caps.
+//   OPENAI_BASE_URL, OPENAI_API_KEY
+//                       used instead when agent.json has "provider": "gregale"
+//                       or "openai"; set by `gregale add ai` in the same way.
 import Anthropic from "@anthropic-ai/sdk";
 import { createApp } from "./app.js";
 import { loadAgent } from "./config.js";
+import { openAIFormatClient } from "./openai-format.js";
 import { tools } from "./tools.js";
 
-const gateway = /\/i\/[^/]+\/?$/.test(process.env.ANTHROPIC_BASE_URL ?? "");
+const env = process.env;
 try {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("no model key; run `gregale add ai --app <slug> --provider anthropic`");
-  const { config, system } = loadAgent();
-  const app = createApp({ client: new Anthropic(), secret: process.env.AGENT_SECRET, userSecret: process.env.AGENT_USER_SECRET, config, system, tools, gateway });
-  const port = process.env.PORT || 8080;
+  const { config, system, pageOrigins, tools: siteTools } = loadAgent();
+  const provider = config.provider ?? "anthropic";
+  const claude = provider === "anthropic";
+  const [apiKey, baseURL] = claude ? [env.ANTHROPIC_API_KEY, env.ANTHROPIC_BASE_URL] : [env.OPENAI_API_KEY, env.OPENAI_BASE_URL];
+  if (!apiKey || (provider === "gregale" && !baseURL)) throw new Error(`no model key; run \`gregale add ai --app <slug> --provider ${provider}\``);
+  const client = claude ? new Anthropic() : openAIFormatClient({ apiKey, baseURL: baseURL || "https://api.openai.com/v1" });
+  const gateway = /\/i\/[^/]+(\/v1)?\/?$/.test(baseURL ?? "");
+  // A tool of yours replaces the starter's tool of the same name.
+  const allTools = [...tools, ...siteTools.filter(({ name }) => !tools.some((tool) => tool.name === name))];
+  const app = createApp({ client, secret: env.AGENT_SECRET, userSecret: env.AGENT_USER_SECRET, config, system, tools: allTools, pageOrigins, gateway });
+  const port = env.PORT || 8080;
   app.listen(port, () => console.log(`web-agent listening on :${port} (model=${config.model} gateway=${gateway})`));
   process.on("SIGTERM", () => app.close(() => process.exit(0)));
 } catch (err) {

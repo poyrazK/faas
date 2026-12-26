@@ -42,6 +42,16 @@ type AgentConfig struct {
 	ToolCalls             int                   `yaml:"tool_calls,omitempty"`
 	Deliver               []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
+	// TaintMode is what happens to a sensitive tool once the run has read
+	// untrusted content: approve, the default, or deny.
+	TaintMode   string                  `yaml:"taint_mode,omitempty"`
+	WebSearch   *AgentWebSearchConfig   `yaml:"web_search,omitempty"`
+	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
+	// RecordContent keeps what runs read and wrote, redacted.
+	RecordContent bool `yaml:"record_content,omitempty"`
+	// KeepWorkspace keeps each finished run's files, so a new run can continue
+	// one (ADR-20261223080000).
+	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
@@ -49,6 +59,8 @@ type AgentConfig struct {
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
 	Tests []AgentTestConfig `yaml:"tests,omitempty"`
+	// Rollout gives a new version a share of the runs first (§11).
+	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -87,8 +99,9 @@ type AgentTriggerConfig struct {
 	Timezone string         `yaml:"timezone,omitempty"`
 	Overlap  string         `yaml:"overlap,omitempty"`
 	Inputs   map[string]any `yaml:"inputs,omitempty"`
-	// GitHub is pull_request, for the Actions of Repository. Pull requests
-	// from forks are ignored unless Forks is set.
+	// GitHub is pull_request, for the Actions of Repository, or comment, for
+	// "@gregale <agent> <request>" on its pull requests. Pull requests from
+	// forks are ignored unless Forks is set.
 	GitHub     string   `yaml:"github,omitempty"`
 	Repository string   `yaml:"repository,omitempty"`
 	Actions    []string `yaml:"actions,omitempty"`
@@ -181,6 +194,12 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateTools(); err != nil {
 		return err
 	}
+	if err := a.validateAccess(); err != nil {
+		return err
+	}
+	if _, err := a.RolloutSettings(); err != nil {
+		return err
+	}
 	if err := a.validateModels(); err != nil {
 		return err
 	}
@@ -271,10 +290,16 @@ func (t *AgentTriggerConfig) kind() (string, error) {
 func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigger, error) {
 	switch kind {
 	case api.AgentTriggerGitHub:
-		if t.GitHub != "pull_request" {
-			return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request", t.GitHub)
+		switch t.GitHub {
+		case "pull_request":
+			return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+		case "comment":
+			if t.Actions != nil {
+				return api.AgentTrigger{}, errors.New("a comment trigger takes no actions")
+			}
+			return api.NewAgentCommentTrigger(agent, n, t.Repository, t.Forks)
 		}
-		return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, t.Forks)
+		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request or comment", t.GitHub)
 	case api.AgentTriggerWebhook:
 		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events)
 	}
@@ -346,8 +371,8 @@ func (a *AgentConfig) validateDeliver() error {
 
 func (a *AgentConfig) validateTools() error {
 	for tool, mode := range a.Tools {
-		if !slices.Contains(api.AgentCapabilityTools, tool) {
-			return fmt.Errorf("tools: %q is not one of %s", tool, strings.Join(api.AgentCapabilityTools, ", "))
+		if tool != api.AgentCapabilityWebSearch && !slices.Contains(api.AgentCapabilityTools, tool) {
+			return fmt.Errorf("tools: %q is not one of %s, %s", tool, strings.Join(api.AgentCapabilityTools, ", "), api.AgentCapabilityWebSearch)
 		}
 		switch mode {
 		case api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny:
@@ -356,8 +381,8 @@ func (a *AgentConfig) validateTools() error {
 		}
 	}
 	for _, tool := range a.Sensitive {
-		if mode := a.Tools[tool]; mode == "" || mode == api.AgentCapabilityDeny {
-			return fmt.Errorf("sensitive: %q is not a tool that tools allows", tool)
+		if !a.usable(tool) {
+			return fmt.Errorf("sensitive: %q is not a tool the agent may use", tool)
 		}
 	}
 	if a.ToolCalls < 0 {

@@ -248,6 +248,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview policy", "sandbox-preview-policy"},
 	// ADR-20261220090000 §2: the addresses static egress sessions leave from.
 	{"sandbox egress address", "sandbox-egress-addresses"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
@@ -528,6 +530,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client cancel", "mcp task-cancel"},
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
+	{"agent knowledge", "web-agents knowledge"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -576,6 +579,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer charge waive", "agents offers charge-waive"},
 	{"agent offer key list", "agents offers keys"},
 	{"agent offer key delete", "agents offers key-delete"},
+	{"agent offer page get", "agents offers page"},
+	{"agent offer page set", "agents offers page-set"},
+	{"agent offer schedule list", "agents offers schedules"},
+	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
 	{"agent allowance list", "agents allowances list"},
 	{"agent allowance update", "agents allowances update"},
@@ -592,6 +599,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent dev", "agents dev"},
 	{"agent test", "agents test"},
 	{"agent tests", "agents tests"},
+	{"agent replay", "agents replay"},
+	{"agent capture", "agents capture"},
+	{"agent rollout get", "agents rollout get"},
+	{"agent rollout promote", "agents rollout promote"},
+	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
 	{"agent adopt", "agents adopt"},
 	// What a seller's customers connected (ADR-20261027090017).
@@ -873,6 +885,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket usage", "usage object-storage"},
 	{"cron run get", "crons fire-now"},
 	{"queue dlq list", "queue dead-letter"},
+	{"queue dlq replay", "queue dead-letter-replay"},
 	{"event delivery fail", "events delivery-dead-letter"},
 	{"event delivery alerts", "events delivery-health-alerts"},
 	{"mcp readiness attention reopen", "mcp readiness attention release"},
@@ -1014,6 +1027,7 @@ var cliTreeAliases = []cliTreeAlias{
 // the path names.
 var cliTreeShorts = map[string]string{
 	"mcp server":                  "Scaffold, deploy and check the MCP servers you host",
+	"queue dlq":                   "List a queue's dead-lettered messages and send them again",
 	"event backfill":              "Deliver retained events to a subscription again, and track the jobs",
 	"event subscription-capacity": "Set, list and read a subscription's live-delivery limit commands",
 	// Both verbs printed the parent's "Show or change …" (prod hunt r28).
@@ -1175,6 +1189,8 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 	// help use the canonical fix subcommands.
 	index["release submit-fix"] = index["release fix submit"]
 	index["release verify-fix"] = index["release fix verify"]
+	// `queue dlq <app>` lists, as it did before the group-verb check.
+	index["queue dlq"] = index["queue dlq list"]
 	return index
 })
 

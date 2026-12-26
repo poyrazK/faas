@@ -40,6 +40,10 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	defer h.conversationStreams.release(acct.ID)
+	// Watched before the first read, so no change falls between the two.
+	wake, unwatch := h.conversationWakes.watch(f.id)
+	defer unwatch()
+	f.wake = wake
 	live, err := h.conversationStore().FollowConversation(r.Context(), acct.ID, f.id)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_conversation.stream", err))
@@ -68,6 +72,7 @@ type conversationFollower struct {
 	browser     bool // show what a browser token may see
 	// alive says whether the caller may go on; nil means always.
 	alive   func(context.Context) error
+	wake    <-chan struct{} // the conversation has a new message or reply
 	checked time.Time
 	after   int64
 	status  *api.AgentConversationStatus
@@ -102,6 +107,7 @@ func (f *conversationFollower) follow(ctx context.Context, live agentstore.LiveC
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-f.wake:
 		case <-time.After(wait):
 		}
 		var err error

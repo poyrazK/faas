@@ -148,21 +148,25 @@ func cmdSLOsRm(args []string) int {
 	}
 	// <slo-id> or <app> <slo-id>, as `slo create <app>` and `check delete
 	// <app> <check>` take it (prod hunt r63).
-	id, ok := syntheticCheckArgs(slug, fs.Args())
+	ref, ok := syntheticCheckArgs(slug, fs.Args())
 	if fs.NArg() != 1 && fs.NArg() != 2 {
 		ok = false
 	}
 	if !ok {
-		PrintUsage(os.Stderr, "usage: gregale alert slo delete [<slug>|--app <slug>] <slo-id> [--yes]", "slos")
+		PrintUsage(os.Stderr, "usage: gregale alert slo delete [<slug>|--app <slug>] <slo-id|name> [--yes]", "slos")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	id, err := resolveSLORef(context.Background(), client, *slug, ref)
+	if err != nil {
+		return printErr("Could not delete SLO", err)
+	}
 	if err := client.DeleteSLO(context.Background(), *slug, id); err != nil {
 		return printErr("Could not delete SLO", err)
 	}
-	_, _ = fmt.Fprintf(osStdout, "Deleted SLO %s\n", id)
+	_, _ = fmt.Fprintf(osStdout, "Deleted SLO %s\n", ref)
 	return 0
 }

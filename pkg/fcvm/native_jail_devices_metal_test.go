@@ -145,7 +145,7 @@ func nativeMetalJailDeviceFixture(t *testing.T, crash bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(jailRoot, "busybox"), data, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(jailRoot, "firecracker"), data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := tun.stage(ctx, owner, jailRoot); err != nil {
@@ -153,7 +153,8 @@ func nativeMetalJailDeviceFixture(t *testing.T, crash bool) {
 	}
 	// A static trusted target holds an original private namespace and chroot.
 	// This fixture proves the host helper protocol, not guest serving readiness.
-	target = exec.Command("/busybox", "sleep", "120")
+	// It runs under Firecracker's name because the handoff waits for that exec.
+	target = &exec.Cmd{Path: "/firecracker", Args: []string{"busybox", "sleep", "120"}}
 	target.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, Chroot: jailRoot}
 	if err := target.Start(); err != nil {
 		t.Fatal("acceptance busybox must be static:", err)

@@ -24,6 +24,8 @@ type SandboxJobTrigger struct {
 	Schedule *SandboxJobSchedule `json:"schedule,omitempty" jsonschema:"Also run the definition on a branch at set times"`
 	// Matrix starts one job per combination of its values for every run above.
 	Matrix SandboxJobMatrix `json:"matrix,omitempty" jsonschema:"Environment variables with the values each one takes, such as {\"NODE\": [\"20\", \"22\"]}. Runs one job per combination, at most 16, each with its own GitHub Check. Values are public in the Check names."`
+	// Workflow runs a pipeline of saved definitions instead of this one alone.
+	Workflow string `json:"workflow,omitempty" jsonschema:"Run this stored workflow of sandbox stages instead of the definition alone. It belongs to the app in the definition's workflow binding. Stages of the trigger's repository test the commit. Not with matrix."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -37,6 +39,14 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if prob := t.Matrix.Validate(); prob != nil {
 		return prob
+	}
+	if t.Workflow != "" {
+		if len(t.Matrix) > 0 {
+			return ErrValidation("a trigger takes a workflow or a matrix, not both")
+		}
+		if len(t.Workflow) > StoredWorkflowNameMaxBytes || strings.TrimSpace(t.Workflow) != t.Workflow || strings.ContainsFunc(t.Workflow, unicode.IsControl) {
+			return ErrValidation("workflow must be the name of a stored workflow")
+		}
 	}
 	if prob := validateTriggerBranches("base_branches", t.BaseBranches); prob != nil {
 		return prob
@@ -82,6 +92,15 @@ func validTriggerBranch(name string) bool {
 func (r CreateSandboxJobRequest) ValidateTrigger() *Problem {
 	if len(r.Secrets) > 0 || r.RegistryCredentials != nil {
 		return ErrValidation("a definition with secrets or registry_credentials cannot have a trigger")
+	}
+	return nil
+}
+
+// ValidateTriggerWorkflow checks a definition may stand for a pipeline on
+// events of repository. Its binding is the owner's consent to use the app.
+func (r CreateSandboxJobRequest) ValidateTriggerWorkflow(repository string) *Problem {
+	if r.Workflow == nil || !strings.EqualFold(r.Workflow.Repository, repository) {
+		return ErrValidation("a trigger with a workflow needs a definition whose workflow binding names an app and the trigger's repository")
 	}
 	return nil
 }

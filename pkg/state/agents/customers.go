@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,6 +42,14 @@ var (
 	// ErrBeforeNotFound means a listing's cursor names no run of the tenant.
 	ErrBeforeNotFound = errors.New("agents: unknown cursor")
 )
+
+// CustomerConnectionError names the providers a customer must connect before
+// the agent can run for it.
+type CustomerConnectionError struct{ Providers []string }
+
+func (e *CustomerConnectionError) Error() string {
+	return "agents: the tenant has not connected " + strings.Join(e.Providers, ", ")
+}
 
 // CustomerInputError says why a customer's inputs do not fit the offer.
 type CustomerInputError struct{ Reason string }
@@ -78,6 +88,8 @@ type CustomerStart struct {
 	// CheckInputs checks the run's inputs against the schema of the offer
 	// revision it is admitted under.
 	CheckInputs func(schema string) error
+	// Scheduled: one of the tenant's schedules starts the run.
+	Scheduled bool
 }
 
 // AdmitCustomerRun admits a run a tenant starts with its own token. The
@@ -126,11 +138,58 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err != nil {
 		return err
 	}
+	missing, err := s.missingConnections(ctx, tx, a.AccountID, a.TenantID, offer.OfferSpec)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return &CustomerConnectionError{Providers: missing}
+	}
 	maxRun, err := s.maxRunMillicents(ctx, tx, a.AccountID, offer.OfferSpec, version)
 	if err != nil {
 		return err
 	}
+	if trial, err := s.trialRun(ctx, tx, a.TenantID, offer); err != nil {
+		return err
+	} else if trial {
+		maxRun = 0
+	}
 	return s.checkCustomerLimits(ctx, tx, a, offer.AgentID, maxRun, plan, settings.MonthlySpendMillicents)
+}
+
+// missingConnections are the offer's providers the tenant has no live
+// connection to, or one that lacks a scope the offer asks for.
+func (s *Store) missingConnections(ctx context.Context, db sqlc.DBTX, accountID, tenantID string, spec OfferSpec) ([]string, error) {
+	want, err := spec.OfferConnections()
+	if err != nil || len(want) == 0 {
+		return nil, err
+	}
+	rows, err := s.q.ListLiveTenantConnections(ctx, db, sqlc.ListLiveTenantConnectionsParams{AccountID: accountID, TenantID: tenantID})
+	if err != nil {
+		return nil, fmt.Errorf("read the tenant's connections: %w", err)
+	}
+	var missing []string
+	for _, c := range want {
+		if !slices.ContainsFunc(rows, func(r sqlc.ListLiveTenantConnectionsRow) bool {
+			return r.Provider == c.Provider && c.CoveredBy(r.Scopes)
+		}) {
+			missing = append(missing, c.Provider)
+		}
+	}
+	return missing, nil
+}
+
+// trialRun reports whether the tenant's next run under the offer is one of
+// its free ones. The caller holds the account's admission lock.
+func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, tenantID string, offer Offer) (bool, error) {
+	if offer.TrialRuns == 0 {
+		return false, nil
+	}
+	used, err := s.q.CountAgentTrialRuns(ctx, tx, sqlc.CountAgentTrialRunsParams{TenantID: tenantID, AgentID: offer.AgentID})
+	if err != nil {
+		return false, fmt.Errorf("count the tenant's free runs: %w", err)
+	}
+	return int(used) < offer.TrialRuns, nil
 }
 
 func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission, agentID string, maxRun int64, plan sqlc.GetCustomerPlanAgentRow, spendLimit int64) error {
@@ -250,6 +309,8 @@ type CustomerAgent struct {
 	OfferSpec
 	PlanAgent
 	IncludedRunsUsed int64
+	// TrialRunsLeft is how many more runs the customer gets free.
+	TrialRunsLeft int
 	// CanStart: the offer lets customers start it and starts are not paused.
 	CanStart bool
 	// MaxRunMillicents is the most a run started now can cost; nil when the
@@ -273,7 +334,8 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
 			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
-			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart}})
+			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
+			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections)}})
 	}
 	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
 		return nil, err
@@ -283,7 +345,7 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 		out = append(out, CustomerAgent{OfferSpec: offers[i].OfferSpec, MaxRunMillicents: offers[i].MaxRunMillicents,
 			PlanAgent: PlanAgent{AgentName: r.AgentName, PlanAgentSpec: PlanAgentSpec{IncludedRunsPerMonth: r.IncludedRunsPerMonth,
 				MaxRunsPerDay: limitPtr(r.MaxRunsPerDay), MaxConcurrent: limitPtr(r.MaxConcurrent)}},
-			IncludedRunsUsed: r.IncludedUsed, CanStart: r.CustomerStart && !settings.StartsPaused})
+			IncludedRunsUsed: r.IncludedUsed, TrialRunsLeft: max(0, int(r.TrialRuns-r.TrialUsed)), CanStart: r.CustomerStart && !settings.StartsPaused})
 	}
 	return out, nil
 }
@@ -322,9 +384,11 @@ type CustomerRun struct {
 	State, OutcomeCode   string
 	// CustomerStarted: the tenant started it. DedupeKey and Inputs are set
 	// only then; the seller's own are not the tenant's to see.
-	CustomerStarted   bool
-	DedupeKey         string
-	Inputs            json.RawMessage
+	CustomerStarted bool
+	DedupeKey       string
+	Inputs          json.RawMessage
+	// Scheduled: one of the tenant's schedules started it.
+	Scheduled         bool
 	CancelRequestedAt *time.Time
 	QueuedAt          time.Time
 	StartedAt         *time.Time
@@ -438,8 +502,9 @@ func customerRunFrom(row sqlc.GetCustomerAgentRunRow) CustomerRun {
 		StartedAt: optTime(row.StartedAt), FinishedAt: optTime(row.FinishedAt)}
 	if row.CustomerStarted {
 		run.Inputs = row.Inputs
-		if len(row.DedupeKey.String) > len(customerDedupePrefix) {
-			run.DedupeKey = row.DedupeKey.String[len(customerDedupePrefix):]
+		run.DedupeKey, _ = strings.CutPrefix(row.DedupeKey.String, customerDedupePrefix)
+		if run.Scheduled = strings.HasPrefix(row.DedupeKey.String, scheduleDedupePrefix); run.Scheduled {
+			run.DedupeKey = ""
 		}
 	}
 	if row.ChargeReason.Valid {

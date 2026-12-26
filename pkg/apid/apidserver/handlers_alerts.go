@@ -202,6 +202,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := api.ValidateAgentAlert(req.Metric, req.Comparison, req.Threshold, app.ID, environmentID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := s.anomalyAlertsGate(appFlagSubject(acct, app), req.Comparison); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -222,6 +226,10 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		req.EdgeRuleID = id
 	}
 	if prob := s.alertMetricCapabilityProblem(appFlagSubject(acct, app), req.Metric); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.alertActionCapabilityProblem(appFlagSubject(acct, app), string(alertRuleActionFrom(req.Action))); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -247,7 +255,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if prob := validateAlertFailureFilter(r.Context(), s.store, state.AlertRule{AccountID: acct.ID, AppID: app.ID, EnvironmentID: environmentID,
-		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID}, true); prob != nil {
+		Metric: state.AlertMetric(req.Metric), FailureSource: state.AlertFailureSource(req.FailureSource), JobName: req.JobName, CronID: req.CronID, AgentName: req.AgentName}, true); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -301,6 +309,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		SyntheticCheckID:                req.SyntheticCheckID,
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
+		AgentName:                       req.AgentName,
 		Action:                          alertRuleActionFrom(req.Action),
 		WebhookURL:                      req.WebhookURL,
 		WebhookSecretSealed:             sealed,
@@ -361,6 +370,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"synthetic_check_id":                  row.SyntheticCheckID,
 		"job_name":                            row.JobName,
 		"cron_id":                             row.CronID,
+		"agent_name":                          row.AgentName,
 		"edge_rule_id":                        row.EdgeRuleID,
 		"webhook_url":                         row.WebhookURL,
 		"enabled":                             row.Enabled,
@@ -583,6 +593,12 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
+	if req.Action != nil {
+		if prob := s.alertActionCapabilityProblem(flagSubject(r, acct), *req.Action); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+	}
 	// Metric-family swap rejection. "Family" = the xor_chk partition:
 	// failed_invocations needs failure_source set; everything else
 	// needs it empty. Crossing that line in PATCH silently drops
@@ -656,6 +672,7 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		NotifyResolved:                  req.NotifyResolved,
 		JobName:                         req.JobName,
 		CronID:                          req.CronID,
+		AgentName:                       req.AgentName,
 	})
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
@@ -903,6 +920,7 @@ func alertRuleResponseFromRow(r state.AlertRule) api.AlertRuleResponse {
 		SyntheticCheckID:                r.SyntheticCheckID,
 		JobName:                         r.JobName,
 		CronID:                          r.CronID,
+		AgentName:                       r.AgentName,
 		Action:                          string(r.Action),
 		WebhookURL:                      r.WebhookURL,
 		NotifyResolved:                  r.NotifyResolved,
@@ -1027,6 +1045,19 @@ func (s *server) alertMetricCapabilityProblem(subject platformflags.Subject, met
 		return nil
 	}
 	return api.ErrCapabilityNotReleased("alert metric "+metric, s.capGate.Name(capability))
+}
+
+// alertRollbacksCapability owns alert rules that roll a release back.
+const alertRollbacksCapability = "alert-rollbacks"
+
+// alertActionCapabilityProblem refuses the rollback action to an account the
+// alert-rollbacks capability is not released to. Its receipts were already
+// hidden from them, so such a rule acted with no way to see what it did.
+func (s *server) alertActionCapabilityProblem(subject platformflags.Subject, action string) *api.Problem {
+	if action != string(state.AlertActionRollback) || s.capGate == nil || s.capGate.Enabled(alertRollbacksCapability, subject) {
+		return nil
+	}
+	return api.ErrCapabilityNotReleased("alert action "+action, s.capGate.Name(alertRollbacksCapability))
 }
 
 // anomalyAlertsGate keeps baseline comparisons (ADR-744) dark until the
@@ -1185,6 +1216,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 	if p := api.ValidateCronMissedRunsAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
 		return p
 	}
+	if p := api.ValidateAgentAlert(string(merged.Metric), string(merged.Comparison), merged.Threshold, merged.AppID, merged.EnvironmentID); p != nil {
+		return p
+	}
 	if api.IsMCPProtocolMetric(string(merged.Metric)) && merged.AppID == "" {
 		return api.ErrAlertRuleInvalid("MCP performance alerts require an app")
 	}
@@ -1341,6 +1375,9 @@ func alertRuleRowForValidation(existing state.AlertRule, req api.UpdateAlertRule
 	}
 	if req.CronID != nil {
 		merged.CronID = *req.CronID
+	}
+	if req.AgentName != nil {
+		merged.AgentName = *req.AgentName
 	}
 	return merged
 }

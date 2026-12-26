@@ -339,6 +339,8 @@ type Server struct {
 	stats  StatsReader
 	// agentRuns serves RunAgent (ADR-20261027090010 §6); nil answers Unimplemented.
 	agentRuns AgentRunRunner
+	// heldRuns are agent runs between two agentds (ADR-20261225190100).
+	heldRuns heldAgentRuns
 	// sandboxRuns serves RunSandbox (ADR-20261027090013 §4); nil answers
 	// Unimplemented.
 	sandboxRuns SandboxRunner

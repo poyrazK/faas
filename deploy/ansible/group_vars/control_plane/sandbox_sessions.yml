@@ -158,6 +158,11 @@ faas_sandbox_browser_live: true
 # this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
 # the URLs, every compute node's gatewayd-internal serves them.
 faas_sandbox_previews: true
+# ADR-20261224140700 §6: IP allowlists (allowed_ips) on sandbox ports. Turn
+# this on only once gatewayd-public and every node's gatewayd-internal run a
+# release that enforces them: an older gateway ignores the list and serves
+# the port to anyone.
+faas_sandbox_preview_allowlist: false
 
 # ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
 # the environment in sandbox_caller_environments) and private.group (sandboxes

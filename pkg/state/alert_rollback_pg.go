@@ -178,3 +178,10 @@ func (s *PgStore) commitAlertRollbackOnce(ctx context.Context, r api.AlertRollba
 	}
 	return current, tx.Commit(ctx)
 }
+
+var _ UnfinishedAlertRollbackStore = (*PgStore)(nil)
+
+func (s *PgStore) ListUnfinishedAlertRollbacks(ctx context.Context, since time.Time) ([]api.AlertRollback, error) {
+	return decodeAlertRollbacks(sqlc.New().ListUnfinishedAlertRollbacks(ctx, s.pool, sqlc.ListUnfinishedAlertRollbacksParams{
+		Since: pgtype.Timestamptz{Time: since.UTC(), Valid: true}, BatchSize: api.AlertRollbackNoticeBatchSize}))
+}
