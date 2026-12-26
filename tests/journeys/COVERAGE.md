@@ -647,8 +647,11 @@ request in the fixture repository with two saved definitions triggered on it
 and reads their GitHub Checks: one ends `success`, one `failure`, and a second
 push gets its own two Checks. It passed on production on 2026-12-26 (rc.423). It
 skips while the feature is switched off (`FAAS_SANDBOX_JOB_PULL_REQUESTS`).
-Pushes, schedules, a matrix, a pipeline, Re-run and a fork were checked by hand
-the same day and have no journey yet.
+`TestSandboxJobTriggers` (full tier, same fixture and switch) covers the other
+events: `push`, `matrix` (two jobs, one set up to fail), `schedule` (a slot two
+minutes away) and `pipeline_on_pull_request` (two stages, one Check). Re-run and a
+fork were checked by hand on 2026-12-26: Re-run needs GitHub's own button, and a
+fork needs a second account.
 
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
 what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs
