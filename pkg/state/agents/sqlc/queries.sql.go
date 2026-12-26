@@ -25286,19 +25286,31 @@ func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg Mar
 const markSandboxSessionReady = `-- name: MarkSandboxSessionReady :one
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   fork_capture_id=NULL, last_activity_at=now(), checkpoint_disk_only_booted=sb.checkpoint_disk_only,
-  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END,
+  network_live_update=CASE WHEN $3::boolean THEN $4::boolean ELSE sb.network_live_update END,
+  network_credentials_update=CASE WHEN $3::boolean THEN $5::boolean ELSE sb.network_credentials_update END,
+  network_ipv6=CASE WHEN $3::boolean THEN $6::boolean ELSE sb.network_ipv6 END,
+  network_live_lease=CASE WHEN $3::boolean THEN sb.lease_token ELSE sb.network_live_lease END,
+  network_applied_revision=CASE WHEN $3::boolean
+    THEN greatest(sb.network_applied_revision, least($7::bigint, sb.network_revision))
+    ELSE sb.network_applied_revision END, updated_at=now()
  FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
-        WHERE o.id=$4::text::uuid FOR UPDATE) old
- WHERE sb.id=old.id AND sb.lease_token=$3::text AND sb.state='starting'
+        WHERE o.id=$9::text::uuid FOR UPDATE) old
+ WHERE sb.id=old.id AND sb.lease_token=$8::text AND sb.state='starting'
  RETURNING old.restored::boolean AS restored, sb.account_id::text AS account_id, (sb.browser AND sb.desktop_resolution IS NULL)::boolean AS browser,
   coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
 `
 
 type MarkSandboxSessionReadyParams struct {
-	NodeID     string
-	InstanceID string
-	LeaseToken string
-	SessionID  string
+	NodeID             string
+	InstanceID         string
+	NetworkRecorded    bool
+	NetworkLive        bool
+	NetworkCredentials bool
+	NetworkIpv6        bool
+	NetworkRevision    int64
+	LeaseToken         string
+	SessionID          string
 }
 
 type MarkSandboxSessionReadyRow struct {
@@ -25317,10 +25329,18 @@ type MarkSandboxSessionReadyRow struct {
 // resync action the store queues has run (restored says which). This
 // agentd checked a disk-only start before it got here, so it records the
 // disk-only boot; an older one never does (ADR-20261218142233 §5).
+// network_recorded: also write what SetSandboxSessionNetworkLive and
+// MarkSandboxSessionNetworkApplied do, so a start commits once
+// (ADR-20261210094342 §3).
 func (q *Queries) MarkSandboxSessionReady(ctx context.Context, db DBTX, arg MarkSandboxSessionReadyParams) (MarkSandboxSessionReadyRow, error) {
 	row := db.QueryRow(ctx, markSandboxSessionReady,
 		arg.NodeID,
 		arg.InstanceID,
+		arg.NetworkRecorded,
+		arg.NetworkLive,
+		arg.NetworkCredentials,
+		arg.NetworkIpv6,
+		arg.NetworkRevision,
 		arg.LeaseToken,
 		arg.SessionID,
 	)
