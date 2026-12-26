@@ -1521,6 +1521,24 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxBrowserRecipe struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Revision      int32
+	Goal          string
+	StartUrl      string
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type SandboxBrowserRecording struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
@@ -1634,6 +1652,12 @@ type SandboxDesktopRun struct {
 	Confirm          pgtype.Text
 	StartUrl         pgtype.Text
 	ClosesSession    bool
+	Recipe           pgtype.Text
+	RecipeRevision   pgtype.Int4
+	Replay           []byte
+	SkipAnswer       bool
+	ReplayStopStep   pgtype.Int4
+	ReplayStopReason pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {

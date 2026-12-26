@@ -21272,6 +21272,27 @@
     }
   },
   {
+    "table": "sandbox_browser_recipes",
+    "columns": [
+      "account_id",
+      "confirm",
+      "created_at",
+      "goal",
+      "id",
+      "inputs",
+      "integration_id",
+      "model",
+      "name",
+      "revision",
+      "schema",
+      "source_run_id",
+      "start_url",
+      "steps",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_credential_seal_audit",
     "columns": [
       "account_id",
@@ -27177,8 +27198,14 @@
       "max_steps",
       "model",
       "output_tokens",
+      "recipe",
+      "recipe_revision",
+      "replay",
+      "replay_stop_reason",
+      "replay_stop_step",
       "schema",
       "session_id",
+      "skip_answer",
       "start_url",
       "state",
       "steps",

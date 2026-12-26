@@ -79990,6 +79990,45 @@ COMMENT ON COLUMN public.sandbox_browser_profiles.kind IS 'ADR-20261124075005 am
 
 
 --
+-- Name: sandbox_browser_recipes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_recipes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    goal text NOT NULL,
+    start_url text DEFAULT ''::text NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    schema jsonb,
+    confirm text NOT NULL,
+    inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    steps jsonb NOT NULL,
+    source_run_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_recipes_confirm_check CHECK ((confirm = ANY (ARRAY['ask'::text, 'never'::text]))),
+    CONSTRAINT sandbox_browser_recipes_goal_check CHECK (((char_length(goal) >= 1) AND (char_length(goal) <= 16000))),
+    CONSTRAINT sandbox_browser_recipes_inputs_check CHECK (((jsonb_typeof(inputs) = 'array'::text) AND (octet_length((inputs)::text) <= 8192))),
+    CONSTRAINT sandbox_browser_recipes_model_check CHECK (((char_length(model) >= 1) AND (char_length(model) <= 200))),
+    CONSTRAINT sandbox_browser_recipes_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_browser_recipes_revision_check CHECK ((revision > 0)),
+    CONSTRAINT sandbox_browser_recipes_schema_check CHECK (((schema IS NULL) OR ((jsonb_typeof(schema) = 'object'::text) AND (octet_length((schema)::text) <= 32768)))),
+    CONSTRAINT sandbox_browser_recipes_start_url_check CHECK ((octet_length(start_url) <= 16384)),
+    CONSTRAINT sandbox_browser_recipes_steps_check CHECK (((jsonb_typeof(steps) = 'array'::text) AND (octet_length((steps)::text) <= 1048576)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_recipes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_recipes IS 'ADR-20261226090000 browser runs saved to repeat; apid inserts, replaces and deletes rows.';
+
+
+--
 -- Name: sandbox_browser_recording_segments; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80315,6 +80354,12 @@ CREATE TABLE public.sandbox_desktop_runs (
     confirm text,
     start_url text,
     closes_session boolean DEFAULT false NOT NULL,
+    recipe text,
+    recipe_revision integer,
+    replay jsonb,
+    skip_answer boolean DEFAULT false NOT NULL,
+    replay_stop_step integer,
+    replay_stop_reason text,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -103591,6 +103636,22 @@ ALTER TABLE ONLY public.sandbox_browser_profiles
 
 ALTER TABLE ONLY public.sandbox_browser_profiles
     ADD CONSTRAINT sandbox_browser_profiles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_recipes sandbox_browser_recipes_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recipes
+    ADD CONSTRAINT sandbox_browser_recipes_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_browser_recipes sandbox_browser_recipes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recipes
+    ADD CONSTRAINT sandbox_browser_recipes_pkey PRIMARY KEY (id);
 
 
 --
@@ -153362,6 +153423,14 @@ ALTER TABLE ONLY public.sandbox_browser_profile_saves
 
 ALTER TABLE ONLY public.sandbox_browser_profiles
     ADD CONSTRAINT sandbox_browser_profiles_namespace_fk FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_recipes sandbox_browser_recipes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_recipes
+    ADD CONSTRAINT sandbox_browser_recipes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

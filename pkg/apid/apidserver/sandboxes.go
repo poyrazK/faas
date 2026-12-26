@@ -122,6 +122,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
+		// ADR-20261226090000 §6: recipes are on once outboundd plays them.
+		BrowserRecipes: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECIPES")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",

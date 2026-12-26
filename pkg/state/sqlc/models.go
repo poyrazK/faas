@@ -22163,6 +22163,25 @@ type SandboxBrowserProfileSafe struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261226090000 browser runs saved to repeat; apid inserts, replaces and deletes rows.
+type SandboxBrowserRecipe struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Revision      int32
+	Goal          string
+	StartUrl      string
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.
 type SandboxBrowserRecording struct {
 	ID                pgtype.UUID
@@ -22313,6 +22332,12 @@ type SandboxDesktopRun struct {
 	Confirm          pgtype.Text
 	StartUrl         pgtype.Text
 	ClosesSession    bool
+	Recipe           pgtype.Text
+	RecipeRevision   pgtype.Int4
+	Replay           []byte
+	SkipAnswer       bool
+	ReplayStopStep   pgtype.Int4
+	ReplayStopReason pgtype.Text
 }
 
 type SandboxDesktopRunStep struct {

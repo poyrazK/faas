@@ -59,7 +59,8 @@ type SandboxBrowserRunRecipe struct {
 	Name     string `json:"name"`
 	Revision int    `json:"revision"`
 	Steps    int    `json:"steps"`
-	// State is replaying, completed (every step ran) or model_took_over.
+	// State is replaying, completed (every step ran), model_took_over or
+	// interrupted.
 	State string `json:"state"`
 	// StoppedAtStep, from 1, and Reason say where and why the model took over.
 	StoppedAtStep int    `json:"stopped_at_step,omitempty"`
@@ -71,6 +72,9 @@ const (
 	SandboxBrowserRecipeReplaying = "replaying"
 	SandboxBrowserRecipeCompleted = "completed"
 	SandboxBrowserRecipeTakenOver = "model_took_over"
+	// SandboxBrowserRecipeInterrupted is a run that ended in the middle: it
+	// failed or was cancelled.
+	SandboxBrowserRecipeInterrupted = "interrupted"
 )
 
 // SandboxBrowserRecipeSkippedAnswer is the answer of a run that asked for

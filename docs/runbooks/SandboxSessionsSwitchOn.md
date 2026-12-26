@@ -770,5 +770,15 @@ takes control in the live view and hands it back. A `POST /v1/browser-runs`
 run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
 `/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
 
+#### Recipes
+
+`faas_sandbox_browser_recipes: true` (ADR-20261226090000) serves
+`/v1/browser-recipes` and runs that name a recipe. It needs browser runs on,
+and every outboundd on a release that plays recipes: an older one ignores the
+steps and gives the whole goal to the model. Verify: save a succeeded run,
+start it again with `recipe` and `skip_answer: true`; the run ends `succeeded`
+with `usage.calls` 0 and `recipe.state` `completed`. Off: `false` and
+converge. Runs already started go on.
+
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
 `faas_sandbox_browser_run_workers: false`.

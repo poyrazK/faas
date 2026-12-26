@@ -176,6 +176,9 @@ type Handler struct {
 	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
 	// sessions (ADR-20261223230500 §9).
 	BrowserRuns bool
+	// BrowserRecipes is FAAS_SANDBOX_BROWSER_RECIPES: browser runs saved and
+	// repeated (ADR-20261226090000 §6). It needs BrowserRuns.
+	BrowserRecipes bool
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent

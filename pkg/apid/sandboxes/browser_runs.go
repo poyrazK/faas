@@ -28,7 +28,17 @@ func (h *Handler) CreateBrowserRun(w http.ResponseWriter, r *http.Request, acct 
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	p := h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{Browser: true}, &body.SandboxDesktopRunRequest)
+	startURL, p := h.applyRecipe(r.Context(), acct, &body.SandboxDesktopRunRequest)
+	switch {
+	case p != nil || startURL == "":
+	case body.StartURL != "":
+		p = api.ErrValidation("a run of a recipe starts at the recipe's page; leave start_url out")
+	default:
+		body.StartURL = startURL
+	}
+	if p == nil {
+		p = h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{Browser: true}, &body.SandboxDesktopRunRequest)
+	}
 	if p == nil {
 		if refusal := api.ValidateSandboxBrowserRunSession(&body); refusal != "" {
 			p = api.ErrValidation(refusal)

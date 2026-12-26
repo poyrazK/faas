@@ -73,6 +73,12 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	p := h.runSessionRefusal(r.Context(), store, acct, sb)
+	if p == nil && !sb.Browser && body.Recipe != "" {
+		p = api.ErrValidation("a recipe runs on a browser session")
+	}
+	if p == nil {
+		_, p = h.applyRecipe(r.Context(), acct, &body)
+	}
 	if p == nil {
 		p = h.runRequestRefusal(r.Context(), store, acct, sb, &body)
 	}
@@ -302,7 +308,8 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
 		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
-		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID}
+		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID,
+		Recipe: runRecipeView(run)}
 	if run.ErrorCode != "" {
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}
 	}

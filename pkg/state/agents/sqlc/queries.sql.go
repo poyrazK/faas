@@ -5593,7 +5593,9 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
-  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
+  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
+  r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason
 `
 
 type ClaimSandboxDesktopRunRow struct {
@@ -5615,6 +5617,10 @@ type ClaimSandboxDesktopRunRow struct {
 	InputTokens      int64
 	OutputTokens     int64
 	CacheReadTokens  int64
+	Replay           []byte
+	SkipAnswer       bool
+	ReplayStopStep   int32
+	ReplayStopReason string
 }
 
 // outboundd's worker claims the run that has waited longest for the model:
@@ -5642,6 +5648,10 @@ func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec 
 		&i.InputTokens,
 		&i.OutputTokens,
 		&i.CacheReadTokens,
+		&i.Replay,
+		&i.SkipAnswer,
+		&i.ReplayStopStep,
+		&i.ReplayStopReason,
 	)
 	return i, err
 }
@@ -7401,6 +7411,17 @@ func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, arg 
 	return column_1, err
 }
 
+const countSandboxBrowserRecipes = `-- name: CountSandboxBrowserRecipes :one
+SELECT count(*)::integer FROM sandbox_browser_recipes WHERE account_id = $1::text::uuid
+`
+
+func (q *Queries) CountSandboxBrowserRecipes(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxBrowserRecipes, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxCheckpointVolumes = `-- name: CountSandboxCheckpointVolumes :one
 SELECT count(*)::bigint FROM sandbox_checkpoint_volumes WHERE checkpoint_id=$1::text::uuid
 `
@@ -8123,6 +8144,23 @@ DELETE FROM sandbox_browser_profile_saves WHERE id=$1::text::uuid
 
 func (q *Queries) DeleteSandboxBrowserProfileSave(ctx context.Context, db DBTX, saveID string) (int64, error) {
 	result, err := db.Exec(ctx, deleteSandboxBrowserProfileSave, saveID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxBrowserRecipe = `-- name: DeleteSandboxBrowserRecipe :execrows
+DELETE FROM sandbox_browser_recipes WHERE account_id = $1::text::uuid AND name = $2::text
+`
+
+type DeleteSandboxBrowserRecipeParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteSandboxBrowserRecipe(ctx context.Context, db DBTX, arg DeleteSandboxBrowserRecipeParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxBrowserRecipe, arg.AccountID, arg.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -16255,6 +16293,50 @@ func (q *Queries) InsertSandboxBrowserProfileSave(ctx context.Context, db DBTX, 
 	return err
 }
 
+const insertSandboxBrowserRecipe = `-- name: InsertSandboxBrowserRecipe :one
+INSERT INTO sandbox_browser_recipes (account_id, name, goal, start_url, integration_id, model, schema, confirm, inputs, steps, source_run_id)
+VALUES ($1::text::uuid, $2::text, $3::text, $4::text,
+  $5::text::uuid, $6::text, $7::jsonb, $8::text,
+  $9::jsonb, $10::jsonb, $11::text::uuid)
+ON CONFLICT (account_id, name) DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSandboxBrowserRecipeParams struct {
+	AccountID     string
+	Name          string
+	Goal          string
+	StartUrl      string
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   string
+}
+
+// ADR-20261226090000 §1: apid saves a recipe under the account's lock. A
+// name in use inserts nothing.
+func (q *Queries) InsertSandboxBrowserRecipe(ctx context.Context, db DBTX, arg InsertSandboxBrowserRecipeParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxBrowserRecipe,
+		arg.AccountID,
+		arg.Name,
+		arg.Goal,
+		arg.StartUrl,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Schema,
+		arg.Confirm,
+		arg.Inputs,
+		arg.Steps,
+		arg.SourceRunID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSandboxBrowserRecordingSegment = `-- name: InsertSandboxBrowserRecordingSegment :exec
 INSERT INTO sandbox_browser_recording_segments (recording_id, n, account_id, storage_key, reserved_bytes, start_ms, end_ms, frames)
 VALUES ($1::text::uuid, $2::integer, $3::text::uuid, $4::text,
@@ -16375,15 +16457,16 @@ func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
 
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
 SELECT sb.id, sb.account_id, $1::text, $2::text,
   $3::text::uuid, $4::text, $5::jsonb,
   $6::integer, $7::jsonb, $8::text, $9::text,
-  $10::text, $11::boolean
+  $10::text, $11::boolean, $12::text, $13::integer,
+  $14::jsonb, $15::boolean
  FROM sandbox_sessions sb
- WHERE sb.id = $12::text::uuid AND sb.account_id = $13::text::uuid
+ WHERE sb.id = $16::text::uuid AND sb.account_id = $17::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $14::integer
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $18::integer
 ON CONFLICT (session_id, idempotency_key) DO NOTHING
 RETURNING id::text AS id, created_at
 `
@@ -16400,6 +16483,10 @@ type InsertSandboxDesktopRunParams struct {
 	Confirm          pgtype.Text
 	StartUrl         pgtype.Text
 	ClosesSession    bool
+	Recipe           pgtype.Text
+	RecipeRevision   pgtype.Int4
+	Replay           []byte
+	SkipAnswer       bool
 	SessionID        string
 	AccountID        string
 	MaxRuns          int32
@@ -16428,6 +16515,10 @@ func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg Inse
 		arg.Confirm,
 		arg.StartUrl,
 		arg.ClosesSession,
+		arg.Recipe,
+		arg.RecipeRevision,
+		arg.Replay,
+		arg.SkipAnswer,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxRuns,
@@ -19811,6 +19902,73 @@ func (q *Queries) ListSandboxBrowserProfiles(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
+const listSandboxBrowserRecipes = `-- name: ListSandboxBrowserRecipes :many
+SELECT id::text AS id, name, revision, goal, start_url, integration_id::text AS integration_id, model, schema, confirm, inputs, steps,
+  source_run_id::text AS source_run_id, created_at, updated_at
+ FROM sandbox_browser_recipes
+ WHERE account_id = $1::text::uuid AND ($2::text = '' OR name = $2::text)
+ ORDER BY name LIMIT $3::integer
+`
+
+type ListSandboxBrowserRecipesParams struct {
+	AccountID string
+	Name      string
+	RowLimit  int32
+}
+
+type ListSandboxBrowserRecipesRow struct {
+	ID            string
+	Name          string
+	Revision      int32
+	Goal          string
+	StartUrl      string
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// The account's recipes by name; with a name, that one.
+func (q *Queries) ListSandboxBrowserRecipes(ctx context.Context, db DBTX, arg ListSandboxBrowserRecipesParams) ([]ListSandboxBrowserRecipesRow, error) {
+	rows, err := db.Query(ctx, listSandboxBrowserRecipes, arg.AccountID, arg.Name, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBrowserRecipesRow{}
+	for rows.Next() {
+		var i ListSandboxBrowserRecipesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Revision,
+			&i.Goal,
+			&i.StartUrl,
+			&i.IntegrationID,
+			&i.Model,
+			&i.Schema,
+			&i.Confirm,
+			&i.Inputs,
+			&i.Steps,
+			&i.SourceRunID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxBrowserRecordingSegmentKeys = `-- name: ListSandboxBrowserRecordingSegmentKeys :many
 SELECT n, storage_key FROM sandbox_browser_recording_segments WHERE recording_id=$1::text::uuid ORDER BY n
 `
@@ -20067,7 +20225,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -20108,6 +20269,12 @@ type ListSandboxDesktopRunsRow struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	Recipe           string
+	RecipeRevision   int32
+	RecipeSteps      int32
+	SkipAnswer       bool
+	ReplayStopStep   int32
+	ReplayStopReason string
 }
 
 // The account's session's runs, newest first.
@@ -20148,6 +20315,12 @@ func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListS
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.Recipe,
+			&i.RecipeRevision,
+			&i.RecipeSteps,
+			&i.SkipAnswer,
+			&i.ReplayStopStep,
+			&i.ReplayStopReason,
 		); err != nil {
 			return nil, err
 		}
@@ -27367,6 +27540,49 @@ func (q *Queries) RenewSandboxToolCallLease(ctx context.Context, db DBTX, arg Re
 	return result.RowsAffected(), nil
 }
 
+const replaceSandboxBrowserRecipe = `-- name: ReplaceSandboxBrowserRecipe :execrows
+UPDATE sandbox_browser_recipes SET revision = revision + 1, goal = $1::text, start_url = $2::text,
+  integration_id = $3::text::uuid, model = $4::text, schema = $5::jsonb,
+  confirm = $6::text, inputs = $7::jsonb, steps = $8::jsonb,
+  source_run_id = $9::text::uuid, updated_at = now()
+ WHERE account_id = $10::text::uuid AND name = $11::text
+`
+
+type ReplaceSandboxBrowserRecipeParams struct {
+	Goal          string
+	StartUrl      string
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Confirm       string
+	Inputs        []byte
+	Steps         []byte
+	SourceRunID   string
+	AccountID     string
+	Name          string
+}
+
+// ...and saves over one when the caller says so, as its next revision.
+func (q *Queries) ReplaceSandboxBrowserRecipe(ctx context.Context, db DBTX, arg ReplaceSandboxBrowserRecipeParams) (int64, error) {
+	result, err := db.Exec(ctx, replaceSandboxBrowserRecipe,
+		arg.Goal,
+		arg.StartUrl,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Schema,
+		arg.Confirm,
+		arg.Inputs,
+		arg.Steps,
+		arg.SourceRunID,
+		arg.AccountID,
+		arg.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const replaceSandboxJobPullRequestRuns = `-- name: ReplaceSandboxJobPullRequestRuns :one
 WITH other AS (
  SELECT o.id, o.stop_reason, o.event='pull_request' OR o.state='waiting' AS replaced FROM sandbox_job_pull_request_runs r
@@ -29429,7 +29645,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE id = $1::text::uuid AND session_id = $2::text::uuid
  AND account_id = $3::text::uuid
@@ -29469,6 +29688,12 @@ type SandboxDesktopRunRow struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	Recipe           string
+	RecipeRevision   int32
+	RecipeSteps      int32
+	SkipAnswer       bool
+	ReplayStopStep   int32
+	ReplayStopReason string
 }
 
 // One run of the account's session.
@@ -29503,6 +29728,12 @@ func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDes
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.Recipe,
+		&i.RecipeRevision,
+		&i.RecipeSteps,
+		&i.SkipAnswer,
+		&i.ReplayStopStep,
+		&i.ReplayStopReason,
 	)
 	return i, err
 }
@@ -32556,6 +32787,35 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 		arg.LeaseOwner,
 		arg.TtlSeconds,
 		arg.SessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const stopSandboxDesktopRunReplay = `-- name: StopSandboxDesktopRunReplay :execrows
+UPDATE sandbox_desktop_runs SET replay_stop_step = $1::integer,
+  replay_stop_reason = $2::text, updated_at = now()
+ WHERE id = $3::text::uuid AND state = 'thinking' AND claimed_at = $4::timestamptz
+ AND replay_stop_step IS NULL
+`
+
+type StopSandboxDesktopRunReplayParams struct {
+	StopStep   int32
+	StopReason pgtype.Text
+	RunID      string
+	ClaimedAt  pgtype.Timestamptz
+}
+
+// ADR-20261226090000 §4: outboundd ends a claimed run's repeat, once: at its
+// last step without a reason, or at the step that no longer fits and why.
+func (q *Queries) StopSandboxDesktopRunReplay(ctx context.Context, db DBTX, arg StopSandboxDesktopRunReplayParams) (int64, error) {
+	result, err := db.Exec(ctx, stopSandboxDesktopRunReplay,
+		arg.StopStep,
+		arg.StopReason,
+		arg.RunID,
+		arg.ClaimedAt,
 	)
 	if err != nil {
 		return 0, err

@@ -78,6 +78,11 @@ faas_sandbox_browser_help: false
 # (docs/runbooks/SandboxSessionsSwitchOn.md, "Browser runs").
 faas_sandbox_browser_run_workers: false
 faas_sandbox_browser_runs: false
+# ADR-20261226090000 §6: browser runs saved as recipes and repeated without
+# the model (FAAS_SANDBOX_BROWSER_RECIPES on apid). Renders on only with
+# faas_sandbox_browser_runs. Off until every outboundd runs a release that
+# plays recipes: an older one gives the whole run to the model.
+faas_sandbox_browser_recipes: false
 # Amendment 2: type_secret, a browser agent typing a session credential it
 # knows only by name. Off until agentd, vmmd and the agent-base image on every
 # node run a release that carries it; renders on only with

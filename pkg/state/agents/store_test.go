@@ -269,6 +269,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261226090000: browser recipes and the runs that repeat them.
+		"20261226082742505_sandbox_browser_recipes.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
