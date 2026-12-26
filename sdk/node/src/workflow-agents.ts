@@ -25,6 +25,7 @@ import {
 import { budgetLimits, modelSpend, type AgentBudget, type AgentBudgetReport } from './workflow-agent-budget.js';
 import { readAnthropic, readOpenAI, type ModelStream } from './workflow-model-stream.js';
 export type { ModelStream } from './workflow-model-stream.js';
+import { isStandardSchema, parseWith, toJSONSchema, type StandardSchema } from './agent-schema.js';
 import type { SandboxTool } from './workflow-sandbox-tool.js';
 import type { WorkspaceTool } from './workflow-workspace.js';
 import type { WorkflowSandboxJobOptions } from './workflow-sandbox.js';
@@ -145,7 +146,30 @@ export interface RunAgentOptions {
 // The agent run names each workflow invocation has used (see runAgent).
 const runNames = new WeakMap<WorkflowContext, Set<string>>();
 
-export function defineTool<I = any>(tool: Tool<I>): Tool<I> {
+/** A tool whose input is described by a schema library, such as Zod 4.2. */
+export type SchemaTool<I> = Omit<Tool<I>, 'inputSchema'> & { inputSchema: StandardSchema<I> };
+
+export function defineTool<I>(tool: SchemaTool<I>): Tool<I>;
+export function defineTool<I = any>(tool: Tool<I>): Tool<I>;
+export function defineTool<I>(tool: Tool<I> | SchemaTool<I>): Tool<I> {
+  const schema = tool.inputSchema;
+  if (isStandardSchema(schema)) {
+    const { run } = tool;
+    return defineTool<I>({ ...tool, inputSchema: toJSONSchema(schema, `inputSchema of tool "${tool.name}"`),
+      async run(input, context) {
+        let parsed: I;
+        try {
+          parsed = await parseWith(schema as StandardSchema<I>, input);
+        } catch (error) {
+          throw new NonRetryableError(error instanceof Error ? error.message : String(error));
+        }
+        return run(parsed, context);
+      } });
+  }
+  return checkTool(tool as Tool<I>);
+}
+
+function checkTool<I>(tool: Tool<I>): Tool<I> {
   if (!TOOL_NAME.test(tool.name)) throw new Error(`invalid tool name "${tool.name}": use 1-64 of A-Z a-z 0-9 _ -`);
   if (tool.maxResultBytes !== undefined && tool.maxResultBytes < 256) throw new Error('maxResultBytes must be at least 256');
   return tool;
@@ -157,7 +181,7 @@ export function defineAgent(agent: Agent): Agent {
   if (agent.budget && (agent.operationBudget ?? DEFAULT_AGENT_OPERATION_BUDGET) < 2) throw new Error('operationBudget needs space for two budget steps');
   const names = (agent.tools ?? []).map((tool) => tool.name);
   if (new Set(names).size !== names.length) throw new Error('tool names must be unique');
-  for (const tool of agent.tools ?? []) if (!isSandbox(tool)) defineTool(tool);
+  for (const tool of agent.tools ?? []) if (!isSandbox(tool)) checkTool(tool);
   return agent;
 }
 

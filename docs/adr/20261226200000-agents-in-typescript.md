@@ -56,7 +56,7 @@ Two facts in the code shape the answer:
 
 ```ts
 // agents/support.ts
-import { defineAgent, defineTool, anthropic } from '@gregale/sdk-node/agents';
+import { defineAgent, defineTool, anthropic } from '@gregale/sdk-node/preview/agents';
 import { z } from 'zod';
 
 const refund = defineTool({
@@ -164,6 +164,8 @@ agents:
   build therefore also records a digest of the bundle, its native packages and
   the definition. When it equals that of the version that takes all runs, the
   test results of that version count and no rollout starts.
+- The image holds the bundle and its native packages, not `node_modules`: the
+  SDK alone has 34,791 files.
 - `gregale agent validate` builds the bundle and reads the definition on the
   developer's machine.
 
@@ -260,8 +262,9 @@ other agents. A client with types from the definition,
 ### 8. Gating
 
 An internal capability of its own, `agent-sdk`, below `agents-as-code`. Without
-it, `code` is an unknown key on every deploy path. The SDK entry point is
-published only when the capability leaves `internal`.
+it, `code` is an unknown key on every deploy path. The SDK is on npm already, so
+its entry point is `@gregale/sdk-node/preview/agents` until launch and
+`@gregale/sdk-node/agents` after it.
 
 ## Limits
 
