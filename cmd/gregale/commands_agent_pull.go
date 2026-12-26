@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -171,7 +173,7 @@ func readAgentNames(ctx context.Context, client *Client, agents []api.Agent, app
 			return names, fmt.Errorf("read buckets: %w", err)
 		}
 		for _, b := range list.Items {
-			if b.Scope == "" || b.Scope == api.DefaultEnvScope {
+			if b.Scope == "" || b.Scope == cmp.Or(list.DefaultScope, api.DefaultEnvScope) {
 				names.buckets[b.ID] = b.Name
 			}
 		}
@@ -189,16 +191,18 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if v.Harness.Image != "" {
 		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
 	}
-	switch {
-	case v.RecordContent:
+	if v.RecordContent {
 		return gregalemanifest.AgentConfig{}, errors.New("record_content cannot be written to gregale.yaml")
-	case v.KeepWorkspace:
-		return gregalemanifest.AgentConfig{}, errors.New("keep_workspace cannot be written to gregale.yaml")
 	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
-		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate}
+		PauseDuringModelCalls: v.PauseDuringModelCalls, KeepWorkspace: v.KeepWorkspace, PromptText: v.PromptTemplate}
+	if len(v.ResultSchema) > 0 {
+		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
+			return out, fmt.Errorf("its result_schema: %w", err)
+		}
+	}
 	for provider, id := range v.Integrations {
 		name, ok := names.integrations[id]
 		if !ok {

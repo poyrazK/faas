@@ -163,7 +163,14 @@ func (r *AgentRunner) dropSandboxSnapshot(ctx context.Context, shape sandboxSnap
 // the machine can restore it, and the next Docker session adds the Docker one.
 // A shape whose capture failed is left alone for SandboxWarmSnapshotRetryMin,
 // or every session of it would boot one more VM for nothing.
+//
+// A desktop is captured only when the operator's prewarm list names its shape:
+// restored, it still starts its programs, and slower than a cold boot does on
+// a node whose page cache holds them (ADR-20261128180407 amendment 5).
 func (r *AgentRunner) claimSessionCapture(ctx context.Context, shape sandboxSnapshotShape, spec SandboxSpec) (sandboxSnapshotShape, bool) {
+	if storagekey.IsSandboxDesktopBase(spec.BaseKey) && !r.prewarmShapes()[anyNode(shape)] {
+		return shape, false
+	}
 	if shape.docker {
 		plain := shape
 		plain.docker = false

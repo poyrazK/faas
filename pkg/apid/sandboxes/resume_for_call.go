@@ -96,6 +96,14 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if sb.ResumeRequestedAt != nil || h.implicitResumes.refused(sb.ID, sb.PausedAt, h.now()) {
 			return CallState{State: sb.State}, nil
 		}
+		if h.atSpendCap(ctx, acct) {
+			// ADR-20261214155209 amendment 4: an account at its spend cap
+			// resumes nothing, so the session stays paused and is not asked
+			// again within implicitResumeEvery. An explicit resume answers
+			// the 402 that says why.
+			h.implicitResumes.record(sb.ID, h.now())
+			return CallState{State: sb.State}, nil
+		}
 		resumed, err := h.Store.ResumeSandbox(ctx, acct.ID, sandboxID)
 		if errors.Is(err, agentstore.ErrSandboxNotPausable) {
 			// Another call's resume, or agentd, moved the session on
@@ -221,4 +229,10 @@ func (t *resumeThrottle) record(id string, now time.Time) {
 		}
 	}
 	t.asked[id] = now
+}
+
+// atSpendCap reports whether the account's month reached its spend cap, as
+// SpendCapReached answers it.
+func (h *Handler) atSpendCap(ctx context.Context, acct state.Account) bool {
+	return h.SpendCapReached != nil && h.SpendCapReached(ctx, acct) != nil
 }

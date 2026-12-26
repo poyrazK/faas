@@ -26,6 +26,9 @@
 //                                            in the profile area's load/
 //   gregale-browser profile-handback         print and clear whether a person
 //                                            handed back control since
+//   gregale-browser act help_status [--arm]  open (--arm) or read a hosted
+//                                            run's wait for a person
+//                                            (ADR-20261223230500 §4)
 //   gregale-browser record-on [--max-mb N] [--fps N] [--segment-sec N]
 //                                            turn on the session recording
 //                                            (ADR-20261201081510 §1)
@@ -1050,7 +1053,17 @@ async function fetchMain(argv) {
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
 export const ACT_KINDS = ['navigate', 'click', 'type', 'type_secret', 'press', 'scroll', 'back', 'snapshot',
-  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp', 'drag', 'check'];
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp', 'drag', 'check',
+  'click_at', 'move_to', 'drag_to', 'mouse_down', 'mouse_up', 'scroll_at', 'type_text', 'keys'];
+// POINT_KINDS are a hosted run's pointer and keyboard actions by position
+// (ADR-20261223230500 §2, screenshots). Points are the viewport's CSS
+// pixels, which are its screenshot's.
+const POINT_KINDS = new Set(['click_at', 'move_to', 'drag_to', 'mouse_down', 'mouse_up', 'scroll_at', 'type_text', 'keys']);
+// KEYS_MAX and SCROLL_MAX are api.SandboxDesktopActionKeysMax and
+// api.SandboxDesktopScrollMax; a wheel click scrolls WHEEL_PX pixels.
+const KEYS_MAX = 16;
+const SCROLL_MAX = 50;
+const WHEEL_PX = 100;
 // MCP_TOOLS are the Playwright MCP tools act mcp calls (ADR-20261202083459
 // §4), as api.SandboxBrowserMCPTools lists them; vmmd checked their
 // arguments.
@@ -1088,6 +1101,72 @@ export const ACT_KEYS = {
 };
 const ACT_ELEMENTS_MAX = 150;
 
+// CHORD_MODIFIERS are a chord's modifier keys with their CDP bits, and
+// CHORD_KEYS its other named keys, lower case: the names
+// images/sandbox-desktop's gregale-desktop takes, X keysyms included, so a
+// model presses the same keys on a desktop and in a browser.
+const CHORD_MODIFIERS = { alt: 1, option: 1, ctrl: 2, control: 2, ctl: 2, meta: 4, super: 4, cmd: 4, command: 4, win: 4, windows: 4, shift: 8 };
+const CHORD_KEYS = {
+  ...Object.fromEntries(Object.entries(ACT_KEYS).map(([name, k]) => [name.toLowerCase(), k])),
+  return: ACT_KEYS.Enter, kp_enter: ACT_KEYS.Enter, esc: ACT_KEYS.Escape,
+  up: ACT_KEYS.ArrowUp, down: ACT_KEYS.ArrowDown, left: ACT_KEYS.ArrowLeft, right: ACT_KEYS.ArrowRight,
+  prior: ACT_KEYS.PageUp, page_up: ACT_KEYS.PageUp, next: ACT_KEYS.PageDown, page_down: ACT_KEYS.PageDown,
+  delete: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
+  del: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
+  insert: { key: 'Insert', code: 'Insert', windowsVirtualKeyCode: 45 },
+  space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`f${i + 1}`, { key: `F${i + 1}`, code: `F${i + 1}`, windowsVirtualKeyCode: 112 + i }])),
+};
+// CHORD_SIGNS are the keysym names of the signs a chord may name.
+const CHORD_SIGNS = { plus: '+', minus: '-', equal: '=', comma: ',', period: '.', slash: '/', backslash: '\\', semicolon: ';', apostrophe: "'",
+  grave: '`', bracketleft: '[', bracketright: ']', question: '?', underscore: '_', asterisk: '*', at: '@', numbersign: '#', percent: '%' };
+
+// keyChord reads one key or chord, such as ctrl+a, as the CDP key event it
+// is, its modifier bits in modifiers. It throws on a name it does not know.
+export function keyChord(chord) {
+  const parts = chord === '+' ? ['plus'] : String(chord).split('+');
+  const name = parts.pop();
+  let modifiers = 0;
+  for (const m of parts) {
+    if (!Object.hasOwn(CHORD_MODIFIERS, m.toLowerCase())) {
+      throw new Error(`key ${JSON.stringify(chord)}: ${JSON.stringify(m)} is not a modifier key`);
+    }
+    modifiers |= CHORD_MODIFIERS[m.toLowerCase()];
+  }
+  const lower = name.toLowerCase();
+  let k = Object.hasOwn(CHORD_KEYS, lower) ? { ...CHORD_KEYS[lower] } : null;
+  const sign = Object.hasOwn(CHORD_SIGNS, lower) ? CHORD_SIGNS[lower] : name;
+  if (!k && /^[\x21-\x7e]$/.test(sign)) {
+    const c = modifiers & 8 ? sign.toUpperCase() : sign;
+    const upper = c.toUpperCase();
+    const code = /[A-Z]/.test(upper) ? `Key${upper}` : /[0-9]/.test(c) ? `Digit${c}` : '';
+    k = { key: c, code, windowsVirtualKeyCode: code ? upper.charCodeAt(0) : 0, text: c };
+  }
+  if (!k) {
+    throw new Error(`key ${JSON.stringify(chord)}: ${JSON.stringify(name)} is not a key the browser takes`);
+  }
+  if (modifiers & 7) {
+    delete k.text; // a shortcut types nothing
+  }
+  return { ...k, modifiers };
+}
+
+// pointerFile keeps where the session's pointer is between actions, and
+// whether mouse_down left its button pressed.
+const pointerFile = () => join(stateDir(), 'pointer.json');
+function readPointer() {
+  try {
+    const p = JSON.parse(readFileSync(pointerFile(), 'utf8'));
+    return Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y, down: p.down === true } : null;
+  } catch {
+    return null;
+  }
+}
+function writePointer(p) {
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(pointerFile(), JSON.stringify(p), { mode: 0o600 });
+}
+
 // actArgs reads act's kind and flags. A value (navigate's URL, type's
 // text) comes after --, so it is never a flag.
 export function actArgs(argv) {
@@ -1099,7 +1178,7 @@ export function actArgs(argv) {
   const dash = rest.indexOf('--');
   const flags = dash >= 0 ? rest.slice(0, dash) : rest;
   const out = { kind, maxChars: 4000, timeout: 30, value: dash >= 0 ? rest[dash + 1] : undefined, submit: false };
-  if (kind === 'select' || kind === 'upload') {
+  if (kind === 'select' || kind === 'upload' || kind === 'keys') {
     // Their values are every argument after --, each one value.
     out.values = dash >= 0 ? rest.slice(dash + 1) : [];
   }
@@ -1156,10 +1235,18 @@ export function actArgs(argv) {
       continue;
     }
     if (flag === '--direction') {
-      if (raw !== 'up' && raw !== 'down') {
-        throw new Error('gregale-browser act: --direction must be up or down');
+      if (raw !== 'up' && raw !== 'down' && !(kind === 'scroll_at' && (raw === 'left' || raw === 'right'))) {
+        throw new Error('gregale-browser act: --direction must be up or down, or left or right for scroll_at');
       }
       out.direction = raw;
+      continue;
+    }
+    if (flag === '--at' || flag === '--to-at') {
+      const m = /^(\d{1,5}),(\d{1,5})$/.exec(raw || '');
+      if (!m || !POINT_KINDS.has(kind)) {
+        throw new Error(`gregale-browser act: ${flag} is X,Y, for an action by position`);
+      }
+      out[flag === '--at' ? 'at' : 'toAt'] = { x: Number(m[1]), y: Number(m[2]) };
       continue;
     }
     if (flag === '--tool') {
@@ -1241,6 +1328,11 @@ export function actArgs(argv) {
       out.clicks = value;
     } else if (flag === '--to-ref') {
       out.toRef = value;
+    } else if (flag === '--amount') {
+      if (value > SCROLL_MAX || kind !== 'scroll_at') {
+        throw new Error(`gregale-browser act: --amount is 1 to ${SCROLL_MAX} wheel clicks, for scroll_at`);
+      }
+      out.amount = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
@@ -1284,6 +1376,14 @@ export function actArgs(argv) {
     tab_open: url,
     tab_switch: () => out.tab,
     tab_close: () => out.tab,
+    click_at: () => out.at,
+    move_to: () => out.at,
+    drag_to: () => out.at && out.toAt,
+    mouse_down: () => true,
+    mouse_up: () => true,
+    scroll_at: () => out.direction,
+    type_text: () => out.value,
+    keys: () => out.values.length > 0 && out.values.length <= KEYS_MAX && out.values.every(keyChord),
     mcp: () => {
       if (!out.tool) {
         return false;
@@ -1306,8 +1406,8 @@ export function actArgs(argv) {
   if (out.fullPage && (!out.screenshot || kind === 'mcp')) {
     throw new Error('gregale-browser act: --full-page goes with --screenshot, on a kind other than mcp');
   }
-  if ((out.button || out.clicks) && kind !== 'click') {
-    throw new Error('gregale-browser act: --button and --clicks go with click');
+  if ((out.button || out.clicks) && kind !== 'click' && kind !== 'click_at') {
+    throw new Error('gregale-browser act: --button and --clicks go with click and click_at');
   }
   if ((out.toRef || out.toSelector) && kind !== 'drag') {
     throw new Error('gregale-browser act: --to-ref and --to-selector-b64 go with drag');
@@ -1329,7 +1429,8 @@ export function actArgs(argv) {
     throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref or ` +
       '--selector-b64; type: a target and -- <text>; type_secret: a target, --name and --site; select: a target and -- <values>; upload: a target and -- <paths under ' +
       '/workspace>; drag: a target and --to-ref or --to-selector-b64; check: a target and --checked; press: --key; ' +
-      'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
+      'scroll: --direction; click_at, move_to: --at; drag_to: --at and --to-at; scroll_at: --direction; type_text: -- <text>; ' +
+      'keys: -- <keys>; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
   }
   return out;
 }
@@ -1858,6 +1959,23 @@ export async function captureCovered(masks, capture, until, picture = 'view') {
 // choice into a page (ADR-20261128180713 §4).
 const PAYMENT_TYPING_TOOLS = new Set(['browser_type', 'browser_select_option', 'browser_press_key']);
 
+// focusedPayment is where the tab's focus is when a key or text would reach
+// a payment provider: in one of its frames, or in a card field on its own
+// page; null anywhere else (ADR-20261128180713 §4).
+async function focusedPayment(cdp, frames = frameIndex(cdp)) {
+  const pageHost = paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => ''));
+  // On a provider's host a check that cannot run counts as a card field.
+  if (pageHost && await evalIn(cdp, null, CARD_FIELD_FOCUSED).catch(() => true)) {
+    return { what: 'card field', host: pageHost };
+  }
+  for (const f of (await frames.list().catch(() => [])).filter((x) => paymentFrame(x.url))) {
+    if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => true)) {
+      return { what: 'payment frame', host: paymentFrame(f.url) };
+    }
+  }
+  return null;
+}
+
 // mcpPaymentProblem is why an MCP typing tool is refused on the tab, or ''
 // when it may go ahead (ADR-20261128180713 §4). With a payment provider's
 // frame on the tab, its target may not be in a frame: a frame ref
@@ -1872,22 +1990,17 @@ export async function mcpPaymentProblem(cdp, tool, toolArgs) {
   }
   const refused = (where, host) => `${tool} ${where} on ${host}; agents do not type into payment providers' frames or card ` +
     'fields unless the session allows them (allow_payment_frames); a person can fill it in the live view';
-  const key = tool === 'browser_press_key';
+  if (tool === 'browser_press_key') {
+    const focused = await focusedPayment(cdp);
+    return focused ? refused(`goes to a ${focused.what}`, focused.host) : '';
+  }
   const pageHost = paymentFrame(await evalIn(cdp, null, 'location.href').catch(() => ''));
   // On a provider's host a check that cannot run counts as a card field.
-  if (pageHost && await evalIn(cdp, null, key ? CARD_FIELD_FOCUSED : CARD_FIELDS_PRESENT).catch(() => true)) {
-    return refused(key ? 'goes to a card field' : 'targets a page with card fields', pageHost);
+  if (pageHost && await evalIn(cdp, null, CARD_FIELDS_PRESENT).catch(() => true)) {
+    return refused('targets a page with card fields', pageHost);
   }
   const pay = (await frameIndex(cdp).list().catch(() => [])).filter((f) => paymentFrame(f.url));
   if (!pay.length) {
-    return '';
-  }
-  if (key) {
-    for (const f of pay) {
-      if (await evalIn(cdp, f, 'document.hasFocus()').catch(() => true)) {
-        return refused('goes to a payment frame', paymentFrame(f.url));
-      }
-    }
     return '';
   }
   // Playwright 0.0.83 names the element target; ref and selector are other
@@ -2794,6 +2907,53 @@ export async function actOn(port, args, dialogs = null) {
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
     };
+    // drag presses at from, moves in steps to where target answers and
+    // releases there, replaying a native HTML5 drag.
+    const drag = async (from, target) => {
+      let dragData = null;
+      let dragging = true;
+      cdp.on('Input.dragIntercepted', (p) => {
+        if (dragging) {
+          dragData = p.data;
+        }
+      });
+      await cdp.send('Input.setInterceptDrags', { enabled: true });
+      try {
+        await mouse('mouseMoved', from);
+        await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
+        await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
+        const to = await target();
+        for (let i = 1; i <= DRAG_STEPS; i++) {
+          await mouse('mouseMoved', { x: from.x + ((to.x - from.x) * i) / DRAG_STEPS, y: from.y + ((to.y - from.y) * i) / DRAG_STEPS },
+            { button: 'left', buttons: 1 });
+        }
+        if (dragData) {
+          for (const type of ['dragEnter', 'dragOver', 'drop']) {
+            await cdp.send('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data: dragData });
+          }
+        }
+        await mouse('mouseReleased', to, { button: 'left', buttons: 0, clickCount: 1 });
+      } finally {
+        dragging = false;
+        await cdp.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+      }
+    };
+    // chord presses a key or chord wherever the focus is. Only Tab and
+    // Escape, which leave a field, go to a payment provider's.
+    const chord = async (k) => {
+      if (k.key !== 'Tab' && k.key !== 'Escape') {
+        await noFocusedPayment();
+      }
+      await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, modifiers: k.modifiers, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
+    };
+    const noFocusedPayment = async () => {
+      const focused = await focusedPayment(cdp, frames);
+      if (focused && !(await sessionPaymentFrames())) {
+        throw new Error(`the focus is in a ${focused.what} on ${focused.host}; agents do not type into payment providers' frames or card ` +
+          'fields unless the session allows them (allow_payment_frames); a person can fill it in the live view');
+      }
+    };
     const work = (async () => {
       // Enabling Page on a tab whose dialog is open waits for the dialog,
       // so it runs in the race with the blocked-tab check.
@@ -2842,37 +3002,14 @@ export async function actOn(port, args, dialogs = null) {
           const from = await point();
           const drop = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) :
             { q: refQuery(args.toRef), f: await locate(refQuery(args.toRef)) };
-          let dragData = null;
-          let dragging = true;
-          cdp.on('Input.dragIntercepted', (p) => {
-            if (dragging) {
-              dragData = p.data;
-            }
-          });
-          await cdp.send('Input.setInterceptDrags', { enabled: true });
-          try {
-            await mouse('mouseMoved', from);
-            await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
-            await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
+          await drag(from, async () => {
             const to = await pointIn(drop.f, drop.q);
             if (!to) {
               throw new Error(args.toSelector ? 'the drop target left the page' :
                 `ref ${args.toRef} is not on the page; take a snapshot and use one of its refs`);
             }
-            for (let i = 1; i <= DRAG_STEPS; i++) {
-              await mouse('mouseMoved', { x: from.x + ((to.x - from.x) * i) / DRAG_STEPS, y: from.y + ((to.y - from.y) * i) / DRAG_STEPS },
-                { button: 'left', buttons: 1 });
-            }
-            if (dragData) {
-              for (const type of ['dragEnter', 'dragOver', 'drop']) {
-                await cdp.send('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data: dragData });
-              }
-            }
-            await mouse('mouseReleased', to, { button: 'left', buttons: 0, clickCount: 1 });
-          } finally {
-            dragging = false;
-            await cdp.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
-          }
+            return to;
+          });
           await settle(300);
           break;
         }
@@ -3030,6 +3167,68 @@ export async function actOn(port, args, dialogs = null) {
           }
           break;
         }
+        case 'click_at': {
+          await mouse('mouseMoved', args.at);
+          for (let n = 1; n <= (args.clicks || 1); n++) {
+            for (const type of ['mousePressed', 'mouseReleased']) {
+              await mouse(type, args.at, { button: args.button || 'left', clickCount: n });
+            }
+          }
+          writePointer({ ...args.at, down: false });
+          await settle(500);
+          break;
+        }
+        case 'move_to': {
+          const down = readPointer()?.down === true;
+          await mouse('mouseMoved', args.at, down ? { button: 'left', buttons: 1 } : {});
+          writePointer({ ...args.at, down });
+          await settle(300);
+          break;
+        }
+        case 'mouse_down':
+        case 'mouse_up': {
+          const at = readPointer();
+          if (!at) {
+            throw new Error(`${args.kind}: move the pointer to a point first`);
+          }
+          const down = args.kind === 'mouse_down';
+          await mouse(down ? 'mousePressed' : 'mouseReleased', at, { button: 'left', buttons: down ? 1 : 0, clickCount: 1 });
+          writePointer({ ...at, down });
+          await settle(down ? 0 : 500);
+          break;
+        }
+        case 'drag_to':
+          await drag(args.at, async () => args.toAt);
+          writePointer({ ...args.toAt, down: false });
+          await settle(500);
+          break;
+        case 'scroll_at': {
+          const at = args.at || readPointer() || (await evalIn(cdp, null, '({ x: Math.floor(innerWidth / 2), y: Math.floor(innerHeight / 2) })'));
+          const px = (args.amount || 3) * WHEEL_PX * (args.direction === 'up' || args.direction === 'left' ? -1 : 1);
+          const across = args.direction === 'left' || args.direction === 'right';
+          await mouse('mouseWheel', at, { deltaX: across ? px : 0, deltaY: across ? 0 : px });
+          await settle(300);
+          break;
+        }
+        case 'type_text':
+          // A line break or a tab is the key, as on a desktop: it may move
+          // the focus, so each part is checked where it goes.
+          for (const part of args.value.replace(/\r\n?/g, '\n').split(/([\n\t])/)) {
+            if (part === '\n' || part === '\t') {
+              await chord({ ...ACT_KEYS[part === '\n' ? 'Enter' : 'Tab'], modifiers: 0 });
+            } else if (part) {
+              await noFocusedPayment();
+              await cdp.send('Input.insertText', { text: part });
+            }
+          }
+          await settle(300);
+          break;
+        case 'keys':
+          for (const k of args.values) {
+            await chord(keyChord(k));
+          }
+          await settle(300);
+          break;
         case 'press':
           await key(args.key);
           await settle(300);
@@ -3862,6 +4061,70 @@ export function heldControl(dir = stateDir(), now = Date.now(), alive = pidAlive
   return !c.until || now < c.until;
 }
 
+// ---- A run's wait for a person (ADR-20261223230500 §4) ----------------------
+//
+// act help_status --arm opens a help request (help.json); the live view ends
+// it when the person hands control back (help-ended.json). act help_status
+// prints {pending, controlled, ended} like the desktop's help-status.
+
+// HELP_HOLD_MS is api.SandboxDesktopHelpHoldSec.
+export const HELP_HOLD_MS = 1800 * 1000;
+
+function writeHelpFile(dir, name, body) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, name);
+  const tmp = `${path}.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+function readHelpFile(dir, name) {
+  try {
+    return JSON.parse(readFileSync(join(dir, name), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function armHelp(dir = stateDir(), now = Date.now()) {
+  rmSync(join(dir, 'help-ended.json'), { force: true });
+  writeHelpFile(dir, 'help.json', { since: now });
+}
+
+// helpHandedBack ends the open help request, if there is one.
+export function helpHandedBack(dir = stateDir()) {
+  if (!existsSync(join(dir, 'help.json'))) {
+    return;
+  }
+  try {
+    writeHelpFile(dir, 'help-ended.json', { ended: 'handed_back' });
+    rmSync(join(dir, 'help.json'), { force: true });
+  } catch {
+    // The run's wait then ends as expired.
+  }
+}
+
+export function helpStatus(dir = stateDir(), now = Date.now(), controlled = heldControl(dir, now)) {
+  if (readHelpFile(dir, 'help-ended.json')?.ended === 'handed_back') {
+    return { pending: false, controlled, ended: 'handed_back' };
+  }
+  const asked = readHelpFile(dir, 'help.json');
+  if (!asked || now - Number(asked.since || 0) > HELP_HOLD_MS) {
+    return { pending: false, controlled, ended: 'expired' };
+  }
+  return { pending: true, controlled };
+}
+
+function helpStatusMain(argv) {
+  if (argv.length > 1 || (argv.length === 1 && argv[0] !== '--arm')) {
+    throw new Error('usage: gregale-browser act help_status [--arm]');
+  }
+  if (argv[0] === '--arm') {
+    armHelp();
+  }
+  process.stdout.write(JSON.stringify(helpStatus()) + '\n');
+}
+
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid < 1) {
     return false;
@@ -4065,6 +4328,7 @@ export function liveServer(port, { viewers: maxViewers, fps, dialogs = null }) {
       } catch {
         // The marker is a hint.
       }
+      helpHandedBack();
       // Dialogs left open for the person get the session's policy now.
       if (dialogs) {
         dialogs.released();
@@ -7675,6 +7939,10 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
     await storageStateActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'help_status') {
+    helpStatusMain(argv.slice(2));
     return;
   }
   if (argv[0] === 'act' && argv[1] === 'pdf') {

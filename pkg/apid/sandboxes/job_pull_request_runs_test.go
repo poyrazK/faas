@@ -32,8 +32,8 @@ type pullRequestFixture struct {
 	admitErr error
 }
 
-func (s *pullRequestFixture) SandboxJobPullRequestSource(ctx context.Context, owner, name string) (api.SandboxJobPullRequestTrigger, int64, error) {
-	trigger, err := s.SandboxJobPullRequestTrigger(ctx, owner, name)
+func (s *pullRequestFixture) SandboxJobTriggerSource(ctx context.Context, owner, name string) (api.SandboxJobTrigger, int64, error) {
+	trigger, err := s.SandboxJobTrigger(ctx, owner, name)
 	return trigger, s.repositoryID, err
 }
 
@@ -101,7 +101,7 @@ func newPullRequestTest(t *testing.T) *pullRequestTest {
 	head := strings.Repeat("a", 40)
 	f.pr = ci.PullRequestState{Number: 5, State: "open", HeadSHA: head, BaseBranch: "main", HeadRepositoryID: 42, BaseRepositoryID: 42}
 	f.s = &pullRequestFixture{triggerFixture: &triggerFixture{definitionFixture: &definitionFixture{sandboxJobFixtureStore: f.jobs},
-		trigger: &api.SandboxJobPullRequestTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}, repositoryID: 42}}
+		trigger: &api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main"}}, repositoryID: 42}}
 	f.s.run = agentstore.SandboxJobPullRequestRun{SandboxJobPullRequestLink: agentstore.SandboxJobPullRequestLink{RunID: "run", Number: 5},
 		AccountID: account, Definition: "ci", Repository: "acme/api", RepositoryID: 42, InstallationID: 7, HeadSHA: head,
 		State: agentstore.SandboxJobPullRequestWaiting, Recheck: true, Age: 2 * time.Minute}
@@ -420,5 +420,79 @@ func TestPullRequestReadsTheBaseBranchCache(t *testing.T) {
 				t.Fatalf("cache %+v, own digest %s", entry, own)
 			}
 		})
+	}
+}
+
+func newPushTest(t *testing.T) (*pullRequestTest, *string, *error) {
+	t.Helper()
+	f := newPullRequestTest(t)
+	f.s.trigger.PushBranches, f.s.trigger.SkipPullRequests = []string{"main"}, true
+	f.s.run.Number, f.s.run.Branch, f.s.run.Event = 0, "main", agentstore.SandboxJobEventPush
+	head, headErr := f.s.run.HeadSHA, error(nil)
+	f.h.JobPullRequest = func(context.Context, string, int64, string, int64) (ci.PullRequestState, error) {
+		t.Error("a push read a pull request")
+		return ci.PullRequestState{}, nil
+	}
+	f.h.PipelineHead = func(_ context.Context, b ci.GitHubBinding, branch string) (string, bool, error) {
+		if b.AccountID != account || b.InstallationID != 7 || b.Repository != "acme/api" || branch != "main" {
+			t.Errorf("read branch %s of %+v", branch, b)
+		}
+		return head, head != "", headErr
+	}
+	return f, &head, &headErr
+}
+
+func TestPushRunStartsTheBranchHead(t *testing.T) {
+	f, _, _ := newPushTest(t)
+	f.step(t, "start")
+	req := f.jobs.job.Request
+	if req.Ref != f.pr.HeadSHA || req.PullRequest == nil || req.PullRequest.Branch != "main" || req.PullRequest.BaseBranch != "" ||
+		!strings.HasPrefix(req.Concurrency.Group, "tests push/") {
+		t.Fatalf("job request %+v, link %+v", req, req.PullRequest)
+	}
+	// It fills the cache that a run with --ref main and pull requests read.
+	branch := f.jobs.job
+	branch.Request.PullRequest, branch.Request.Ref = nil, "main"
+	if sandboxes.JobCacheDigest(&f.jobs.job, "deps", "deps", "") != sandboxes.JobCacheDigest(&branch, "deps", "deps", "") {
+		t.Fatal("a push has a cache of its own")
+	}
+	// A newer push does not stop the job.
+	f.jobs.job.State = api.SandboxJobRunning
+	f.s.run.Recheck = true
+	f.step(t, "delay 2s ")
+}
+
+func TestPushRunRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		edit       func(f *pullRequestTest, head *string, headErr *error)
+	}{
+		{"newer push", "finish cancelled superseded", func(_ *pullRequestTest, head *string, _ *error) { *head = strings.Repeat("b", 40) }},
+		{"GitHub shows the old head", "delay 10s ", func(f *pullRequestTest, head *string, _ *error) {
+			*head, f.s.run.Age = strings.Repeat("b", 40), time.Second
+		}},
+		{"deleted branch", "finish cancelled branch_deleted", func(_ *pullRequestTest, head *string, _ *error) { *head = "" }},
+		{"GitHub is away", "delay 5s github_unavailable", func(_ *pullRequestTest, _ *string, headErr *error) { *headErr = errors.New("down") }},
+		{"branch left the trigger", "finish cancelled trigger_removed", func(f *pullRequestTest, _ *string, _ *error) { f.s.trigger.PushBranches = []string{"next"} }},
+		{"job still running", "delay 2s ", func(f *pullRequestTest, _ *string, _ *error) { f.s.live = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, head, headErr := newPushTest(t)
+			tc.edit(f, head, headErr)
+			f.step(t, tc.want)
+		})
+	}
+}
+
+func TestRecordPush(t *testing.T) {
+	f := newPullRequestTest(t)
+	event := api.GitHubPushEvent{InstallationID: 7, Repository: api.GitHubEventRepository{ID: 42, FullName: "acme/api"}, Branch: "main", HeadSHA: f.pr.HeadSHA}
+	want := agentstore.SandboxJobPullRequestEvent{Repository: "acme/api", RepositoryID: 42, InstallationID: 7, HeadSHA: f.pr.HeadSHA, PushBranch: "main", Start: true}
+	if err := f.h.RecordPush(t.Context(), pro(), event); err != nil || len(f.s.recorded) != 1 || f.s.recorded[0] != want {
+		t.Fatalf("recorded %+v: %v", f.s.recorded, err)
+	}
+	f.s.recorded, f.h.JobPullRequests = nil, false
+	if err := f.h.RecordPush(t.Context(), pro(), event); err != nil || len(f.s.recorded) != 0 {
+		t.Fatalf("switched off, recorded %+v: %v", f.s.recorded, err)
 	}
 }

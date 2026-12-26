@@ -18,7 +18,8 @@ import (
 // namespace, so Manager.wake now builds it concurrently and the VMM joins it
 // immediately before startJailer, the first step that needs it (--netns).
 // The namespace still exists before any guest code runs, so isolation and the
-// network-ready hook ordering relative to the guest are unchanged.
+// network-ready hook ordering relative to the guest are unchanged. The same
+// holds for the agent tunnel's rules (agent_egress.go).
 
 // errWakeNetwork marks a boot that failed because its overlapped network
 // setup failed. bringUp must not answer it with a cold-boot fallback: the
@@ -30,22 +31,41 @@ type wakeNetwork struct {
 	err      error
 	hit      bool
 	duration time.Duration
+	// agentErr and agentDuration are the agent tunnel's part
+	// (prepareAgentEgressWake). A failure there also sets err, so the VMM
+	// never starts; the wake reports it as its own.
+	agentErr      error
+	agentDuration time.Duration
 }
 
 type wakeNetworkKey struct{}
 
-// startWakeNetwork builds nc in the background. A nil result means the wake
-// has no network to build (execution-only); every method accepts nil.
-func (m *Manager) startWakeNetwork(ctx context.Context, nc netns.Config, prepared *preparedNetworkEntry, register func() error, onReady func()) *wakeNetwork {
+// startWakeNetwork builds nc in the background, with the agent tunnel's
+// checks, registration and host rules (agentEgress) beside it. A nil result
+// means the wake has no network to build (execution-only); every method
+// accepts nil.
+func (m *Manager) startWakeNetwork(ctx context.Context, nc netns.Config, prepared *preparedNetworkEntry, register, agentEgress func() error, onReady func()) *wakeNetwork {
 	n := &wakeNetwork{done: make(chan struct{})}
 	go func() {
 		defer close(n.done)
 		started := time.Now()
+		agentDone := make(chan struct{})
+		go func() {
+			defer close(agentDone)
+			if agentEgress != nil {
+				n.agentErr = agentEgress()
+			}
+			n.agentDuration = time.Since(started)
+		}()
 		n.hit, n.err = m.setupWakeNetwork(ctx, nc, prepared)
 		if n.err == nil && register != nil {
 			n.err = register()
 		}
 		n.duration = time.Since(started)
+		<-agentDone
+		if n.err == nil {
+			n.err = n.agentErr
+		}
 		if n.err == nil && onReady != nil {
 			onReady()
 		}

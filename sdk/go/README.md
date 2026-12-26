@@ -76,6 +76,9 @@ preview capability only to the accounts it is released to; elsewhere its
 calls answer `404 no such API route`. The examples below that use preview
 capabilities import `preview` and use a `preview.Client`.
 
+Events, broker triggers, dead letters and core realtime are beta, but their Go
+methods are still on `preview.Client`.
+
 ## Quick start
 
 Set `GREGALE_TOKEN` to your existing credential. This request only reads your
@@ -562,9 +565,12 @@ if err == nil && !res.Applied {
 
 It is two-way by default (`Direction`: both, push or pull), three-way
 against the base the last sync agreed on, kept in the same file the
-`gregale sandbox session sync` CLI keeps, so the two can take turns.
+`gregale sandbox session sync` CLI keeps, so the two can take turns. A fork's
+first sync starts from its source's base (`InheritedFrom`).
 `OnConflict` is fail (default), local, remote or keep-both; `DryRun`
-plans only. A sync that would lose more than 50 files on one side, or over a
+plans only. `Only` syncs just the paths it names and lists the other changes
+in `LeftOut`; with the `Version` a dry run planned, the sync fails if the
+sandbox changed the file since. A sync that would lose more than 50 files on one side, or over a
 quarter of the synced files, changes nothing and reports them in
 `HeldDeletes`; `AllowDeletes` makes the deletes. A text file under 256 KiB
 edited on both sides is merged when the edits are on different lines
@@ -580,6 +586,9 @@ u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.Kept
 too, with a session started since the sandbox image learned of them. A file of 256 KiB or more travels as
 chunks, so an edit sends only what is around it and a sync cut short resumes
 (`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
+
+`RunSynced` syncs, runs a program in the synced directory and syncs again to
+bring back what it changed; a failing program is a result, not an error.
 
 `Watch` syncs again whenever either side changes, until its context or the
 session ends (`ErrSessionEnded`). It does not keep the session awake; a local

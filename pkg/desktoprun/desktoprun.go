@@ -78,6 +78,28 @@ type Input struct {
 	Typed  []TypedCredential
 	Steps  []Step
 	Retry  *Retry
+	// View is a browser run's page view (ADR-20261223230500 §2), empty on a
+	// desktop; Confirm is its rule for steps that are hard to undo (§3).
+	View    string
+	Confirm string
+	// StartURL is the page a one-call run starts at (§6).
+	StartURL string
+}
+
+// system and tools are the run's prompt and tools: a desktop's, or a
+// browser view's.
+func (in Input) system() string {
+	if in.View != "" {
+		return browserSystem(in.View, in.Confirm)
+	}
+	return System(in.Typed)
+}
+
+func (in Input) tools() []any {
+	if in.View != "" {
+		return browserToolList(in.View)
+	}
+	return Tools(in.Typed)
 }
 
 // systemPrompt is the run's fixed system prompt (§3). The goal is never in
@@ -120,7 +142,11 @@ func System(typed []TypedCredential) string {
 }
 
 // goalMessage is the first user message: the goal, and the answer's form.
-func goalMessage(goal string, schema json.RawMessage) string {
+func (in Input) goalMessage() string {
+	goal, schema := in.Goal, in.Schema
+	if in.StartURL != "" {
+		goal += "\n\nThe browser is on an empty page. Start with navigate to " + in.StartURL
+	}
 	if len(schema) == 0 {
 		return "Goal:\n" + goal + "\n\nWhen you are done, answer in plain text with what you did and what you found."
 	}
@@ -176,15 +202,20 @@ func toolResults(results []Result) []any {
 	return blocks
 }
 
-// Tools is the request's tools: the toolset, request_help, and type_secret
-// when the session has typed credentials.
-func Tools(typed []TypedCredential) []any {
+// toolset is the computer toolset's tools entry.
+func toolset() map[string]any {
 	configs := map[string]any{}
 	for _, m := range DisabledMembers {
 		configs[m] = map[string]bool{"enabled": false}
 	}
+	return map[string]any{"type": ToolsetType, "configs": configs}
+}
+
+// Tools is the request's tools: the toolset, request_help, and type_secret
+// when the session has typed credentials.
+func Tools(typed []TypedCredential) []any {
 	tools := []any{
-		map[string]any{"type": ToolsetType, "configs": configs},
+		toolset(),
 		map[string]any{"name": ToolRequestHelp, "strict": true,
 			"description": "Ask a person to take over the desktop's live view for a sign-in, a verification code, a CAPTCHA or a confirmation. " +
 				"The run pauses until they hand the desktop back; you then get a screenshot.",
@@ -211,7 +242,7 @@ func Request(in Input) ([]byte, error) {
 	if in.Model == "" || strings.TrimSpace(in.Goal) == "" {
 		return nil, errors.New("desktoprun: a request needs a model and a goal")
 	}
-	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: goalMessage(in.Goal, in.Schema)}}}}
+	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: in.goalMessage()}}}}
 	for _, st := range in.Steps {
 		messages = append(messages, message{Role: "assistant", Content: st.Content},
 			message{Role: "user", Content: toolResults(st.Results)})
@@ -224,10 +255,14 @@ func Request(in Input) ([]byte, error) {
 	body := map[string]any{
 		"model":         in.Model,
 		"max_tokens":    api.SandboxDesktopRunMaxOutputTokens,
-		"system":        System(in.Typed),
-		"tools":         Tools(in.Typed),
+		"system":        in.system(),
+		"tools":         in.tools(),
 		"cache_control": map[string]string{"type": "ephemeral"},
 		"messages":      messages,
+	}
+	if in.View == api.SandboxBrowserRunViewText {
+		// A ref is good only until the next call.
+		body["tool_choice"] = map[string]any{"type": "auto", "disable_parallel_tool_use": true}
 	}
 	return json.Marshal(body)
 }

@@ -263,6 +263,28 @@ without its preview token it answers 404; with
 `?gregale_preview_token=<token>` it sets a host-only cookie and redirects
 (303) to the same URL, which then answers the directory listing.
 
+#### IP allowlists on ports
+
+`faas_sandbox_preview_allowlist` renders apid's
+`FAAS_SANDBOX_PREVIEW_ALLOWLIST` (ADR-20261224140700): a port's `allowed_ips`
+and the account's list (`gregale sandbox preview policy`).
+Turn it on only once gatewayd-public and every compute node's
+gatewayd-internal run a release that enforces the list. **An older gateway
+ignores it and serves the port to anyone**, so before rolling a gateway back
+past that release, turn the switch off and check for stored lists:
+
+```
+SELECT count(*) FROM sandbox_ports p JOIN sandbox_sessions s ON s.id = p.sandbox_id
+ WHERE cardinality(p.allowed_ips) > 0 AND s.state NOT IN ('closed', 'expired', 'failed');
+SELECT count(*) FROM sandbox_preview_policies WHERE cardinality(allowed_ips) > 0;
+```
+
+Turning the switch off stops new lists; the gateways keep enforcing stored
+ones. Verify with a public port: expose it with `"allowed_ips"` set to your
+own address and fetch its `url` (200), then expose it again with
+`["192.0.2.1"]`, which nobody has. Within 5 seconds the same URL answers 404.
+A client with IPv6 arrives over IPv6, so use both of your addresses.
+
 ## 4. Release to an account
 
 Release the `agents` capability flag to the account, the same way as any
@@ -718,3 +740,35 @@ the app's ID, so it survives a rename. Reads require a live session and an
 app that still belongs to an active personal account. Forked sessions get
 their own identity and start without an app grant. The guest receives no
 account API key.
+
+## Browser runs
+
+Hosted runs on browser sessions (ADR-20261223230500) use the desktop runs'
+route, table and outboundd worker (section 7). Before turning them on:
+
+- Every agentd, outboundd and vmmd runs a release that carries them. An older
+  outboundd would give a browser run a desktop's tools.
+- The agent base image with `act help_status` is staged on the agent-run
+  nodes. On an older image `request_help` answers the model an error and the
+  run goes on without a person.
+- `faas_sandbox_browser_help` and the live view are on.
+- The `desktop_runs` platform flag owns `POST /v1/browser-runs`, and `POST`
+  and `GET /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
+  rules must include Hobby before Hobby accounts can start one.
+
+Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
+
+1. `faas_sandbox_browser_run_workers: true`; agentd gets
+   `FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1`, and outboundd's worker
+   (`FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`) is on with
+   `faas_sandbox_desktop_run_workers`, also when desktops are off.
+2. `faas_sandbox_browser_runs: true`; apid gets `FAAS_SANDBOX_BROWSER_RUNS=1`.
+
+Verify: a run on a browser session whose goal reads a page ends `succeeded`;
+one that must sign in reaches `waiting_for_person`, and goes on after a person
+takes control in the live view and hands it back. A `POST /v1/browser-runs`
+run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
+`/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
+
+Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
+`faas_sandbox_browser_run_workers: false`.

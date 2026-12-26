@@ -97,6 +97,22 @@
       ]
     },
     {
+      "id": "agent-conversations",
+      "name": "Agent conversations",
+      "category": "runtime",
+      "description": "Talk with a hosted agent over many messages, with live text, saved replies and browser access to one conversation.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224213000-agent-conversations",
+      "acceptance_test": "pkg/state/agents/conversations_test.go::TestConversationTurns",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-chat",
+        "/v1/agent-conversations",
+        "/v1/agents/{}/conversations"
+      ]
+    },
+    {
       "id": "agent-offers",
       "name": "Agent offers",
       "category": "runtime",
@@ -121,6 +137,9 @@
         "/v1/customer-agents",
         "=/v1/customer-agents.js",
         "=/v1/customer-agents.css"
+      ],
+      "cli": [
+        "agents offers"
       ]
     },
     {
@@ -161,7 +180,21 @@
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
-        "/dashboard/agent-mcp"
+        "/v1/sandbox-preview-policy",
+        "/dashboard/agent-mcp",
+        "/v1/a2a",
+        "/v1/agent-directory",
+        "/v1/agent-listing-offers",
+        "/v1/agent-listings",
+        "/v1/agent-missions",
+        "/v1/orgs/{}/agent-allowances",
+        "/v1/orgs/{}/agent-approvals",
+        "/v1/orgs/{}/agent-remotes",
+        "/v1/oauth-clients",
+        "/v1/tenant-connections",
+        "/oauth/connect",
+        "/oauth/connections",
+        "/v1/sandbox-usage"
       ],
       "cli": [
         "agents",
@@ -171,12 +204,17 @@
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
         "sandbox-templates"
       ],
       "consumers": [
         "schedd"
+      ],
+      "settings": [
+        "manifest.agent",
+        "app.sandbox_caller_environments"
       ]
     },
     {
@@ -190,7 +228,8 @@
       "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
       "parent": "agents",
       "settings": [
-        "manifest.agents"
+        "manifest.agents",
+        "manifest.agents_only"
       ],
       "routes": [
         "/v1/agent-tests",
@@ -252,6 +291,27 @@
       ]
     },
     {
+      "id": "ai-development-credentials",
+      "name": "AI development credentials",
+      "category": "data",
+      "description": "Issue expiring AI gateway credentials for a laptop or CI job, limited to one app, integration, model list and budget.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-ci",
+      "acceptance_test": "pkg/apid/outboundai/development_test.go::TestDevelopmentGateAndPilot",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-development"
+      ],
+      "cli": [
+        "ai dev"
+      ]
+    },
+    {
       "id": "ai-gateway",
       "name": "AI gateway",
       "category": "data",
@@ -272,13 +332,28 @@
         "/v1/outbound/integrations/{}/ai",
         "/v1/outbound/integrations/{}/ai-quality-alerts",
         "/v1/outbound/integrations/{}/ai-traces",
-        "/v1/apps/{}/ai-development",
-        "/v1/apps/{}/ai-rollouts",
-        "/v1/apps/{}/ai-task-studies",
         "/v1/outbound/integrations/{}/ai-customer-limits"
       ],
       "cli": [
         "ai"
+      ]
+    },
+    {
+      "id": "ai-model-comparisons",
+      "name": "AI model comparisons",
+      "category": "data",
+      "description": "Compare two models on your own examples with a judge model, within a set test budget, before a canary.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/comparisons_test.go::TestComparisonReleaseGateAndApproval",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/ai-routes/{}/comparisons"
       ]
     },
     {
@@ -345,6 +420,48 @@
       ],
       "cli": [
         "ai routes"
+      ]
+    },
+    {
+      "id": "ai-task-canaries",
+      "name": "AI task canaries",
+      "category": "data",
+      "description": "Send a measured share of an app's tasks to a second model route and promote it on completed tasks, quality, time and cost.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_rollouts_test.go::TestRolloutDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-rollouts"
+      ],
+      "cli": [
+        "ai task-canaries"
+      ]
+    },
+    {
+      "id": "ai-task-studies",
+      "name": "AI task studies",
+      "category": "data",
+      "description": "Compare two model routes by what an app's tasks cost and how they end, without changing traffic.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_studies_test.go::TestTaskDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-task-studies"
+      ],
+      "cli": [
+        "ai studies"
       ]
     },
     {
@@ -673,11 +790,7 @@
         "/dashboard/apps/{}/inbox",
         "/dashboard/apps/{}/outbox",
         "/v1/apps/{}/inbox",
-        "/v1/apps/{}/outbox",
-        "/v1/apps/{}/queues/send",
-        "/v1/apps/{}/queues/send-batch",
-        "/v1/orgs/{}/apps/{}/queues/send",
-        "/v1/orgs/{}/apps/{}/queues/send-batch"
+        "/v1/apps/{}/outbox"
       ],
       "cli": [
         "send",
@@ -1122,6 +1235,22 @@
       "settings": [
         "manifest.trace_dependencies"
       ]
+    },
+    {
+      "id": "canary-audience",
+      "name": "Canary by customer",
+      "category": "delivery",
+      "description": "Release to chosen customers, customer plans or cohorts first, then continue the canary to everyone.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/rollouts#start-with-chosen-customers",
+      "acceptance_test": "pkg/apid/apidserver/canary_audience_test.go::TestDeployWithCanaryAudience",
+      "parent": "progressive-rollouts"
     },
     {
       "id": "change-timeline",
@@ -1626,7 +1755,7 @@
       "name": "Dead-letter queues",
       "category": "async",
       "description": "Inspect, replay and purge failed work from invocations, triggers, webhooks and event deliveries in one ledger.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1950,6 +2079,7 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "=/v1/browser-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
@@ -2043,7 +2173,8 @@
         "/docs",
         "/privacy",
         "/terms",
-        "=/v1/analytics/organic"
+        "=/v1/analytics/organic",
+        "/v1/docs/feedback"
       ]
     },
     {
@@ -2540,9 +2671,9 @@
     },
     {
       "id": "environment-clones",
-      "name": "Environment clones",
+      "name": "Full environment clones",
       "category": "delivery",
-      "description": "Clone an environment, including its databases.",
+      "description": "Clone an environment as one operation you can follow, with an isolated copy of all its data.",
       "maturity": "preview",
       "plans": [
         "hobby",
@@ -2556,7 +2687,6 @@
         "/v1/projects/{}/environment-clones"
       ],
       "cli": [
-        "env create",
         "env clone-status"
       ]
     },
@@ -2579,14 +2709,17 @@
         "/dashboard/projects/{}/environments/{}/gitops",
         "/v1/environment-field-ownership",
         "/v1/projects/{}/environments/{}/gitops"
+      ],
+      "cli": [
+        "projects environments gitops"
       ]
     },
     {
       "id": "environment-promotions",
       "name": "Environment promotions",
       "category": "delivery",
-      "description": "Promote releases between environments with approvals.",
-      "maturity": "preview",
+      "description": "Promote the exact build that serves one environment into another, and roll it back.",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2604,7 +2737,16 @@
         "/v1/projects/{}/environments/{}/approvals",
         "/v1/projects/{}/environments/{}/promote",
         "/v1/projects/{}/environments/{}/promotion-preview",
-        "/v1/projects/{}/environments/{}/promotions"
+        "/v1/projects/{}/environments/{}/promotions",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotion-attempts",
+        "/v1/projects/{}/environments/{}/promotion-attempts"
+      ],
+      "cli": [
+        "projects environments history",
+        "projects environments preview",
+        "projects environments promote",
+        "projects environments rollback",
+        "projects environments status"
       ]
     },
     {
@@ -2623,25 +2765,35 @@
       "parent": "environments",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments/{}/release-sets",
-        "/v1/orgs/{}/projects/{}/environments/{}/releases",
         "/v1/projects/{}/environments/{}/release-sets",
-        "/v1/projects/{}/environments/{}/releases"
+        "/v1/orgs/{}/projects/{}/environments/{}/qualifications",
+        "/v1/projects/{}/environments/{}/qualifications",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotions/{}/recover-migration",
+        "/v1/projects/{}/environments/{}/promotions/{}/recover-migration"
+      ],
+      "cli": [
+        "projects environments abort",
+        "projects environments preflight",
+        "projects environments qualify",
+        "projects environments recover",
+        "projects environments recover-migration",
+        "projects environments release-sets"
       ]
     },
     {
       "id": "environments",
       "name": "Environments",
       "category": "delivery",
-      "description": "Run named project environments, clone them and manage them from Git.",
-      "maturity": "preview",
+      "description": "Run a project in named environments such as staging, each with its own deployments, variables and secrets, and copy one environment to start another.",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
-      "acceptance_test": "pkg/environmentsync/pgintegration/store_test.go::TestEnvironmentGitOpsApprovalAndScope",
+      "docs_url": "/docs/project-environments",
+      "acceptance_test": "tests/journeys/environment_promotion_test.go::TestEnvironmentPromotion",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments",
         "/v1/projects/{}/environments",
@@ -2649,6 +2801,7 @@
       ],
       "cli": [
         "diff",
+        "env create",
         "projects environments"
       ]
     },
@@ -2670,6 +2823,10 @@
         "/v1/apps/{}/event-deliveries/{}/acknowledgment",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-history",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-policy"
+      ],
+      "cli": [
+        "events delivery-dead-letter",
+        "events delivery-retry"
       ]
     },
     {
@@ -2691,6 +2848,50 @@
         "/v1/apps/{}/event-subscriptions/{}/delivery-control",
         "/v1/apps/{}/event-subscriptions/{}/execution-reconciliation",
         "/v1/apps/{}/event-subscriptions/{}/retry-policy"
+      ],
+      "cli": [
+        "events deadline-alert-investigate",
+        "events subscription-capacity",
+        "events subscription-capacity-command",
+        "events subscription-capacity-commands",
+        "events subscription-capacity-preview",
+        "events subscription-circuit-disable",
+        "events subscription-circuit-reset",
+        "events subscription-circuit-set",
+        "events subscription-circuit-status",
+        "events subscription-execution-reconciliation",
+        "events subscription-lineage-case-backfill",
+        "events subscription-lineage-case-backfill-cancel",
+        "events subscription-lineage-case-backfill-pause",
+        "events subscription-lineage-case-backfill-request",
+        "events subscription-lineage-case-backfill-resume",
+        "events subscription-lineage-cases",
+        "events subscription-lineage-retry",
+        "events subscription-lineage-retry-control-plan-apply",
+        "events subscription-lineage-retry-control-plan-export",
+        "events subscription-lineage-retry-control-plan-preflight",
+        "events subscription-lineage-retry-control-plan-reconcile",
+        "events subscription-lineage-retry-export",
+        "events subscription-lineage-retry-job",
+        "events subscription-lineage-retry-job-cancel",
+        "events subscription-lineage-retry-job-controls",
+        "events subscription-lineage-retry-job-controls-export",
+        "events subscription-lineage-retry-job-controls-inspect",
+        "events subscription-lineage-retry-job-create",
+        "events subscription-lineage-retry-job-export",
+        "events subscription-lineage-retry-job-pause",
+        "events subscription-lineage-retry-job-resume",
+        "events subscription-lineage-retry-job-watch",
+        "events subscription-lineage-retry-jobs",
+        "events subscription-lineage-retry-preflight",
+        "events subscription-lineage-retry-preview",
+        "events subscription-pause",
+        "events subscription-reconcile-execution",
+        "events subscription-resume",
+        "events subscription-retry-reset",
+        "events subscription-retry-set",
+        "events subscription-retry-status",
+        "events subscription-status"
       ]
     },
     {
@@ -2711,6 +2912,28 @@
         "/dashboard/apps/{}/event-recoveries",
         "/v1/apps/{}/event-recoveries",
         "/v1/event-recoveries"
+      ],
+      "cli": [
+        "events notification-retry-apply",
+        "events notification-retry-backlog",
+        "events notification-retry-plan",
+        "events notification-retry-reconcile",
+        "events recovery-cancel",
+        "events recovery-create",
+        "events recovery-health",
+        "events recovery-history",
+        "events recovery-items",
+        "events recovery-list",
+        "events recovery-notification-retry",
+        "events recovery-notification-retry-history",
+        "events recovery-notification-retry-preview",
+        "events recovery-notifications",
+        "events recovery-pause",
+        "events recovery-preflight",
+        "events recovery-preview",
+        "events recovery-rate",
+        "events recovery-resume",
+        "events recovery-status"
       ]
     },
     {
@@ -2718,7 +2941,7 @@
       "name": "Event replays",
       "category": "async",
       "description": "Replay past events to a subscription or workflow.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2743,7 +2966,7 @@
       "name": "Event schemas",
       "category": "async",
       "description": "Register event schemas and preview schema rollouts.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2762,7 +2985,7 @@
       "name": "Event subscriptions",
       "category": "async",
       "description": "Subscribe apps to event types and inspect delivery health.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2784,13 +3007,13 @@
       "name": "Event triggers",
       "category": "async",
       "description": "Consume Kafka, NATS JetStream and Redis Streams records and Gregale queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/broker-triggers",
       "acceptance_test": "pkg/apid/apidserver/handlers_triggers_caps_test.go::TestTriggerRetryPolicyRoundTripsAndUpdates",
       "consumers": [
         "schedd"
@@ -2817,7 +3040,7 @@
       "name": "Events",
       "category": "async",
       "description": "Publish events with schemas, subscriptions, replays and dead-letter queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3516,6 +3739,9 @@
       ],
       "cli": [
         "issues"
+      ],
+      "settings": [
+        "app.issue_capture=auto"
       ]
     },
     {
@@ -4195,7 +4421,9 @@
         "postgres restore-drill",
         "postgres sessions",
         "postgres tables",
-        "postgres upgrade-rehearsal"
+        "postgres upgrade-rehearsal",
+        "projects environments backup-policy",
+        "projects environments writer-evidence"
       ]
     },
     {
@@ -5486,7 +5714,7 @@
       "name": "Queue bindings",
       "category": "async",
       "description": "Bind queues to workloads.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5514,7 +5742,7 @@
       "name": "Queue pull leases",
       "category": "async",
       "description": "Pull work from a queue with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5537,7 +5765,7 @@
       "name": "Queues",
       "category": "async",
       "description": "Send work to managed queues and pull it with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5553,7 +5781,11 @@
         "/dashboard/apps/{}/queue-bindings",
         "/dashboard/apps/{}/queue-workload",
         "/dashboard/apps/{}/queues",
+        "/v1/apps/{}/queues/send",
+        "/v1/apps/{}/queues/send-batch",
         "/v1/apps/{}/queues/{}",
+        "/v1/orgs/{}/apps/{}/queues/send",
+        "/v1/orgs/{}/apps/{}/queues/send-batch",
         "/v1/orgs/{}/apps/{}/queues/{}",
         "/v1/orgs/{}/queue-usage"
       ],
@@ -7242,7 +7474,7 @@
       "name": "Worker pools",
       "category": "async",
       "description": "Run long-lived non-HTTP OCI workers with queue bindings and queue-depth scaling.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

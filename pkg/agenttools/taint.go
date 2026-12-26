@@ -29,6 +29,7 @@ type taintArguments struct {
 	Action  string          `json:"action"`
 	Network string          `json:"network"`
 	Dialog  json.RawMessage `json:"dialog"`
+	Dialogs string          `json:"dialogs"`
 }
 
 func parseTaintArguments(raw json.RawMessage) (taintArguments, bool) {
@@ -73,8 +74,26 @@ func acts(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) b
 		// Any page action may answer a JavaScript dialog, which confirms
 		// whatever the page asked.
 		return true
+	case a.Dialogs == "accept":
+		// So may every page of a session opened to answer OK to all of them.
+		return true
 	}
 	return !slices.Contains(reads, a.Action)
+}
+
+// ReadsOnly reports that the call cannot act outside the run and the
+// sessions it opened, so a run that made only such calls can start again
+// from the beginning (ADR-20261224110000). A tool this package does not know
+// acts, and so does one the policy names sensitive.
+func ReadsOnly(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessage) bool {
+	if _, _, ok := policy.ConnectionTool(tool); ok {
+		return !Sensitive(policy, tool)
+	}
+	switch tool {
+	case api.AgentCapabilityWebFetch, api.AgentCapabilityWebSearch, NameBrowse, NameBrowser, NameDesktop, NameSandbox:
+		return !acts(policy, tool, raw)
+	}
+	return false
 }
 
 // CallMode is the mode one call runs under: the policy's for the tool, or

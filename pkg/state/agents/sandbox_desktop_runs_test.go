@@ -177,6 +177,101 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 }
 
+// adr: 20261223230500 §1, §4, §8 — a browser session's run keeps its view
+// and its rule for risky steps, may wait for a payment, and its
+// browser_help_status polls count against no action cap.
+func TestSandboxBrowserRunStorage(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: "codex", RAMMB: 1024, NetworkMode: "web", Browser: true})
+	req := api.SandboxDesktopRunRequest{Goal: "find the price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmNever}
+	id, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, nil, 20, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.GetSandboxDesktopRun(ctx, account, sb.ID, id)
+	if err != nil || run.View != req.View || run.Confirm != req.Confirm {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found || c.View != req.View || c.Confirm != req.Confirm {
+		t.Fatalf("claim = %+v, %v, %v", c, found, err)
+	}
+	content := json.RawMessage(`[{"type":"tool_use","id":"t1","name":"request_help","input":{"reason":"payment"}}]`)
+	if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{Content: content}); err != nil || !ok {
+		t.Fatalf("turn = %v, %v", ok, err)
+	}
+	acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sb.ID})
+	if err != nil || len(acting) != 1 {
+		t.Fatalf("to act = %+v, %v", acting, err)
+	}
+	// The turn's only call is request_help, so the run parks with no result:
+	// the column takes an empty array, not null.
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, acting[0], nil, false); err != nil || !ok {
+		t.Fatalf("save no results = %v, %v", ok, err)
+	}
+	if ok, err := s.WaitSandboxDesktopRun(ctx, acting[0], api.SandboxHelpReasonPayment); err != nil || !ok {
+		t.Fatalf("wait for a payment = %v, %v", ok, err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a2", 1); !errors.Is(err, agents.ErrSandboxActionsFull) {
+		t.Fatalf("a full session = %v", err)
+	}
+	for _, key := range []string{"s1", "s2"} {
+		if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, api.SandboxBrowserActionHelpStatus, agents.SandboxActionArgs{}, key, 1); err != nil {
+			t.Fatalf("a help poll at the cap = %v", err)
+		}
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "snapshot", agents.SandboxActionArgs{}, "a3", 2); err != nil {
+		t.Fatalf("help polls took action slots: %v", err)
+	}
+}
+
+// adr: 20261223230500 §3 — a hosted run waits for a hand-back, so each of its
+// requests asks the person, also within the interval; only a CAPTCHA whose
+// alert just went out is not asked about twice.
+func TestSandboxBrowserRunAsksEachTime(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: "codex", RAMMB: 1024, NetworkMode: "web", Browser: true})
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", api.SandboxDesktopRunRequest{Goal: "buy a mug",
+		IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText,
+		Confirm: api.SandboxBrowserRunConfirmAsk}, nil, 20, 20); err != nil {
+		t.Fatal(err)
+	}
+	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found {
+		t.Fatalf("claim = %v, %v", found, err)
+	}
+	if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{
+		Content: json.RawMessage(`[{"type":"tool_use","id":"t1","name":"request_help","input":{"reason":"sign_in"}}]`)}); err != nil || !ok {
+		t.Fatalf("turn = %v, %v", ok, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='starting', lease_token='test',
+		lease_expires_at=now()+interval '1 minute' WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	const every = 15 * time.Minute
+	for _, step := range []struct {
+		reason string
+		alert  bool
+		want   bool
+	}{{reason: "sign_in", want: true}, {reason: "confirmation", want: true}, {reason: "captcha", alert: true, want: false}, {reason: "confirmation", want: true}} {
+		if step.alert {
+			if _, err := s.RecordSandboxBrowserChallenge(ctx, sb.ID, "test", "hcaptcha", "https://shop.example", every); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asked, err := s.RecordSandboxBrowserHelp(ctx, sb.ID, "test", step.reason, "https://shop.example", every)
+		if err != nil || asked != step.want {
+			t.Fatalf("asked for %s = %v, %v, want %v", step.reason, asked, err, step.want)
+		}
+	}
+}
+
 // adr: 20261215080439 §5 — a turn whose only call is request_help parks with
 // no result, and a hosted run notifies a person each time it asks; an agent
 // that drives the desktop itself still asks at most once per interval.
@@ -307,5 +402,77 @@ func TestSandboxDesktopRunsActiveCapPerPlan(t *testing.T) {
 				t.Fatalf("another account's run at the cap = %v", err)
 			}
 		})
+	}
+}
+
+// adr: 20261223230500 §6 — one call admits a session and its run together or
+// not at all, and the session is asked to close once the run ends.
+func TestCreateSandboxWithRun(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	a := sandboxAdmission(agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true})
+	req := api.SandboxDesktopRunRequest{Goal: "find the price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmAsk}
+	const start = "https://shop.example.com/a"
+	held, heldRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	if err != nil || !held.Browser {
+		t.Fatalf("create = %+v, %v", held, err)
+	}
+	if run, err := s.GetSandboxDesktopRun(ctx, account, held.ID, heldRun); err != nil || run.StartURL != start || run.State != api.SandboxDesktopRunQueued {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	waiting, waitingRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := func() (n int) {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM sandbox_sessions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := sessions()
+	var busy *agents.SandboxDesktopRunsBusyError
+	if _, _, err := s.CreateSandboxWithRun(ctx, a, req, start, 2); !errors.As(err, &busy) || busy.Active != 2 {
+		t.Fatalf("a run past the cap = %v", err)
+	}
+	if after := sessions(); after != before {
+		t.Fatalf("a refused run left a session: %d, then %d", before, after)
+	}
+	if c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || !found || c.ID != heldRun || c.StartURL != start {
+		t.Fatalf("claim = %+v, %v, %v", c, found, err)
+	}
+
+	// A run in an open session never closes it.
+	open := admitSandbox(t, s, agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true})
+	openRun, _, err := s.CreateSandboxDesktopRun(ctx, account, open.ID, "k1", req, nil, 20, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready' WHERE id = ANY($1::text[]::uuid[])`, []string{held.ID, open.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{held.ID, open.ID}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil || n != 0 {
+		t.Fatalf("closed %d sessions of active runs, %v", n, err)
+	}
+	for id, run := range map[string]string{held.ID: heldRun, open.ID: openRun, waiting.ID: waitingRun} {
+		if ok, err := s.CancelSandboxDesktopRun(ctx, account, id, run); err != nil || !ok {
+			t.Fatalf("cancel %s = %v, %v", run, ok, err)
+		}
+	}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil || n != 1 {
+		t.Fatalf("closed %d sessions of ended runs, %v; want the one-call run's", n, err)
+	}
+	// The sweep closes the one no replica holds, and asks nothing twice.
+	if closed, asked, err := s.CloseEndedRunSandboxSessions(ctx); err != nil || closed != 1 || asked != 0 {
+		t.Fatalf("sweep = %d closed, %d asked, %v", closed, asked, err)
+	}
+	for id, want := range map[string]string{held.ID: "ready true run_ended ", open.ID: "ready false  ", waiting.ID: "closed false  run_ended"} {
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT concat(state, ' ', CASE WHEN close_requested_at IS NULL THEN 'false' ELSE 'true' END, ' ',
+			close_reason_code, ' ', outcome_code) FROM sandbox_sessions WHERE id=$1::uuid`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("session %s = %q, %v; want %q", id, got, err, want)
+		}
 	}
 }

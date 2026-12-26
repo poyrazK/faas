@@ -35,6 +35,10 @@ func TestCallMode(t *testing.T) {
 		{"approve mode stays the policy's", taintPolicy("", approve), NameBrowser, `{"action":"click"}`, true, approve, false},
 		{"tainted snapshot", taintPolicy(deny, allow), NameBrowser, `{"action":"snapshot"}`, true, allow, false},
 		{"a snapshot that answers a dialog", taintPolicy("", allow), NameBrowser, `{"action":"snapshot","dialog":{"accept":true}}`, true, approve, true},
+		{"an open that accepts every dialog", taintPolicy("", allow), NameBrowser, `{"action":"open","dialogs":"accept"}`, true, approve, true},
+		{"the same open, deny", taintPolicy(deny, allow), NameBrowser, `{"action":"open","dialogs":"accept"}`, true, deny, true},
+		{"the same open, untainted", taintPolicy("", allow), NameBrowser, `{"action":"open","dialogs":"accept"}`, false, allow, false},
+		{"an open that dismisses every dialog", taintPolicy("", allow), NameBrowser, `{"action":"open","dialogs":"dismiss"}`, true, allow, false},
 		{"a repeated key", taintPolicy("", allow), NameBrowser, `{"action":"snapshot","Action":"click"}`, true, approve, true},
 		{"an unknown action", taintPolicy("", allow), NameBrowser, `{"action":"teleport"}`, true, approve, true},
 		{"arguments that do not parse", taintPolicy("", allow), NameSandbox, `{"action":7}`, true, approve, true},
@@ -111,6 +115,38 @@ func TestHoldsApprovals(t *testing.T) {
 	} {
 		if got := HoldsApprovals(tc.policy); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// adr: 20261224110000 — only a call known to read lets a lost run restart.
+func TestReadsOnly(t *testing.T) {
+	policy := &api.AgentCapabilityPolicy{Sensitive: []string{api.AgentCapabilityWebSearch},
+		Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "crm", Tools: []api.AgentConnectionTool{
+			{Name: "find", ReadOnly: true}, {Name: "update"}}}}}}
+	for _, tc := range []struct {
+		tool, args string
+		want       bool
+	}{
+		{api.AgentCapabilityWebFetch, `{"url":"https://example.com"}`, true},
+		{api.AgentCapabilityWebSearch, `{"query":"x"}`, false}, // the policy names it sensitive
+		{NameBrowse, `{}`, true},
+		{NameBrowser, `{"action":"snapshot"}`, true},
+		{NameBrowser, `{"action":"click"}`, false},
+		{NameBrowser, `{"action":"open","dialogs":"dismiss"}`, true},
+		{NameBrowser, `{"action":"open","dialogs":"accept"}`, false},
+		{NameBrowser, `{"action":"snapshot","dialog":{"accept":true}}`, false},
+		{NameSandbox, `{"action":"read_file"}`, true},
+		{NameSandbox, `{"action":"exec"}`, false},
+		{NameDesktop, `not json`, false},
+		{NameTask, `{}`, false},
+		{"unknown_tool", `{}`, false},
+		{"crm" + api.AgentConnectionToolSeparator + "find", `{}`, true},
+		{"crm" + api.AgentConnectionToolSeparator + "update", `{}`, false},
+		{"other" + api.AgentConnectionToolSeparator + "find", `{}`, false}, // a connection the policy does not hold
+	} {
+		if got := ReadsOnly(policy, tc.tool, json.RawMessage(tc.args)); got != tc.want {
+			t.Errorf("ReadsOnly(%s, %s) = %v, want %v", tc.tool, tc.args, got, tc.want)
 		}
 	}
 }

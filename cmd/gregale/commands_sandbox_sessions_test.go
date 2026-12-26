@@ -30,6 +30,7 @@ type fakeSessionAPI struct {
 	// volume-behind refusal as the outcome, as agentd answers one.
 	refuseResume bool
 	outcome      *api.SandboxOutcome
+	pause        api.PauseSandboxRequest
 }
 
 func (f *fakeSessionAPI) view() api.Sandbox {
@@ -66,6 +67,8 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/pause":
+			f.pause = api.PauseSandboxRequest{}
+			_ = json.NewDecoder(r.Body).Decode(&f.pause)
 			f.state = "pausing"
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -176,11 +179,20 @@ func TestSandboxSessionPauseNoWait(t *testing.T) {
 	f := &fakeSessionAPI{state: "ready"}
 	srv := f.serve(t)
 	code, out := runSessionCLI(t, srv, "sandbox", "session", "pause", sessionID, "--no-wait")
-	if code != 0 || !strings.Contains(out, "is pausing") {
-		t.Fatalf("pause --no-wait = %d %q", code, out)
+	if code != 0 || !strings.Contains(out, "is pausing") || f.pause.Mode != "" {
+		t.Fatalf("pause --no-wait = %d %q (mode %q)", code, out, f.pause.Mode)
 	}
 	if len(f.calls) != 1 {
 		t.Errorf("pause --no-wait made %v, want one call", f.calls)
+	}
+}
+
+// `--mode filesystem` asks to keep the files alone (ADR-20261224185300).
+func TestSandboxSessionPauseMode(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	code, out := runSessionCLI(t, f.serve(t), "sandbox", "session", "pause", sessionID, "--mode", "filesystem", "--no-wait")
+	if code != 0 || f.pause.Mode != api.SandboxPauseFilesystem {
+		t.Fatalf("pause --mode filesystem = %d %q (mode %q)", code, out, f.pause.Mode)
 	}
 }
 

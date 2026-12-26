@@ -156,7 +156,10 @@ func (b linuxNativeJailDevices) Prepare(ctx context.Context, owner nativeLaunchR
 		if unshared.IsZero() && (identity.Inode != hostNS.Inode || identity.Device != hostNS.Device) {
 			unshared = time.Now()
 		}
-		if identity.Inode == hostNS.Inode && identity.Device == hostNS.Device || !os.SameFile(actualInfo, expectedInfo) {
+		// Wait for the jailer's exec too: until then it still creates the
+		// device nodes this setup covers with a new /dev.
+		if identity.Inode == hostNS.Inode && identity.Device == hostNS.Device || !os.SameFile(actualInfo, expectedInfo) ||
+			!jailedFirecrackerRunning(nativeImageFDPath(proc), root) {
 			if err := errors.Join(namespace.Close(), originalRoot.Close()); err != nil {
 				return nil, err
 			}

@@ -8,6 +8,8 @@ Environment=FAAS_AGENTD_OUTPUT_FILES={{ '1' if faas_agentd_output_files | bool e
 Environment=FAAS_AGENTD_DELIVERIES={{ '1' if faas_agentd_deliveries | bool else '0' }}
 Environment=FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT={{ '1' if faas_agentd_approval_deadline_credit | bool else '0' }}
 Environment=FAAS_AGENTD_PARTIAL_OUTPUTS={{ '1' if faas_agentd_partial_outputs | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_RESULTS={{ '1' if faas_agentd_run_results | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_HANDOVER={{ '1' if faas_agentd_run_handover | bool else '0' }}
 {% if faas_agentd_s3_endpoint %}
 Environment=FAAS_AGENTD_S3_ENDPOINT={{ faas_agentd_s3_endpoint }}
 {% endif %}
@@ -28,6 +30,9 @@ Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS={{ '1' if ((faas_environment |
 # Amendment 5: a wait between those actions is a step of the group, only
 # while grouping above is on.
 Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_run_steps | default(false) | bool) and (faas_sandbox_desktop_run_wait_steps | default(false) | bool)) else '0' }}
+# ADR-20261223230500 §9: the same for hosted runs on browser sessions
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_AGENTD_SANDBOX_BROWSER_RUNS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_browser_help | default(false) | bool) and (faas_sandbox_browser_run_workers | default(false) | bool)) else '0' }}
 Environment=FAAS_SANDBOX_EPHEMERAL_DETACH={{ '1' if faas_agentd_sandbox_ephemeral_detach | bool else '0' }}
 {% if faas_agentd_schedd_target %}
 Environment=FAAS_AGENTD_SCHEDD_TARGET={{ faas_agentd_schedd_target }}

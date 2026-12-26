@@ -218,6 +218,9 @@ func (m *MemStore) ClaimLayerArtifactDeletion(_ context.Context, key string) (La
 	if row.State == LayerArtifactDeleting {
 		return row.LayerArtifactDeletion, true, nil
 	}
+	if m.sharedImageLayerInUseLocked(key) {
+		return LayerArtifactDeletion{StorageKey: key, State: LayerArtifactRetained}, false, nil
+	}
 	if m.layerArtifactReferencedLocked(key) || m.jobLayerArtifactReferencedLocked(key) {
 		row = layerArtifactRetentionRecord{LayerArtifactDeletion: LayerArtifactDeletion{StorageKey: key, State: LayerArtifactRetained}, deleteRequested: true}
 		m.layerArtifactRetention[key] = row
@@ -225,13 +228,14 @@ func (m *MemStore) ClaimLayerArtifactDeletion(_ context.Context, key string) (La
 	}
 	row = layerArtifactRetentionRecord{LayerArtifactDeletion: LayerArtifactDeletion{StorageKey: key, DeletionID: uuid.NewString(), State: LayerArtifactDeleting}, deleteRequested: true}
 	m.layerArtifactRetention[key] = row
+	delete(m.sharedImageLayers, key)
 	return row.LayerArtifactDeletion, true, nil
 }
 
 func (m *MemStore) jobLayerArtifactReferencedLocked(key string) bool {
 	jobID, ok := storagekey.JobLayerJobID(key)
 	if !ok {
-		return false
+		return storagekey.IsSharedImageLayer(key) && m.operationJobImageRetainedLocked(key)
 	}
 	job, live := m.jobs[jobID]
 	return (live && job.Status != "deleted" && (job.ImageStorageKey == key ||

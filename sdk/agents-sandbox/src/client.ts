@@ -194,6 +194,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   storageState?: GregaleStorageState | string;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
+  /**
+   * The only client addresses and CIDR ranges that reach the ports
+   * resolveExposedPort and exposeTcpPort expose; a private port still needs
+   * its token. Left out, a port keeps the list it has. A network with IPv6
+   * needs its IPv6 range in the list too.
+   */
+  portAllowedIps?: string[];
   /** How long create and resume wait for the VM; 120 s by default. */
   readyTimeoutMs?: number;
   /**
@@ -279,6 +286,8 @@ export type GregaleBrowserProfile = {
   lastUsedAt: string;
   /** The live session holding it read_write. */
   inUseBy?: string;
+  /** When it is deleted if no session uses it before then; absent while a live session holds it. */
+  expiresAt?: string;
 };
 
 type BrowserProfileView = {
@@ -289,6 +298,7 @@ type BrowserProfileView = {
   updated_at: string;
   last_used_at: string;
   in_use_by?: string;
+  expires_at?: string;
 };
 
 const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -593,7 +603,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   }
 
   #session(state: GregaleSandboxSessionState, options: GregaleSandboxClientOptions): GregaleSandboxSession {
-    const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, readyTimeoutMs: options.readyTimeoutMs };
+    const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, portAllowedIps: options.portAllowedIps, readyTimeoutMs: options.readyTimeoutMs };
     return new GregaleSandboxSession({ state, api: this.#api, options: sessionOptions });
   }
 }
@@ -608,6 +618,7 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
     updatedAt: p.updated_at,
     lastUsedAt: p.last_used_at,
     ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+    ...(p.expires_at ? { expiresAt: p.expires_at } : {}),
   };
 }
 
@@ -673,7 +684,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
 }
 
 /** Options a session started from a checkpoint may still take; the rest is the checkpoint's. */
-const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
+const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
 
 /**
  * The create request of a session from a checkpoint: it takes the

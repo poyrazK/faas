@@ -85,10 +85,13 @@ func (h *Handler) restoreJobCachePath(ctx context.Context, job *agentstore.Sandb
 
 // Include the requested ref so a PR cannot populate the default branch's
 // cache. A pull request run names its commit, so its number replaces the ref:
-// pushes share a cache that no branch or other pull request can read. Snapshot jobs are isolated by source, even within the same account.
+// pushes share a cache that no branch or other pull request can read. A pushed
+// branch's run uses the branch's name, as a run started with that ref does. Snapshot jobs are isolated by source, even within the same account.
 func jobCacheDigest(job *agentstore.SandboxJob, key, dir, fileHash string) string {
 	ref := any(job.Request.Ref)
-	if pr := job.Request.PullRequest; pr != nil {
+	if pr := job.Request.PullRequest; pr != nil && pr.Branch != "" {
+		ref = pr.Branch
+	} else if pr != nil {
 		ref = map[string]int64{"pull": pr.Number} // Never equal to a ref.
 	}
 	return jobCacheRefDigest(job, ref, key, dir, fileHash)
@@ -110,7 +113,12 @@ func jobCacheRefDigest(job *agentstore.SandboxJob, ref any, key, dir, fileHash s
 	if req.TemplateBuild != nil {
 		build = req.TemplateBuild.BuildID
 	}
-	fields, _ := json.Marshal([]any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash})
+	parts := []any{"sandbox-job-v1", job.AccountID, strings.ToLower(req.Repository), req.InstallationID, ref, req.SnapshotID, build, req.Docker, key, dir, fileHash}
+	if req.Matrix != "" {
+		// Another runtime version can install other files for one lock file.
+		parts = append(parts, req.Matrix)
+	}
+	fields, _ := json.Marshal(parts)
 	digest := sha256.Sum256(fields)
 	return hex.EncodeToString(digest[:])
 }

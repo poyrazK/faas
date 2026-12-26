@@ -176,6 +176,25 @@
     "kind": "operational"
   },
   {
+    "table": "shared_image_layers",
+    "columns": [
+      "builder_node",
+      "created_at",
+      "format",
+      "guest_init_digest",
+      "id",
+      "image_cmd",
+      "image_digest",
+      "image_entrypoint",
+      "last_used_at",
+      "plan",
+      "ready_at",
+      "repository",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "tenant_connection_attempts",
     "columns": [
       "account_id",
@@ -367,6 +386,24 @@
       "notified_at",
       "paused_at",
       "paused_until"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_schedule_health",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "changed_at",
+      "due_at",
+      "lease_until",
+      "notice",
+      "notice_body",
+      "notice_subject",
+      "state",
+      "stopped_notice_at",
+      "workflow_names"
     ],
     "kind": "operational"
   },
@@ -1312,6 +1349,7 @@
     "columns": [
       "account_id",
       "action",
+      "agent_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -21281,6 +21319,7 @@
     "table": "sandbox_ports",
     "columns": [
       "account_id",
+      "allowed_ips",
       "created_at",
       "port",
       "sandbox_id",
@@ -21351,6 +21390,21 @@
       "key_id",
       "sandbox_id",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_session_egress",
+    "columns": [
+      "account_id",
+      "counter_internal_tx_bytes",
+      "counter_tx_bytes",
+      "internal_tx_bytes",
+      "metered_tx_bytes",
+      "node_id",
+      "observed_at",
+      "sandbox_id",
+      "tx_bytes"
     ],
     "kind": "operational"
   },
@@ -21482,13 +21536,16 @@
     "columns": [
       "account_id",
       "attempts",
+      "branch",
       "claim",
+      "event",
       "generation",
       "head_sha",
       "id",
       "infrastructure_retry",
       "installation_id",
       "job_id",
+      "matrix",
       "name",
       "next_at",
       "pull_number",
@@ -21501,7 +21558,9 @@
       "revision",
       "state",
       "stop_reason",
-      "updated_at"
+      "updated_at",
+      "workflow",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },
@@ -21512,10 +21571,20 @@
       "base_branches",
       "created_at",
       "installation_id",
+      "matrix",
       "name",
+      "push_branches",
       "repository",
       "repository_id",
-      "updated_at"
+      "schedule_branch",
+      "schedule_cron",
+      "schedule_error",
+      "schedule_next_at",
+      "schedule_timezone",
+      "schedule_try_at",
+      "skip_pull_requests",
+      "updated_at",
+      "workflow"
     ],
     "kind": "operational"
   },
@@ -21743,6 +21812,7 @@
       "node_id",
       "outcome_code",
       "outcome_message",
+      "pause_disk_only",
       "pause_requested_at",
       "paused_at",
       "pinned_registry_rootfs_key",
@@ -21755,6 +21825,8 @@
       "preset",
       "ram_mb",
       "record",
+      "record_key_sealed",
+      "record_recipient",
       "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
@@ -21794,6 +21866,7 @@
       "created_at",
       "delta_base",
       "delta_depth",
+      "disk_only",
       "fc_version",
       "has_backing",
       "id",
@@ -22160,6 +22233,15 @@
       "provider",
       "updated_at",
       "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_policies",
+    "columns": [
+      "account_id",
+      "allowed_ips",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -25130,6 +25212,7 @@
       "account_id",
       "amount_minor",
       "amount_paid_minor",
+      "amount_refunded_minor",
       "amount_remaining_minor",
       "attempt",
       "automatic_tax",
@@ -25146,6 +25229,7 @@
       "hosted_invoice_url",
       "id",
       "livemode",
+      "next_refund_check_at",
       "next_status_sync_at",
       "overdue_notified_at",
       "paid_at",
@@ -25760,6 +25844,7 @@
       "last_admitted_at",
       "last_evaluated_at",
       "last_run_id",
+      "schedule_since",
       "scheduled_for",
       "status",
       "trigger_snapshot",
@@ -26143,6 +26228,7 @@
       "prompt_template",
       "ram_mb",
       "record_content",
+      "result_schema",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26186,6 +26272,7 @@
       "prompt",
       "queued_at",
       "ram_mb",
+      "requested_ai_budget_millicents",
       "running_at",
       "signal",
       "source_bytes",
@@ -26198,7 +26285,8 @@
       "updated_at",
       "workflow_event",
       "workflow_run_id",
-      "workflow_step"
+      "workflow_step",
+      "workflow_wait_until"
     ],
     "kind": "operational"
   },
@@ -26308,6 +26396,18 @@
       "log_tail",
       "log_truncated",
       "result",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_billing",
+    "columns": [
+      "account_id",
+      "billed_mb_ms",
+      "metered_at",
+      "metered_mb_ms",
+      "mode",
       "run_id"
     ],
     "kind": "operational"
@@ -27060,6 +27160,8 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "closes_session",
+      "confirm",
       "created_at",
       "data",
       "error_code",
@@ -27077,10 +27179,12 @@
       "output_tokens",
       "schema",
       "session_id",
+      "start_url",
       "state",
       "steps",
       "typed_credentials",
-      "updated_at"
+      "updated_at",
+      "view"
     ],
     "kind": "operational"
   },
@@ -27117,6 +27221,7 @@
     "columns": [
       "account_id",
       "calls",
+      "refused_at",
       "run_id",
       "spent_millicents",
       "updated_at"
@@ -27138,10 +27243,12 @@
     "table": "agent_run_capability_summaries",
     "columns": [
       "account_id",
+      "acted_at",
       "first_call_at",
       "last_call_at",
       "refused_calls",
       "run_id",
+      "safe_tool_calls",
       "taint_source",
       "tainted_at",
       "tool_calls"
@@ -27205,6 +27312,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "has_session",
@@ -27224,6 +27332,67 @@
       "created_at",
       "from_run_id",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "agent_version",
+      "checkout_commit",
+      "checkout_installation_id",
+      "checkout_repository",
+      "created_at",
+      "dedupe_key",
+      "deleted_at",
+      "expires_at",
+      "id",
+      "input_untrusted",
+      "inputs",
+      "last_message_at",
+      "next_seq",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_messages",
+    "columns": [
+      "content",
+      "conversation_id",
+      "created_at",
+      "dedupe_key",
+      "error_code",
+      "role",
+      "run_id",
+      "seq",
+      "truncated",
+      "untrusted"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_drafts",
+    "columns": [
+      "call_id",
+      "content",
+      "run_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_conversation_tokens",
+    "columns": [
+      "allowed_origins",
+      "conversation_id",
+      "created_at",
+      "expires_at",
+      "id",
+      "messages_left",
+      "token_hash"
     ],
     "kind": "operational"
   },
@@ -28477,6 +28646,7 @@
     "table": "flag_event_usage",
     "columns": [
       "accepted",
+      "accepted_anonymous",
       "account_id",
       "dropped",
       "month"
@@ -29312,6 +29482,9 @@
       "bytes",
       "created_at",
       "delete_requested_at",
+      "expiry_mail_after",
+      "expiry_mailed_at",
+      "expiry_notice_at",
       "generation",
       "id",
       "kind",
@@ -29419,6 +29592,7 @@
       "n",
       "recording_id",
       "reserved_bytes",
+      "sealed",
       "sha256",
       "start_ms",
       "state",

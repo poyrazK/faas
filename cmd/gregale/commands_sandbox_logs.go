@@ -28,6 +28,8 @@ type sandboxLogOptions struct {
 	stderrOffset int64
 	// timedOut is set when the followed command ended at its timeout.
 	timedOut bool
+	// capture, when set, keeps the output instead of printing it.
+	capture *sandboxCommandCapture
 }
 
 type sandboxLogPage struct {
@@ -181,7 +183,9 @@ func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, han
 			return 1, errors.New("the sandbox returned output without advancing its cursor")
 		}
 		if !opts.follow || !out.Running || hasOutput || out.SkippedOutput {
-			if err := writeSandboxLogPage(session.sessionID(), out, opts.follow); err != nil {
+			if opts.capture != nil {
+				opts.capture.add(out)
+			} else if err := writeSandboxLogPage(session.sessionID(), out, opts.follow); err != nil {
 				return 1, err
 			}
 		}
