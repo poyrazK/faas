@@ -90,8 +90,8 @@ from a template](stored-workflows-templates.md).
 `--list` prints each starter with its trigger. The last eight react to
 [platform events](events.md#platform-events) and need no handler code: each
 step calls the provider through an
-[outbound integration](outbound-integrations.md), which is a preview
-capability. `alert-incident-io` also ships `sample-resolved.json` and
+[outbound integration](outbound-integrations.md), which is in beta.
+`alert-incident-io` also ships `sample-resolved.json` and
 `mock-resolved-outputs.json` for its second scenario.
 
 ## Author stored workflows with the CLI
