@@ -3160,10 +3160,22 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CancelSelfRun)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/agent-runs/{id}/approvals", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.ListSelfApprovals)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsApprove)(s.agentOffers.DecideSelfApproval)))
+	// Amendment 8: runs a customer schedules, and how the hosted page looks.
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-schedules", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfSchedules)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/schedules", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CreateSelfSchedule)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-schedules/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.UpdateSelfSchedule)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-schedules/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfSchedule)))
+	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-schedules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListTenantSchedules))))
+	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agent-schedules/{schedule_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteTenantSchedule))))
+	mux.HandleFunc("GET /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.GetSellerPage))))
+	mux.HandleFunc("PUT /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerPage))))
+	mux.HandleFunc("PUT /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerLogo))))
+	mux.HandleFunc("DELETE /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteSellerLogo))))
 	// Slice 5: the hosted page. A link the seller mints becomes a browser's
 	// session, the only credential of the /v1/customer-agents routes.
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.MintPageLink))))
 	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.EndPageSessions))))
+	mux.HandleFunc("POST /v1/customer-agents/email", s.agentOffers.EmailLink)
 	mux.HandleFunc("GET /v1/customer-agents", s.agentOffers.Page)
 	mux.HandleFunc("GET /v1/customer-agents.js", s.agentOffers.PageScript)
 	mux.HandleFunc("GET /v1/customer-agents.css", s.agentOffers.PageStyle)
