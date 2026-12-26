@@ -51,7 +51,7 @@ func readSandboxBrowserBatchInputs(value string, stdin io.Reader) ([]map[string]
 	case value == "-":
 		r = stdin
 	case strings.HasPrefix(value, "@"):
-		f, err := os.Open(strings.TrimPrefix(value, "@"))
+		f, err := openCustomerFile(strings.TrimPrefix(value, "@"))
 		if err != nil {
 			return nil, err
 		}
