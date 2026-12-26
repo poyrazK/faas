@@ -25,6 +25,9 @@ class FakeNamed {
     if (method === 'PATCH') this.patched = JSON.parse(String(init.body));
     if (method === 'POST' && url.pathname.endsWith('/resume')) this.state = 'resuming';
     else if (method === 'GET' && this.state !== 'paused') this.state = this.next;
+    if (method === 'GET' && url.pathname.endsWith('/ports')) {
+      return Response.json({ items: [{ port: 3000, url: 'https://p3000.preview.test/', visibility: 'private' }] });
+    }
     return answer(200);
   };
 
@@ -47,6 +50,8 @@ test('getOrCreate sends the name and resumes a paused session it finds', async (
   assert.deepEqual(fake.created, { preset: 'codex', name: 'triage', get_or_create: true });
   assert.ok(fake.calls.includes(`POST /v1/sandboxes/${ID}/resume`));
   assert.equal((await sandbox.getInfo()).name, 'triage');
+  // The ports the session already exposes are known.
+  assert.equal(sandbox.getHost(3000), 'p3000.preview.test');
   await sandbox.setLifetime(90_000);
   assert.deepEqual(fake.patched, { lifetime_s: 90 });
 });

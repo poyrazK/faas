@@ -805,6 +805,8 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	m.cacheSandboxToken(sb)
 	if wait > 0 && sb.ID != "" {
 		if waited, err := m.waitSandbox(ctx, sb.ID, wait); err == nil {
+			// Only the create answer says the session was already open.
+			waited.Reused = sb.Reused
 			sb = waited
 		}
 	}

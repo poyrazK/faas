@@ -221,10 +221,17 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	case body.Credentials != nil:
 		change.ReplaceCredentials = true
 	case body.Network != nil && len(sb.Credentials) > 0:
-		// Kept credentials keep their hosts on a new allow list.
-		var hosts []string
+		// Kept credentials keep their hosts on a new allow list, and kept
+		// forwards need their service allowed as at create.
+		var hosts, forwards []string
 		for _, c := range sb.Credentials {
 			hosts = append(hosts, c.Hosts...)
+			if c.Use == api.SandboxCredentialUseForward {
+				forwards = append(forwards, c.URL)
+			}
+		}
+		if prob := h.forwardsAllowed(ctx, acct, forwards, &a); prob != nil {
+			return change, a, prob
 		}
 		slices.Sort(hosts)
 		if prob := h.credentialHostsAllowed(ctx, acct, slices.Compact(hosts), false, &a); prob != nil {
@@ -302,8 +309,8 @@ func (h *Handler) awaitNetwork(ctx context.Context, store NetworkUpdateStore, ac
 	}
 }
 
-// auditNetwork records a change: rule counts and credential variables and
-// hosts, never a value.
+// auditNetwork records a change: rule counts and, per credential, its
+// variable, hosts, use and where a forward sends requests, never a value.
 func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev int64, c agentstore.SandboxNetworkChange, by string) {
 	if h.Audit == nil {
 		return
@@ -313,7 +320,13 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 	if c.ReplaceCredentials {
 		creds := make([]map[string]any, 0, len(c.Credentials))
 		for _, v := range c.Credentials {
-			creds = append(creds, map[string]any{"env": v.Env, "hosts": v.Hosts, "source": v.Source})
+			c := map[string]any{"env": v.Env, "hosts": v.Hosts, "source": v.Source, "allow_rules": len(v.Allow)}
+			for k, s := range map[string]string{"use": v.Use, "forward_url": v.URL, "integration": v.Integration} {
+				if s != "" {
+					c[k] = s
+				}
+			}
+			creds = append(creds, c)
 		}
 		fields["credentials"] = creds
 	}

@@ -372,6 +372,7 @@ class Sandbox:
             self._reused = True
             _resume_if_paused(self._conn)
             self._conn.wait_ready()
+            self._load_ports()
             return
         try:
             self._start(envs, ports, storage_state)
@@ -505,8 +506,7 @@ class Sandbox:
         _resume_if_paused(conn, accept_older_volume_versions)
         conn.wait_ready()
         sandbox = cls(_conn=conn, port_visibility=port_visibility)
-        for p in sandbox._list_ports():
-            sandbox._ports[int(p["port"])] = p
+        sandbox._load_ports()
         return sandbox
 
     @staticmethod
@@ -904,6 +904,11 @@ class Sandbox:
         # calls do, so a base with a path prefix (a proxy) keeps it.
         url = link["url"]
         return self._conn.api.api_base.rstrip("/") + url if url.startswith("/") else url
+
+    def _load_ports(self) -> None:
+        """Learns the ports an existing session already exposes."""
+        for p in self._list_ports():
+            self._ports[int(p["port"])] = p
 
     def _list_ports(self) -> List[Dict[str, Any]]:
         try:

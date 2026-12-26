@@ -416,6 +416,7 @@ export class Sandbox {
       // Someone else's work may be in it: a failure here never closes it.
       await resumeIfPaused(conn, opts.signal);
       await conn.waitReady({ signal: opts.signal });
+      await sandbox.#loadPorts();
       return sandbox;
     }
     try {
@@ -480,7 +481,7 @@ export class Sandbox {
     await resumeIfPaused(conn, opts.signal, opts.acceptOlderVolumeVersions);
     await conn.waitReady({ signal: opts.signal });
     const sandbox = new this(conn, opts.portVisibility) as InstanceType<S>;
-    for (const p of await sandbox.#listPorts()) sandbox.#ports.set(p.port, p);
+    await sandbox.#loadPorts();
     return sandbox;
   }
 
@@ -765,6 +766,11 @@ export class Sandbox {
     // apid answers an absolute path; it goes under the API base as data calls
     // do, so a base with a path prefix (a proxy) keeps it.
     return link.url.startsWith('/') ? `${this.#conn.api.apiBase.replace(/\/+$/, '')}${link.url}` : link.url;
+  }
+
+  /** Learns the ports an existing session already exposes. */
+  async #loadPorts(): Promise<void> {
+    for (const p of await this.#listPorts()) this.#ports.set(p.port, p);
   }
 
   async #listPorts(): Promise<PortView[]> {

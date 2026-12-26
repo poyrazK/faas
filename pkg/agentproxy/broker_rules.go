@@ -58,11 +58,12 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 	if !ok {
 		return brokerDecision{refused: "its path has empty, dot or doubly encoded segments, which a rule cannot match"}
 	}
-	for _, h := range overrideHeaders {
-		if len(req.Header.Values(h)) > 0 {
+	for h := range req.Header {
+		if slices.ContainsFunc(overrideHeaders, func(o string) bool { return headerNamed(h, o) }) {
 			return brokerDecision{refused: "it carries " + h + ", which can change its method or path after the rules are checked"}
 		}
 	}
+	sent := sentHeaders(req.Header)
 	d := brokerDecision{}
 	open, limited := false, []BrokerCredential{}
 	pathForward := false
@@ -70,7 +71,7 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 		c := creds[i]
 		switch {
 		case c.Use == api.SandboxCredentialUseForward:
-			if len(c.Allow) == 0 || anyRule(c.Allow, req, segs, true) {
+			if len(c.Allow) == 0 || forwardMatches(c.Allow, req.Method, segs) {
 				return brokerDecision{forward: &c}
 			}
 			pathForward = true
@@ -81,7 +82,7 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 		case len(c.Allow) == 0:
 			open = true
 			d.credentials = append(d.credentials, c)
-		case anyRule(c.Allow, req, segs, false):
+		case anyRule(c.Allow, req, sent, segs):
 			open = true
 			d.credentials = append(d.credentials, c)
 		default:
@@ -207,16 +208,65 @@ func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-func anyRule(rules []api.SandboxCredentialRule, req *http.Request, segs []string, forward bool) bool {
+func anyRule(rules []api.SandboxCredentialRule, req *http.Request, sent http.Header, segs []string) bool {
 	return slices.ContainsFunc(rules, func(r api.SandboxCredentialRule) bool {
 		if len(r.Methods) > 0 && !slices.Contains(r.Methods, req.Method) {
 			return false
 		}
-		if len(r.Paths) > 0 && !slices.ContainsFunc(r.Paths, func(p string) bool { return pathMatches(p, segs, forward) }) {
+		if len(r.Paths) > 0 && !slices.ContainsFunc(r.Paths, func(p string) bool { return pathMatches(p, segs, false) }) {
 			return false
 		}
-		return queryMatches(r.Query, req.URL.RawQuery) && headersMatch(r.Headers, req.Header)
+		return queryMatches(r.Query, req.URL.RawQuery) && headersMatch(r.Headers, sent)
 	})
+}
+
+// forwardMatches errs toward the customer's service: a method in another
+// case, or a path that differs from the rule's only in case, a trailing slash
+// or ;parameters, is the same request to many servers, so it is forwarded.
+// Forward rules hold methods and paths only.
+func forwardMatches(rules []api.SandboxCredentialRule, method string, segs []string) bool {
+	loose := looseSegments(segs)
+	return slices.ContainsFunc(rules, func(r api.SandboxCredentialRule) bool {
+		if len(r.Methods) > 0 && !slices.ContainsFunc(r.Methods, func(m string) bool { return strings.EqualFold(m, method) }) {
+			return false
+		}
+		return len(r.Paths) == 0 || slices.ContainsFunc(r.Paths, func(p string) bool {
+			return pathMatches(p, segs, true) || loosePathMatches(p, loose)
+		})
+	})
+}
+
+// looseSegments drops each segment's ;parameters and the segments left empty.
+func looseSegments(segs []string) []string {
+	var out []string
+	for _, s := range segs {
+		if s, _, _ = strings.Cut(s, ";"); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// loosePathMatches is pathMatches for segs from looseSegments, in any case.
+func loosePathMatches(pattern string, segs []string) bool {
+	var want []string
+	for _, w := range strings.Split(pattern, "/") {
+		lit, err := url.PathUnescape(w)
+		if err != nil {
+			return false
+		}
+		want = append(want, lit)
+	}
+	want = looseSegments(want)
+	for i, w := range want {
+		if w == "**" {
+			return true
+		}
+		if i >= len(segs) || w != "*" && !strings.EqualFold(w, segs[i]) {
+			return false
+		}
+	}
+	return len(segs) == len(want)
 }
 
 // pathMatches: * is one non-empty segment and a final ** the rest, none
@@ -263,14 +313,46 @@ func queryMatches(want map[string]string, raw string) bool {
 	return true
 }
 
+// headersMatch: every named header is sent, and each time with its value,
+// under a name some servers read as the same one too.
 func headersMatch(want map[string]string, h http.Header) bool {
 	for k, v := range want {
-		got := h.Values(k)
-		if len(got) == 0 || slices.ContainsFunc(got, func(g string) bool { return g != v }) {
+		if len(h.Values(k)) == 0 {
 			return false
+		}
+		for name, got := range h {
+			if headerNamed(name, k) && slices.ContainsFunc(got, func(g string) bool { return g != v }) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// headerNamed compares header names as CGI, WSGI and Rack servers do, which
+// read _ and - alike.
+func headerNamed(a, b string) bool { return strings.EqualFold(dashed(a), dashed(b)) }
+
+func dashed(name string) string { return strings.ReplaceAll(name, "_", "-") }
+
+// unsentHeaders are those httputil.ReverseProxy removes from every request it
+// rewrites, besides the ones Connection names.
+var unsentHeaders = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
+	"Transfer-Encoding", "Upgrade", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
+
+// sentHeaders are the headers of h that reach the host, so a rule cannot be
+// met by one the proxy drops.
+func sentHeaders(h http.Header) http.Header {
+	out := h.Clone()
+	for _, v := range h.Values("Connection") {
+		for name := range strings.SplitSeq(v, ",") {
+			out.Del(strings.TrimSpace(name))
+		}
+	}
+	for _, name := range unsentHeaders {
+		out.Del(name)
+	}
+	return out
 }
 
 // carriesPlaceholder reports whether req holds ph in its query or a header,

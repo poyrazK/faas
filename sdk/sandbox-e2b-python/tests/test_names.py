@@ -62,6 +62,8 @@ class FakeNamed:
             self.state = "resuming"
         elif method == "GET" and self.state != "paused":
             self.state = self.then
+        if method == "GET" and path.endswith("/ports"):
+            return FakeResponse(200, {"items": [{"port": 3000, "url": "https://p3000.preview.test/", "visibility": "private"}]})
         return FakeResponse(200, self.view())
 
 
@@ -80,6 +82,8 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(fake.created, {"preset": "codex", "name": "triage", "get_or_create": True})
         self.assertIn(f"POST /v1/sandboxes/{ID}/resume", fake.calls)
         self.assertEqual(sandbox.get_info().name, "triage")
+        # The ports the session already exposes are known.
+        self.assertEqual(sandbox.get_host(3000), "p3000.preview.test")
         sandbox.set_lifetime(90)
         self.assertEqual(fake.patched, {"lifetime_s": 90})
         # A cancelled async get_or_create leaves the session it found.

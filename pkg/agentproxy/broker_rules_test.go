@@ -5,11 +5,16 @@ package agentproxy
 // placeholders and never a value.
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -66,6 +71,7 @@ func TestRulesDecide(t *testing.T) {
 		{"GET", "//repos/acme/app", [2]string{}, false},
 		{"GET", "/repos/acme/app", [2]string{"X-HTTP-Method-Override", "DELETE"}, false},
 		{"GET", "/repos/acme/app", [2]string{"X-Original-URL", "/admin"}, false},
+		{"GET", "/repos/acme/app", [2]string{"X_HTTP_Method_Override", "DELETE"}, false},
 	} {
 		req := httptest.NewRequest(tc.method, "https://api.example.com"+tc.target, nil)
 		if tc.header[0] != "" {
@@ -199,9 +205,10 @@ func TestForwardSeesThePlaceholderOnly(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
 	req.Header.Set(ForwardAuthorizationHeader, "Bearer forged")
 	req.Header.Set("Gregale-Forward-Other", "forged")
+	req.Header["Gregale_Forward_Sandbox_Id"] = []string{"forged"}
 	got, _ := getEcho(t, c, req) //nolint:bodyclose // getEcho closes the response body.
 	want := map[string]string{"host": "hook.example.com", "path": "/base/repos/a", "auth": "Bearer " + testPlaceholder,
-		"query": "key=" + testPlaceholder, "fwd_auth": "Bearer " + token, "fwd_host": "api.example.com", "fwd_sandbox": "sb-1", "fwd_other": ""}
+		"query": "key=" + testPlaceholder, "fwd_auth": "Bearer " + token, "fwd_host": "api.example.com", "fwd_sandbox": "sb-1", "fwd_other": "", "fwd_underscore": ""}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("the service saw %s = %q, want %q", k, got[k], v)
@@ -220,4 +227,101 @@ func TestForwardSeesThePlaceholderOnly(t *testing.T) {
 	}
 	c.CloseIdleConnections()
 	_ = logged
+}
+
+func forwardSpec(rules ...api.SandboxCredentialRule) func(*BrokerSpec) {
+	return func(s *BrokerSpec) {
+		s.Credentials = append([]BrokerCredential{RequestRulesMarker()}, append(s.Credentials, BrokerCredential{
+			Placeholder: "gregale_ph_cbcdefghijklmnopqrstuvwxyz234567", Value: "forward-token-1", Name: "forward", Use: api.SandboxCredentialUseForward,
+			Hosts: []string{"api.example.com"}, URL: "https://hook.example.com/base", Allow: rules})...)
+	}
+}
+
+// A request many servers read as the forwarded one is forwarded too, never
+// sent to the host with another credential's value.
+func TestForwardIsNotDodgedByASpelling(t *testing.T) {
+	b := rulesBroker(t, forwardSpec(
+		api.SandboxCredentialRule{Methods: []string{"POST"}, Paths: []string{"/v1/refunds", "/v1/charges/*/capture"}},
+		api.SandboxCredentialRule{Paths: []string{"/admin/**"}}))
+	for _, tc := range []struct {
+		method, target string
+		forwarded      bool
+	}{
+		{"POST", "/v1/refunds", true},
+		{"POST", "/v1/refunds/", true},
+		{"POST", "/v1/refunds;x=1", true},
+		{"POST", "/v1/refunds%3Bx=1", true},
+		{"POST", "/v1;a/;b/refunds", true},
+		{"POST", "/V1/Refunds", true},
+		{"post", "/v1/refunds", true},
+		{"POST", "/v1/charges/ch_1/capture/", true},
+		{"POST", "/v1/charges/;x/capture", true},
+		{"GET", "/Admin", true},
+		{"GET", "/admin;x/users/", true},
+		{"GET", "/v1/refunds", false},
+		{"POST", "/v1/refunds/re_1", false},
+		{"POST", "/v1/charges", false},
+		{"GET", "/administrators", false},
+	} {
+		d := b.decide(httptest.NewRequest(tc.method, "https://api.example.com"+tc.target, nil), "api.example.com")
+		if d.refused != "" || (d.forward != nil) != tc.forwarded {
+			t.Errorf("%s %s: forward %v, refused %q; want forwarded %v", tc.method, tc.target, d.forward != nil, d.refused, tc.forwarded)
+		}
+	}
+}
+
+// A header rule is met only by what the host receives.
+func TestHeaderRuleSeesTheHeadersSent(t *testing.T) {
+	b := rulesBroker(t, withRules(
+		api.SandboxCredentialRule{Methods: []string{"POST"}, Headers: map[string]string{"X-Dry-Run": "true"}},
+		api.SandboxCredentialRule{Methods: []string{"PUT"}, Headers: map[string]string{"X-Forwarded-Proto": "https"}}))
+	for name, tc := range map[string]struct {
+		method  string
+		header  http.Header
+		allowed bool
+	}{
+		"sent":                       {"POST", http.Header{"X-Dry-Run": {"true"}}, true},
+		"beside another hop header":  {"POST", http.Header{"X-Dry-Run": {"true"}, "Connection": {"keep-alive"}}, true},
+		"named by Connection":        {"POST", http.Header{"X-Dry-Run": {"true"}, "Connection": {"close, x-dry-run"}}, false},
+		"in a second Connection":     {"POST", http.Header{"X-Dry-Run": {"true"}, "Connection": {"close", "X-Dry-Run"}}, false},
+		"a rival with underscores":   {"POST", http.Header{"X-Dry-Run": {"true"}, "X_dry_run": {"false"}}, false},
+		"only with underscores":      {"POST", http.Header{"X_dry_run": {"true"}}, false},
+		"one the proxy always drops": {"PUT", http.Header{"X-Forwarded-Proto": {"https"}}, false},
+	} {
+		req := httptest.NewRequest(tc.method, "https://api.example.com/x", nil)
+		req.Header = tc.header
+		if d := b.decide(req, "api.example.com"); (d.refused == "") != tc.allowed {
+			t.Errorf("%s: refused %q, want allowed %v", name, d.refused, tc.allowed)
+		}
+	}
+}
+
+// A sandbox that reached the host over IPv6 has its request forwarded from
+// the IPv4 address, since the service is dialed over IPv4.
+func TestForwardLeavesOverIPv4(t *testing.T) {
+	var mu sync.Mutex
+	var dials []string
+	client, _ := brokerHarnessWith(t, func(p *Proxy) {
+		p.Addresses6 = []netip.Addr{netip.MustParseAddr("2001:db8::7")}
+		p.OriginalDestination = func(net.Conn) (netip.AddrPort, error) {
+			return netip.MustParseAddrPort("[2606:2800:220:1::1]:443"), nil
+		}
+		dial := p.Dial
+		p.Dial = func(ctx context.Context, local netip.Addr, dst netip.AddrPort) (net.Conn, error) {
+			mu.Lock()
+			dials = append(dials, local.String()+" "+dst.String())
+			mu.Unlock()
+			return dial(ctx, local, dst)
+		}
+	}, forwardSpec(api.SandboxCredentialRule{Methods: []string{"POST"}}))
+	c := client(true, false)
+	req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/x", nil)
+	if got, _ := getEcho(t, c, req); got["host"] != "hook.example.com" { //nolint:bodyclose // getEcho closes the response body.
+		t.Fatalf("not forwarded: %v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"127.0.0.1 93.184.216.35:443"}; !slices.Equal(dials, want) {
+		t.Errorf("dials = %v, want %v", dials, want)
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,12 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 // testBrokerSpec, in front of an HTTPS upstream that answers what it saw.
 func brokerHarness(t *testing.T, mutate ...func(*BrokerSpec)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
 	t.Helper()
+	return brokerHarnessWith(t, func(*Proxy) {}, mutate...)
+}
+
+// brokerHarnessWith is brokerHarness with a change to its proxy.
+func brokerHarnessWith(t *testing.T, tweak func(*Proxy), mutate ...func(*BrokerSpec)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+	t.Helper()
 	spec := testBrokerSpec(t)
 	for _, m := range mutate {
 		m(&spec)
@@ -162,7 +169,8 @@ func brokerHarness(t *testing.T, mutate ...func(*BrokerSpec)) (client func(trust
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
 			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto,
 			"path": r.URL.EscapedPath(), "fwd_auth": r.Header.Get(ForwardAuthorizationHeader), "fwd_host": r.Header.Get(ForwardHostHeader),
-			"fwd_sandbox": r.Header.Get(ForwardSandboxHeader), "fwd_other": r.Header.Get("Gregale-Forward-Other")})
+			"fwd_sandbox": r.Header.Get(ForwardSandboxHeader), "fwd_other": r.Header.Get("Gregale-Forward-Other"),
+			"fwd_underscore": strings.Join(slices.Concat(r.Header["Gregale_Forward_Sandbox_Id"], r.Header["Gregale_forward_sandbox_id"]), ",")})
 		// A trailer echoes it too, after the body.
 		w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 	}))
@@ -192,6 +200,7 @@ func brokerHarness(t *testing.T, mutate ...func(*BrokerSpec)) (client func(trust
 			return []netip.Addr{netip.MustParseAddr("93.184.216.35")}, nil
 		},
 		PeekTimeout: 2 * time.Second, UpstreamRoots: upRoots, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
+	tweak(p)
 	p.Configure(Caps{PerVM: 16, PerAccountDomain: 16, PerDomainFleet: 16})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

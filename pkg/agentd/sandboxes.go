@@ -420,8 +420,9 @@ type session struct {
 	inFlight     int
 	lastActivity time.Time
 	lease        agentstore.SandboxLease
-	// warnedEnd is the end sandbox.expiring was last published for.
-	warnedEnd time.Time
+	// warnedEnds are the ends sandbox.expiring was last published for, by
+	// reason.
+	warnedEnds map[string]time.Time
 	// end is the decided terminal state and outcome, once there is one.
 	end *sessionEnd
 	// persists maps each workspace persist's request to the snapshot
@@ -1195,44 +1196,55 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 }
 
 // warnExpiring publishes sandbox.expiring once an ephemeral session's end is
-// near (ADR-20261224200000 §2): its lifetime, or its idle timeout when that
+// near (ADR-20261224200000 §2): its lifetime, and its idle timeout when that
 // comes first. A call or a longer lifetime moves the end, which is then
 // warned about again.
 func (s *Sandboxes) warnExpiring(ctx context.Context, ss *session, now time.Time, idle time.Duration, lease agentstore.SandboxLease) {
-	at, reason := expiringEnd(now, idle, lease)
-	if at.IsZero() {
-		return
+	for _, e := range expiringEnds(now, idle, lease) {
+		ss.mu.Lock()
+		// The idle end is recomputed from a clock each tick, so the same end
+		// is one within a second of it.
+		known := ss.end != nil || e.at.Sub(ss.warnedEnds[e.reason]).Abs() < time.Second
+		ss.mu.Unlock()
+		if known {
+			continue
+		}
+		if err := s.store.WarnSandboxExpiring(ctx, ss.claim.ID, ss.claim.LeaseToken, e.reason, e.at); err != nil {
+			// The next tick tries again; the session's end does not wait for it.
+			s.log.Warn("agentd: warn of a sandbox's end", "sandbox_id", ss.claim.ID, "err", err)
+			return
+		}
+		ss.mu.Lock()
+		if ss.warnedEnds == nil {
+			ss.warnedEnds = map[string]time.Time{}
+		}
+		ss.warnedEnds[e.reason] = e.at
+		ss.mu.Unlock()
 	}
-	ss.mu.Lock()
-	// The idle end is recomputed from a clock each tick, so the same end is
-	// one within a second of it.
-	known := ss.end != nil || at.Sub(ss.warnedEnd).Abs() < time.Second
-	ss.mu.Unlock()
-	if known {
-		return
-	}
-	if err := s.store.WarnSandboxExpiring(ctx, ss.claim.ID, ss.claim.LeaseToken, reason, at); err != nil {
-		// The next tick tries again; the session's end does not wait for it.
-		s.log.Warn("agentd: warn of a sandbox's end", "sandbox_id", ss.claim.ID, "err", err)
-		return
-	}
-	ss.mu.Lock()
-	ss.warnedEnd = at
-	ss.mu.Unlock()
 }
 
-// expiringEnd is the session's next end and why, or a zero time while it is
-// further off than the warning.
-func expiringEnd(now time.Time, idle time.Duration, lease agentstore.SandboxLease) (time.Time, string) {
+// expiringEnd is one end a session is near, and its outcome.
+type expiringEnd struct {
+	at     time.Time
+	reason string
+}
+
+// expiringEnds are the session's ends that are due a warning. A near idle end
+// does not hide the lifetime's: each call moves the first, never the second.
+// An idle end past the lifetime cannot happen.
+func expiringEnds(now time.Time, idle time.Duration, lease agentstore.SandboxLease) []expiringEnd {
 	const warn = api.SandboxExpiringWarnSec * time.Second
-	at, reason, ahead := lease.ExpiresAt, sandboxOutcomeLifetime, warn
-	if t := lease.IdleTimeout; t > 0 && now.Add(t-idle).Before(at) {
-		at, reason, ahead = now.Add(t-idle), sandboxOutcomeIdle, min(warn, t/2)
+	var out []expiringEnd
+	near := func(at time.Time, ahead time.Duration, reason string) {
+		if left := at.Sub(now); left > 0 && left <= ahead {
+			out = append(out, expiringEnd{at, reason})
+		}
 	}
-	if left := at.Sub(now); left <= 0 || left > ahead {
-		return time.Time{}, ""
+	near(lease.ExpiresAt, warn, sandboxOutcomeLifetime)
+	if t := lease.IdleTimeout; t > 0 && now.Add(t-idle).Before(lease.ExpiresAt) {
+		near(now.Add(t-idle), min(warn, t/2), sandboxOutcomeIdle)
 	}
-	return at, reason
+	return out
 }
 
 // pauseTimeout is how long agentd waits for a pause: longer for a session

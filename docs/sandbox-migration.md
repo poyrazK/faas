@@ -622,7 +622,7 @@ A forward sends the requests you name to your HTTPS service instead of their hos
 - **What your service gets.** The method, path, query, headers and body the sandbox sent, with the path added to your URL. Credentials are still placeholders: your service never sees a value.
 - **How it knows the request is ours.** `Gregale-Forward-Authorization` is `Bearer` and the token you gave. `Gregale-Forward-Host` is the original host, and `Gregale-Forward-Sandbox-Id` the session.
 - **What the sandbox gets.** Your service's answer. If your service cannot be reached, the sandbox gets a 502; the request never goes to the original host.
-- **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded.
+- **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded. A path that differs only in upper or lower case, a trailing slash or `;parameters` is forwarded too. If the host also answers other spellings of a path, such as `/v1/refunds.json`, list them or leave out `allow`.
 
 ## Use a cloud role without a key
 

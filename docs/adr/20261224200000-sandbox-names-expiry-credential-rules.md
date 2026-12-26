@@ -24,7 +24,7 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 
 ### 2. `sandbox.expiring`
 
-- agentd publishes it when an ephemeral session's end is `SandboxExpiringWarnSec` (60 s) away, or half the idle timeout when that is shorter. The end is the lifetime, or the idle timeout when that comes first; `reason` says which (`lifetime` or `idle`), and `expires_at` when.
+- agentd publishes it when an ephemeral session's end is `SandboxExpiringWarnSec` (60 s) away, or half the idle timeout when that is shorter. The end is the lifetime, or the idle timeout when that comes first; `reason` says which (`lifetime` or `idle`), and `expires_at` when. A near idle end does not hold back the lifetime's warning, so a busy session with a short idle timeout still gets its minute.
 - It is published once per end. A call, or a longer lifetime, moves the end, and the new one is warned about again.
 - Persistent sessions pause rather than end, and are not warned about.
 - It reaches the bus and account webhooks as the other sandbox events do. Delivery is not guaranteed before the end.
@@ -34,7 +34,7 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 - A brokered credential takes `allow`, up to 16 rules of `methods`, `paths`, `query` and `headers`. Every part a rule sets must match. A path is matched one decoded segment at a time: `*` is one whole segment and a final `**` the rest.
 - A host is *ruled* when a credential for it has rules. A request to a ruled host goes out when a rule allows it, or when another credential of the host has no rules. A request that carries a ruled credential's placeholder goes out only when that credential's own rules allow it.
 - Any other request is answered by the proxy: `403` with code `sandbox_request_not_allowed`, naming the request and what the credential's rules allow. It never repeats the query or a value.
-- On a ruled host the proxy also refuses what a server could read as another request: empty, dot or doubly encoded segments, backslashes, an encoded slash under a wildcard, and method or URL override headers. Port 80 to such a host is closed.
+- On a ruled host the proxy also refuses what a server could read as another request: empty, dot or doubly encoded segments, backslashes, an encoded slash under a wildcard, and method or URL override headers. A `headers` rule is checked against what the host receives, without the headers `Connection` names or the proxy drops. Port 80 to such a host is closed.
 - Rules guard what the credential's hosts are asked by name. They do not inspect bodies (a GraphQL `POST` is one path) and do not replace the session's domain rules.
 
 ### 4. npm tokens (`use: npm`)
@@ -53,10 +53,11 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 ### 6. Forwards (`use: forward`)
 
 - Requests to `hosts` that `allow` names (all of them without it) go to the customer's own HTTPS `url` instead. `allow` takes methods and paths only, since the sandbox controls its query and headers.
-- The service gets the request as the sandbox sent it: **placeholders, never a value**. The proxy adds `Gregale-Forward-Authorization: Bearer <the forward's value>`, `Gregale-Forward-Host` and `Gregale-Forward-Sandbox-Id`, and drops any the sandbox sent.
+- The service gets the request as the sandbox sent it: **placeholders, never a value**. The proxy adds `Gregale-Forward-Authorization: Bearer <the forward's value>`, `Gregale-Forward-Host` and `Gregale-Forward-Sandbox-Id`, and drops any the sandbox sent, spelled with `_` too.
 - Its answer is the sandbox's answer. A service that cannot be reached is a `502`; the request never falls back to the host.
 - The service's name is resolved at each dial and must be a public address, on port 443, within the account's egress policy. A session with an egress proxy reaches it through that proxy.
-- A path-matched forward cannot be dodged: a path another server could read differently is refused as in §3.
+- A path-matched forward errs toward the customer's service: a method or path that differs from the rule's only in case, a trailing slash or `;parameters` is forwarded too, and a path another server could read differently is refused as in §3. The proxy cannot know a server's own aliases (`/refunds.json`): a customer whose host has them leaves out `allow`, or names them.
+- A network change is refused when it would deny a kept forward's service, as create is. The audit record of a credential change names each forward's `url`.
 - An agent cannot ask for a forward through MCP or `gregale_sandbox`.
 
 ### 7. Rollout and version skew

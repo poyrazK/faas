@@ -144,7 +144,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
 		return prob
 	}
-	if prob := h.forwardsAllowed(ctx, acct, uses, a); prob != nil {
+	var forwards []string
+	for _, c := range uses {
+		if c.Use == api.SandboxCredentialUseForward {
+			forwards = append(forwards, c.URL)
+		}
+	}
+	if prob := h.forwardsAllowed(ctx, acct, forwards, a); prob != nil {
 		return prob
 	}
 	if caller.Check {

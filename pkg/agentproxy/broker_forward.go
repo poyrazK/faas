@@ -19,7 +19,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// Headers a forwarded request carries. A sandbox's own are dropped.
+// Headers a forwarded request carries. A sandbox's own are dropped, spelled
+// with _ too.
 const (
 	// ForwardAuthorizationHeader is Bearer and the forward's token, which
 	// tells the service that Gregale sent the request.
@@ -50,7 +51,7 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 	pr.SetURL(target)
 	pr.Out.Host = target.Host
 	for name := range pr.Out.Header {
-		if strings.HasPrefix(http.CanonicalHeaderKey(name), forwardHeaderPrefix) {
+		if strings.HasPrefix(http.CanonicalHeaderKey(dashed(name)), forwardHeaderPrefix) {
 			delete(pr.Out.Header, name)
 		}
 	}

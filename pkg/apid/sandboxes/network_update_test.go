@@ -6,8 +6,10 @@ package sandboxes_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -207,5 +209,58 @@ func TestEgressShowsRevisions(t *testing.T) {
 	if code := f.call(t, f.h.GetEgress, pro(), http.MethodGet, "/v1/sandboxes/"+sb.ID+"/egress", "", sb.ID, &got); code != http.StatusOK ||
 		got.Revision != 1 || got.AppliedRevision != 0 {
 		t.Fatalf("egress = %d %+v", code, got)
+	}
+}
+
+const forwardSession = `{"preset":"codex","network":{"mode":"web"},"credentials":[
+  {"use":"forward","hosts":["api.stripe.com"],"url":"https://approve.example.com/x","value":"fwd_secret123","allow":[{"methods":["POST"]}]}]}`
+
+// A network change keeps a forward only while its service stays allowed, as
+// create does.
+func TestUpdateNetworkCannotDenyAKeptForward(t *testing.T) {
+	f := credentialRulesFixture(t)
+	f.h.NetworkUpdate, f.h.EgressPolicy = true, true
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", forwardSession, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
+	var p api.Problem
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"deny":["approve.example.com"]}}`, &p); code != http.StatusUnprocessableEntity ||
+		!strings.Contains(p.Detail, "approve.example.com") {
+		t.Fatalf("deny the forward's service = %d %+v", code, p)
+	}
+	var got api.UpdateSandboxNetworkResponse
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"deny":["other.example.com"]}}`, &got); code != http.StatusOK {
+		t.Fatalf("deny another host = %d", code)
+	}
+}
+
+func TestUpdateNetworkAuditsWhereAForwardGoes(t *testing.T) {
+	f := credentialRulesFixture(t)
+	f.h.NetworkUpdate, f.h.EgressPolicy = true, true
+	var audited []byte
+	f.h.Audit = func(_ context.Context, action, _ string, fields map[string]any) {
+		if action == "sandbox.network.updated" {
+			audited, _ = json.Marshal(fields["credentials"])
+		}
+	}
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", forwardSession, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
+	var raw json.RawMessage
+	if code := patchNetwork(t, f, sb.ID, `{"credentials":[{"use":"forward","hosts":["api.stripe.com"],"url":"https://other.example.com/y","value":"fwd_secret456",
+		"allow":[{"methods":["POST"]}]}]}`, &raw); code != http.StatusOK {
+		t.Fatalf("replace = %d %s", code, raw)
+	}
+	for _, want := range []string{`"use":"forward"`, `"forward_url":"https://other.example.com/y"`, `"allow_rules":1`} {
+		if !strings.Contains(string(audited), want) {
+			t.Errorf("the audit lacks %s: %s", want, audited)
+		}
+	}
+	if strings.Contains(string(audited), "fwd_secret") {
+		t.Errorf("the audit holds a value: %s", audited)
 	}
 }

@@ -91,13 +91,10 @@ func (h *Handler) modelCredential(ctx context.Context, acct state.Account, c api
 // forwardsAllowed keeps forwards inside the account's egress policy: the
 // service is reached for the session, so a rule that would stop the session
 // stops the forward too.
-func (h *Handler) forwardsAllowed(ctx context.Context, acct state.Account, creds []brokeredCredential, a *agentstore.SandboxAdmission) *api.Problem {
+func (h *Handler) forwardsAllowed(ctx context.Context, acct state.Account, urls []string, a *agentstore.SandboxAdmission) *api.Problem {
 	var account *agentstore.SandboxEgressPolicy
-	for _, c := range creds {
-		if c.Use != api.SandboxCredentialUseForward {
-			continue
-		}
-		u, err := url.Parse(c.URL)
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
 		if err != nil {
 			return api.ErrValidation("credentials.url is not a URL")
 		}

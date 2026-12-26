@@ -165,7 +165,9 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.created = append(f.created, req)
 		f.reads["sbx-new"]++
-		_ = json.NewEncoder(w).Encode(f.session("sbx-new"))
+		created := f.session("sbx-new")
+		created.Reused = req.GetOrCreate
+		_ = json.NewEncoder(w).Encode(created)
 	case path == "" && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(api.SandboxList{Items: []api.Sandbox{f.session("sbx-ready"), f.session("sbx-paused")}, NextBefore: "cursor-1"})
 	case op == "" && r.Method == http.MethodGet:
@@ -569,6 +571,18 @@ func TestSandboxSessionLoopKeepsTheSessionTokenInTheServer(t *testing.T) {
 	// The session was read until ready, then its token was reused.
 	if f.reads["sbx-new"] > 3 {
 		t.Fatalf("session read %d times; the token is not cached", f.reads["sbx-new"])
+	}
+}
+
+// The wait reads the session again, and a read does not say it was reused.
+func TestCreateSandboxSaysItWasReused(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
+	for _, reuse := range []bool{true, false} {
+		out := callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"name": "triage", "get_or_create": reuse, "wait_seconds": 5}, false)
+		if got := string(out["reused"]) == "true"; got != reuse || stringField(t, out, "state") != "ready" {
+			t.Errorf("get_or_create %v: %v", reuse, out)
+		}
 	}
 }
 

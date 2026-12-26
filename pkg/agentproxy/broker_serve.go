@@ -89,7 +89,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		},
 	}
 	defer transport.CloseIdleConnections()
-	forward := p.forwardTransport(rec.Egress, reg.Upstream)
+	forward := p.forwardTransport(p.egress4For(reg), reg.Upstream)
 	defer forward.CloseIdleConnections()
 
 	var swaps, forwarded, refused atomic.Int64
