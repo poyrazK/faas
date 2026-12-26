@@ -785,6 +785,9 @@ func mcpNativeVerifyEndpoint(ctx context.Context, c *Client, p mcpNativeReleaseP
 	if len(protocolRoles) == 0 {
 		protocolRoles = []mcpReleaseRole{{Name: "default", token: token}}
 	}
+	if cfg.Auth.GatewayOnly() {
+		protocolRoles = mcpGatewayDecidedRoles(protocolRoles)
+	}
 	fleet := qualifyMCPProtocolDeployment(ctx, c, p.WebApp, s.WebDeployment, candidate, cfg.Endpoint, protocolRoles, 2*time.Second)
 	if !fleet.Qualified {
 		return errors.New("candidate replicas failed MCP protocol or authorization qualification")
