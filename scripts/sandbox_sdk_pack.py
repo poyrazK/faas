@@ -48,7 +48,7 @@ VERSION_FILE = SDK / "SANDBOX_SDK_VERSION"
 
 # The E2B clients first: the adapters build and install on top of them.
 NPM = ["sandbox-e2b", "agents-sandbox", "deepagents-sandbox", "mastra-sandbox", "acp-sandbox"]
-PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale"]
+PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale", "verifiers-gregale"]
 NPM_SHIM, PY_SHIM = "@gregale/sandbox-e2b", "gregale-sandbox-e2b"
 SHIM_LINK = "file:../sandbox-e2b"
 # Directories never packed.
@@ -156,13 +156,23 @@ def verify(out: Path, live: bool) -> None:
         venv = Path(tmp) / "venv"
         run([sys.executable, "-m", "venv", str(venv)], Path(tmp))
         py = str(venv / "bin" / "python")
-        run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *whl], Path(tmp))
+        # verifiers pins older openai and mcp releases than the other
+        # frameworks, so it gets an environment of its own, with the shim.
+        rl = [f for f in whl if Path(f).name.startswith("verifiers_gregale-")]
+        shim = [f for f in whl if Path(f).name.startswith("gregale_sandbox_e2b-")]
+        run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *(f for f in whl if f not in rl)], Path(tmp))
+        rl_venv = Path(tmp) / "venv-verifiers"
+        run([sys.executable, "-m", "venv", str(rl_venv)], Path(tmp))
+        rl_py = str(rl_venv / "bin" / "python")
+        run([rl_py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *shim, *rl], Path(tmp))
+        run([rl_py, "-I", "-c", "import verifiers_gregale; print('verifiers wheel imports')"], Path(tmp))
         run([py, "-I", "-c", "import gregale_sandbox_e2b, gregale_sandbox_e2b.aio, openai_agents_gregale, langchain_gregale, gregale_acp, harbor_gregale; print('wheels import')"], Path(tmp))
 
         if live:
             # -I: the smoke imports the installed wheels, never the repo's src.
             for name in ("openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale"):
                 run([py, "-I", str(SDK / name / "smoke" / "live.py")], Path(tmp))
+            run([rl_py, "-I", str(SDK / "verifiers-gregale" / "smoke" / "live.py")], Path(tmp))
             # The smokes compile in the repo, against the repo's E2B client.
             run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], SDK / "sandbox-e2b")
             run(["npm", "run", "build"], SDK / "sandbox-e2b")
