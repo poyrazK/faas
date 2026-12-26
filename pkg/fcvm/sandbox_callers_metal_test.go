@@ -130,6 +130,9 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		t.Cleanup(func() { _ = m.Destroy(context.Background(), "app-"+app) })
 		hosts[app] = inst.Lease.HostIP.String()
 		apps[hosts[app]] = app
+		if _, err := fcvm.FirstResponseForTest("http://"+hosts[app]+":8080/", 30*time.Second); err != nil {
+			t.Fatalf("%s never answered: %v", app, err)
+		}
 	}
 	serveCallerNetwork(t, bridge, sandboxes, callerOf, func(_ context.Context, remote, id string) (netip.Addr, bool, error) {
 		return address, id == sessionID && callerOf(remote) == "orders", nil
@@ -147,7 +150,8 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 	dial := func(t *testing.T, app, host string, port, conns, size int) callerReport {
 		t.Helper()
 		q := url.Values{"host": {host}, "port": {strconv.Itoa(port)}, "conns": {strconv.Itoa(conns)}, "bytes": {strconv.Itoa(size)}}
-		res, err := fcvm.FirstResponseForTest("http://"+hosts[app]+":8080/dial?"+q.Encode(), 90*time.Second)
+		client := &http.Client{Timeout: 60 * time.Second}
+		res, err := client.Get("http://" + hosts[app] + ":8080/dial?" + q.Encode())
 		if err != nil {
 			t.Fatalf("ask %s: %v", app, err)
 		}
