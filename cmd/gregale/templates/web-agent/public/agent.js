@@ -21,6 +21,8 @@
   let port = null;
   let setOpen = null;
   let wantOpen = wasOpen();
+  let host = null;
+  let shown = true;
 
   // An open chat opens again on the next page, so a tool may lead there.
   function wasOpen() {
@@ -70,6 +72,12 @@
     },
     open: () => (setOpen ? setOpen(true) : (wantOpen = true)),
     close: () => (setOpen ? setOpen(false) : (wantOpen = false)),
+    // show(false) takes the button and the chat off a page that has no use for
+    // them; the chat goes on when they are back.
+    show(visible) {
+      shown = visible;
+      if (host) host.style.display = shown ? "" : "none";
+    },
     push(...fns) {
       for (const fn of fns) {
         try {
@@ -126,7 +134,8 @@
   }
 
   const mount = () => {
-    const host = document.createElement("div");
+    host = document.createElement("div");
+    agent.show(shown);
     host.id = "gregale-web-agent";
     const root = host.attachShadow({ mode: "closed" });
     const button = document.createElement("button");
