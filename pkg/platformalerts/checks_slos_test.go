@@ -67,6 +67,52 @@ func TestWorker_FailingCheckEmailsOnceAndSkipsCovered(t *testing.T) {
 	}
 }
 
+// adr: 20261115194000 — a rule about something else (latency, budget left)
+// does not silence the default failure email, and the burn email names the
+// SLO's own window.
+func TestWorker_UnrelatedRulesKeepDefaultEmails(t *testing.T) {
+	store := state.NewMemStore()
+	acct, app := seedApp(t, store, "frontend")
+	check := addCheck(t, store, acct, app, "cart", false, false, false)
+	def, err := store.CreateSLO(t.Context(), state.SLO{AccountID: acct.ID, AppID: app.ID, Name: "weekly",
+		SLI: state.SLIAvailability, ObjectiveBP: 9990, WindowDays: 7}, 10)
+	if err != nil {
+		t.Fatalf("CreateSLO: %v", err)
+	}
+	for _, rule := range []state.AlertRule{
+		{Name: "slow", Metric: state.AlertMetricSyntheticLatencyP95, SyntheticCheckID: check.ID},
+		{Name: "budget", Metric: state.AlertMetricSLOBudgetRemaining, SLOID: def.ID},
+	} {
+		rule.AccountID, rule.AppID, rule.Enabled = acct.ID, app.ID, true
+		rule.Comparison, rule.Threshold, rule.WindowSpec = state.AlertComparison("gt"), 2000, state.AlertWindow5m
+		rule.WebhookURL, rule.WebhookSecretSealed, rule.CooldownMinutes = "https://example.com/hook", []byte("x"), 30
+		if _, err := store.CreateAlertRule(t.Context(), rule); err != nil {
+			t.Fatalf("CreateAlertRule: %v", err)
+		}
+	}
+	mail := &fakeMailer{}
+	w := &platformalerts.Worker{Store: store, Mail: mail, Metrics: fakeSLOMetrics{
+		good: map[string]float64{app.ID: 9760}, total: map[string]float64{app.ID: 10000}}}
+	if err := w.DetectFailingChecks(t.Context()); err != nil {
+		t.Fatalf("DetectFailingChecks: %v", err)
+	}
+	if err := w.DetectBurningSLOs(t.Context()); err != nil {
+		t.Fatalf("DetectBurningSLOs: %v", err)
+	}
+	if err := w.SendDue(t.Context()); err != nil {
+		t.Fatalf("SendDue: %v", err)
+	}
+	var bodies string
+	for _, m := range mail.sent {
+		bodies += m.body
+	}
+	// 24x on a 7-day budget: 7 h.
+	if len(mail.sent) != 2 || !strings.Contains(bodies, "failed its last 3 runs") ||
+		!strings.Contains(bodies, "its 7-day budget is gone in about 7 hours") {
+		t.Fatalf("emails = %+v, want one per failure", mail.sent)
+	}
+}
+
 // fakeSLOMetrics answers the SLO availability queries per app: good (2xx)
 // and total (2xx|5xx) counts.
 type fakeSLOMetrics struct {

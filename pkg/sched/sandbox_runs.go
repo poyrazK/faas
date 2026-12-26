@@ -679,6 +679,8 @@ type SandboxPersistGrant struct {
 	MaxBytes        int64
 	ExpiresAtUnixMs int64
 	Refusal         []byte
+	// SealRecipient is the public key a recording segment is encrypted to.
+	SealRecipient string
 }
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
@@ -691,6 +693,8 @@ type SandboxPersistDone struct {
 	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
+	// Sealed: a recording segment was encrypted to the grant's SealRecipient.
+	Sealed bool
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -1231,7 +1235,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes, Sealed: d.GetSealed()})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -1318,7 +1322,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		if g := req.PersistGrant; g != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_PersistGrant{PersistGrant: &vmmdpb.RunSandboxPersistGrant{
 				RequestId: g.RequestID, SnapshotId: g.SnapshotID, StorageKey: g.StorageKey, MaxBytes: g.MaxBytes,
-				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal}}}
+				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal, SealRecipient: g.SealRecipient}}}
 		}
 	case SandboxOpPersistRecorded:
 		if r := req.PersistRecorded; r != nil {

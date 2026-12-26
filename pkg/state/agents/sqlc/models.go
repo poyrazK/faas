@@ -1551,6 +1551,7 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	Sealed        bool
 }
 
 type SandboxCachePolicy struct {
@@ -1631,6 +1632,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -2037,6 +2040,8 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	Browser                     bool
 	Record                      bool
+	RecordRecipient             pgtype.Text
+	RecordKeySealed             []byte
 	TaskKind                    pgtype.Text
 	TaskUrl                     pgtype.Text
 	TaskMaxChars                pgtype.Int4

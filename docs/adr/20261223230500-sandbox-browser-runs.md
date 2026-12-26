@@ -52,10 +52,22 @@ a desktop run handles this one.
   Anthropic or OpenAI integration works. Every tool's fields are all required,
   as OpenAI's strict function tools need.
 - **`screenshots`.** The model gets the computer tools a desktop run gives
-  it, on the browser's viewport, and `navigate` beside them, as a headless
-  browser has no address bar. This needs pointer and keyboard actions by
-  position in the browser guest (slice 2). Until then it is refused with
-  `sandbox_unsupported`.
+  it, on the browser's viewport. A screenshot shows only the page, so it has
+  `navigate`, `back`, `tab_switch`, `tab_close`, `answer_dialog` and
+  `request_help` beside them, and `click_dialog`, which clicks a point and
+  answers the dialog that opens. Every answer names the page's URL and title,
+  and its tabs, downloads and dialogs when it has any; `screenshot`, `zoom`
+  and Gregale's own tools bring the viewport as an image. The options of a
+  drop-down list are not in a screenshot, so the prompt says to choose one
+  with the keyboard.
+
+  agentd records each computer action as the `desktop_` action it is on a
+  desktop, so no new kind is stored. vmmd runs it on a browser session as
+  `gregale-browser act click_at`, `move_to`, `drag_to`, `mouse_down`,
+  `mouse_up`, `scroll_at`, `type_text` or `keys`. The actions API still takes
+  no `desktop_` action on a browser session. Text and keys are refused when
+  the focus is in a payment provider's frame or card field, as `type` is;
+  only Tab and Escape, which leave the field, pass.
 
 A ref is good until the next action: each one numbers the page's controls
 again. The request asks both providers for one tool call a turn, and agentd
@@ -103,12 +115,20 @@ with `sandbox_desktop_run_active`. Reads of the capture stay open.
 
 ### 6. One call (slice 3)
 
-`POST /v1/browser-runs` takes a run's body, a `start_url` and the session
-fields a run needs (`profile`, `egress_proxy`, `device`, `record`,
-`lifetime_s`). apid creates the session and the run in one transaction, and
-the session closes when the run ends. It answers the run, which names its
-session. The run row and its trace outlive the session for a day, so the
-caller can read the answer.
+`POST /v1/browser-runs` takes a run's body, a required `start_url` and the
+session fields a run needs, named as on `POST /v1/sandboxes`:
+`browser_profile`, `network` (mode `web`), `device`, `locale`, `timezone`,
+`request_rules`, `block_resource_types`, `record`, `lifetime_s` and `labels`.
+apid creates the session and the run in one transaction, so a run past the
+plan's cap leaves no session. The model is told to start at `start_url`.
+
+The session closes when the run ends, whatever its outcome: agentd asks for
+the close within about a second (outcome `run_ended`), and its sweep covers
+sessions no replica holds. The call answers the run, which names its session;
+the run is read and cancelled on that session's routes, also after the
+session closed. An `Idempotency-Key` replays the answer, and with another
+body is refused. The route is behind the `agents` capability, like creating a
+session, and `desktop_runs` owns it.
 
 ### 7. Limits
 
@@ -122,7 +142,8 @@ and `snapshot` may ask for up to `SandboxBrowseMaxChars`.
 
 `sandbox_desktop_runs` gains `view` and `confirm` (NULL on a desktop) and its
 help reason takes `payment`. `sandbox_actions` takes `browser_help_status`
-(kind CHECK v20). The table keeps its name.
+(kind CHECK v20). A one-call run sets `start_url` and `closes_session`. The
+table keeps its name.
 
 ### 9. Rollout
 
@@ -137,6 +158,8 @@ help reason takes `payment`. `sandbox_actions` takes `browser_help_status`
 
 - **A table, routes and worker of its own.** The states, claims, sweeps and
   account cap would exist twice, and the cap has to count both.
+- **Browser action kinds of their own for points and keys.** They would
+  repeat the desktop kinds' fields and checks, and need a new kind CHECK.
 - **One `browser` tool with an action field.** Most fields would be optional,
   which strict function tools do not take, and models fill them in wrongly.
 - **Refusing risky steps in the guest.** A click does not say what it does.
