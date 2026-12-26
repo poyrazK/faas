@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -67,7 +66,8 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	}
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
-		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a), KeepWorkspace: a.KeepWorkspace}
+		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a),
+		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace}
 	if in.ResultSchema, err = a.ResultSchemaJSON(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
@@ -105,33 +105,22 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	for provider, name := range a.Models {
 		spec.Integrations[provider] = name
 	}
+	if err := namePolicy(spec.CapabilityPolicy, a); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	if spec.Triggers, err = a.AgentTriggers(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
 	if spec.Tests, err = a.AgentTests(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
+	if spec.Rollout, err = a.RolloutSettings(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
+	}
 	for i, d := range a.Deliver {
 		spec.Deliveries[i].Bucket = d.Bucket
 	}
 	return agentstore.DeployedAgent{Name: a.Name, Description: a.Description, Spec: spec}, nil
-}
-
-// declaredPolicy is the capability policy of the file. It is always
-// explicit, so an agent never gains a tool its file does not name.
-func declaredPolicy(a *gregalemanifest.AgentConfig) *api.AgentCapabilityPolicy {
-	policy := &api.AgentCapabilityPolicy{Sensitive: slices.Sorted(slices.Values(a.Sensitive))}
-	// The catalog's order keeps the version's content independent of the
-	// file's key order.
-	for _, tool := range api.AgentCapabilityTools {
-		if mode, ok := a.Tools[tool]; ok {
-			policy.Tools = append(policy.Tools, api.AgentCapabilityTool{Name: tool, Mode: mode})
-		}
-	}
-	if a.ToolCalls != 0 {
-		policy.Budgets = &api.AgentCapabilityBudgets{ToolCalls: a.ToolCalls}
-	}
-	return policy
 }
 
 // deployProblem maps the errors of agents managed by an app; nil for any
@@ -177,6 +166,9 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	}
 	if e.Kind == agentstore.ReferenceBucket {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found", detail)
+	}
+	if e.Kind == agentstore.ReferenceIntegration {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Connection integration not usable", detail)
 	}
 	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable", detail)
 }

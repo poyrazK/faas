@@ -29,7 +29,7 @@ func TestPageLinkOpensOnce(t *testing.T) {
 		}
 	}
 	open := func(link, session string) error {
-		_, err := s.OpenPageLink(ctx, link, session, time.Hour)
+		_, err := s.OpenPageLink(ctx, link, session, "", time.Hour)
 		return err
 	}
 	live := func(session string) bool {
@@ -42,6 +42,10 @@ func TestPageLinkOpensOnce(t *testing.T) {
 	}
 
 	mint("link", tenant)
+	// On another account's page the link does nothing and stays good.
+	if _, err := s.OpenPageLink(ctx, "link", "stolen", "00000000-0000-0000-0000-00000000dead", time.Hour); !errors.Is(err, agents.ErrPageSession) {
+		t.Fatalf("another account's page opened the link: %v", err)
+	}
 	var wg sync.WaitGroup
 	opened := make([]error, 8)
 	for i := range opened {
@@ -112,7 +116,7 @@ func TestPageSessionEnds(t *testing.T) {
 		}
 	}
 	open := func(secret, session string) error {
-		_, err := s.OpenPageLink(ctx, secret, session, time.Hour)
+		_, err := s.OpenPageLink(ctx, secret, session, "", time.Hour)
 		return err
 	}
 	read := func(session string) error {

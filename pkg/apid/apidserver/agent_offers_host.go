@@ -4,11 +4,17 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apid/agentoffers"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	tenantconnectionstore "github.com/onebox-faas/faas/pkg/state/tenantconnections"
 )
 
 // agentOffersHost adapts *server to agentoffers.Host (ADR-982,
@@ -16,6 +22,9 @@ import (
 type agentOffersHost struct{ s *server }
 
 var _ agentoffers.Host = agentOffersHost{}
+
+// agentOffersCapability is agent offers' id in pkg/productcap/catalog.json.
+const agentOffersCapability = "agent-offers"
 
 func (h agentOffersHost) Log() *slog.Logger { return h.s.log }
 
@@ -68,6 +77,74 @@ func (h agentOffersHost) AccountByID(ctx context.Context, accountID string) (sta
 }
 
 func (h agentOffersHost) PublicOrigin() string { return "https://" + h.s.platformHost() }
+
+func (h agentOffersHost) PlatformHost(host string) bool {
+	return apid.IsPlatformHost(host, h.s.platformHost())
+}
+
+// OffersOn holds work no request started to what guards a request.
+func (h agentOffersHost) OffersOn(acct state.Account) bool {
+	return !h.s.verificationOverdueNow(acct) && (h.s.capGate == nil ||
+		h.s.capGate.Enabled(agentOffersCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}))
+}
+
+func (h agentOffersHost) Connections() agentoffers.Connections {
+	if !h.s.tenantConnectionsOn() {
+		return nil
+	}
+	return agentPageConnections{h.s.tenantConnections}
+}
+
+func (h agentOffersHost) SellerPages() state.AgentSellerPageStore {
+	store, _ := h.s.store.(state.AgentSellerPageStore)
+	return store
+}
+
+func (h agentOffersHost) SendMail(ctx context.Context, mail agentoffers.Mail) error {
+	msg := Message{To: []string{mail.To}, Subject: mail.Subject, TextBody: mail.Text, MessageID: mail.ID}
+	if mail.StopURL != "" {
+		msg.Headers = map[string]string{"List-Unsubscribe": "<" + mail.StopURL + ">"}
+	}
+	return h.s.mailer.Send(ctx, msg)
+}
+
+// agentPageConnections gives the hosted page the tenant's own connections.
+type agentPageConnections struct{ h *tenantconnections.Handler }
+
+func (c agentPageConnections) Clients(ctx context.Context, accountID string) ([]tenantconnectionstore.Client, error) {
+	return c.h.Store.Clients(ctx, accountID)
+}
+
+func (c agentPageConnections) Current(ctx context.Context, accountID, tenantID string) ([]tenantconnectionstore.Connection, error) {
+	return c.h.Store.TenantConnections(ctx, accountID, tenantID)
+}
+
+func (c agentPageConnections) Start(ctx context.Context, acct state.Account, in api.StartTenantConnectionRequest) (api.StartedTenantConnection, *api.Problem) {
+	return c.h.StartFromPage(ctx, acct, in)
+}
+
+func (c agentPageConnections) End(ctx context.Context, accountID, tenantID, provider string) (int, error) {
+	return c.h.Store.RevokeAtProvider(ctx, accountID, tenantID, provider, "customer", false)
+}
+
+// agentCustomerWorkInterval is how late a scheduled run or an email may be.
+const agentCustomerWorkInterval = 30 * time.Second
+
+// runAgentCustomerWork starts due runs and sends run emails until ctx ends.
+// Every row it works on is claimed first, so each apid may run it.
+func (s *server) runAgentCustomerWork(ctx context.Context) {
+	t := time.NewTicker(agentCustomerWorkInterval)
+	defer t.Stop()
+	for {
+		s.agentOffers.RunDueSchedules(ctx, time.Now)
+		s.agentOffers.SendRunNotices(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
 
 func (h agentOffersHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
 

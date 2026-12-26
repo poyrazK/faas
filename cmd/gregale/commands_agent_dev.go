@@ -428,4 +428,8 @@ func printAgentDevResult(client *Client, id string) int {
 	return printErr("Run did not succeed", errors.New(message))
 }
 
-const agentRunSucceeded = "succeeded"
+const (
+	agentRunSucceeded = "succeeded"
+	agentRunFailed    = "failed"
+	agentRunCancelled = "cancelled"
+)
