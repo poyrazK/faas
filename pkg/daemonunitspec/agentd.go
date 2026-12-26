@@ -29,7 +29,7 @@ func UnitAgentd() daemonunit.Unit {
 		// But a run's result passes through agentd whole: with the most output
 		// files (AgentRunOutputFilesMaxBytes) it takes about 60 MB for a
 		// moment. 1G is room for about 16 of those ending together at the
-		// 100 runs production drives at once.
+		// 150 runs production drives at once.
 		MemoryMax: "1G",
 
 		// The database URL arrives in agentd's own secret env file, as schedd's
