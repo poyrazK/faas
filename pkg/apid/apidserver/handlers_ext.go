@@ -2648,6 +2648,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrPlanTrafficSplitNotAllowed(acct.Plan))
 		return
 	}
+	//nolint:contextcheck // r carries guardCtx, which derives from the request's own context.
+	if p := s.trafficIngressProblem(r.Context(), app, d, percent); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 
 	prev := d.TrafficPercent
 	var updated state.Deployment
