@@ -270,7 +270,8 @@ successor.
   connection just as the server closes it can still fail. Go clients resend
   idempotent requests; others see an error.
 - On a plain restart apid ends SSE streams at once, lets ordinary requests run
-  for up to one more second, then ends them and any long poll. Until
+  for up to one more second once it has read the first request of every
+  accepted connection, then ends them and any long poll. Until
   2026-12-26 the stop ended every request in flight at once: each one lost its
   database calls and failed. rc.423's rollout failed its availability gate on
   one such `/readyz`. A request still running after that second can fail, and

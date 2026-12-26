@@ -3257,12 +3257,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, requests.end, log)
 		default:
 			// A plain stop (a restart, not a hand-off) ends SSE streams at
-			// once and long polls within restartRequestGrace. Left open, they
+			// once and long polls restartRequestGrace into Shutdown. Left open, they
 			// held Shutdown for its whole bound while faas-apid.socket queued
 			// new connections no one accepted: an apid restart stalled the
 			// public API ~10 s (2026-12-10, a host-config converge rolled back
 			// by the SLO gate).
-			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, requests.end)
+			requests.graceFromShutdown(httpSrv)
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, requests.endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either

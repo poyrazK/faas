@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -36,9 +37,18 @@ func newRequestLifetime(parent context.Context) *requestLifetime {
 	}
 }
 
+// graceFromShutdown ends ordinary requests and long polls
+// restartRequestGrace after server's Shutdown begins. A plain stop uses it
+// with endStreams: wire.HTTPDrain keeps serving for up to a second before it
+// calls Shutdown, and a grace counted from the stop could be over before a
+// request that arrives in that second has run.
+func (l *requestLifetime) graceFromShutdown(server *http.Server) {
+	server.RegisterOnShutdown(func() { time.AfterFunc(restartRequestGrace, l.endRequests) })
+}
+
 // end ends SSE streams at once, so their clients reconnect to the next
-// process, and everything else (ordinary requests and long polls)
-// restartRequestGrace later.
+// process, and everything else restartRequestGrace later. A hand-off's old
+// generation uses it near the end of its drain, long after its Shutdown began.
 func (l *requestLifetime) end() {
 	l.endStreams()
 	time.AfterFunc(restartRequestGrace, l.endRequests)
