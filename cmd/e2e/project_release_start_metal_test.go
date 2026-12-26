@@ -136,14 +136,14 @@ func newReleaseStartMetal(t *testing.T) *releaseStartMetal {
 			f.h.DumpLogs(t)
 		}
 	})
-	_, err := f.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: "project_release_start_enabled", Scope: state.RuntimeConfigScopeGlobal,
-		DesiredValue: json.RawMessage(`true`), ApplyMode: state.RuntimeConfigApplyHot, ActorID: "metal", Reason: "release start metal"})
-	mustReleaseStart(t, err)
-	mustReleaseStart(t, f.h.SetAPIDEnv("FAAS_ROUTE_PROBE_URL", f.h.GatewayURL))
-	mustReleaseStart(t, f.h.RestartAPID())
 	f.owner = api.NewClient(f.h.APIDURL, f.h.SeedAccount(t.Context(), api.PlanPro))
 	who, err := f.owner.Whoami(t.Context())
 	mustReleaseStart(t, err)
+	_, err = f.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: "project_release_start_enabled", Scope: state.RuntimeConfigScopeGlobal,
+		DesiredValue: json.RawMessage(`true`), ApplyMode: state.RuntimeConfigApplyHot, ActorID: who.ID, Reason: "release start metal"})
+	mustReleaseStart(t, err)
+	mustReleaseStart(t, f.h.SetAPIDEnv("FAAS_ROUTE_PROBE_URL", f.h.GatewayURL))
+	mustReleaseStart(t, f.h.RestartAPID())
 	f.project, err = f.store.CreateProject(t.Context(), state.Project{AccountID: who.ID, Slug: "release-start"})
 	mustReleaseStart(t, err)
 	_, err = f.store.UpdateProjectEnvironmentProtection(t.Context(), who.ID, f.project.ID, "production", false)
