@@ -41,6 +41,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`guide`](#guide) | Task pages, or search commands and docs for a task in your own words |
 | [`release`](#release) | Inspect releases and control rollouts: canary, traffic, approvals |
 | [`preview`](#preview) | Manage pull-request preview environments |
+| [`environment`](#environment) | Manage project environments, promotions and rollbacks |
 | [`project`](#project) | Inspect and recover repository projects |
 | [`build`](#build) | Inspect builds, their provenance and SBOMs |
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
@@ -3581,6 +3582,434 @@ Examples:
 ```sh
 gregale preview delete pr-42-my-api
 ```
+
+
+## environment
+
+Manage project environments, promotions and rollbacks
+
+`gregale environment [<subcommand>]`
+
+### environment env
+
+Set, list or remove an environment&#39;s variables
+
+`gregale environment env <list|set|push|unset|history|version> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment env set shop staging API_TOKEN=s3cr3t
+gregale environment env set shop staging LOG_LEVEL=debug --plain
+gregale environment env push shop staging --file .env.staging
+gregale environment env list shop staging
+```
+
+Variables are sealed unless --plain; plain ones go into the configuration document and must be upper case. A key is one kind: writing the other kind replaces it.
+
+#### environment env list
+
+List sealed and plain variables
+
+`gregale environment env list <project-slug> <environment-slug>`
+
+#### environment env set
+
+Set variables, sealed unless plain
+
+`gregale environment env set [--plain] [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | store readable values in the configuration document |  |
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a dotenv file |  |
+
+#### environment env push
+
+Set variables from a dotenv file
+
+`gregale environment env push --file <PATH> [--plain] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | dotenv file | required |
+| `--plain` | store readable values in the configuration document |  |
+
+#### environment env unset
+
+Remove variables (sealed unless plain)
+
+`gregale environment env unset [--plain] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plain` | remove plain variables from the configuration document |  |
+
+#### environment env history
+
+List configuration versions and the plain keys each changed
+
+`gregale environment env history [--limit <N>] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | most versions to list, newest first (1-100, default 20) |  |
+
+Examples:
+
+```sh
+gregale environment env history shop staging --limit 5
+```
+
+#### environment env version
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version <purge>`
+
+##### environment env version purge
+
+Destroy sealed keys&#39; earlier values and keep the current ones
+
+`gregale environment env version purge [--yes] <project-slug> <environment-slug> <KEY...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale environment env version purge shop production STRIPE_SECRET_KEY --yes
+```
+
+### environment list
+
+List environments
+
+`gregale environment list <project-slug>`
+
+### environment create
+
+Create or clone an environment
+
+`gregale environment create [--from <ENV>] [--protected] [--share-resources] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | source environment to clone |  |
+| `--protected` | require a signed-in approval to promote into the environment |  |
+| `--share-resources` | explicitly share managed database and object-storage data |  |
+
+### environment delete
+
+Delete a non-production environment
+
+`gregale environment delete [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | delete, stopping and removing the environment&#39;s deployments; without it the command lists what would go |  |
+
+### environment branch
+
+Branch an environment; workloads start on first request
+
+`gregale environment branch [--from <ENV>] [--ttl <DURATION>] [--list] [--egress <MODE>] [--private-networks <MODE>] [--status] [--extend <DURATION>] [--reset] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <ENV>` | parent environment (default production) |  |
+| `--ttl <DURATION>` | time to live, 1h to 720h (default 168h; 24h at most on the Free plan) |  |
+| `--list` | list the parent&#39;s branches |  |
+| `--egress <MODE>` | live (default), contained or simulated |  |
+| `--private-networks <MODE>` | off (default) or join |  |
+| `--status` | show the branch&#39;s expiry, data, copies and workloads |  |
+| `--extend <DURATION>` | move the branch&#39;s expiry to this long from now |  |
+| `--reset` | make the branch again from its parent |  |
+
+Deleted at its TTL or with `environment delete`.
+
+`--status`, `--extend` and `--reset` act on an existing branch named by the second slug.
+
+A branch lives at most 30 days after its creation, 7 with database copies, 24 hours on the Free plan; `--reset` starts a new lifetime and gives its workloads new URLs.
+
+### environment protect
+
+Protect an environment
+
+`gregale environment protect [--expires-in <DURATION>] [--notify <CHANNEL,...>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expires-in <DURATION>` | how long a held change waits for a decision, 1h to 336h, or default (72h) |  |
+| `--notify <CHANNEL,...>` | Slack or email channels told when a change is held, decided or expires; &#34;&#34; tells none |  |
+
+### environment unprotect
+
+Remove environment protection
+
+### environment change
+
+List and decide changes held in a protected environment
+
+A protected environment holds a developer&#39;s or API key&#39;s deploy, staged with no traffic, until an owner or admin approves it.
+
+#### environment change list
+
+List held changes, newest first
+
+`gregale environment change list <project-slug> <environment-slug>`
+
+#### environment change get
+
+Show a held change
+
+`gregale environment change get [--wait] [--timeout <DURATION>] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait` | wait until the change is decided or expires; exits 3 while still pending |  |
+| `--timeout <DURATION>` | with --wait, stop waiting after this long |  |
+
+#### environment change approve
+
+Approve a held change and start its release
+
+`gregale environment change approve [--comment <TEXT>] [--no-start] <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you approve |  |
+| `--no-start` | approve without starting the held release |  |
+
+#### environment change reject
+
+Reject a held change
+
+`gregale environment change reject --comment <TEXT> <project-slug> <environment-slug> <change-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--comment <TEXT>` | why you reject | required |
+
+### environment get
+
+Inspect the active graph and environment deployments
+
+### environment releases
+
+List live workload deployments
+
+### environment history
+
+List environment promotions
+
+`gregale environment history [--before <CURSOR>] [--cursor <CURSOR>] [--all] [--limit <N>] [--from <ENV>] [--postgres] [--status <STATUS>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--before <CURSOR>` | alias for --cursor |  |
+| `--cursor <CURSOR>` | opaque continuation cursor |  |
+| `--all` | walk every page |  |
+| `--limit <N>` | page size (1..100) |  |
+| `--from <ENV>` | source environment filter |  |
+| `--postgres` | include PostgreSQL capture and delivery history |  |
+| `--status <STATUS>` | running\|succeeded\|failed |  |
+
+### environment config
+
+Read or update environment configuration
+
+`gregale environment config <set|apply> <project-slug> <environment-slug>`
+
+#### environment config set
+
+Update environment configuration with optimistic hash checking
+
+`gregale environment config set [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+#### environment config apply
+
+Alias for config set
+
+`gregale environment config apply [--file <PATH>] [--stdin] [--dry-run] [--if-hash <HASH>] [--yes] <project-slug> <environment-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON configuration from stdin |  |
+| `--dry-run` | preview the change without writing it |  |
+| `--if-hash <HASH>` | apply only if the current config hash matches |  |
+| `--yes` | confirm the configuration update |  |
+
+### environment secrets
+
+List or change secrets shared by an environment&#39;s services
+
+`gregale environment secrets <set|rotate|unset> <project-slug> <environment-slug>`
+
+Examples:
+
+```sh
+gregale environment secrets shop production
+printf 'DATABASE_PASSWORD=%s\n' "$PW" | gregale environment secrets set shop production --from-stdin
+```
+
+Values are write-only.
+
+#### environment secrets set
+
+Set secrets shared by every service of an environment
+
+`gregale environment secrets set [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+Services receive them at their next boot unless they set the key themselves.
+
+#### environment secrets rotate
+
+Replace the values of existing shared secrets
+
+`gregale environment secrets rotate [--from-stdin] [--file <PATH>] <project-slug> <environment-slug> [KEY=VALUE...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from-stdin` | read KEY=VALUE pairs from stdin (one per line) |  |
+| `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
+
+#### environment secrets unset
+
+Remove shared secrets
+
+`gregale environment secrets unset <project-slug> <environment-slug> <KEY...>`
+
+### environment routes
+
+Manage environment routes
+
+### environment policies
+
+Manage environment policies
+
+### environment queues
+
+Read or replace a stage workload&#39;s queue definitions
+
+`gregale environment queues [get|set] [--file <PATH>] [--stdin] <get|set> <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | set reads this JSON file (choose --file or --stdin) |  |
+| `--stdin` | set reads JSON from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+Consumer activation is unavailable. Set takes JSON with expected_revision and bindings; [] removes all definitions.
+
+#### environment queues get
+
+Read queue definitions and their workload revision as JSON
+
+`gregale environment queues get <project> <stage> <workload>`
+
+Examples:
+
+```sh
+gregale environment queues get shop staging shop-worker
+```
+
+#### environment queues set
+
+Replace queue definitions from JSON
+
+`gregale environment queues set [--file <PATH>] [--stdin] <project> <stage> <workload>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` | JSON queue configuration file (choose --file or --stdin) |  |
+| `--stdin` | read JSON queue configuration from stdin |  |
+
+Examples:
+
+```sh
+gregale environment queues set shop staging shop-worker --file queues.json
+```
+
+The JSON contains expected_revision and bindings; [] removes all stage bindings.
+
+### environment diff
+
+Compare environments
+
+Examples:
+
+```sh
+gregale environment diff staging production
+gregale environment diff shop --from staging --to production
+```
+
+Takes &lt;project&gt; --from F --to T, or &lt;from&gt; &lt;to&gt; [--project P] with the linked project as the default.
+
+### environment promote
+
+Promote workloads or choose environments interactively
+
+`gregale environment promote [--interactive] [--from <ENV>] [--to <ENV>] [--override-freeze <REASON>] [--skip-release-command] [--yes] [--idempotency-key <KEY>] [--wait] [--progress] [--timeout <SECONDS|DURATION>] [--dry-run] <project-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--interactive` | choose source and destination, review changes, confirm, and follow progress |  |
+| `--from <ENV>` | source environment (required unless interactive) |  |
+| `--to <ENV>` | target environment (required unless interactive) |  |
+| `--override-freeze <REASON>` | promote into production during a deploy freeze; the reason is audited |  |
+| `--skip-release-command` | promote although the target does not run the services&#39; release commands |  |
+| `--yes` | confirm the promotion |  |
+| `--idempotency-key <KEY>` | stable key for retrying this promotion |  |
+| `--wait` | wait for the promotion to reach a terminal status |  |
+| `--progress` | print promotion transitions while waiting (human output only) |  |
+| `--timeout <SECONDS|DURATION>` | maximum wait for promotion completion (seconds, or a duration such as 10m) |  |
+| `--dry-run` | plan the promotion without running it |  |
+
+Examples:
+
+```sh
+gregale environment promote my-project --interactive
+```
+
+### environment status
+
+Inspect a promotion
+
+### environment rollback
+
+Roll back a promotion
+
+`gregale environment rollback --to <ENV> [--yes] [--idempotency-key <KEY>] <project> <promotion-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <ENV>` | target environment | required |
+| `--yes` | confirm the rollback |  |
+| `--idempotency-key <KEY>` | stable key for retrying this rollback |  |
 
 
 ## project
@@ -21217,14 +21646,14 @@ List alert rules
 
 Add an alert rule
 
-`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
+`gregale alert create [--app <slug>] [--env <ENV>] --name <NAME> [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--event-subscription-id <UUID>] [--edge-rule-id <ID>] [--mcp-readiness-scope <SCOPE>] [--failure-source <SOURCE>] [--job <NAME>] [--cron <CRON_ID>] [--agent <NAME>] [--channel <CHANNEL_ID>]... [--custom-metric <NAME>] [--metric-label <KEY=VALUE>]... [--log-query <FILTERS>] [--saved-search <NAME>] [--slo <SLO_ID>] [--synthetic-check <CHECK_ID>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--webhook-secret <VALUE>] [--notify-resolved]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to the linked app) |  |
 | `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -21234,6 +21663,7 @@ Add an alert rule
 | `--failure-source <SOURCE>` | any\|cron\|queue\|delayed_task\|async_invoke\|inbound_webhook |  |
 | `--job <NAME>` | with --metric job_failures: count only this job&#39;s runs |  |
 | `--cron <CRON_ID>` | with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list) |  |
+| `--agent <NAME>` | with --metric agent_run_failures or agent_missed_runs: watch only this agent |  |
 | `--channel <CHANNEL_ID>` | notification channel id (repeatable); with one, the webhook is optional |  |
 | `--custom-metric <NAME>` | Pushed custom metric to watch; required with --metric custom_metric |  |
 | `--metric-label <KEY=VALUE>` | with --custom-metric: watch the series with this label (repeatable) |  |
@@ -21289,7 +21719,7 @@ gregale alert deliveries --app my-api --interactive
 
 Update one alert rule
 
-`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [<alert-id>]`
+`gregale alert update [--interactive] [--app <slug>] [--name <NAME>] [--enabled] [--metric <METRIC>] [--comparison <OP>] [--threshold <N>] [--window-spec <WINDOW>] [--cooldown-minutes <N>] [--webhook-url <URL>] [--action <ACTION>] [--post-deploy-rollback-window <duration>] [--webhook-secret-stdin] [--notify-resolved] [--job <NAME>] [--cron <CRON_ID>] [--agent <NAME>] [<alert-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -21297,7 +21727,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `agent_run_failures` · `agent_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -21309,6 +21739,7 @@ Update one alert rule
 | `--notify-resolved` | send the webhook alert.resolved events (=false turns them off) |  |
 | `--job <NAME>` | job_failures rule: count only this job&#39;s runs (--job= clears) |  |
 | `--cron <CRON_ID>` | cron_missed_runs or cron failure rule: watch only this cron (--cron= clears) |  |
+| `--agent <NAME>` | agent_run_failures or agent_missed_runs rule: watch only this agent (--agent= clears) |  |
 
 Examples:
 

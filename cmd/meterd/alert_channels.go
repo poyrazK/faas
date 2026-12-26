@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentapprovalnotify"
 	"github.com/onebox-faas/faas/pkg/agentpausenotify"
+	"github.com/onebox-faas/faas/pkg/agentschedulenotify"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/flagnotify"
 	"github.com/onebox-faas/faas/pkg/mail"
@@ -143,6 +144,32 @@ func startAgentRolloutNotifications(ctx context.Context, notices agentapprovalno
 	}
 	n := &agentapprovalnotify.RolloutNotifier{Notices: notices, Accounts: accounts, Mail: meterdChannelMailer{m}, Log: log,
 		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
+	go n.Run(ctx)
+}
+
+// startAgentScheduleNotifications emails an account when a hosted agent stops
+// working on its schedule and when it works again (ADR-20261225110748 §5).
+// Without a mail transport, or on a store without hosted agents, it is off.
+func startAgentScheduleNotifications(ctx context.Context, store any, m mail.Sender, release *observeRelease, reg prometheus.Registerer, log *slog.Logger) {
+	notifyStore, ok := store.(agentschedulenotify.Store)
+	if !ok || m == nil {
+		log.Info("meterd: agent schedule notifications off", "store", ok, "mail", m != nil)
+		return
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "meterd_agent_schedule_notifications_total",
+		Help: "Emails about a scheduled agent that stopped or works again, by outcome: sent, skipped (no verified email), retry or failed. ADR-20261225110748.",
+	}, []string{"outcome"})
+	for _, o := range []string{agentschedulenotify.OutcomeSent, agentschedulenotify.OutcomeSkipped, agentschedulenotify.OutcomeRetry, agentschedulenotify.OutcomeFailed} {
+		c.WithLabelValues(o).Add(0)
+	}
+	if reg != nil {
+		reg.MustRegister(c)
+	}
+	n := &agentschedulenotify.Notifier{
+		Store: notifyStore, Mail: meterdChannelMailer{m}, Log: log, Allowed: release.agentSchedules,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+	}
 	go n.Run(ctx)
 }
 

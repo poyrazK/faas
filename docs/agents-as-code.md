@@ -138,6 +138,24 @@ Start a comment on an open pull request with the agent's name:
 
 An endpoint that starts an agent no longer delivers its events to the app.
 
+### When a scheduled agent stops working
+
+Gregale emails the account's verified address when a scheduled agent first
+fails or misses a time, and again when it works. You do not have to set anything
+up. The failures in between send nothing, and an agent sends at most one "it
+stopped" email every 6 hours.
+
+Only runs that a schedule started decide this. A run you cancel is not a
+failure, but its time counts as missed when no later run succeeds. The email
+names the schedule, the reason and the last success. It never contains a run's
+input or output. Times while the account was suspended do not count as missed.
+
+For an organization's app the email goes to the member who created the app, and
+to the organization's owners and admins once that member has left it.
+
+To be told about runs that something else started, or on Slack or PagerDuty,
+create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).
+
 ## Test a new version before it goes live
 
 ```yaml
