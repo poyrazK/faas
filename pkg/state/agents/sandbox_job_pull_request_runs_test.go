@@ -456,24 +456,20 @@ func TestSandboxJobPushBaseline(t *testing.T) {
 			t.Fatalf("baseline %q %v, want %q", got, err, sha)
 		}
 	}
-	finish := func(run agents.SandboxJobPullRequestRun, state, result string) {
-		f.endJob(f.start(run), state)
-		f.ok(f.FinishSandboxJobPullRequestRun(ctx, f.claimAfter(run.RunID), result, ""))
-	}
 	a, b, c, d := pullRequestSHA("a"), pullRequestSHA("b"), pullRequestSHA("c"), pullRequestSHA("d")
 	first := push(a)
 	want(first, 1, "")
-	finish(first, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
+	f.finish(first, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
 	skipped := push(b)
 	want(skipped, 1, a)
 	want(skipped, 2, "") // The definition changed.
 	f.ok(f.FinishSandboxJobPullRequestRun(ctx, skipped, agents.SandboxJobPullRequestSuccess, agents.SandboxJobPullRequestPathsUnchanged))
 	failed := push(c)
 	want(failed, 1, a)
-	finish(failed, api.SandboxJobFailed, agents.SandboxJobPullRequestFailure)
+	f.finish(failed, api.SandboxJobFailed, agents.SandboxJobPullRequestFailure)
 	last := push(d)
 	want(last, 1, a)
-	finish(last, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
+	f.finish(last, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
 
 	// Re-run tests a skipped commit whatever it changed. Only the run itself is
 	// forced: the same commit pushed again is not.
@@ -485,6 +481,13 @@ func TestSandboxJobPushBaseline(t *testing.T) {
 	want(again, 1, d)
 	f.ok(f.FinishSandboxJobPullRequestRun(ctx, again, agents.SandboxJobPullRequestCancelled, agents.SandboxJobPullRequestSuperseded))
 	push(b)
+}
+
+// finish ends a run's job and records the result.
+func (f *pullRequestRuns) finish(run agents.SandboxJobPullRequestRun, state, result string) {
+	f.t.Helper()
+	f.endJob(f.start(run), state)
+	f.ok(f.FinishSandboxJobPullRequestRun(f.t.Context(), f.claimAfter(run.RunID), result, ""))
 }
 
 // claimNamed claims the run of a commit now.
