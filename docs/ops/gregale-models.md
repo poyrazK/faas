@@ -65,8 +65,8 @@ at `$GREGALE_AI_GREGALE_BASE_URL/v1`.
 
 ## Stop it
 
-- One model or supplier: run its command again without `--enabled`. The next
-  call is refused.
+- One model or supplier: run its command again without `--enabled`, with all its
+  other settings: the command replaces them. The next call is refused.
 - Everything: turn off `gregale_models`. Credit is kept.
 
 ## Money
@@ -86,3 +86,20 @@ at `$GREGALE_AI_GREGALE_BASE_URL/v1`.
   note count once, and the command says when nothing was added.
 - An audit event `ai_model.credit_purchase_unmatched` is a paid pack whose
   account no longer exists: refund the order.
+
+## Warnings
+
+meterd emails an account when 20% of its allowance and credit is left, and
+again at 1%. `meterd_ai_model_balance_notices_total` counts the emails.
+Lowering an allowance can put accounts under those marks, and they are emailed.
+
+Operators get five alerts, each with a section in the
+[AI gateway runbook](../runbooks/FaasAIGateway.md#gregale-supplied-models):
+
+| Alert | Severity | Meaning |
+| --- | --- | --- |
+| `FaasAIModelSupplierRefusing` | page | the supplier refuses Gregale's key, balance or model name |
+| `FaasAIModelSupplierPaused` | page | the daily limit is reached; its models are off until midnight UTC |
+| `FaasAIModelSupplierNearDailyLimit` | warn | 80% of the daily limit is used |
+| `FaasAIModelSupplierFailing` | warn | over 20% of calls fail or hit the supplier's rate limit |
+| `FaasAIModelCreditUnmatched` | warn | a paid credit pack matched no account |
