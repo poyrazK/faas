@@ -329,7 +329,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
-	"20261226201012100_agent_run_checkpoints.sql"}
+	"20261226230420100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
