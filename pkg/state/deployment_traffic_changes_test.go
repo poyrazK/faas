@@ -29,7 +29,7 @@ func TestPgDeploymentTrafficChanges(t *testing.T) {
 	_, err = pool.Exec(ctx, "UPDATE project_environments SET created_at=$2 WHERE id=$1", env.ID, at)
 	check(err)
 	app := func(projectID, slug string) state.App {
-		a, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: projectID, Slug: slug, Status: state.AppActive})
+		a, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: projectID, Slug: slug, WorkloadName: slug, Status: state.AppActive})
 		check(err)
 		return a
 	}
@@ -137,6 +137,9 @@ func TestPgFunnelDeploymentComparisonReview(t *testing.T) {
 		t.Fatalf("saving again = %v, want conflict", err)
 	}
 	items, err := store.ListFunnelReleaseReviews(ctx, env.ID, true)
+	for i := range items {
+		items[i].CreatedAt = items[i].CreatedAt.UTC()
+	}
 	if err != nil || len(items) != 2 || items[0] != deploy.AnalyticsReleaseReviewSummary || items[1] != release.AnalyticsReleaseReviewSummary {
 		t.Fatalf("reviews = %+v, %v", items, err)
 	}
