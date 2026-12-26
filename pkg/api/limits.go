@@ -10290,13 +10290,19 @@ const (
 	// PerVMOverheadMB is added to every instance's ram_mb for admission and
 	// billing (VMM + jailer + TAP slack, spec §1, §4.7).
 	PerVMOverheadMB = 8
-	// AppVMHeadroomMB is how far an app or job VM's cgroup memory.max sits
-	// above BillableRAMMB (ADR-20261116191801). A cold-booting guest touches
+	// AppVMHeadroomMinMB is the least an app or job VM's cgroup memory.max
+	// sits above BillableRAMMB (ADR-20261116191801). A cold-booting guest touches
 	// all of its RAM, and Firecracker's own mapped pages (~16 MB) did not fit
 	// in PerVMOverheadMB: every 128 MB app OOM-killed on cold boot on prod
 	// (2026-11-15/16). Admission, billing and invariant 2 stay at
 	// BillableRAMMB; only the kill fence moves.
-	AppVMHeadroomMB = 24
+	AppVMHeadroomMinMB = 24
+	// AppVMHeadroomRAMDivisor makes the headroom at least 1/32 (3.1%) of the
+	// VM's RAM. Linux skips memory.high throttling delays below 10 ms, which
+	// is an overshoot of about 1.25% of memory.high, so a fixed 24 MB let a
+	// 2 GB VM reach memory.max unthrottled and be OOM-killed on prod
+	// (ADR-20261116191801 amendment "headroom scales with RAM").
+	AppVMHeadroomRAMDivisor = 32
 	// DatabaseVMWritebackBurstMB is how far a database VM's memory.max sits
 	// above its memory.high, which is BillableRAMMB (ADR-1027). The VM's
 	// volume writes leave host page cache charged to its cgroup; with only
@@ -13409,6 +13415,10 @@ const (
 	// AgentPlanStartLimitMax bounds a tenant plan's own start limits for one
 	// agent (max_runs_per_day, max_concurrent).
 	AgentPlanStartLimitMax = 1_000_000
+	// AgentOfferTrialRunsMax bounds the runs an offer gives each customer
+	// free, and AgentOfferConnectionsMax the provider accounts it asks for.
+	AgentOfferTrialRunsMax   = 1_000
+	AgentOfferConnectionsMax = 5
 	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
 	AgentOfferSchemaMaxBytes = 32 << 10
 	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
@@ -13432,6 +13442,34 @@ const (
 	// page, which are not taken from the seller's API budget. An open run
 	// makes about 60 a minute.
 	AgentCustomerPageCallsPerMinute = 300
+	// AgentCustomerPageConnectsPerMinute bounds the sign-ins at a provider one
+	// session of the page starts.
+	AgentCustomerPageConnectsPerMinute = 10
+	// AgentCustomerSchedulesMax bounds the schedules one customer has; each
+	// runs at most hourly.
+	AgentCustomerSchedulesMax = 10
+	// A planned run that cannot start for a reason that may pass is tried
+	// again every RetrySec for WindowSec. RefusalsMax planned runs in a row
+	// that could not start for one that does not, or FailuresMax failed runs
+	// in a row, pause the schedule.
+	AgentCustomerScheduleRetrySec    = 600
+	AgentCustomerScheduleWindowSec   = 3600
+	AgentCustomerScheduleRefusalsMax = 3
+	AgentCustomerScheduleFailuresMax = 5
+	// AgentCustomerEmailsPerDay bounds the run emails one customer gets per
+	// UTC day, and AgentCustomerEmailAttemptsMax the tries of one.
+	AgentCustomerEmailsPerDay     = 50
+	AgentCustomerEmailAttemptsMax = 5
+	// Confirmations go to addresses nobody has confirmed: per UTC day, for
+	// one customer and for all of a seller's.
+	AgentCustomerEmailConfirmsPerDay       = 5
+	AgentCustomerEmailConfirmsPerSellerDay = 200
+	AgentCustomerEmailConfirmTTLSec        = 24 * 3600
+	// AgentSellerPageLogoMaxBytes and ...MaxPixels bound the logo on the page.
+	AgentSellerPageLogoMaxBytes  = 256 << 10
+	AgentSellerPageLogoMaxPixels = 2048
+	// AgentSellerPageHomeURLMaxBytes bounds the seller's own address on it.
+	AgentSellerPageHomeURLMaxBytes = 2048
 	// AgentCustomerPageSellerNameMaxChars bounds the name the page gives the
 	// seller.
 	AgentCustomerPageSellerNameMaxChars = 100
@@ -13478,6 +13516,26 @@ var (
 	AgentTestGateMaxSec = 3 * 60 * 60
 	// AgentTestBatch bounds the cases one worker pass handles.
 	AgentTestBatch = 20
+
+	// AgentRolloutRunsMin and AgentRolloutRunsMax bound the finished runs a
+	// gradual rollout of an agent version waits for (ADR-20261223120000 §11),
+	// AgentRolloutShareMax the percent of runs the new version takes, and
+	// AgentRolloutSpendIncreaseMax the percent its spend per run may grow.
+	AgentRolloutRunsMin          = 5
+	AgentRolloutRunsMax          = 100
+	AgentRolloutShareMax         = 99
+	AgentRolloutSpendIncreaseMax = 1000
+	// AgentRolloutBaselineRuns is how many of the old version's latest runs
+	// the new one is compared with, AgentRolloutFailuresMin the failed runs
+	// before it can go back, and AgentRolloutSpendRunsMin the finished runs of
+	// each version before their spend is compared.
+	AgentRolloutBaselineRuns = 50
+	AgentRolloutFailuresMin  = 2
+	AgentRolloutSpendRunsMin = 5
+	// AgentRolloutBatch bounds the rollouts one worker pass judges, and
+	// AgentRolloutNoticeAttempts how often its email is tried.
+	AgentRolloutBatch          = 50
+	AgentRolloutNoticeAttempts = 5
 
 	// AgentImagesPerAccount caps the images Gregale keeps for an account's
 	// agents that are built from their repositories (ADR-20261223120000 §6).
@@ -18201,11 +18259,19 @@ func BillableRAMMB(ramMB int) int {
 	return ramMB + PerVMOverheadMB
 }
 
+// AppVMHeadroomMB is how far an app, job or sandbox VM's memory.max sits
+// above its billable RAM, where memory.high sits: room for Firecracker's own
+// pages, and enough for memory.high to throttle disk writes before
+// memory.max kills the VM (ADR-20261116191801).
+func AppVMHeadroomMB(ramMB int) int {
+	return max(AppVMHeadroomMinMB, (ramMB+AppVMHeadroomRAMDivisor-1)/AppVMHeadroomRAMDivisor)
+}
+
 // AppVMMemoryMaxMB is the per-instance cgroup memory.max of an app or job VM:
-// its billable RAM plus AppVMHeadroomMB for Firecracker's own pages
-// (ADR-20261116191801). Never use it for admission or billing.
+// its billable RAM plus AppVMHeadroomMB (ADR-20261116191801). Never use it
+// for admission or billing.
 func AppVMMemoryMaxMB(ramMB int) int {
-	return BillableRAMMB(ramMB) + AppVMHeadroomMB
+	return BillableRAMMB(ramMB) + AppVMHeadroomMB(ramMB)
 }
 
 // SnapshotMemoryMaxMB returns the temporary per-instance memory.max used for

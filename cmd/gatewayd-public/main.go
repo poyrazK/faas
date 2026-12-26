@@ -662,6 +662,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if cp.productMCP = newProductMCPRoutes(pgStore, log); cp.productMCP != nil {
 			cp.productMCP.enabled = productMCPFlag.Load
 		}
+		// ADR-20261222164500 amendment 8: hosts that serve only a seller's
+		// agents page.
+		cp.agentPages = newAgentPageHosts(pgStore, log)
+		cp.agentPages.refresh(ctx) // before the first request
+		go cp.agentPages.run(ctx)
 	}
 	// ADR-1343 §2: a compute edge sends requests that need control-plane
 	// credentials or sockets to the control plane's edge.
@@ -675,6 +680,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		edgeForward = edgeLimits.forwards(edgeForward, trustedIngressCIDRs)
 		if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
 			cp.productMCPForward = edgeForward
+			cp.agentPageForward = edgeForward
 		}
 	}
 	traceMux := http.NewServeMux()
@@ -821,6 +827,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// Outside both the control-plane proxy and the compute edge: neither may
 	// forward gatewayd-internal's private paths for a public request.
 	rootHandler = refuseComputePrivatePaths(rootHandler)
+	if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
+		// A page host serves none of its app's bucket files either.
+		rootHandler = cp.agentPageFirst(rootHandler)
+	}
 	tenantRoot = rootHandler
 	traceMux.Handle("/", rootHandler)
 

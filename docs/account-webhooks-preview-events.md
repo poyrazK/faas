@@ -42,6 +42,7 @@ Account receivers can also follow your sandboxes
 | `sandbox.job.finished` | A sandbox job succeeds, fails or is cancelled | `sandbox_id`, `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`, `labels` |
 | `sandbox.action.finished` | A session action (a browser step, `exec`, a file read or write) finishes | `sandbox_id`, `action_id`, `kind`, `exit_code`, `labels` |
 | `sandbox.recording.finished` | A browser recording finishes | `sandbox_id`, `recording_id`, `labels` |
+| `sandbox.run.finished` | A hosted browser or desktop run succeeds, fails or is cancelled | `sandbox_id`, `run_id`, `state`, `error_code`, `steps`, `result_url`, `labels` |
 | `sandbox.pipeline.finished` | A sandbox workflow reaches a terminal state | Run summary, including status and usage |
 | `sandbox.pipeline.superseded` | A newer branch run cancels the workflow | Run summary with `superseded_by` |
 | `sandbox.pipeline.budget_exceeded` | The pipeline fails a budget check, including preflight | Run summary with `budget_exceeded` and `failed_stage` |

@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
@@ -151,7 +152,9 @@ func agentsToPull(ctx context.Context, client *Client, name string) ([]api.Agent
 
 func readAgentNames(ctx context.Context, client *Client, agents []api.Agent, app string) (agentNames, error) {
 	names := agentNames{integrations: map[string]string{}, buckets: map[string]string{}}
-	integrations := slices.ContainsFunc(agents, func(a api.Agent) bool { return a.Version != nil && len(a.Version.Integrations) > 0 })
+	integrations := slices.ContainsFunc(agents, func(a api.Agent) bool {
+		return a.Version != nil && (len(a.Version.Integrations) > 0 || a.Version.CapabilityPolicy != nil)
+	})
 	buckets := slices.ContainsFunc(agents, func(a api.Agent) bool {
 		return a.Version != nil && slices.ContainsFunc(a.Version.Deliveries, func(d api.AgentDelivery) bool { return d.Bucket != "" })
 	})
@@ -191,13 +194,11 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if v.Harness.Image != "" {
 		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
 	}
-	if v.RecordContent {
-		return gregalemanifest.AgentConfig{}, errors.New("record_content cannot be written to gregale.yaml")
-	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
-		PauseDuringModelCalls: v.PauseDuringModelCalls, KeepWorkspace: v.KeepWorkspace, PromptText: v.PromptTemplate}
+		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace}
 	if len(v.ResultSchema) > 0 {
 		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
 			return out, fmt.Errorf("its result_schema: %w", err)
@@ -224,24 +225,26 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		}
 		out.Deliver = append(out.Deliver, delivery)
 	}
-	return out, pullPolicy(&out, v.CapabilityPolicy)
+	return out, pullPolicy(&out, v.CapabilityPolicy, names)
 }
 
-func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy) error {
+func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy, names agentNames) error {
 	if policy == nil {
 		return nil
 	}
-	switch {
-	case len(policy.Web) > 0:
-		return errors.New("capability_policy.web cannot be written to gregale.yaml")
-	case policy.Data != nil:
-		return errors.New("capability_policy.data cannot be written to gregale.yaml")
-	case policy.TaintMode != "":
-		return errors.New("capability_policy.taint_mode cannot be written to gregale.yaml")
+	out.TaintMode = policy.TaintMode
+	if err := pullWebSearch(out, policy.Web, names); err != nil {
+		return err
+	}
+	if err := pullConnections(out, policy.Connections(), names); err != nil {
+		return err
 	}
 	for _, tool := range policy.Tools {
-		if !slices.Contains(api.AgentCapabilityTools, tool.Name) {
+		if tool.Name != api.AgentCapabilityWebSearch && !slices.Contains(api.AgentCapabilityTools, tool.Name) {
 			return fmt.Errorf("the tool %s cannot be written to gregale.yaml", tool.Name)
+		}
+		if policy.Approver(tool.Name) != api.AgentApproverSeller {
+			return fmt.Errorf("the customer may approve %s, which cannot be written to gregale.yaml", tool.Name)
 		}
 		if out.Tools == nil {
 			out.Tools = map[string]string{}
@@ -255,6 +258,48 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	}
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
+	}
+	return nil
+}
+
+func pullWebSearch(out *gregalemanifest.AgentConfig, raw json.RawMessage, names agentNames) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	search, err := agentsearch.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("its web search cannot be written to gregale.yaml: %w", err)
+	}
+	var providers []gregalemanifest.AgentSearchProviderConfig
+	for _, b := range search.Bindings() {
+		name, ok := names.integrations[b.IntegrationID]
+		if !ok {
+			return fmt.Errorf("its web search integration %s no longer exists", b.IntegrationID)
+		}
+		providers = append(providers, gregalemanifest.AgentSearchProviderConfig{Provider: b.Provider, Integration: name, Anonymous: b.Anonymous})
+	}
+	out.WebSearch = &gregalemanifest.AgentWebSearchConfig{AgentSearchProviderConfig: providers[0], MaxResults: search.MaxResults,
+		AllowDomains: search.AllowDomains, DenyDomains: search.DenyDomains}
+	if len(providers) > 1 {
+		out.WebSearch.Fallback = &providers[1]
+	}
+	return nil
+}
+
+func pullConnections(out *gregalemanifest.AgentConfig, connections []api.AgentConnection, names agentNames) error {
+	for _, c := range connections {
+		connection := gregalemanifest.AgentConnectionConfig{Name: c.Name, Provider: c.Provider, Path: c.Path, Trusted: c.Trusted}
+		if c.Integration != "" {
+			name, ok := names.integrations[c.Integration]
+			if !ok {
+				return fmt.Errorf("the integration %s of its connection %s no longer exists", c.Integration, c.Name)
+			}
+			connection.Integration = name
+		}
+		for _, t := range c.Tools {
+			connection.Tools = append(connection.Tools, gregalemanifest.AgentConnectionToolConfig{Name: t.Name, ReadOnly: t.ReadOnly, Mode: t.Mode})
+		}
+		out.Connections = append(out.Connections, connection)
 	}
 	return nil
 }
@@ -322,10 +367,16 @@ func mergeManifestAgents(before []byte, agents []gregalemanifest.AgentConfig, fo
 			return nil, fmt.Errorf("gregale.yaml already declares agent %q; --force replaces it", agent.Name)
 		}
 	}
+	return encodeCheckedManifest(&document, before)
+}
+
+// encodeCheckedManifest writes an edited manifest with the indentation it had,
+// and refuses one that is not valid.
+func encodeCheckedManifest(document *yaml.Node, before []byte) ([]byte, error) {
 	var output bytes.Buffer
 	encoder := yaml.NewEncoder(&output)
 	encoder.SetIndent(devSetupIndent(before))
-	if err := errors.Join(encoder.Encode(&document), encoder.Close()); err != nil {
+	if err := errors.Join(encoder.Encode(document), encoder.Close()); err != nil {
 		return nil, err
 	}
 	manifest, err := gregalemanifest.ParseBytes(output.Bytes())

@@ -83,3 +83,36 @@ func TestPolicy(t *testing.T) {
 		t.Fatal("no policy stays none")
 	}
 }
+
+// A connection's tools follow the same rule: reading stays, acting is allowed
+// by name, and a tool the version denies stays denied.
+func TestPolicyConnections(t *testing.T) {
+	declared := &api.AgentCapabilityPolicy{Sensitive: []string{"billing__export"}, Data: &api.AgentCapabilityData{Connections: []api.AgentConnection{
+		{Name: "billing", Integration: "billing-mcp", Trusted: true, Tools: []api.AgentConnectionTool{{Name: "lookup", ReadOnly: true},
+			{Name: "export", ReadOnly: true}, {Name: "ask", ReadOnly: true, Mode: api.AgentCapabilityApprove}, {Name: "refund"},
+			{Name: "send", Mode: api.AgentCapabilityAllow}, {Name: "drop", Mode: api.AgentCapabilityDeny}}},
+		{Name: "tasks", Provider: "linear", Tools: []api.AgentConnectionTool{{Name: "save_issue"}}},
+	}}}
+	for name, tc := range map[string]struct{ allow, want []string }{
+		"reads only":   {want: []string{"billing__lookup"}},
+		"allowed acts": {allow: []string{"billing__refund", "billing__drop", "tasks__save_issue"}, want: []string{"billing__lookup", "billing__refund", "tasks__save_issue"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Policy(declared, tc.allow)
+			if listed := got.ListedTools(); !reflect.DeepEqual(listed, tc.want) {
+				t.Fatalf("got %v, want %v", listed, tc.want)
+			}
+			for _, tool := range tc.want {
+				if got.Mode(tool) != api.AgentCapabilityAllow {
+					t.Errorf("%s has mode %s", tool, got.Mode(tool))
+				}
+			}
+			if c := got.Connections()[0]; c.Integration != "billing-mcp" || !c.Trusted {
+				t.Errorf("connection %+v", c)
+			}
+		})
+	}
+	if len(declared.Data.Connections[0].Tools) != 6 || declared.Data.Connections[0].Tools[3].Mode != "" {
+		t.Fatal("the declared policy changed")
+	}
+}

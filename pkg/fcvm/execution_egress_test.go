@@ -69,12 +69,15 @@ func TestAllowlistRunIsRefused(t *testing.T) {
 	m := newTestManager(&fakeInputRunner{}, &fakeVMM{})
 	snapshot := allowlistRunWake("run-snap", "api.example.com")
 	snapshot.Snapshot = &Snapshot{Networkless: true}
+	networked := allowlistRunWake("run-plain")
+	networked.Snapshot = &Snapshot{Networkless: false}
 	free := allowlistRunWake("run-free", "api.example.com")
 	free.Plan = api.PlanFree
 	for name, req := range map[string]ExecutionWakeRequest{
-		"snapshot":    snapshot,
-		"bad name":    allowlistRunWake("run-bad", "10.0.0.1"),
-		"not ordered": allowlistRunWake("run-order", "b.example.com", "a.example.com"),
+		"networkless snapshot with names":  snapshot,
+		"networked snapshot without names": networked,
+		"bad name":                         allowlistRunWake("run-bad", "10.0.0.1"),
+		"not ordered":                      allowlistRunWake("run-order", "b.example.com", "a.example.com"),
 	} {
 		if _, err := m.WakeExecution(t.Context(), req); err == nil {
 			t.Errorf("%s: the wake was admitted", name)
@@ -94,6 +97,48 @@ func TestAllowlistRunIsRefused(t *testing.T) {
 	if err := m.AllowResolvedEgressNamed(t.Context(), inst.Net.HostIP, resolvedOwner(t, m, inst.Net.HostIP), "api.example.com",
 		[]netip.Addr{netip.MustParseAddr("198.51.100.30")}, time.Minute, 0); ResolvedEgressRefusal(err) == "" {
 		t.Errorf("a Free Run reached a host: %v", err)
+	}
+}
+
+// Amendment 1: two Runs restored from one networked template each get a
+// namespace of their own with their own names.
+func TestAllowlistRunsRestoreOneTemplateWithTheirOwnNames(t *testing.T) {
+	withTenantEgressGateway(t, "wg-tenant")
+	vmm := &fakeVMM{}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	insts := map[string]*Instance{}
+	for id, name := range map[string]string{"run-a": "a.example.com", "run-b": "b.example.com"} {
+		req := allowlistRunWake(id, name)
+		req.Snapshot = &Snapshot{StorageKey: "snap/x/mem", VMStateStorageKey: "snap/x/vmstate", FCVersion: testFCVersion}
+		inst, err := m.WakeExecution(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Destroy(context.Background(), id) })
+		if inst.Method != WakeRestore || inst.Lease.Networkless || !inst.Net.SandboxWeb || !inst.Net.DNSGated {
+			t.Fatalf("%s: method %s, network %+v; want a restore with web egress", id, inst.Method, inst.Net)
+		}
+		insts[id] = inst
+	}
+	for _, spec := range vmm.restoreSpecs {
+		if spec.Networkless || spec.Tap == "" || !spec.SkipReady {
+			t.Fatalf("restore spec = %+v; want a tap", spec)
+		}
+	}
+	if insts["run-a"].Net.HostIP == insts["run-b"].Net.HostIP {
+		t.Fatal("two restores share an address")
+	}
+	for id, tc := range map[string]struct{ own, other string }{"run-a": {"a.example.com", "b.example.com"}, "run-b": {"b.example.com", "a.example.com"}} {
+		ip := insts[id].Net.HostIP
+		grant := func(name string) error {
+			return m.AllowResolvedEgressNamed(t.Context(), ip, resolvedOwner(t, m, ip), name, []netip.Addr{netip.MustParseAddr("198.51.100.30")}, time.Minute, 0)
+		}
+		if err := grant(tc.other); ResolvedEgressRefusal(err) == "" {
+			t.Errorf("%s reached %s: %v", id, tc.other, err)
+		}
+		if err := grant(tc.own); err != nil {
+			t.Errorf("%s could not reach its own name: %v", id, err)
+		}
 	}
 }
 
