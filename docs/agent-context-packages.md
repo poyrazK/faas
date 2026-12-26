@@ -195,6 +195,32 @@ gregale agent package rollback shop
 A canary gives the new version to part of the runs. Gregale ends it when the
 new version's runs succeed less often or cost more than the live version's.
 
+When a run did something it should not, propose a correction. It becomes a
+draft version, never a live one:
+
+```sh
+gregale agent package proposals create shop --run task-42 --correction 'Never use alert(); use Dialog.'
+gregale agent package proposals open-pr shop <proposal id>
+```
+
+If the package follows a branch, `open-pr` puts the change into your
+repository's own files and opens a pull request to that branch. Review and
+merge it as any other; the merge stores the version. Asking again returns
+the same pull request. Answers to your agents' open questions
+(`gregale agent context needs respond`) are proposals too.
+
+- The Gregale GitHub App needs write access to Contents and Pull requests.
+- If a file changed on the branch since the proposal was drafted, nothing is
+  opened. If an earlier proposal changed it, merge that one's pull request
+  first. Otherwise promote the version synced from the branch. Then draft a
+  new proposal.
+- Without a `context.yaml`, a new instruction is added to the end of your main
+  agent file (`AGENTS.md`, or `CLAUDE.md` if there is none). A new file
+  outside `instructions/` is refused, because the import would not find it.
+  Copies of one file, such as an equal `AGENTS.md` and `CLAUDE.md`, change
+  together.
+- To stop, close the pull request and discard the proposal.
+
 ## Limits
 
 A package holds text files only. `instructions/` and other pinned files can
