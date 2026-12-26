@@ -122,7 +122,7 @@ var (
 
 // Nothing is delivered, and nobody is told, before every required check holds.
 func TestVerifiedRunDelivers(t *testing.T) {
-	pool, s := checkFixture(t, rowCheck("written", "{{run.id}}/{{result.id}}"), advisory(rowCheck("nice")))
+	pool, s := checkFixture(t, advisory(rowCheck("nice")), rowCheck("written", "{{run.id}}/{{result.id}}"))
 	run := verify(t, s)
 	if run.State != agents.StateVerifying || run.CheckStatus != api.AgentOutcomeCheckPending || run.FinishedAt != nil {
 		t.Fatalf("after the agent: %+v", run)
@@ -136,7 +136,7 @@ func TestVerifiedRunDelivers(t *testing.T) {
 	claims := claimChecks(t, s, 10, 10)
 	if len(claims) != 1 || claims[0].Check.Name != "written" || !slices.Equal(claims[0].Params, []string{run.ID + "/inv-7"}) ||
 		claims[0].Check.SQL.Database != "main" || claims[0].LastTry || claims[0].Attempt != 1 || claims[0].AccountID != account {
-		t.Fatalf("claims %+v; one database answers one check at a time", claims)
+		t.Fatalf("claims %+v; one database answers one check at a time, the ones the run waits for first", claims)
 	}
 	endTry(t, s, claims[0], holds)
 	if n := count(t, pool, `SELECT count(*) FROM agent_run_outcome_checks WHERE name='written' AND params IS NOT NULL`); n != 0 {

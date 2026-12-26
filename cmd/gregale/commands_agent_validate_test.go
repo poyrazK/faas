@@ -78,11 +78,11 @@ func TestValidateReportsOutcomeChecks(t *testing.T) {
 		!strings.HasPrefix(report.Agents[0].Warnings[0], "outcome_checks.any-row: ") {
 		t.Fatalf("report %+v, %v", report, err)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(manifest, "SELECT 1 FROM invoices WHERE", "DELETE FROM invoices WHERE", 1)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(manifest, "run_id = $1", "run_id = $2", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := validateAgentSource(dir, api.PlanPro); err == nil || !strings.Contains(err.Error(), "written") {
-		t.Fatalf("a write passed: %v", err)
+		t.Fatalf("a value the check does not declare passed: %v", err)
 	}
 }
 

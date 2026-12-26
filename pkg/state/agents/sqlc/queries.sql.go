@@ -5607,13 +5607,13 @@ const claimAgentRunOutcomeChecks = `-- name: ClaimAgentRunOutcomeChecks :many
 WITH held AS (
  SELECT c.account_id, c.app_id, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
 ), due AS (
- SELECT c.id, c.account_id, c.next_attempt_at,
-   row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.id) AS target_rank
+ SELECT c.id, c.account_id, c.next_attempt_at, c.advisory, c.ordinal,
+   row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.advisory, c.ordinal, c.id) AS target_rank
   FROM agent_run_outcome_checks c
   WHERE c.state='pending' AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
    AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id=c.account_id AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
 ), ranked AS (
- SELECT d.id, d.next_attempt_at, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.id)
+ SELECT d.id, d.next_attempt_at, d.advisory, d.ordinal, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.advisory, d.ordinal, d.id)
    + (SELECT count(*) FROM held h WHERE h.account_id=d.account_id) AS account_rank
   FROM due d WHERE d.target_rank=1
 )
@@ -5621,7 +5621,7 @@ UPDATE agent_run_outcome_checks c SET lease_token=$1::text, attempts=c.attempts+
   lease_expires_at=now()+make_interval(secs => $2::float8)
  FROM agent_runs r, agent_versions v
  WHERE c.id IN (SELECT k.id FROM ranked k WHERE k.account_rank<=$3::integer
-    ORDER BY k.next_attempt_at, k.id LIMIT $4::integer)
+    ORDER BY k.next_attempt_at, k.advisory, k.ordinal, k.id LIMIT $4::integer)
   AND r.id=c.run_id AND v.agent_id=r.agent_id AND v.version=r.agent_version
  RETURNING c.id::text AS id,c.account_id::text AS account_id,c.run_id::text AS run_id,coalesce(c.app_id::text, '')::text AS app_id,c.kind,c.name,
   c.attempts,(v.outcome_checks->c.ordinal::integer)::jsonb AS definition,coalesce(c.params, '[]')::jsonb AS params,
@@ -5650,7 +5650,8 @@ type ClaimAgentRunOutcomeChecksRow struct {
 }
 
 // Due checks, longest waiting first: at most per_account of one account at
-// once, and one per database, which runs one query at a time.
+// once, and one per database, which runs one query at a time. Checks due
+// together run in their declared order, the ones a run waits for first.
 func (q *Queries) ClaimAgentRunOutcomeChecks(ctx context.Context, db DBTX, arg ClaimAgentRunOutcomeChecksParams) ([]ClaimAgentRunOutcomeChecksRow, error) {
 	rows, err := db.Query(ctx, claimAgentRunOutcomeChecks,
 		arg.LeaseToken,
