@@ -150,10 +150,6 @@ func (h *Handler) runRequestRefusal(ctx context.Context, store RunStore, acct st
 	if refusal := validate(body); refusal != "" {
 		return api.ErrValidation(refusal)
 	}
-	if body.View == api.SandboxBrowserRunViewScreenshots {
-		// ADR-20261223230500 §9: slice 2.
-		return api.ErrSandboxUnsupported("view", "browser runs read pages as text for now; omit view or send text")
-	}
 	if p := compileRunSchema(body); p != nil {
 		return p
 	}

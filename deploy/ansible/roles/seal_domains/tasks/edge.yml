@@ -272,18 +272,10 @@
 # is only acceptable while apid still seals to the fleet key too.
 - name: seal_domains — check the edge recipient against the published probe
   ansible.builtin.command:
-    argv:
-      - /usr/local/bin/gregalectl
-      - seal-domain
-      - verify
-      - --domain
-      - edge
-      - --recipient-only
-      - --writes
-      - "{{ faas_seal_domain_edge_writes }}"
-      - --db-env
-      - "{{ faas_seal_domain_db_env }}"
-      - --json
+    argv: >-
+      {{ ['/usr/local/bin/gregalectl', 'seal-domain', 'verify', '--domain', 'edge', '--recipient-only',
+          '--db-env', faas_seal_domain_db_env, '--json']
+         + (['--writes', faas_seal_domain_edge_writes] if faas_seal_domain_verify_takes_writes else []) }}
   register: faas_seal_domain_edge_recipient_check
   changed_when: false
   failed_when: >-

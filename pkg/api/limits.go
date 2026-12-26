@@ -24972,6 +24972,11 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// SandboxBrowserViewportWidth x SandboxBrowserViewportHeight is a
+	// browser session's viewport when its device sets none, as
+	// gregale-browser starts it.
+	SandboxBrowserViewportWidth  = 1280
+	SandboxBrowserViewportHeight = 800
 	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
 	// relays files between two sessions, on the MCP server for a remote
 	// connection: it compares at most SandboxTransferEntriesMax files a side
