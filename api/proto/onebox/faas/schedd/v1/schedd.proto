@@ -1607,6 +1607,8 @@ message SandboxRunStart {
   // (its apps' and its group's wildcard); empty for no private access. They
   // grant nothing: gatewayd-internal checks each connection.
   repeated string private_domains = 50;
+  // ADR-20261226130000: the browser signs its requests as Gregale; relayed to vmmd.
+  bool browser_signed_requests = 51;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
