@@ -152,7 +152,7 @@ func agentRunHandler(t *testing.T, priced bool) (*Handler, *MemoryBackend, *agen
 		_, _ = w.Write([]byte(`{"model":"m","usage":{"prompt_tokens":3000,"completion_tokens":2000}}`))
 	}))
 	t.Cleanup(provider.Close)
-	integration, err := NewIntegration("granted", provider.URL, "unused", nil, 100, 10, 10, 5*time.Second)
+	integration, err := NewIntegration("granted", provider.URL, "unused", nil, 100, 100, 10, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
