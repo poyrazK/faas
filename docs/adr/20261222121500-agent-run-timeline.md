@@ -165,8 +165,7 @@ differ, and an image of the customer's own has none).
    run and its timeline, with the GenAI conventions' names. The trace ID is the
    run's UUID and span IDs are digests of the step, so nothing new is stored and
    an export can be repeated. `gregale agent run trace --otlp` prints it as
-   OTLP/JSON. Sending finished runs to a customer's backend by itself needs a
-   destination, its credentials and platform egress, and is not decided here.
+   OTLP/JSON. Amendment 4 sends finished runs by itself.
 
 ## Amendment 3 (2026-12-26): statistics of an agent's versions
 
@@ -186,3 +185,53 @@ tool's calls and failures.
 Rejected: a rollup table, until an agent has enough runs for the read to be
 slow, and writing runs to product analytics, which is the customer's own data
 about their users and has its own quota.
+
+## Amendment 4 (2026-12-27): finished runs go to the customer's tracing tool
+
+The owner decided on 2026-12-27: Hobby, Pro and Scale; ready-made setups for
+common tools and any public HTTPS endpoint; the credential is an existing
+Gregale secret; steps only, with recorded text as an opt-in.
+
+1. **An account has telemetry destinations.** `/v1/agent-telemetry` and
+   `gregale agent telemetry` add, change and delete them. A preset fills in the
+   endpoint, region and headers of Braintrust, Grafana Cloud, Honeycomb,
+   Langfuse or LangSmith. Any other OTLP/HTTP receiver is added by its URL.
+2. **The credential is a secret group's value**, named as `GROUP/KEY`, because
+   an agent belongs to an account and an app's secret does not. The destination
+   never holds it. secretd opens it for each delivery, through
+   `OpenA2ACredential` and apid's `a2a-credentials` leaf: sending an account's
+   own secret to an outside endpoint it chose is the act that RPC exists for. A
+   rotated value is used by the next delivery.
+3. **A trigger on `agent_runs` queues a run when it ends**, once per enabled
+   destination, so every writer that ends a run is covered. The run waits 15 s,
+   because the gateway's last events can commit just after the end. Runs that
+   ended before a destination existed are not sent.
+4. **apid sends.** Any replica claims a due destination under a 5-minute lease,
+   sends each run as gzip OTLP protobuf through the egress-guarded client, and
+   settles. It follows no redirect, which would carry the credential to another
+   host. 400, 413, 422 and rejected spans drop the run and count it. Everything
+   else is retried each minute, and every 5 minutes after 10 minutes of failure.
+5. **At least once.** A lease that ends early sends a run again, with the same
+   trace and span IDs as amendment 2's export.
+6. **Content needs two choices:** the version records it (amendment 1) and the
+   destination asks for it. It is the redacted, shortened copy. Once sent,
+   Gregale's 7-day deletion does not reach it.
+
+| Limit (`pkg/api/limits.go`) | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| Destinations (`AgentTelemetryDestinationsMax`) | 0 | 1 | 3 | 10 |
+
+On every plan a run waits at most 24 hours, an export reads 5,000 events of a
+run, and a request holds 512 spans or 1 MiB.
+
+Rollout: release the migration and apid, turn on secretd's
+`faas_a2a_group_credentials_enabled` (without it only destinations with no
+secret work), then `FAAS_AGENT_TELEMETRY=1` on apid. Rollback: unset the
+switch. Queued runs then wait and are not sent. The trigger keeps queueing for
+existing destinations, and nothing expires while apid's sender is off, so
+set `enabled = false` on them in SQL for a long rollback.
+
+Rejected: sending from outboundd (it does not see a run end, and holds no
+secret group credentials), a queue row written by each code path that ends a
+run (one would be missed), and a credential sealed in the destination itself (a
+second place to rotate).

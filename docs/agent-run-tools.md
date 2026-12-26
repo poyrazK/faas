@@ -197,6 +197,46 @@ calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
 
+### Send every run to your tracing tool
+
+A telemetry destination receives each finished run as one OpenTelemetry trace,
+within about a minute. Keep the tool's API key in a
+[secret group](secret-groups.md) and name it as `GROUP/KEY`:
+
+```bash
+gregale secret-group create observability
+printf 'HONEYCOMB_KEY=%s\n' "$HONEYCOMB_KEY" | gregale secret-group set observability --from-stdin
+gregale agent telemetry add honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
+gregale agent telemetry list
+```
+
+| Preset | `--region` | `--project` | The secret |
+|---|---|---|---|
+| `braintrust` | `us` (default), `eu` | needed | API key |
+| `grafana` | your stack's, such as `prod-us-east-0` | | `INSTANCE_ID:TOKEN` |
+| `honeycomb` | `us` (default), `eu` | | ingest API key |
+| `langfuse` | `eu` (default), `us`, `jp`, `hipaa` | the project ID | secret key (`sk-lf-…`) |
+| `langsmith` | `us` (default), `eu`, `apac` | optional | API key |
+
+Any other OTLP/HTTP receiver with a public HTTPS address works by its base URL,
+to which Gregale adds `/v1/traces`. The secret is sent as a bearer token unless
+`--auth` says `basic` or `header`:
+
+```bash
+gregale agent telemetry add collector --endpoint https://otel.example.com \
+  --secret observability/OTEL_KEY --auth header --auth-header X-Api-Key
+```
+
+A destination receives steps, times, tokens and cost. With `--content` it also
+receives [what a run read and wrote](#record-what-a-run-read-and-wrote), for
+versions that record it. Gregale cannot delete what your tool has received.
+
+Runs that finished before you added the destination are not sent. While the
+endpoint fails, Gregale retries for 24 hours and `list` shows the last error. A
+run the endpoint refuses is dropped and counted. A run can arrive twice, with
+the same trace and span IDs. A trace has at most the run's first 5,000 events;
+a longer one has `gregale.agent_run.steps_truncated` on its first span.
+
 ### Compare an agent's versions
 
 ```bash
@@ -351,6 +391,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
+| Telemetry destinations (`AgentTelemetryDestinationsMax`) | 0 | 1 | 3 | 10 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
 | Recorded content of the last day's runs, in MiB (`AgentRunContentDayMaxBytes`) | 0 | 32 | 256 | 1,024 |
 | Longest `gregale_sandbox` command, in seconds (`AgentRunToolExecTimeoutSec`) | 0 | 45 | 100 | 100 |

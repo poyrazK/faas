@@ -101,7 +101,7 @@ func (r *Runner) Loop(ctx context.Context) {
 func (r *Runner) Pass(ctx context.Context) {
 	if time.Since(r.expired) >= expireEvery {
 		r.expired = time.Now()
-		if err := r.Store.ExpireTraceExports(ctx, time.Now().Add(-api.AgentTelemetryRetentionSec*time.Second)); err != nil {
+		if err := r.Store.ExpireTraceExports(ctx, time.Now().Add(-time.Duration(api.AgentTelemetryRetentionSec) * time.Second)); err != nil {
 			r.Log.WarnContext(ctx, "agent telemetry: expire", "err", err)
 		}
 	}
