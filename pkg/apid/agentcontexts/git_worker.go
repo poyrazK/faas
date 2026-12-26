@@ -3,7 +3,8 @@ package agentcontexts
 // The git sync worker (ADR-20261218233807 amendment 10). For a branch it
 // reads the newest commit and pushes the package as a version; for a pull
 // request it compares the package with the one at the merge base and
-// comments the difference. A pull request never stores a version.
+// comments the difference and requests a check. A pull request never stores
+// a version of the package.
 
 import (
 	"context"
@@ -65,10 +66,20 @@ type GitRepositories struct {
 	Comment     func(ctx context.Context, accountID string, installationID int64, repository string, number int64, marker, body string) error
 }
 
+// GitCheckStore is the store side of pull request checks (amendment 11).
+type GitCheckStore interface {
+	RequestCheck(ctx context.Context, w store.GitSyncWork, p store.PullRequestPackage) error
+	CancelPullRequestChecks(ctx context.Context, w store.GitSyncWork) error
+}
+
+var _ GitCheckStore = (*store.Store)(nil)
+
 // GitWorker syncs packages with their branches.
 type GitWorker struct {
 	Store GitWorkStore
-	Repos GitRepositories
+	// Checks is nil on a host whose store has no pull request checks.
+	Checks GitCheckStore
+	Repos  GitRepositories
 	// Allowed reports whether the account may use agent contexts now.
 	Allowed func(ctx context.Context, accountID string) (bool, error)
 	Log     *slog.Logger
@@ -284,7 +295,10 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 		return store.GitSyncResult{}, refused(err, "pull request %d cannot be read", work.PullRequest)
 	}
 	if !pr.Open || pr.BaseBranch != src.Branch {
-		return store.GitSyncResult{}, nil
+		if w.Checks == nil {
+			return store.GitSyncResult{}, nil
+		}
+		return store.GitSyncResult{}, w.Checks.CancelPullRequestChecks(ctx, work)
 	}
 	work.Commit = pr.Commit
 	c, err := w.Repos.Changes(ctx, work.AccountID, src.InstallationID, src.Repository, base, work.Commit)
@@ -307,6 +321,10 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 	}
 	// A merge base without a readable package compares as an empty one.
 	var body string
+	check := store.PullRequestPackage{}
+	if broken == nil {
+		check.Before = &before.Bundle
+	}
 	after, err := w.read(ctx, work, work.Commit)
 	switch {
 	case errors.As(err, &p):
@@ -314,6 +332,7 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 			return store.GitSyncResult{}, nil // It was broken before.
 		}
 		body = agentcontext.PullRequestProblem(src.Package, p)
+		check.Problem = p
 	case err != nil:
 		return store.GitSyncResult{}, err
 	default:
@@ -322,6 +341,12 @@ func (w *GitWorker) pullRequest(ctx context.Context, work store.GitSyncWork, bas
 			return store.GitSyncResult{}, nil
 		}
 		body = agentcontext.PullRequestComment(src.Package, src.Path, src.Live, change, after.Bundle.Warnings)
+		check.After = &after.Bundle
+	}
+	if w.Checks != nil {
+		if err := w.Checks.RequestCheck(ctx, work, check); err != nil {
+			return store.GitSyncResult{}, err
+		}
 	}
 	err = w.Repos.Comment(ctx, work.AccountID, src.InstallationID, src.Repository, int64(work.PullRequest), "agent-context-"+src.Package, body)
 	if err != nil {

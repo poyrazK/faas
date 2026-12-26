@@ -34,15 +34,17 @@ func (s *Service) syncAgentContextsForPush(ctx context.Context, ev PushEvent) er
 }
 
 // syncAgentContextsForPullRequest skips forks: their authors cannot push to
-// the repository, and a comment would be an answer to a stranger.
+// the repository, and a comment would be an answer to a stranger. A closed pull
+// request ends the check that still runs for it.
 func (s *Service) syncAgentContextsForPullRequest(ctx context.Context, ev PullRequestEvent) error {
 	commit := strings.ToLower(ev.PullRequest.HeadSHA)
-	if s.AgentContexts == nil || !ev.Action.IsPreviewAction() || ev.PullRequest.State == "closed" || ev.IsFork() ||
+	closed := ev.PullRequest.State == "closed"
+	if s.AgentContexts == nil || !ev.Action.IsPreviewAction() || closed && ev.Action != PullRequestActionClosed || ev.IsFork() ||
 		ev.Number <= 0 || !ci.ValidCommitSHA(commit) {
 		return nil
 	}
 	return s.requestAgentContextSyncs(ctx, agentcontexts.GitChange{InstallationID: ev.Installation.ID,
-		Repository: ev.Repository.FullName, Branch: ev.PullRequest.Base.Ref, PullRequest: ev.Number, Commit: commit})
+		Repository: ev.Repository.FullName, Branch: ev.PullRequest.Base.Ref, PullRequest: ev.Number, Commit: commit, Closed: closed})
 }
 
 func (s *Service) requestAgentContextSyncs(ctx context.Context, change agentcontexts.GitChange) error {

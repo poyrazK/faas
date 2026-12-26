@@ -43,6 +43,8 @@ func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
 	branch := agentcontexts.GitChange{InstallationID: 42, Repository: "octo/api", Branch: "main"}
 	pull := branch
 	pull.PullRequest, pull.Commit = 7, contextSHA
+	closed := pull
+	closed.Closed = true
 	for name, tc := range map[string]struct {
 		kind, body string
 		want       *agentcontexts.GitChange
@@ -53,7 +55,7 @@ func TestWebhookRequestsAgentContextSyncs(t *testing.T) {
 		"opened":             {"pull_request", contextPullBody("opened", "open", "octo/api"), &pull},
 		"new commits":        {"pull_request", contextPullBody("synchronize", "open", "octo/api"), &pull},
 		"fork":               {"pull_request", contextPullBody("opened", "open", "stranger/api"), nil},
-		"closed":             {"pull_request", contextPullBody("closed", "closed", "octo/api"), nil},
+		"closed":             {"pull_request", contextPullBody("closed", "closed", "octo/api"), &closed},
 		"pushed when closed": {"pull_request", contextPullBody("synchronize", "closed", "octo/api"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {

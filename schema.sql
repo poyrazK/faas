@@ -40584,6 +40584,59 @@ COMMENT ON TABLE public.agent_context_canaries IS 'ADR-20261218233807 §7.2 pack
 
 
 --
+-- Name: agent_context_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_checks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package text NOT NULL,
+    installation_id bigint NOT NULL,
+    repository text NOT NULL,
+    pr_number integer NOT NULL,
+    commit_sha text NOT NULL,
+    inputs_digest text DEFAULT ''::text NOT NULL,
+    scratch_package_id uuid,
+    suite_id uuid,
+    state text DEFAULT 'running'::text NOT NULL,
+    conclusion text DEFAULT ''::text NOT NULL,
+    title text NOT NULL,
+    summary text NOT NULL,
+    result jsonb,
+    max_cost_millicents bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    seq bigint DEFAULT 1 NOT NULL,
+    delivered_seq bigint DEFAULT 0 NOT NULL,
+    check_run_id bigint DEFAULT 0 NOT NULL,
+    delivery_attempts integer DEFAULT 0 NOT NULL,
+    deliver_after timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_checks_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_checks_check1 CHECK (((state = 'done'::text) = (conclusion <> ''::text))),
+    CONSTRAINT agent_context_checks_check2 CHECK (((suite_id IS NULL) = (scratch_package_id IS NULL))),
+    CONSTRAINT agent_context_checks_check3 CHECK (((state = 'done'::text) OR (suite_id IS NOT NULL))),
+    CONSTRAINT agent_context_checks_check_run_id_check CHECK ((check_run_id >= 0)),
+    CONSTRAINT agent_context_checks_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{40}$'::text)),
+    CONSTRAINT agent_context_checks_conclusion_check CHECK ((conclusion = ANY (ARRAY[''::text, 'success'::text, 'failure'::text, 'neutral'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_context_checks_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT agent_context_checks_delivered_seq_check CHECK ((delivered_seq >= 0)),
+    CONSTRAINT agent_context_checks_delivery_attempts_check CHECK ((delivery_attempts >= 0)),
+    CONSTRAINT agent_context_checks_inputs_digest_check CHECK ((inputs_digest ~ '^([0-9a-f]{64})?$'::text)),
+    CONSTRAINT agent_context_checks_installation_id_check CHECK ((installation_id > 0)),
+    CONSTRAINT agent_context_checks_max_cost_millicents_check CHECK ((max_cost_millicents >= 0)),
+    CONSTRAINT agent_context_checks_package_check CHECK ((package ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_checks_pr_number_check CHECK ((pr_number > 0)),
+    CONSTRAINT agent_context_checks_repository_check CHECK (((repository ~ '^[^/[:space:]]+/[^/[:space:]]+$'::text) AND (octet_length(repository) <= 255))),
+    CONSTRAINT agent_context_checks_result_check CHECK (((result IS NULL) OR (jsonb_typeof(result) = 'object'::text))),
+    CONSTRAINT agent_context_checks_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_context_checks_state_check CHECK ((state = ANY (ARRAY['running'::text, 'done'::text]))),
+    CONSTRAINT agent_context_checks_summary_check CHECK (((octet_length(summary) >= 1) AND (octet_length(summary) <= 8192))),
+    CONSTRAINT agent_context_checks_title_check CHECK (((octet_length(title) >= 1) AND (octet_length(title) <= 255)))
+);
+
+
+--
 -- Name: agent_context_digest_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40695,6 +40748,7 @@ CREATE TABLE public.agent_context_git_sources (
     synced_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    checks jsonb,
     CONSTRAINT agent_context_git_sources_branch_check CHECK (((branch <> ''::text) AND (octet_length(branch) <= 255))),
     CONSTRAINT agent_context_git_sources_check CHECK (((synced_commit = ''::text) = (synced_at IS NULL))),
     CONSTRAINT agent_context_git_sources_installation_id_check CHECK ((installation_id > 0)),
@@ -40846,6 +40900,7 @@ CREATE TABLE public.agent_context_packages (
     next_version integer DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    check_of text,
     CONSTRAINT agent_context_packages_description_check CHECK ((octet_length(description) <= 280)),
     CONSTRAINT agent_context_packages_live_version_check CHECK (((live_version IS NULL) OR (live_version >= 1))),
     CONSTRAINT agent_context_packages_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
@@ -86528,6 +86583,14 @@ ALTER TABLE ONLY public.agent_context_canaries
 
 
 --
+-- Name: agent_context_checks agent_context_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_checks
+    ADD CONSTRAINT agent_context_checks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_digest_keys agent_context_digest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106681,6 +106744,41 @@ CREATE INDEX agent_context_canaries_package_idx ON public.agent_context_canaries
 
 
 --
+-- Name: agent_context_checks_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_account_idx ON public.agent_context_checks USING btree (account_id, created_at) WHERE (suite_id IS NOT NULL);
+
+
+--
+-- Name: agent_context_checks_deliver_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_deliver_idx ON public.agent_context_checks USING btree (deliver_after) WHERE (delivered_seq < seq);
+
+
+--
+-- Name: agent_context_checks_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_package_idx ON public.agent_context_checks USING btree (account_id, package, created_at DESC);
+
+
+--
+-- Name: agent_context_checks_running_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_checks_running_idx ON public.agent_context_checks USING btree (account_id, package, pr_number) WHERE (state = 'running'::text);
+
+
+--
+-- Name: agent_context_checks_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_checks_sweep_idx ON public.agent_context_checks USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
 -- Name: agent_context_evaluations_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106748,6 +106846,13 @@ CREATE INDEX agent_context_needs_topic_idx ON public.agent_context_needs USING b
 --
 
 CREATE INDEX agent_context_package_versions_account_idx ON public.agent_context_package_versions USING btree (account_id);
+
+
+--
+-- Name: agent_context_packages_check_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_packages_check_idx ON public.agent_context_packages USING btree (created_at) WHERE (check_of IS NOT NULL);
 
 
 --
@@ -133189,6 +133294,14 @@ ALTER TABLE ONLY public.agent_context_canaries
 
 ALTER TABLE ONLY public.agent_context_canaries
     ADD CONSTRAINT agent_context_canaries_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_checks agent_context_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_checks
+    ADD CONSTRAINT agent_context_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

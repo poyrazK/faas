@@ -61,6 +61,17 @@ func SweepRunsOnce(ctx context.Context, s RunSweeper, now time.Time, log *slog.L
 			return syncs.SweepGitSyncs(ctx, now, api.AgentContextRunSweepBatch)
 		}, log)
 	}
+	if checks, ok := s.(CheckSweeper); ok {
+		sweepBatches(ctx, "context check", func() (int64, error) {
+			return checks.SweepChecks(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
+}
+
+// CheckSweeper is the optional store side of the pull request check
+// retention sweep (amendment 11).
+type CheckSweeper interface {
+	SweepChecks(ctx context.Context, now time.Time, batch int) (int64, error)
 }
 
 // GitSyncSweeper is the optional store side of the git sync retention

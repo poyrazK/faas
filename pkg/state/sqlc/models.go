@@ -590,6 +590,33 @@ type AgentContextCanary struct {
 	DecidedAt                pgtype.Timestamptz
 }
 
+type AgentContextCheck struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Package           string
+	InstallationID    int64
+	Repository        string
+	PrNumber          int32
+	CommitSha         string
+	InputsDigest      string
+	ScratchPackageID  pgtype.UUID
+	SuiteID           pgtype.UUID
+	State             string
+	Conclusion        string
+	Title             string
+	Summary           string
+	Result            []byte
+	MaxCostMillicents int64
+	CostMillicents    int64
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	Seq               int64
+	DeliveredSeq      int64
+	CheckRunID        int64
+	DeliveryAttempts  int32
+	DeliverAfter      pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
@@ -648,6 +675,7 @@ type AgentContextGitSource struct {
 	SyncedAt       pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	Checks         []byte
 }
 
 type AgentContextGitSync struct {
@@ -708,6 +736,7 @@ type AgentContextPackage struct {
 	NextVersion         int32
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	CheckOf             pgtype.Text
 }
 
 type AgentContextPackageVersion struct {
