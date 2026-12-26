@@ -3164,6 +3164,20 @@ const (
 	CronMissedRunsMax  = 1000
 )
 
+// The email about a hosted agent whose schedule stopped working
+// (ADR-20261225110748). meterd reads AgentScheduleCheckPage schedules at a
+// time every AgentScheduleCheckInterval and emails the account when one fails
+// or misses a time, and once more when it works again. An agent that keeps
+// flipping sends one "stopped" email per AgentScheduleEmailSpacing. The
+// scheduler forgets a schedule that no live release declares after
+// AgentScheduleCursorIdle, so adding it back later does not count the gap.
+const (
+	AgentScheduleCheckInterval = 5 * time.Minute
+	AgentScheduleCheckPage     = 500
+	AgentScheduleEmailSpacing  = 6 * time.Hour
+	AgentScheduleCursorIdle    = 10 * time.Minute
+)
+
 // Default alerts for SLOs and synthetic checks (ADR-20261115194000,
 // amendment 2026-11-16). A check or SLO a customer created alerted nobody
 // unless they also wrote an alert rule with a channel: a store's checkout
@@ -24981,6 +24995,11 @@ const (
 	// coordinates back to the screen.
 	SandboxDesktopScaleWidth  = 1280
 	SandboxDesktopScaleHeight = 800
+	// SandboxBrowserViewportWidth x SandboxBrowserViewportHeight is a
+	// browser session's viewport when its device sets none, as
+	// gregale-browser starts it.
+	SandboxBrowserViewportWidth  = 1280
+	SandboxBrowserViewportHeight = 800
 	// gregale_transfer_sandbox_files (ADR-20261218140941 amendment 16)
 	// relays files between two sessions, on the MCP server for a remote
 	// connection: it compares at most SandboxTransferEntriesMax files a side
