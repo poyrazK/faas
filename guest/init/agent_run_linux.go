@@ -42,6 +42,14 @@ func runAgentGuest(log *slog.Logger) error {
 		log.Error("agent run: listen", "err", err)
 		return err
 	}
+	// vmmd extended drive1 to the run's disk. The filesystem grows before
+	// agent-ready, so a preset snapshot holds the grown disk (ADR-20261027090010
+	// amendment 3). A run on the ungrown layer still works for a small tree.
+	growCtx, cancel := context.WithTimeout(context.Background(), agentDiskGrowTimeout)
+	if _, err := growSandboxLayer(growCtx, log, 0); err != nil {
+		log.Warn("agent run: disk not grown", "err", err)
+	}
+	cancel()
 	// A preset snapshot is captured here, waiting for the run (ADR-20261027090010
 	// §6): the resume hook reseeds entropy and steps the clock on every
 	// restore before the run's request can arrive (spec §11 V6).
@@ -87,7 +95,8 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			var code string
 			if baseline, code, err = stageAgentCheckout(*req.Checkout, req.Changes != nil); err != nil {
 				log.Error("agent run: checkout", "err", err)
-				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code}, nil
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: code,
+					FailureMessage: checkoutFailureMessage(err)}, nil
 			}
 		}
 		dirs := agentrunproto.WorkspaceDirs{Work: agentWorkDir, Repo: filepath.Join(agentInputDir, agentrunproto.CheckoutDir), Home: home}
@@ -293,6 +302,9 @@ func (s *agentRunStdio) finish() {
 // agentInputDrive is the input drive's place after the base and the agent
 // layer (ADR-20261027090010 §3).
 const agentInputDrive = 2
+
+// agentDiskGrowTimeout bounds growing drive1 at boot.
+const agentDiskGrowTimeout = 10 * time.Second
 
 // agentReadyStage is the console stage vmmd waits for before it captures a
 // preset snapshot.
