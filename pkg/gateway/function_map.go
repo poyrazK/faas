@@ -319,7 +319,8 @@ func enqueueKeyedFunctionMap(ctx context.Context, store FunctionMapAdmitStore, r
 		if err == nil {
 			return ids, nil
 		}
-		if len(rows) > 0 || !errors.Is(err, state.ErrConflict) && !errors.Is(err, state.ErrQuotaExceeded) {
+		overtaken := errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrQuotaExceeded) && len(rows) == 0
+		if !overtaken {
 			return ids[:n+len(rows)], err
 		}
 		failed = err
