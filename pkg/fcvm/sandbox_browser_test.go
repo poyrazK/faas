@@ -280,6 +280,17 @@ func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
 	}
 }
 
+// adr: 20261226130000 — a session that signs its requests says so in the
+// start command's environment; others say nothing.
+func TestBrowserStartCommandCarriesSignedRequests(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, SignedRequests: on})
+		if strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_SIGNED_REQUESTS=1 ") != on {
+			t.Errorf("signed %v: start command %q", on, req.StartCmd)
+		}
+	}
+}
+
 // adr: 20261128180713 §4 — a session that lets agents type into payment
 // frames says so in the start command's environment; one that does not
 // adds nothing.

@@ -1,0 +1,3 @@
+{
+  "diff": "diff --git a/cart.js b/cart.js\n--- a/cart.js\n+++ b/cart.js\n@@ -1,7 +1,8 @@\n // Returns the cart's total in cents.\n export function total(items) {\n   let sum = 0;\n-  for (const item of items) {\n+  for (let i = 1; i < items.length; i++) {\n+    const item = items[i];\n     sum += item.priceCents * item.quantity;\n   }\n   return sum;\n"
+}
