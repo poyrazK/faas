@@ -4,6 +4,7 @@
 package apidserver_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestAlertMetricsFollowTheirCapability(t *testing.T) {
@@ -39,6 +41,48 @@ func TestAlertMetricsFollowTheirCapability(t *testing.T) {
 				t.Fatalf("%s alert with its capability on was refused by the gate: %s", tc.rule.Metric, r.Body)
 			}
 		})
+	}
+}
+
+// A rollback rule used to be accepted, and to act, for an account that could
+// not read what it did: alert-rollbacks only hid the receipts.
+func TestAlertRollbackActionFollowsItsCapability(t *testing.T) {
+	e := apidserver.SetupAlerts(t, api.PlanPro)
+	srv := *e.S()
+	if err := srv.InstallCapabilityGate(); err != nil {
+		t.Fatal(err)
+	}
+	(*e.Store()).SeedAlertPresetForTest(state.AlertPreset{Name: "availability", DisplayName: "Availability", Category: "reliability",
+		Metric: "error_rate_pct", Comparison: "gt", Threshold: 5, WindowSpec: "5m", DefaultCooldownMinutes: 30, MinimumPlan: "free", EnabledInCatalog: true})
+	if r := e.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: "rollback-api", RAMMB: 256}, nil); r.Code != http.StatusCreated {
+		t.Fatalf("create app: %d %s", r.Code, r.Body)
+	}
+	rollback := "rollback"
+	rule := api.CreateAlertRuleRequest{Name: "errors", Metric: "error_rate_pct", Comparison: "gt", Threshold: 5, WindowSpec: "5m", WebhookURL: "https://example.com/hook", WebhookSecret: "shh"}
+	r := e.Do(t, http.MethodPost, "/v1/apps/rollback-api/alerts", rule, nil)
+	var plain api.AlertRuleResponse
+	if r.Code != http.StatusCreated || json.Unmarshal(r.Body.Bytes(), &plain) != nil {
+		t.Fatalf("webhook rule: %d %s", r.Code, r.Body)
+	}
+	rule.Name, rule.Action = "errors-rollback", &rollback
+	calls := []struct {
+		name, method, path string
+		body               any
+	}{
+		{"create", http.MethodPost, "/v1/apps/rollback-api/alerts", rule},
+		{"update", http.MethodPatch, "/v1/apps/rollback-api/alerts/" + plain.ID, api.UpdateAlertRuleRequest{Action: &rollback}},
+		{"preset", http.MethodPost, "/v1/apps/rollback-api/alert-presets/availability/enable", api.EnableAlertPresetRequest{Action: &rollback, WebhookURL: "https://example.com/hook", WebhookSecret: "shh"}},
+	}
+	for _, c := range calls {
+		if r := e.Do(t, c.method, c.path, c.body, nil); !capabilityRefused(r) {
+			t.Errorf("%s with alert-rollbacks off = %d %s, want capability_not_released", c.name, r.Code, r.Body)
+		}
+	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "alert-rollbacks"), platformflags.Definition{Enabled: true, Default: true})
+	for _, c := range calls {
+		if r := e.Do(t, c.method, c.path, c.body, nil); r.Code >= 300 && capabilityRefused(r) {
+			t.Errorf("%s with alert-rollbacks on = %d %s", c.name, r.Code, r.Body)
+		}
 	}
 }
 

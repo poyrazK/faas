@@ -63353,6 +63353,35 @@ func (q *Queries) ListUDPListenersForApp(ctx context.Context, db DBTX, appID str
 	return items, nil
 }
 
+const listUnfinishedAlertRollbacks = `-- name: ListUnfinishedAlertRollbacks :many
+SELECT receipt FROM alert_rollback_actions WHERE status IN ('failed','blocked') AND updated_at>=$1::timestamptz ORDER BY updated_at DESC,fire_id LIMIT $2
+`
+
+type ListUnfinishedAlertRollbacksParams struct {
+	Since     pgtype.Timestamptz
+	BatchSize int32
+}
+
+func (q *Queries) ListUnfinishedAlertRollbacks(ctx context.Context, db DBTX, arg ListUnfinishedAlertRollbacksParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, listUnfinishedAlertRollbacks, arg.Since, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var receipt []byte
+		if err := rows.Scan(&receipt); err != nil {
+			return nil, err
+		}
+		items = append(items, receipt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnmailedManagedPostgresPlanExcessNotices = `-- name: ListUnmailedManagedPostgresPlanExcessNotices :many
 SELECT n.database_id,n.reason,n.recorded_at,d.account_id,d.name,d.service_class
 FROM managed_postgres_plan_excess_notices n JOIN managed_postgres_databases d ON d.id=n.database_id

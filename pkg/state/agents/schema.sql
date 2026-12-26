@@ -830,6 +830,8 @@ CREATE TABLE sandbox_desktop_runs (
  finished_at timestamptz,
  view text,
  confirm text,
+ start_url text,
+ closes_session boolean NOT NULL DEFAULT false,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_desktop_run_steps (
