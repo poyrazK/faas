@@ -1506,9 +1506,19 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
 -- resync action the store queues has run (restored says which). This
 -- agentd checked a disk-only start before it got here, so it records the
 -- disk-only boot; an older one never does (ADR-20261218142233 §5).
+-- network_recorded: also write what SetSandboxSessionNetworkLive and
+-- MarkSandboxSessionNetworkApplied do, so a start commits once
+-- (ADR-20261210094342 §3).
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   fork_capture_id=NULL, last_activity_at=now(), checkpoint_disk_only_booted=sb.checkpoint_disk_only,
-  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END,
+  network_live_update=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_live)::boolean ELSE sb.network_live_update END,
+  network_credentials_update=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_credentials)::boolean ELSE sb.network_credentials_update END,
+  network_ipv6=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sqlc.arg(network_ipv6)::boolean ELSE sb.network_ipv6 END,
+  network_live_lease=CASE WHEN sqlc.arg(network_recorded)::boolean THEN sb.lease_token ELSE sb.network_live_lease END,
+  network_applied_revision=CASE WHEN sqlc.arg(network_recorded)::boolean
+    THEN greatest(sb.network_applied_revision, least(sqlc.arg(network_revision)::bigint, sb.network_revision))
+    ELSE sb.network_applied_revision END, updated_at=now()
  FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
         WHERE o.id=sqlc.arg(session_id)::text::uuid FOR UPDATE) old
  WHERE sb.id=old.id AND sb.lease_token=sqlc.arg(lease_token)::text AND sb.state='starting'
