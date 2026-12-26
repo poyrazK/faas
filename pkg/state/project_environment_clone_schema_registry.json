@@ -390,6 +390,24 @@
     "kind": "operational"
   },
   {
+    "table": "agent_schedule_health",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "changed_at",
+      "due_at",
+      "lease_until",
+      "notice",
+      "notice_body",
+      "notice_subject",
+      "state",
+      "stopped_notice_at",
+      "workflow_names"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_pause_notifications",
     "columns": [
       "account_id",
@@ -1331,6 +1349,7 @@
     "columns": [
       "account_id",
       "action",
+      "agent_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -21793,6 +21812,7 @@
       "node_id",
       "outcome_code",
       "outcome_message",
+      "pause_disk_only",
       "pause_requested_at",
       "paused_at",
       "pinned_registry_rootfs_key",
@@ -21805,6 +21825,8 @@
       "preset",
       "ram_mb",
       "record",
+      "record_key_sealed",
+      "record_recipient",
       "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
@@ -21844,6 +21866,7 @@
       "created_at",
       "delta_base",
       "delta_depth",
+      "disk_only",
       "fc_version",
       "has_backing",
       "id",
@@ -25821,6 +25844,7 @@
       "last_admitted_at",
       "last_evaluated_at",
       "last_run_id",
+      "schedule_since",
       "scheduled_for",
       "status",
       "trigger_snapshot",
@@ -26205,6 +26229,7 @@
       "ram_mb",
       "record_content",
       "result_schema",
+      "rollout",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26259,6 +26284,7 @@
       "timeout_sec",
       "trigger",
       "updated_at",
+      "version_fixed",
       "workflow_event",
       "workflow_run_id",
       "workflow_step",
@@ -26286,6 +26312,7 @@
       "ai_markup_basis_points",
       "charge_failed_runs",
       "compute_millicents_per_gb_hour",
+      "connections",
       "created_at",
       "customer_start",
       "description",
@@ -26294,7 +26321,8 @@
       "price_millicents",
       "pricing_model",
       "revision",
-      "title"
+      "title",
+      "trial_runs"
     ],
     "kind": "account_identity"
   },
@@ -26306,6 +26334,75 @@
       "monthly_spend_millicents",
       "starts_paused",
       "tenant_id",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_emails",
+    "columns": [
+      "account_id",
+      "confirm_expires_at",
+      "confirm_sha256",
+      "confirmed_at",
+      "confirms_sent",
+      "count_day",
+      "created_at",
+      "email",
+      "notices_sent",
+      "runs",
+      "stop_token",
+      "tenant_id",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_customer_schedules",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "cron",
+      "due_at",
+      "failures",
+      "id",
+      "inputs",
+      "last_refusal",
+      "last_run_id",
+      "lease_until",
+      "next_at",
+      "paused_reason",
+      "refusals",
+      "state",
+      "tenant_id",
+      "timezone",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_run_notices",
+    "columns": [
+      "account_id",
+      "attempts",
+      "created_at",
+      "next_at",
+      "run_id",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_seller_pages",
+    "columns": [
+      "accent_color",
+      "account_id",
+      "domain",
+      "home_url",
+      "logo",
+      "logo_type",
+      "seller_name",
       "updated_at"
     ],
     "kind": "account_identity"
@@ -26329,7 +26426,8 @@
     "table": "agent_run_charge_queue",
     "columns": [
       "max_millicents",
-      "run_id"
+      "run_id",
+      "trial"
     ],
     "kind": "operational"
   },
@@ -26984,6 +27082,30 @@
     "kind": "operational"
   },
   {
+    "table": "agent_rollouts",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "evidence",
+      "finished_at",
+      "from_version",
+      "id",
+      "max_spend_increase",
+      "next_check_at",
+      "notice_at",
+      "notice_attempts",
+      "reason",
+      "runs_admitted",
+      "runs_new",
+      "runs_wanted",
+      "share_percent",
+      "started_at",
+      "state",
+      "to_version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_images",
     "columns": [
       "account_id",
@@ -27136,6 +27258,7 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "closes_session",
       "confirm",
       "created_at",
       "data",
@@ -27154,6 +27277,7 @@
       "output_tokens",
       "schema",
       "session_id",
+      "start_url",
       "state",
       "steps",
       "typed_credentials",
@@ -27327,7 +27451,8 @@
       "inputs",
       "last_message_at",
       "next_seq",
-      "tenant_id"
+      "tenant_id",
+      "version_fixed"
     ],
     "kind": "operational"
   },
@@ -28620,6 +28745,7 @@
     "table": "flag_event_usage",
     "columns": [
       "accepted",
+      "accepted_anonymous",
       "account_id",
       "dropped",
       "month"
@@ -29565,6 +29691,7 @@
       "n",
       "recording_id",
       "reserved_bytes",
+      "sealed",
       "sha256",
       "start_ms",
       "state",

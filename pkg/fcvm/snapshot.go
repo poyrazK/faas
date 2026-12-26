@@ -59,8 +59,8 @@ type Snapshot struct {
 	VMStateStorageKey string
 	MemBytes          int64
 	Stale             bool // set true on FC upgrade or a failed restore
-	// Networkless is true only for snapshots captured from the execution
-	// runtime catalog. Ordinary app snapshots must never be selected by the
+	// Networkless is true only for snapshots of a guest without a network
+	// device, such as the execution runtime catalog's plain templates. Ordinary app snapshots must never be selected by the
 	// dedicated execution restore path.
 	Networkless bool
 	// CaptureID and SealedKey mark an ADR-733 sealed crash capture; the
@@ -347,6 +347,10 @@ type SnapshotSpec struct {
 	// upload was handed ("" when it uploads whole).
 	memDeltaBase string
 	memDeltaUsed *string
+	// diskOnly captures the private drive alone (a sandbox filesystem
+	// pause, ADR-20261224185300): no memory, vmstate or backing is written.
+	// StorageKey still names the capture; its drive key derives from it.
+	diskOnly bool
 }
 
 // SnapshotInfo is the result of a snapshot create.

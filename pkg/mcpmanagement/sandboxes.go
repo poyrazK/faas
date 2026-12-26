@@ -276,6 +276,11 @@ type updateSandboxArgs struct {
 	VolumeGB     *int   `json:"volume_gb,omitempty" jsonschema:"Grow a persistent session's volume to this many GB"`
 }
 
+type pauseSandboxArgs struct {
+	SandboxID string `json:"sandbox_id" jsonschema:"Running persistent session to pause"`
+	Mode      string `json:"mode,omitempty" jsonschema:"full (default) keeps memory and files, so processes continue on resume; filesystem keeps the files alone, which pauses faster, and processes and session env start fresh on resume"`
+}
+
 type resumeSandboxArgs struct {
 	SandboxID string `json:"sandbox_id" jsonschema:"Paused persistent session to resume"`
 	// ADR-20261209094558 amendment 1: only the owner accepts losing writes.
@@ -490,7 +495,7 @@ func registerSandboxes(s *mcp.Server, m *management) {
 	registerTool(s, m, "gregale_checkout_sandbox_repo", "Import a connected GitHub repo at a branch, tag or commit into a ready sandbox. Returns the exact commit and workspace path. Reuse idempotency_key to retry the same checkout in this sandbox. The source archive contains files without Git object history.", false, m.checkoutSandboxRepo)
 	registerTool(s, m, "gregale_update_sandbox", "Change a sandbox session's idle timeout or lifetime, or grow a persistent session's volume, within the plan's limits.", false, m.updateSandbox)
 	registerTool(s, m, "gregale_close_sandbox", "Close a sandbox session. Its VM, memory and workspace are discarded. Idempotent.", false, m.closeSandbox)
-	registerTool(s, m, "gregale_pause_sandbox", "Pause a persistent sandbox session with its memory and workspace kept; it stops billing for RAM. Resume it with gregale_resume_sandbox.", false, m.pauseSandbox)
+	registerTool(s, m, "gregale_pause_sandbox", "Pause a persistent sandbox session with its memory and workspace kept (or, with mode filesystem, its files alone); it stops billing for RAM. Resume it with gregale_resume_sandbox.", false, m.pauseSandbox)
 	registerTool(s, m, "gregale_resume_sandbox", "Resume a paused persistent sandbox session where it left off, waiting up to 20 s for it to be ready.", false, m.resumeSandbox)
 	registerSandboxCheckpoints(s, m)
 	registerTool(s, m, "gregale_fork_sandbox", "Start copies of a running or paused persistent sandbox session from its memory and workspace as they are now. Each fork is a new session and bills as one. Compare forks with gregale_compare_sandbox_forks, and bring one's file changes back with gregale_transfer_sandbox_files.", false, m.forkSandbox)
@@ -871,12 +876,15 @@ func (m *management) closeSandbox(ctx context.Context, a sandboxArgs) (any, erro
 	return v, nil
 }
 
-func (m *management) pauseSandbox(ctx context.Context, a sandboxArgs) (any, error) {
+func (m *management) pauseSandbox(ctx context.Context, a pauseSandboxArgs) (any, error) {
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
+	if a.Mode != "" && a.Mode != api.SandboxPauseFull && a.Mode != api.SandboxPauseFilesystem {
+		return nil, invalid("invalid_argument", "mode must be full or filesystem")
+	}
 	m.dropSandboxToken(a.SandboxID)
-	sb, err := m.client.PauseSandbox(ctx, a.SandboxID)
+	sb, err := m.client.PauseSandboxWith(ctx, a.SandboxID, api.PauseSandboxRequest{Mode: a.Mode})
 	if err != nil {
 		return nil, err
 	}

@@ -58,6 +58,8 @@ type fakeVmmd struct {
 	// trees are more sessions, by ID, whose VMs are vm-<ID> and whose files
 	// are real (transfer_test.go).
 	trees map[string]string
+	// dies ends calls the guest already had, as a VM that dies does.
+	dies bool
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -86,7 +88,11 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	f.mu.Lock()
 	f.seen = append(f.seen, req)
+	dies := f.dies
 	f.mu.Unlock()
+	if dies {
+		return status.Error(codes.Aborted, "the session's VM ended while the call ran")
+	}
 	host, guest := net.Pipe()
 	serve := f.guest
 	if real {

@@ -36,6 +36,7 @@ class FakeGregale {
   checkpointPolls = 0;
   /** ADR-20261209094558 amendment 1: resume bodies, and agentd's refusal. */
   resumeBodies: Record<string, unknown>[] = [];
+  pauseBodies: Record<string, unknown>[] = [];
   refuseResume = false;
   outcome?: { code: string; message?: string };
   created?: Record<string, unknown>;
@@ -87,8 +88,10 @@ class FakeGregale {
       if (method === 'POST' && /^\/(pause|resume|fork)$/.test(path.slice(base.length))) {
         const op = path.slice(base.length);
         this.controls.push(op);
-        if (op === '/pause') this.state = 'pausing';
-        else if (op === '/resume') {
+        if (op === '/pause') {
+          this.pauseBodies.push(text ? JSON.parse(text) : {});
+          this.state = 'pausing';
+        } else if (op === '/resume') {
           const req = text ? JSON.parse(text) : {};
           this.resumeBodies.push(req);
           this.state = 'resuming';
@@ -710,6 +713,19 @@ test('background commands may ask to reseed in forks', async () => {
   const before = fake.execs.length;
   await assert.rejects(sbx.commands.run('worker', { reseedOnFork: true }), UnsupportedError);
   assert.equal(fake.execs.length, before);
+});
+
+test('a filesystem pause sends its mode, under E2B\'s old name too', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, kind: 'persistent' });
+  assert.equal(await sbx.pause({ mode: 'filesystem' }), true);
+  await Sandbox.connect(ID, opts);
+  assert.equal(await Sandbox.pause(ID, { ...opts, keepMemory: false }), true);
+  await Sandbox.connect(ID, opts);
+  assert.equal(await sbx.betaPause(), true);
+  assert.deepEqual(fake.pauseBodies, [{ mode: 'filesystem' }, { mode: 'filesystem' }, {}]);
+  await assert.rejects(sbx.pause({ mode: 'full', keepMemory: true }), InvalidArgumentError);
+  await assert.rejects(sbx.pause({ mode: 'disk' as 'full' }), InvalidArgumentError);
 });
 
 test('a persistent session pauses, resumes on connect and forks', async () => {
