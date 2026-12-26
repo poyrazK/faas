@@ -1807,7 +1807,7 @@ with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 An agent's harness does not need to poll these sessions. Sessions publish
 `sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
 browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
-and `sandbox.recording.finished`, to the account's event bus and to account
+and `sandbox.recording.finished`, and hosted runs `sandbox.run.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
 `gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
 to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,
