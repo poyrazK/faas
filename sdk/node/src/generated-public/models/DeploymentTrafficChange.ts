@@ -8,7 +8,7 @@
 export type DeploymentTrafficChange = {
   id: string;
   /**
-   * App slug.
+   * Slug of the deployed app.
    */
   app: string;
   deployment_id: string;

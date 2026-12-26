@@ -12,7 +12,7 @@ export type InsightFunnelDeploymentComparison = {
   change: DeploymentTrafficChange;
   comparison: InsightFunnelPeriodComparison;
   /**
-   * Latest conversion deadline in the after period (exclusive).
+   * When the last entrant after the deploy ran out of time to convert (exclusive).
    */
   observation_until: string;
   /**

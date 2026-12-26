@@ -19,7 +19,7 @@ class DeploymentTrafficChange:
 
     id: UUID
     app: str
-    """App slug."""
+    """Slug of the deployed app."""
     deployment_id: UUID
     previous_deployment_id: UUID
     started_at: datetime.datetime

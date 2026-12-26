@@ -192986,7 +192986,7 @@ components:
       required: [id, app, deployment_id, previous_deployment_id, started_at]
       properties:
         id: { type: string, format: uuid }
-        app: { type: string, description: App slug. }
+        app: { type: string, description: Slug of the deployed app. }
         deployment_id: { type: string, format: uuid }
         revision: { type: integer, description: Absent once the deployment is deleted. }
         previous_deployment_id: { type: string, format: uuid }
@@ -193009,7 +193009,7 @@ components:
       properties:
         change: { $ref: '#/components/schemas/DeploymentTrafficChange' }
         comparison: { $ref: '#/components/schemas/InsightFunnelPeriodComparison' }
-        observation_until: { type: string, format: date-time, description: Latest conversion deadline in the after period (exclusive). }
+        observation_until: { type: string, format: date-time, description: When the last entrant after the deploy ran out of time to convert (exclusive). }
         overlapping_changes:
           type: array
           maxItems: 10

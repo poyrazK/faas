@@ -28,7 +28,7 @@ class FunnelDeploymentComparisonPreview:
     comparison: InsightFunnelPeriodComparison
     """Insight funnel period comparison."""
     observation_until: datetime.datetime
-    """Latest conversion deadline in the after period (exclusive)."""
+    """When the last entrant after the deploy ran out of time to convert (exclusive)."""
     overlapping_changes: list[DeploymentTrafficChange]
     """The newest other deploys of any app in the project within the observed periods."""
     evaluated_at: datetime.datetime
