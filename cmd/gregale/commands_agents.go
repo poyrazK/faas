@@ -73,6 +73,8 @@ func cmdAgents(args []string) int {
 		return cmdAgentReplay(args[1:])
 	case "capture":
 		return cmdAgentCapture(args[1:])
+	case "export":
+		return cmdAgentExport(args[1:])
 	case "rollout":
 		return cmdAgentRollout(args[1:])
 	case "pull":
