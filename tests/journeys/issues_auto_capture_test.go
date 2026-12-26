@@ -100,7 +100,7 @@ func TestIssuesAutoCapture(t *testing.T) {
 		}
 	})
 	s.check("off_stops_running_app", func(t *testing.T) {
-		res := tg.apiCall(http.MethodPatch, "/v1/apps/"+slug, map[string]any{"issue_capture": "off"}, tg.token)
+		res := tg.apiCall(http.MethodPatch, "/v1/apps/"+slug, map[string]any{"issue_capture": "off"}, tg.scopedKey(t, "issues-auto", "deploy:write"))
 		if res.status/100 != 2 {
 			t.Fatalf("turn capture off: %s", res)
 		}

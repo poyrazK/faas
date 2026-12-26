@@ -260,6 +260,10 @@ var registry = []Spec{
 		cols("accounts", "mfa_secret_encrypted"),
 		// ADR-20261209093623: the per-account key of customer-user digests.
 		cols("account_subject_keys", "key_sealed"),
+		// ADR-20261224150000: Auth admin keys that only send customer mail,
+		// and a message's bytes until it is sent. New tables, no fleet copy.
+		cols("customer_outreach_keys", "key_sealed"),
+		cols("customer_outreach_messages", "payload_sealed"),
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
