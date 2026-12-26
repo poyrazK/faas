@@ -295,9 +295,16 @@ func mcpAuthEnableConfig(cfg *mcphosting.Config, mode, endpoint string, issuer m
 			auth.ToolScopes, auth.ResourceScopes, auth.PromptScopes = cfg.Auth.ToolScopes, cfg.Auth.ResourceScopes, cfg.Auth.PromptScopes
 			break
 		}
-		if len(cfg.Auth.ToolScopes)+len(cfg.Auth.ResourceScopes)+len(cfg.Auth.PromptScopes) > 0 {
-			return errors.New("oauth-proxy cannot keep tool, resource or prompt scopes: Gregale Auth issues only OpenID scopes; remove them first")
+		// An entry without scopes only lists a name, as every starter does.
+		// Keep it: usage and per-tool prices name only listed tools.
+		for _, policy := range []mcphosting.ScopePolicy{cfg.Auth.ToolScopes, cfg.Auth.ResourceScopes, cfg.Auth.PromptScopes} {
+			for name, required := range policy {
+				if len(required) > 0 {
+					return fmt.Errorf("oauth-proxy cannot require scopes for %q: Gregale Auth issues only OpenID scopes; set its scopes to [] first", name)
+				}
+			}
 		}
+		auth.ToolScopes, auth.ResourceScopes, auth.PromptScopes = cfg.Auth.ToolScopes, cfg.Auth.ResourceScopes, cfg.Auth.PromptScopes
 	default:
 		return errors.New("--mode must be api-key or oauth-proxy")
 	}

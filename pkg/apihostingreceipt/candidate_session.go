@@ -113,6 +113,23 @@ func (s *CandidateSession) awaitRouting(ctx context.Context, path string, interv
 // without error is proven to come from the candidate.
 func (s *CandidateSession) Client() *http.Client { return s.client }
 
+// MCPContractClient is Client for listing an MCP server's tools without a
+// client credential: the gateway admits its requests past the server's MCP
+// access policy.
+func (s *CandidateSession) MCPContractClient() *http.Client {
+	client := *s.client
+	client.Transport = mcpContractTransport{next: s.client.Transport}
+	return &client
+}
+
+type mcpContractTransport struct{ next http.RoundTripper }
+
+func (t mcpContractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set(PlatformMCPContractHeader, "1")
+	return t.next.RoundTrip(req)
+}
+
 // URL joins a request path to the public origin.
 func (s *CandidateSession) URL(path string) string { return s.baseURL + path }
 

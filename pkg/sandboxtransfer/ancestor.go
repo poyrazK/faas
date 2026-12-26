@@ -47,7 +47,9 @@ type common struct {
 	// transferred directory. files are the paths it may know.
 	at    func(p string) (wsync.Entry, known)
 	files []string
-	dir   string
+	// dirs are the empty directories both had.
+	dirs []string
+	dir  string
 }
 
 // known is what a record says of a path.
@@ -118,9 +120,14 @@ func ancestor(ctx context.Context, client *api.Client, o Options) *common {
 	case 0:
 		return nil
 	case 1:
-		c.at = starts[0].at
+		c.at, c.dirs = starts[0].at, starts[0].empty
 	default:
 		c.at = func(p string) (wsync.Entry, known) { return agreed(p, starts[0], starts[1], starts[2]) }
+		both := make(map[string]bool, len(starts[1].empty))
+		for _, p := range starts[1].empty {
+			both[p] = true
+		}
+		c.dirs = slices.DeleteFunc(slices.Clone(starts[0].empty), func(p string) bool { return !both[p] })
 	}
 	return c
 }
@@ -165,6 +172,8 @@ func pickPoints(points [2][]wsync.Record, ids [2]string) []picked {
 // start is a fork point to look paths up in.
 type start struct {
 	files wsync.Index
+	// empty are the directories known to have been empty.
+	empty []string
 	// unknown are the files it is unsure of; dirs says of the directories
 	// known to have existed whether they may have held more.
 	unknown map[string]bool
@@ -172,7 +181,7 @@ type start struct {
 }
 
 func newStart(r wsync.Record) *start {
-	s := &start{files: wsync.NewIndex(r.Entries), unknown: map[string]bool{}, dirs: map[string]bool{".": false}}
+	s := &start{files: wsync.NewIndex(r.Entries), empty: r.Dirs, unknown: map[string]bool{}, dirs: map[string]bool{".": false}}
 	exists := func(p string) {
 		for d := path.Dir(p); !s.has(d); d = path.Dir(d) {
 			s.dirs[d] = false
@@ -180,6 +189,10 @@ func newStart(r wsync.Record) *start {
 	}
 	for _, e := range r.Entries {
 		exists(e.Path)
+	}
+	for _, d := range r.Dirs {
+		exists(d)
+		s.dirs[d] = false
 	}
 	for _, p := range r.Unknown {
 		s.unknown[p] = true
@@ -265,6 +278,24 @@ func (c *common) base(ours, theirs wsync.Index) wsync.Index {
 	return out
 }
 
+// baseDirs are the empty directories of the common state. One that is not
+// known is not listed, so that it is at worst made again.
+func (c *common) baseDirs() []string {
+	if c == nil {
+		return nil
+	}
+	if c.pair != nil {
+		return c.pair.Dirs
+	}
+	var out []string
+	for _, p := range c.dirs {
+		if rest, ok := below(p, c.dir); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
 // below is p relative to dir, when it is in it.
 func below(p, dir string) (string, bool) {
 	if dir == "." {
@@ -277,16 +308,22 @@ func below(p, dir string) (string, bool) {
 // A file written between the two is at worst reported as a conflict later.
 func MarkFork(ctx context.Context, client *api.Client, id, token string, maxEntries int) error {
 	all := End{SandboxID: id, Token: token, Dir: "."}
-	idx, _, err := readSource(ctx, client, all, maxEntries)
+	t, _, err := readSource(ctx, client, all, maxEntries)
 	if err != nil {
 		return err
 	}
-	points := append([]wsync.Record{newRecord(id, idx)}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries, nil)...)
+	points := append([]wsync.Record{newRecord(id, t.files, emptyDirs(t.dirs))}, readRecords(ctx, client, all, wsync.ForkRecordDir, maxEntries, nil)...)
 	return writeRecords(ctx, client, all, wsync.ForkRecordDir, wsync.KeepForkPoints(points))
 }
 
-func newRecord(sandboxID string, idx wsync.Index) wsync.Record {
-	r := wsync.Record{ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
+// emptyDirs are the directories that are empty, not only without files a
+// sync takes.
+func emptyDirs(dirs wsync.Dirs) []string {
+	return slices.DeleteFunc(dirs.List(), func(p string) bool { return dirs[p] })
+}
+
+func newRecord(sandboxID string, idx wsync.Index, dirs []string) wsync.Record {
+	r := wsync.Record{Dirs: dirs, ID: uuid.NewString(), SandboxID: sandboxID, At: time.Now().UnixMilli(), Entries: make([]wsync.Entry, 0, len(idx))}
 	for _, e := range idx {
 		r.Entries = append(r.Entries, e)
 	}
@@ -296,7 +333,7 @@ func newRecord(sandboxID string, idx wsync.Index) wsync.Record {
 
 // keepPair records in both sandboxes what they now agree on, and the small
 // texts of it that are known here, for merging the next edits.
-func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index, texts *wsync.Texts) error {
+func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.Index, dirs []string, texts *wsync.Texts) error {
 	live := map[string]bool{}
 	for _, e := range agreed {
 		live[e.Hash] = true
@@ -316,7 +353,7 @@ func keepPair(ctx context.Context, client *api.Client, o Options, agreed wsync.I
 			return err
 		}
 	}
-	r := newRecord("", agreed)
+	r := newRecord("", agreed, dirs)
 	var errs []error
 	for _, side := range [][2]End{{o.To, o.From}, {o.From, o.To}} {
 		own, peer := side[0], side[1]
