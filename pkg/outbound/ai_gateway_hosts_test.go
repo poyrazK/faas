@@ -301,6 +301,27 @@ func TestAIGatewayHostLoss(t *testing.T) {
 	}
 	canary, instance := f.seedCanary()
 	client := &http.Client{}
+	setLostCallGrace(t, 500*time.Millisecond)
+	backend, err := NewPostgresBackend(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// settleLost sweeps as outboundd does until the lost calls are settled.
+	settleLost := func(t *testing.T) {
+		t.Helper()
+		worker, settled := &AILostCallWorker{Backend: backend}, int64(0)
+		for deadline := time.Now().Add(3 * hostLossLease); settled < hostLossStreams && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			got, _, err := worker.Sweep(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			settled += got
+		}
+		time.Sleep(aiLostCallGrace)
+		if again, _, err := worker.Sweep(t.Context()); err != nil || settled != hostLossStreams || again != 0 {
+			t.Fatalf("settled %d lost calls, then %d more, %v; want %d once", settled, again, err, hostLossStreams)
+		}
+	}
 
 	t.Run("plain calls", func(t *testing.T) {
 		lost, kill := f.startGatewayHost(instance, hostLossLease)
@@ -333,7 +354,13 @@ func TestAIGatewayHostLoss(t *testing.T) {
 		requests, tokens := f.settledCalls()
 		t.Logf("host lost with %d streams: the other host served after %s (%d refusals at a full in-flight limit; lease %s)",
 			hostLossStreams, recovered.Round(time.Millisecond), refused, hostLossLease)
-		t.Logf("the lost calls had reserved %d tokens; settled now: %d requests, %d tokens", reserved, requests, tokens)
+		if reserved == 0 || requests != 1 {
+			t.Fatalf("before the sweep: %d tokens reserved, %d requests settled", reserved, requests)
+		}
+		settleLost(t)
+		if gotRequests, got := f.settledCalls(); gotRequests != 1+hostLossStreams || got != tokens+reserved {
+			t.Errorf("settled %d requests, %d tokens; want the retry's %d and the lost calls' reserved %d", gotRequests, got, tokens, reserved)
+		}
 	})
 
 	t.Run("canary calls", func(t *testing.T) {
@@ -374,11 +401,23 @@ func TestAIGatewayHostLoss(t *testing.T) {
 				t.Errorf("task %d did not continue on the other host: %+v", i, got)
 			}
 		}
+		settleLost(t)
 		review, err := aitasks.New(f.pool).Review(t.Context(), aitasks.Scope{ID: canary, Account: f.account.ID, App: f.app.ID, Instance: instance})
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("after the loss the review counts %d open calls and says %v", review.OpenCalls, review.Report.Recommendation.Reasons)
+		var lostCalls, charged int
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(DISTINCT c.id), count(b.lease_id) FROM outbound_ai_rollout_calls c
+			LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id AND b.uncertain WHERE c.rollout_id=$1 AND c.status=598`, canary).Scan(&lostCalls, &charged); err != nil {
+			t.Fatal(err)
+		}
+		if review.OpenCalls != 0 || lostCalls != hostLossStreams || charged != hostLossStreams || review.Rollout.State != "running" {
+			t.Errorf("%d open calls, %d closed as lost with %d charges, canary %s", review.OpenCalls, lostCalls, charged, review.Rollout.State)
+		}
+		// Their spend is only an upper bound, which no promotion may rest on.
+		if reasons := review.Report.Recommendation.Reasons; slices.Contains(reasons, "unsettled_calls") || !slices.Contains(reasons, "incomplete_spend") {
+			t.Errorf("review reasons %v", reasons)
+		}
 	})
 }
 

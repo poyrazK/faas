@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -279,7 +280,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	write.state.tokens--
 	write.state.dailyRequestCount++
 	write.lease = &admissionLease{id: uuid.New(), expiresAt: now.Add(ttl), bindingAppID: bindingAppID,
-		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID}
+		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID, lost: spec.lost}
 	var deadline time.Time
 	if spec.RequireDailyLimit {
 		// Start the search lease after lock waits. Starting the local timer
@@ -469,7 +470,9 @@ type lockedAdmission struct {
 
 // lockAdmissionState creates the state row on first use, locks it, and reads
 // everything admission decides on in one round trip. Expired leases are
-// deleted on the way; the lease totals count only live ones (ADR-991).
+// deleted on the way and hold nothing (ADR-991), except an AI call's whose
+// host died: it frees its slot, and its reservation counts until the call is
+// settled (ADR-20261223121730 amendment 2).
 func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (lockedAdmission, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(`
@@ -519,8 +522,9 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 		    SELECT CASE WHEN $4::boolean THEN clock_timestamp() ELSE $2::timestamptz END AS checked_at
 		), expired AS (
 		    DELETE FROM outbound_admission_leases
-		     WHERE integration_id = $1 AND expires_at <= (SELECT checked_at FROM cutoff) RETURNING lease_id)
-		SELECT (SELECT checked_at FROM cutoff), count(*)::int, COALESCE(min(expires_at), (SELECT checked_at FROM cutoff)),
+		     WHERE integration_id = $1 AND expires_at <= (SELECT checked_at FROM cutoff) AND ai_call IS NULL RETURNING lease_id)
+		SELECT (SELECT checked_at FROM cutoff), (count(*) FILTER (WHERE live))::int,
+		       COALESCE(min(expires_at) FILTER (WHERE live), (SELECT checked_at FROM cutoff)),
 		       -- ADR-1431: a created batch's reservation counts until it settles.
 		       (COALESCE(sum(ai_reserved_tokens), 0) +
 		        (SELECT COALESCE(sum(reserved_tokens), 0) FROM outbound_ai_batches
@@ -532,9 +536,10 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 		        (SELECT COALESCE(sum(reserved_cost_millicents), 0) FROM outbound_ai_batches
 		          WHERE integration_id = $1 AND state <> 'settled'))::bigint,
 		       COALESCE(bool_or(lease_id = (SELECT circuit_probe_lease_id FROM outbound_admission_state
-		                                     WHERE integration_id = $1)), false)
-		  FROM outbound_admission_leases
-		 WHERE integration_id = $1 AND expires_at > (SELECT checked_at FROM cutoff)`, lock.integrationID, lock.now, lock.bindingAppID, lock.search)
+		                                     WHERE integration_id = $1)) FILTER (WHERE live), false)
+		  FROM (SELECT *, expires_at > (SELECT checked_at FROM cutoff) AS live FROM outbound_admission_leases
+		         WHERE integration_id = $1) lease
+		 WHERE live OR ai_call IS NOT NULL`, lock.integrationID, lock.now, lock.bindingAppID, lock.search)
 	if lock.userLimited {
 		queueAIUserState(batch, lock.integrationID, lock.today, lock.endUser)
 	}
@@ -696,6 +701,7 @@ type admissionLease struct {
 	customer     uuid.UUID
 	tags         []string
 	traceID      string
+	lost         *aiLostCall
 }
 
 // admissionWrite is the state an admission persists, and the lease it
@@ -727,6 +733,13 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 	lease := write.lease
 	if lease != nil {
 		var leaseBindingApp, leaseCustomer *uuid.UUID
+		var lostCall []byte
+		if lease.lost != nil {
+			var err error
+			if lostCall, err = json.Marshal(lease.lost); err != nil {
+				return fmt.Errorf("encode the AI call of a lease: %w", err)
+			}
+		}
 		if lease.bindingAppID != uuid.Nil {
 			leaseBindingApp = &lease.bindingAppID
 		}
@@ -736,11 +749,11 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 		batch.Queue(`
 			INSERT INTO outbound_admission_leases
 			    (lease_id, integration_id, expires_at, binding_app_id, ai_reserved_tokens, ai_reserved_cost_millicents, ai_end_user,
-			     ai_tags, ai_trace_id, ai_platform_tenant_id)
+			     ai_tags, ai_trace_id, ai_platform_tenant_id, ai_call)
 			VALUES ($1, $2, CASE WHEN $11::bigint > 0 THEN clock_timestamp() + $11 * interval '1 microsecond'
 			                     ELSE $3::timestamptz END,
-			        $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10)`, lease.id, write.integrationID, lease.expiresAt,
-			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer, lease.searchTTL.Microseconds())
+			        $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10, $12)`, lease.id, write.integrationID, lease.expiresAt,
+			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer, lease.searchTTL.Microseconds(), lostCall)
 		if lease.bindingAppID != uuid.Nil {
 			batch.Queue(`UPDATE outbound_app_binding_usage
 				SET daily_request_count = daily_request_count + 1, minute_request_count = minute_request_count + 1
@@ -1131,7 +1144,8 @@ func (b *PostgresBackend) Release(ctx context.Context, integrationID, leaseID st
 }
 
 // RenewLease moves a live lease's expiry to ttl from now (ADR
-// 20261027132936). An expired or released lease stays gone.
+// 20261027132936). An expired or released lease stays gone, except an AI
+// call's: until it is settled its host may still be running it.
 func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID string, ttl time.Duration) error {
 	integrationUUID, err := uuid.Parse(integrationID)
 	if err != nil {
@@ -1143,7 +1157,7 @@ func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID
 	}
 	_, err = b.pool.Exec(ctx, `
 		UPDATE outbound_admission_leases SET expires_at = now() + make_interval(secs => $3)
-		 WHERE integration_id = $1 AND lease_id = $2 AND expires_at > now()`,
+		 WHERE integration_id = $1 AND lease_id = $2 AND (expires_at > now() OR ai_call IS NOT NULL)`,
 		integrationUUID, leaseUUID, ttl.Seconds())
 	return err
 }

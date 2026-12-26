@@ -692,6 +692,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if integration.Supplied != nil {
 		spec.SupplierID = integration.Supplied.SupplierID
 	}
+	if aiPlan != nil && aiPlan.endpoint.billable() && batch == nil && realtime == realtimeNone {
+		spec.lost = newAILostCall(r.Context(), integration, appID, callerInstance, taskTrace).reserving(reserve, aiPlan.facts.model)
+	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
 		decision, err = h.admitWithOutputCap(w, r, spec, decision, integration, aiPlan, aiReq)
@@ -935,6 +938,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session holds its in-flight slot until it ends, so its lease is
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
+		spec.lost = newAILostCall(ctx, integration, appID, callerInstance, "")
+		spec.lost.Session = decision.LeaseID
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
 			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
@@ -1539,6 +1544,7 @@ func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spe
 		return refused, nil
 	}
 	spec.AIReservedTokens, spec.AIReservedCostMillicents = plan.reserve.tokens, plan.reserve.cost
+	spec.lost = spec.lost.reserving(plan.reserve, plan.facts.model)
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && decision.Granted {
 		// writeProblem drops it again if the call ends before the provider

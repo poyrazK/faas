@@ -4562,6 +4562,15 @@ const (
 	OutboundAICallMaxSeconds       = 1800
 	OutboundAIStreamIdleSeconds    = 600
 	OutboundAILeaseRenewMinSeconds = 15
+	// Calls of a lost gateway host (ADR-20261223121730 amendment 2): every
+	// SweepSeconds, up to Batch billable calls whose lease expired
+	// GraceSeconds ago settle at their reservation. The grace lets a host
+	// that is only slow finish. One that cannot be settled stops counting
+	// against the caps after GiveUpSeconds.
+	OutboundAILostCallSweepSeconds  = 30
+	OutboundAILostCallGraceSeconds  = 60
+	OutboundAILostCallGiveUpSeconds = 3600
+	OutboundAILostCallBatch         = 200
 	// OutboundAIPublicHeaderTimeoutSeconds caps the wait for response
 	// headers of a call through the AI gateway's public host, which runs
 	// behind Cloudflare's 100-second wait for an origin's response, so the

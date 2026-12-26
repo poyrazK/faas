@@ -374,24 +374,20 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "unavailable")
 		return
 	}
-	caller := appID
+	caller := aiUsageCaller(ctx, appID)
 	replay, replaying := replayPrincipalFromContext(ctx)
 	internal, isInternal := internalPrincipalFromContext(ctx)
 	switch {
 	case isInternal:
-		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = internal.outcome
 		}
 	case replaying:
-		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = replay.outcome
 		}
-	case caller == "":
-		caller = AIUsageCallerRuns
 	}
 	instanceID := ""
 	if caller == appID {

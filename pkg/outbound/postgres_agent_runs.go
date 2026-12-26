@@ -98,6 +98,12 @@ func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused b
 	return nil
 }
 
+// unsettledRunReservation is true for a reservation whose call is still to be
+// settled from its lease because its host died (ADR-20261223121730
+// amendment 2).
+const unsettledRunReservation = `EXISTS (SELECT 1 FROM outbound_admission_leases lease
+				 WHERE lease.lease_id::text = agent_run_ai_reservations.lease_id AND lease.ai_call IS NOT NULL)`
+
 // ReserveAgentRunSpend serializes the run's calls on its spend row, drops
 // reservations that lapsed, and holds reserve if it fits under budget. A
 // refusal says what is left and how much of it is held.
@@ -117,10 +123,10 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 		var held int64
 		if err := tx.QueryRow(ctx, `
 			WITH lapsed AS (
-				DELETE FROM agent_run_ai_reservations WHERE run_id = $1::uuid AND expires_at <= clock_timestamp()
+				DELETE FROM agent_run_ai_reservations WHERE run_id = $1::uuid AND expires_at <= clock_timestamp() AND NOT `+unsettledRunReservation+`
 			)
 			SELECT coalesce(sum(reserved_millicents), 0)::bigint FROM agent_run_ai_reservations
-			 WHERE run_id = $1::uuid AND expires_at > clock_timestamp()`, runID).Scan(&held); err != nil {
+			 WHERE run_id = $1::uuid AND (expires_at > clock_timestamp() OR `+unsettledRunReservation+`)`, runID).Scan(&held); err != nil {
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
 		fits := spent < budget && spent+held+reserve <= budget
@@ -146,7 +152,8 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 }
 
 // SettleAgentRunSpend adds the call's cost and drops its reservation in one
-// statement. The handler settles each call once.
+// statement. The handler settles each call once, before its usage; a call
+// already settled from its lease, as a lost host's, is not added again.
 func (a *PostgresAgentRuns) SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error {
 	if _, err := uuid.Parse(runID); err != nil || cost < 0 {
 		return fmt.Errorf("settle agent run spend: invalid run or cost")
@@ -155,7 +162,8 @@ func (a *PostgresAgentRuns) SettleAgentRunSpend(ctx context.Context, runID, leas
 		WITH released AS (DELETE FROM agent_run_ai_reservations WHERE lease_id = $2)
 		UPDATE agent_run_ai_spend
 		   SET spent_millicents = spent_millicents + $3, calls = calls + 1, updated_at = now()
-		 WHERE run_id = $1::uuid`, runID, leaseID, cost)
+		 WHERE run_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM outbound_ai_settlements WHERE lease_id = $4::uuid)`,
+		runID, leaseID, cost, taskUUID(leaseID))
 	if err != nil {
 		return fmt.Errorf("settle agent run spend: %w", err)
 	}

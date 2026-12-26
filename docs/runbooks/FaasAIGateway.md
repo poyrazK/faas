@@ -344,12 +344,16 @@ provider's and the settlement panel during rollout step 1.
 `pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
 Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
 wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
-Amendment 1. After a crash of outboundd (not a planned stop):
+Amendments 1 and 2. After a crash of outboundd (not a planned stop):
 
-- compare the provider's bill with the usage of that hour: calls cut off by the
-  crash are not in the usage or the caps;
-- look for running canaries whose review says `unsettled_calls`: they cannot be
-  promoted, so stop them and launch new ones.
+- the calls it cut off settle at their reservation one to two minutes after
+  their leases expire. outboundd logs "settled AI calls of a lost gateway host",
+  and `outbound_ai_usage_record_events_total{event="lost"}` counts them. The
+  provider's bill for that hour can be lower than the usage;
+- `event="lost_dropped"` means a call could not be settled for an hour and is
+  missing from the usage. The log line before it says why;
+- a running canary whose review says `incomplete_spend` lost a call of a
+  measured task. It cannot be promoted, so stop it and launch a new one.
 
 `TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
 directly, through the gateway, and as canary tasks (enroll, call, outcome):

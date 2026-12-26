@@ -351,6 +351,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("outboundd: loaded the previous generation's caches", "responses", loaded)
 	}
 	go runAIUsagePrune(ctx, backend, log)
+	// ADR-20261223121730 amendment 2: calls of a gateway host that died are
+	// settled from their leases.
+	lostCallWorker := &outbound.AILostCallWorker{Backend: backend, Metrics: outboundMetrics, Log: log}
+	go lostCallWorker.Run(ctx)
 	// ADR-997: replays recorded by apid run through this daemon's handler.
 	replayWorker := &outbound.AIReplayWorker{Store: backend, Handler: handler, Log: log}
 	go replayWorker.Run(ctx)

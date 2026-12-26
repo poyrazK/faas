@@ -57,6 +57,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL,
 			traffic_percent integer NOT NULL, rollout_state text NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz,
 			rootfs_key text NOT NULL DEFAULT '');
+		-- ADR-20261223121730 amendment 2: a lost call's reservation is held until it settles.
+		CREATE TABLE outbound_admission_leases (lease_id uuid PRIMARY KEY, ai_call jsonb);
+		CREATE TABLE outbound_ai_settlements (lease_id uuid PRIMARY KEY);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');`); err != nil {
 		t.Fatal(err)
 	}
