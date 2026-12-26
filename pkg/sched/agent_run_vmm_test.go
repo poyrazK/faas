@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -75,6 +78,33 @@ func agentRunClient(t *testing.T, fake *agentRunVmmd) *sched.VMMClient {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return sched.NewVMMClient(conn)
+}
+
+// A run sent while vmmd restarts waits for it: failing at once would use up
+// the run's one restart before any VM booted.
+func TestVMMClientRunAgentWaitsForARestartingVmmd(t *testing.T) {
+	srv := grpc.NewServer()
+	vmmdpb.RegisterVmmdServer(srv, &agentRunVmmd{result: agentrunproto.Result{Status: agentrunproto.StatusSucceeded}})
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
+	var dials atomic.Int32
+	conn, err := grpc.NewClient("passthrough://bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 10 * time.Millisecond, Multiplier: 1, MaxDelay: 10 * time.Millisecond}}),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			if dials.Add(1) <= 3 {
+				return nil, errors.New("connection refused")
+			}
+			return lis.Dial()
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	result, err := sched.NewVMMClient(conn).RunAgent(t.Context(), sched.AgentRunSpec{Plan: api.PlanPro}, agentRunRequest(), sched.AgentRunHooks{}, nil)
+	if err != nil || result.Status != agentrunproto.StatusSucceeded || dials.Load() != 4 {
+		t.Fatalf("result %+v after %d dials, %v", result, dials.Load(), err)
+	}
 }
 
 func agentRunRequest() agentrunproto.Request {
