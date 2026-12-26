@@ -11073,6 +11073,7 @@ func defaultProxy(addr string, cap int64) http.Handler {
 	p.Director = func(req *http.Request) { //nolint:staticcheck // SA1019: supported API; Rewrite migration needs guest-contract qualification.
 		director(req)
 		req.Header.Del(apihostingreceipt.PlatformSmokeTokenHeader)
+		req.Header.Del(apihostingreceipt.PlatformMCPContractHeader)
 		req.Header.Del(apihostingreceipt.PlatformSmokeDeploymentHeader)
 		req.Header.Del(apihostingreceipt.ServedResponseHeader)
 	}

@@ -46,6 +46,8 @@ type Record struct {
 	SandboxID string  `json:"sandbox_id"`
 	At        int64   `json:"at_ms"`
 	Entries   []Entry `json:"entries"`
+	// Dirs are the empty directories.
+	Dirs []string `json:"dirs,omitempty"`
 	// Unknown are files whose state then is not known, and UnknownDirs the
 	// directories that may have held more than is listed: a fork's programs
 	// ran before its guest looked.
@@ -244,13 +246,13 @@ func (d *recordDecoder) record() error {
 			return item()
 		})
 	}
-	paths := func(to *[]string, dirs bool) error {
+	paths := func(to *[]string, valid func(string) bool) error {
 		return list(func() error {
 			var p string
 			if err := d.dec.Decode(&p); err != nil {
 				return err
 			}
-			if ValidPath(p) || dirs && p == "." {
+			if valid(p) {
 				*to = append(*to, p)
 			}
 			return nil
@@ -276,9 +278,11 @@ func (d *recordDecoder) record() error {
 				return nil
 			})
 		case "unknown":
-			return paths(&r.Unknown, false)
+			return paths(&r.Unknown, ValidPath)
+		case "dirs":
+			return paths(&r.Dirs, func(p string) bool { return SyncableRemoteDir(p, nil) })
 		case "unknown_dirs":
-			return paths(&r.UnknownDirs, true)
+			return paths(&r.UnknownDirs, func(p string) bool { return p == "." || ValidPath(p) })
 		}
 		return d.skip()
 	})
@@ -289,8 +293,8 @@ func (d *recordDecoder) record() error {
 }
 
 // KeepForkPoints is points, the newest first, cut to what a sandbox keeps:
-// three of one session (a fork's own and two marks), so that marks made at every fork do not push out where
-// the session itself came from.
+// three of one session (a fork's own and two marks), so that marks made at
+// every fork do not push out where the session itself came from.
 func KeepForkPoints(points []Record) []Record {
 	var out []Record
 	of := map[string]int{}

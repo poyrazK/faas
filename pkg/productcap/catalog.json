@@ -248,6 +248,7 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents export",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
