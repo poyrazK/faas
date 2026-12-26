@@ -105,7 +105,6 @@ func TestCreateBrowserRun(t *testing.T) {
 		id, extra, code string
 		off             func()
 	}{
-		"screenshots":         {id: "sbx-web", extra: `,"view":"screenshots"`, code: api.CodeSandboxUnsupported},
 		"an unknown view":     {id: "sbx-web", extra: `,"view":"html"`, code: api.CodeValidation},
 		"an unknown confirm":  {id: "sbx-web", extra: `,"confirm":"maybe"`, code: api.CodeValidation},
 		"a view on a desktop": {id: "sbx-desk", extra: `,"view":"text"`, code: api.CodeValidation},
@@ -201,7 +200,6 @@ func TestOneCallBrowserRunRefusals(t *testing.T) {
 		"no start_url":        {code: api.CodeValidation},
 		"a private start_url": {extra: `,"start_url":"http://10.0.0.1/"`, code: api.CodeValidation},
 		"no network":          {extra: start + `,"network":{"mode":"none"}`, code: api.CodeValidation},
-		"screenshots":         {extra: start + `,"view":"screenshots"`, code: api.CodeSandboxUnsupported},
 		"a lifetime too long": {extra: start + `,"lifetime_s":99999999`, code: api.CodeAgentLimit},
 		"too many active runs": {extra: start, code: api.CodeAgentLimit, setup: func(_ *fixture, s *runFakeStore) {
 			s.oneCallErr = fmt.Errorf("create the session's run: %w", &agentstore.SandboxDesktopRunsBusyError{Active: 5})

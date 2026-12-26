@@ -707,6 +707,10 @@
     session = data;
     homeURL = data.home_url || "";
     accent(data.accent_color);
+    // Another seller's link can open in the same tab.
+    $("logo").hidden = true;
+    $("logo").onload = null;
+    $("logo").removeAttribute("src");
     if (data.has_logo) {
       $("logo").onload = () => ($("logo").hidden = false);
       $("logo").src = base + "/self/logo";
@@ -720,6 +724,8 @@
 
   // accent colors the buttons, with text that stays readable on it.
   function accent(color) {
+    document.documentElement.style.removeProperty("--accent");
+    document.documentElement.style.removeProperty("--on-accent");
     if (!/^#[0-9a-f]{6}$/.test(color || "")) return;
     const [r, g, b] = [1, 3, 5].map((i) => {
       const c = parseInt(color.slice(i, i + 2), 16) / 255;

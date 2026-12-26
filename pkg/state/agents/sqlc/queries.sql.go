@@ -6745,10 +6745,11 @@ func (q *Queries) CompleteObjectImportBatch(ctx context.Context, db DBTX, arg Co
 
 const completeSandboxBrowserRecordingSegment = `-- name: CompleteSandboxBrowserRecordingSegment :one
 WITH seg AS (
-  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text
-   WHERE g.recording_id=$4::text::uuid AND g.n=$5::integer AND g.state='pending'
+  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text,
+    sealed=$4::boolean
+   WHERE g.recording_id=$5::text::uuid AND g.n=$6::integer AND g.state='pending'
      AND g.reserved_bytes >= $1::bigint
-     AND g.created_at >= now()-make_interval(secs=>$6::double precision)
+     AND g.created_at >= now()-make_interval(secs=>$7::double precision)
   RETURNING g.recording_id, g.end_ms, g.frames
 )
 UPDATE sandbox_browser_recordings r SET bytes=r.bytes+$1::bigint, frames=r.frames+seg.frames,
@@ -6761,6 +6762,7 @@ type CompleteSandboxBrowserRecordingSegmentParams struct {
 	Bytes             int64
 	Truncated         bool
 	Sha256            string
+	Sealed            bool
 	RecordingID       string
 	N                 int32
 	PendingTtlSeconds float64
@@ -6772,6 +6774,7 @@ func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db
 		arg.Bytes,
 		arg.Truncated,
 		arg.Sha256,
+		arg.Sealed,
 		arg.RecordingID,
 		arg.N,
 		arg.PendingTtlSeconds,
@@ -12603,8 +12606,9 @@ func (q *Queries) GetSandboxAction(ctx context.Context, db DBTX, arg GetSandboxA
 
 const getSandboxBrowserRecording = `-- name: GetSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.max_bytes, r.bytes, r.frames, r.duration_ms, r.truncated,
-  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r
+  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  sb.record_recipient, sb.record_key_sealed
+  FROM sandbox_browser_recordings r LEFT JOIN sandbox_sessions sb ON sb.id=r.sandbox_id
  WHERE r.sandbox_id=$1::text::uuid AND r.account_id=$2::text::uuid
 `
 
@@ -12626,6 +12630,8 @@ type GetSandboxBrowserRecordingRow struct {
 	EndedAt         pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
 	DeleteRequested bool
+	RecordRecipient pgtype.Text
+	RecordKeySealed []byte
 }
 
 func (q *Queries) GetSandboxBrowserRecording(ctx context.Context, db DBTX, arg GetSandboxBrowserRecordingParams) (GetSandboxBrowserRecordingRow, error) {
@@ -12644,6 +12650,8 @@ func (q *Queries) GetSandboxBrowserRecording(ctx context.Context, db DBTX, arg G
 		&i.EndedAt,
 		&i.ExpiresAt,
 		&i.DeleteRequested,
+		&i.RecordRecipient,
+		&i.RecordKeySealed,
 	)
 	return i, err
 }
@@ -20309,7 +20317,7 @@ func (q *Queries) ListSandboxBrowserRecordingSegmentKeys(ctx context.Context, db
 }
 
 const listSandboxBrowserRecordingSegments = `-- name: ListSandboxBrowserRecordingSegments :many
-SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_recording_segments
+SELECT n, bytes, start_ms, end_ms, frames, storage_key, sealed FROM sandbox_browser_recording_segments
  WHERE recording_id=$1::text::uuid AND state='stored' ORDER BY n
 `
 
@@ -20320,6 +20328,7 @@ type ListSandboxBrowserRecordingSegmentsRow struct {
 	EndMs      int64
 	Frames     int32
 	StorageKey string
+	Sealed     bool
 }
 
 func (q *Queries) ListSandboxBrowserRecordingSegments(ctx context.Context, db DBTX, recordingID string) ([]ListSandboxBrowserRecordingSegmentsRow, error) {
@@ -20338,6 +20347,7 @@ func (q *Queries) ListSandboxBrowserRecordingSegments(ctx context.Context, db DB
 			&i.EndMs,
 			&i.Frames,
 			&i.StorageKey,
+			&i.Sealed,
 		); err != nil {
 			return nil, err
 		}
@@ -23236,8 +23246,9 @@ func (q *Queries) LockSandboxBrowserProfile(ctx context.Context, db DBTX, arg Lo
 
 const lockSandboxBrowserRecording = `-- name: LockSandboxBrowserRecording :one
 SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
-  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
-  FROM sandbox_browser_recordings r WHERE r.sandbox_id=$1::text::uuid FOR UPDATE
+  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested,
+  coalesce((SELECT sb.record_recipient FROM sandbox_sessions sb WHERE sb.id = r.sandbox_id), '')::text AS recipient
+  FROM sandbox_browser_recordings r WHERE r.sandbox_id=$1::text::uuid FOR UPDATE OF r
 `
 
 type LockSandboxBrowserRecordingRow struct {
@@ -23247,6 +23258,7 @@ type LockSandboxBrowserRecordingRow struct {
 	MaxBytes        int64
 	Bytes           int64
 	DeleteRequested bool
+	Recipient       string
 }
 
 func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sandboxID string) (LockSandboxBrowserRecordingRow, error) {
@@ -23259,6 +23271,7 @@ func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sand
 		&i.MaxBytes,
 		&i.Bytes,
 		&i.DeleteRequested,
+		&i.Recipient,
 	)
 	return i, err
 }
@@ -24792,6 +24805,7 @@ UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=$1::text,
   expires_at=now()+make_interval(secs=>$2::integer)
  FROM platform_tenants t
  WHERE p.link_sha256=$3::text AND p.expires_at>now()
+ AND ($4::text IS NULL OR p.account_id=$4::text::uuid)
  AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
  RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
 `
@@ -24800,6 +24814,7 @@ type OpenPageLinkParams struct {
 	SessionSha256 string
 	TtlSec        int32
 	LinkSha256    string
+	AccountID     pgtype.Text
 }
 
 type OpenPageLinkRow struct {
@@ -24812,9 +24827,15 @@ type OpenPageLinkRow struct {
 	ExpiresAt  pgtype.Timestamptz
 }
 
-// The link becomes the session in one statement, so it works once.
+// The link becomes the session in one statement, so it works once. With an
+// account, only its own links open; another's stays as it was.
 func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkParams) (OpenPageLinkRow, error) {
-	row := db.QueryRow(ctx, openPageLink, arg.SessionSha256, arg.TtlSec, arg.LinkSha256)
+	row := db.QueryRow(ctx, openPageLink,
+		arg.SessionSha256,
+		arg.TtlSec,
+		arg.LinkSha256,
+		arg.AccountID,
+	)
 	var i OpenPageLinkRow
 	err := row.Scan(
 		&i.ID,
@@ -28923,7 +28944,8 @@ func (q *Queries) RestartAgentRun(ctx context.Context, db DBTX, arg RestartAgent
 }
 
 const resumeCustomerSchedule = `-- name: ResumeCustomerSchedule :execrows
-UPDATE agent_customer_schedules SET state='active', paused_reason='', last_refusal='', refusals=0, failures=0, lease_until=NULL,
+UPDATE agent_customer_schedules s SET state='active', paused_reason='', last_refusal='', refusals=0, failures=0, lease_until=NULL,
+  last_run_id=(SELECT r.id FROM agent_runs r WHERE r.id=s.last_run_id AND r.finished_at IS NULL),
   due_at=$1::timestamptz, next_at=$1::timestamptz, updated_at=now()
  WHERE id=$2::text::uuid AND account_id=$3::text::uuid AND tenant_id=$4::text::uuid AND state='paused'
 `
@@ -28935,6 +28957,8 @@ type ResumeCustomerScheduleParams struct {
 	TenantID  string
 }
 
+// A finished last run is forgotten, or its failure would count again. One that
+// still runs stays, so the next does not overlap it.
 func (q *Queries) ResumeCustomerSchedule(ctx context.Context, db DBTX, arg ResumeCustomerScheduleParams) (int64, error) {
 	result, err := db.Exec(ctx, resumeCustomerSchedule,
 		arg.DueAt,
@@ -30145,7 +30169,7 @@ func (q *Queries) SandboxDesktopRunSteps(ctx context.Context, db DBTX, runID str
 
 const sandboxDesktopRunsToAct = `-- name: SandboxDesktopRunsToAct :many
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY($1::text[]::uuid[])
@@ -30162,6 +30186,7 @@ type SandboxDesktopRunsToActRow struct {
 	MaxSteps    int32
 	HelpReason  string
 	HelpAskedAt pgtype.Timestamptz
+	View        string
 	Content     []byte
 	Results     []byte
 }
@@ -30186,6 +30211,7 @@ func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionI
 			&i.MaxSteps,
 			&i.HelpReason,
 			&i.HelpAskedAt,
+			&i.View,
 			&i.Content,
 			&i.Results,
 		); err != nil {
@@ -32608,12 +32634,21 @@ func (q *Queries) SetSandboxSessionNetworkLive(ctx context.Context, db DBTX, arg
 
 const setSandboxSessionRecord = `-- name: SetSandboxSessionRecord :exec
 
-UPDATE sandbox_sessions SET record=true WHERE id=$1::text::uuid
+UPDATE sandbox_sessions SET record=true, record_recipient=$1::text, record_key_sealed=$2::bytea
+ WHERE id=$3::text::uuid
 `
 
+type SetSandboxSessionRecordParams struct {
+	Recipient pgtype.Text
+	KeySealed []byte
+	SessionID string
+}
+
 // ADR-20261201081510: browser session recordings.
-func (q *Queries) SetSandboxSessionRecord(ctx context.Context, db DBTX, sessionID string) error {
-	_, err := db.Exec(ctx, setSandboxSessionRecord, sessionID)
+// key_sealed and recipient are the session's recording key
+// (ADR-20261201081510 amendment 1), NULL when recordings are not encrypted.
+func (q *Queries) SetSandboxSessionRecord(ctx context.Context, db DBTX, arg SetSandboxSessionRecordParams) error {
+	_, err := db.Exec(ctx, setSandboxSessionRecord, arg.Recipient, arg.KeySealed, arg.SessionID)
 	return err
 }
 

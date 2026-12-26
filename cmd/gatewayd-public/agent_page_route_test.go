@@ -46,9 +46,19 @@ func TestControlPlaneProxyServesAgentPageHosts(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		return rec
 	}
-	if body := call("agents.acme.com", "/").Body.String(); body != "app" {
-		t.Fatalf("before the hosts are known = %q", body)
+	// Until the hosts are known no app gets a page's session or paths, and
+	// everything else goes on.
+	reader.err = errors.New("database starting")
+	proxy.agentPages.refresh(t.Context())
+	if rec := call("agents.acme.com", "/"); rec.Code != http.StatusServiceUnavailable || got != nil {
+		t.Fatalf("before the hosts are known = %d %q", rec.Code, rec.Body)
 	}
+	plain := httptest.NewRecorder()
+	handler.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "http://www.acme.com/", nil))
+	if plain.Body.String() != "app" {
+		t.Fatalf("an app before the hosts are known = %d %q", plain.Code, plain.Body)
+	}
+	reader.err = nil
 	proxy.agentPages.refresh(t.Context())
 	reader.err = errors.New("database gone")
 	proxy.agentPages.refresh(t.Context()) // the last set stands
@@ -83,6 +93,16 @@ func TestControlPlaneProxyServesAgentPageHosts(t *testing.T) {
 		}
 		if cookies := rec.Header().Values("Set-Cookie"); len(cookies) != 1 || !strings.HasPrefix(cookies[0], "__Host-gregale_agents=") {
 			t.Errorf("%s%s set %q", tc.host, tc.path, cookies)
+		}
+	}
+	// Handlers in front of the proxy, such as public bucket files, never see
+	// a page host.
+	root := proxy.agentPageFirst(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("bucket")) }))
+	for target, want := range map[string]int{"http://agents.acme.com/assets/x.html": http.StatusNotFound, "http://www.acme.com/assets/x.html": http.StatusOK} {
+		rec := httptest.NewRecorder()
+		root.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != want || (rec.Body.String() == "bucket") != (want == http.StatusOK) {
+			t.Errorf("%s = %d %q", target, rec.Code, rec.Body)
 		}
 	}
 	// A compute edge runs no API and passes the request on as it came.

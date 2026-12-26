@@ -58,7 +58,7 @@ your agents**.
 | `SELLER_API_KEY` | A Gregale API key with `deploy:write` |
 | `CUSTOMERS` | JSON object: customer name to platform tenant ID |
 | `DEMO_PASSWORD` | Password of the demo sign-in; nobody can sign in without it |
-| `SELLER_NAME` | Your name, as the page shows it |
+| `SELLER_NAME` | Your name on this site and the page; leave it out to use the name from `page set` |
 | `CUSTOMER_KEYS` | `1` when the offer uses `--model-key customer`, so the page can store the key |
 | `CUSTOMER_ACCOUNTS` | `1` when the offer uses `--connect`, so the customer can connect that account on the page |
 | `GREGALE_API_URL` | The Gregale API; defaults to `https://api.gregale.dev` |

@@ -32,7 +32,7 @@ export function customerOf(req, { customers, password }) {
 
 const escapeHTML = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function createApp({ gregale, customers, password, sellerName = "Example Seller", customerKeys = false, customerAccounts = false, log = console }) {
+export function createApp({ gregale, customers, password, sellerName, customerKeys = false, customerAccounts = false, log = console }) {
   const scopes = ["platform_tenant:agents:run", "platform_tenant:agents:approve"];
   if (customerKeys) scopes.push("platform_tenant:agents:keys");
   if (customerAccounts) scopes.push("platform_tenant:agents:connect");
@@ -50,7 +50,7 @@ export function createApp({ gregale, customers, password, sellerName = "Example 
     const customer = customerOf(req, { customers, password });
     if (!customer) return send(res, 401, "Sign in", { "www-authenticate": 'Basic realm="customer", charset="UTF-8"' });
     if (path === "/") {
-      return send(res, 200, `<!doctype html><title>${escapeHTML(sellerName)}</title><h1>Hello ${escapeHTML(customer.name)}</h1>
+      return send(res, 200, `<!doctype html><title>${escapeHTML(sellerName ?? "Example Seller")}</title><h1>Hello ${escapeHTML(customer.name)}</h1>
 <form method="post" action="/agents"><button>Open your agents</button></form>`);
     }
     try {

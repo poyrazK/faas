@@ -266,18 +266,14 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 	secret := pageSecret()
 	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
 	if validPageSecret(body.Link) {
-		session, err = store.OpenPageLink(r.Context(), body.Link, secret, api.AgentCustomerSessionTTLSec*time.Second)
+		session, err = store.OpenPageLink(r.Context(), body.Link, secret, owner, api.AgentCustomerSessionTTLSec*time.Second)
 	}
 	if errors.Is(err, agentstore.ErrPageSession) {
-		pageEnded(w, "this link was already used or has expired; ask for a new one where you got it")
+		pageEnded(w, "this link was already used, has expired, or belongs to another page; open it as you got it, or ask for a new one")
 		return
 	}
 	if err != nil {
 		s.pageFailed(w, "agent_page.open", err)
-		return
-	}
-	if owner != "" && owner != session.AccountID {
-		pageEnded(w, "this link belongs to another page; open it as you got it")
 		return
 	}
 	s.Host.Audit(r.Context(), "agent_page.opened", session.AccountID, map[string]any{"tenant_id": session.TenantID, "session_id": session.ID,

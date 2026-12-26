@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,7 +49,7 @@ type Store interface {
 	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
 	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
 	CreatePageLink(ctx context.Context, accountID, tenantID string, link agentstore.PageLink) (time.Time, error)
-	OpenPageLink(ctx context.Context, link, session string, ttl time.Duration) (agentstore.PageSession, error)
+	OpenPageLink(ctx context.Context, link, session, accountID string, ttl time.Duration) (agentstore.PageSession, error)
 	PageSession(ctx context.Context, session string) (agentstore.PageSession, error)
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
@@ -153,6 +154,9 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 	spec := agentstore.OfferSpec{Title: strings.TrimSpace(body.Title), Description: strings.TrimSpace(body.Description), PricingModel: body.Pricing.Model}
 	if n := utf8.RuneCountInString(spec.Title); n < 1 || n > offerTitleMax {
 		return spec, api.ErrValidation(fmt.Sprintf("title must be 1 to %d characters", offerTitleMax))
+	}
+	if strings.ContainsFunc(spec.Title, unicode.IsControl) {
+		return spec, api.ErrValidation("title must be one line of text")
 	}
 	if utf8.RuneCountInString(spec.Description) > offerDescriptionMax {
 		return spec, api.ErrValidation(fmt.Sprintf("description must be at most %d characters", offerDescriptionMax))

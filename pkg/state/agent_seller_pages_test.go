@@ -53,6 +53,11 @@ func TestPgAgentSellerPages(t *testing.T) {
 	if page, err := s.AgentSellerPage(ctx, account.ID); err != nil || page.DomainLive {
 		t.Fatalf("page on a domain no longer verified = %+v, %v", page, err)
 	}
+	// The rest of the page can still change, and the domain stays dead.
+	if page, err := s.PutAgentSellerPage(ctx, account.ID, state.AgentSellerPage{SellerName: "Acme", Domain: "agents.acme.example"}); err != nil || page.DomainLive || page.Domain == "" {
+		t.Fatalf("change a page on such a domain = %+v, %v", page, err)
+	}
+	hosts("", map[string]string{})
 	if _, err := pool.Exec(ctx, `DELETE FROM custom_domains WHERE domain = 'agents.acme.example'`); err != nil {
 		t.Fatal(err)
 	}

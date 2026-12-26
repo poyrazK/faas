@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,11 @@ func (s *PgStore) PutAgentSellerPage(ctx context.Context, accountID string, page
 		params := sqlc.PutAgentSellerPageParams{AccountID: account, SellerName: page.SellerName, HomeUrl: page.HomeURL, AccentColor: page.AccentColor}
 		if page.Domain != "" {
 			domain, err := q.AgentPageDomainOwned(ctx, tx, sqlc.AgentPageDomainOwnedParams{Domain: page.Domain, AccountID: account})
+			if errors.Is(err, pgx.ErrNoRows) {
+				// The page may keep a domain that is no longer verified: it is
+				// not served there, and the rest can still change.
+				domain, err = keptAgentPageDomain(ctx, q, tx, account, page.Domain)
+			}
 			if err != nil {
 				return mapErr(err)
 			}
@@ -85,6 +91,17 @@ func (s *PgStore) PutAgentSellerPage(ctx context.Context, accountID string, page
 		return AgentSellerPage{}, fmt.Errorf("save the agents page: %w", err)
 	}
 	return s.AgentSellerPage(ctx, accountID)
+}
+
+func keptAgentPageDomain(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, account pgtype.UUID, domain string) (string, error) {
+	current, err := q.GetAgentSellerPage(ctx, tx, account)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(current.Domain, domain) {
+		return "", pgx.ErrNoRows
+	}
+	return current.Domain, nil
 }
 
 func (s *PgStore) PutAgentSellerPageLogo(ctx context.Context, accountID string, logo []byte, contentType string) error {

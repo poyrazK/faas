@@ -604,6 +604,9 @@ per agent and for life. A new price or a new revision gives no new ones.
   no included run. A run that would not be charged gives its place back.
 - The agent must still be in the customer's plan. To offer a trial without a
   paid plan, list the agent in the free plan.
+- A meterd from before this amendment does not read `trial` and would charge
+  such a run. No release with `agent-offers` on has run one, so turn it on for
+  an account only once every meterd runs a release with this amendment.
 
 **Connected accounts.** An offer names the accounts its agent works on:
 `connections: [{provider, scopes}]`, at most `AgentOfferConnectionsMax`, and

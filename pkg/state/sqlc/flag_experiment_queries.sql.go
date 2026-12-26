@@ -110,16 +110,18 @@ func (q *Queries) AddFlagEventName(ctx context.Context, db DBTX, arg AddFlagEven
 
 const addFlagEventUsage = `-- name: AddFlagEventUsage :one
 UPDATE flag_event_usage
-SET accepted = accepted + $1::bigint, dropped = dropped + $2::bigint
-WHERE account_id = $3::uuid AND month = $4::date
+SET accepted = accepted + $1::bigint, dropped = dropped + $2::bigint,
+    accepted_anonymous = accepted_anonymous + $3::bigint
+WHERE account_id = $4::uuid AND month = $5::date
 RETURNING accepted, dropped
 `
 
 type AddFlagEventUsageParams struct {
-	Accepted  int64
-	Dropped   int64
-	AccountID pgtype.UUID
-	Month     pgtype.Date
+	Accepted          int64
+	Dropped           int64
+	AcceptedAnonymous int64
+	AccountID         pgtype.UUID
+	Month             pgtype.Date
 }
 
 type AddFlagEventUsageRow struct {
@@ -131,6 +133,7 @@ func (q *Queries) AddFlagEventUsage(ctx context.Context, db DBTX, arg AddFlagEve
 	row := db.QueryRow(ctx, addFlagEventUsage,
 		arg.Accepted,
 		arg.Dropped,
+		arg.AcceptedAnonymous,
 		arg.AccountID,
 		arg.Month,
 	)
@@ -2091,7 +2094,7 @@ func (q *Queries) ListRunningFlagExperiments(ctx context.Context, db DBTX, arg L
 }
 
 const lockFlagEventUsage = `-- name: LockFlagEventUsage :one
-SELECT accepted, dropped FROM flag_event_usage
+SELECT accepted, accepted_anonymous FROM flag_event_usage
 WHERE account_id = $1::uuid AND month = $2::date
 FOR UPDATE
 `
@@ -2102,14 +2105,14 @@ type LockFlagEventUsageParams struct {
 }
 
 type LockFlagEventUsageRow struct {
-	Accepted int64
-	Dropped  int64
+	Accepted          int64
+	AcceptedAnonymous int64
 }
 
 func (q *Queries) LockFlagEventUsage(ctx context.Context, db DBTX, arg LockFlagEventUsageParams) (LockFlagEventUsageRow, error) {
 	row := db.QueryRow(ctx, lockFlagEventUsage, arg.AccountID, arg.Month)
 	var i LockFlagEventUsageRow
-	err := row.Scan(&i.Accepted, &i.Dropped)
+	err := row.Scan(&i.Accepted, &i.AcceptedAnonymous)
 	return i, err
 }
 

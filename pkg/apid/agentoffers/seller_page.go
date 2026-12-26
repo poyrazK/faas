@@ -99,8 +99,8 @@ func sellerPage(body api.AgentSellerPageRequest) (state.AgentSellerPage, *api.Pr
 	if page.AccentColor != "" && !accentColor.MatchString(page.AccentColor) {
 		return page, api.ErrValidation("accent_color must be a color such as #1a73e8")
 	}
-	if len(page.Domain) > 253 {
-		return page, api.ErrValidation("domain must be a hostname")
+	if len(page.Domain) > 253 || state.IsWildcardCustomDomain(page.Domain) {
+		return page, api.ErrValidation("domain must be one hostname, such as agents.example.com, not a wildcard")
 	}
 	if raw := page.HomeURL; raw != "" {
 		u, err := url.Parse(raw)

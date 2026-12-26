@@ -105,6 +105,10 @@ class CreateAlertRuleRequest:
     cron_id: UUID | Unset = UNSET
     """cron_missed_runs rules and failed_invocations rules with failure_source cron only. Watch only this cron;
     omitted watches every cron of the app. The cron must belong to the app."""
+    agent_name: str | Unset = UNSET
+    """agent_run_failures and agent_missed_runs rules only. Watch only this hosted agent. Omitted,
+    agent_run_failures counts the runs of the agents the app declares and of the account's agents that no app
+    declares, and agent_missed_runs reports the app's worst schedule."""
     slo_id: UUID | Unset = UNSET
     """Required for slo_budget_burn (multi-window burn rate; 14.4 is the paging threshold) and
     slo_budget_remaining_pct (percent of the error budget left); names one of this app's SLOs. The rule window_spec
@@ -180,6 +184,8 @@ class CreateAlertRuleRequest:
         if not isinstance(self.cron_id, Unset):
             cron_id = str(self.cron_id)
 
+        agent_name = self.agent_name
+
         slo_id: str | Unset = UNSET
         if not isinstance(self.slo_id, Unset):
             slo_id = str(self.slo_id)
@@ -250,6 +256,8 @@ class CreateAlertRuleRequest:
             field_dict["job_name"] = job_name
         if cron_id is not UNSET:
             field_dict["cron_id"] = cron_id
+        if agent_name is not UNSET:
+            field_dict["agent_name"] = agent_name
         if slo_id is not UNSET:
             field_dict["slo_id"] = slo_id
         if synthetic_check_id is not UNSET:
@@ -341,6 +349,8 @@ class CreateAlertRuleRequest:
         else:
             cron_id = UUID(_cron_id)
 
+        agent_name = d.pop("agent_name", UNSET)
+
         _slo_id = d.pop("slo_id", UNSET)
         slo_id: UUID | Unset
         if isinstance(_slo_id, Unset):
@@ -400,6 +410,7 @@ class CreateAlertRuleRequest:
             log_query=log_query,
             job_name=job_name,
             cron_id=cron_id,
+            agent_name=agent_name,
             slo_id=slo_id,
             synthetic_check_id=synthetic_check_id,
             webhook_url=webhook_url,

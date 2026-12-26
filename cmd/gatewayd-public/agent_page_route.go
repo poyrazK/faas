@@ -21,6 +21,8 @@ const (
 	agentPageCookie  = "__Host-gregale_agents"
 	agentPageRefresh = 30 * time.Second
 	agentPageTimeout = 5 * time.Second
+	// agentPageRetry is the pause between reads until the first one succeeds.
+	agentPageRetry = time.Second
 )
 
 // agentPageHosts is the set of such hosts. It is read ahead of requests, so
@@ -35,18 +37,23 @@ func newAgentPageHosts(reader state.AgentPageHostReader, log *slog.Logger) *agen
 	return &agentPageHosts{reader: reader, log: log}
 }
 
+// run follows a first refresh by the caller.
 func (a *agentPageHosts) run(ctx context.Context) {
-	t := time.NewTicker(agentPageRefresh)
-	defer t.Stop()
 	for {
-		a.refresh(ctx)
+		wait := agentPageRefresh
+		if !a.known() {
+			wait = agentPageRetry
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
+		a.refresh(ctx)
 	}
 }
+
+func (a *agentPageHosts) known() bool { return a.hosts.Load() != nil }
 
 // refresh keeps the last set when the read fails.
 func (a *agentPageHosts) refresh(ctx context.Context) {
@@ -79,10 +86,41 @@ type agentPageRequest struct{}
 
 func onAgentPage(ctx context.Context) bool { return ctx.Value(agentPageRequest{}) != nil }
 
+// agentPageFirst puts the page hosts in front of next: public bucket files,
+// uploads and everything else an app's host serves.
+func (p *controlPlaneProxy) agentPageFirst(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.agentPageHost(r) || p.agentPageUnknown(r) {
+			p.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (p *controlPlaneProxy) agentPageHost(r *http.Request) bool {
+	return p.agentPages.serves(r.Host) && !isPlatformSessionHost(r.Host, p.platformDomain)
+}
+
+// agentPageUnknown reports a request that may be a page host's while the
+// hosts are not known yet: one with the page's session or for its paths. An
+// app must not get it. All other traffic goes on.
+func (p *controlPlaneProxy) agentPageUnknown(r *http.Request) bool {
+	if p.agentPages == nil || p.agentPages.known() || isPlatformSessionHost(r.Host, p.platformDomain) {
+		return false
+	}
+	_, err := r.Cookie(agentPageCookie)
+	return err == nil || strings.HasPrefix(r.URL.Path, agentPagePath)
+}
+
 // serveAgentPage answers every request to a page host: the page's own paths
 // from the API, everything else with 404.
 func (p *controlPlaneProxy) serveAgentPage(w http.ResponseWriter, r *http.Request) bool {
-	if !p.agentPages.serves(r.Host) || isPlatformSessionHost(r.Host, p.platformDomain) {
+	if p.agentPageUnknown(r) {
+		api.WriteProblem(w, api.ErrCapacity("this address is starting; try again in a few seconds").WithHeader("Retry-After", "2"))
+		return true
+	}
+	if !p.agentPageHost(r) {
 		return false
 	}
 	path := r.URL.Path

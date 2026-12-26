@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -224,7 +225,7 @@ func (s *Service) sendRunNotice(ctx context.Context, store Store, n agentstore.R
 		if look.HomeURL != "" {
 			where += "\n\nIf the page asks you to sign in, open it from " + look.HomeURL
 		}
-		return Mail{ID: "agent-run-notice:" + n.RunID, Subject: n.Title + ": " + words,
+		return Mail{ID: "agent-run-notice:" + n.RunID, Subject: oneLine(n.Title) + ": " + words,
 			Text: fmt.Sprintf("%s: %s, %s.\n\nSee the run:\n%s\n", n.Title, words, n.FinishedAt.UTC().Format("2 Jan 2006 15:04 UTC"), where)}
 	})
 	if err != nil {
@@ -235,6 +236,17 @@ func (s *Service) sendRunNotice(ctx context.Context, store Store, n agentstore.R
 		s.Host.Log().Info("agent emails: not sent; no confirmed address, or the day's limit", "run_id", n.RunID, "tenant_id", n.TenantID)
 	}
 	return true
+}
+
+// oneLine keeps a title inside a subject: an offer saved before titles had to
+// be one line can hold a line break.
+func oneLine(title string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, title)
 }
 
 func noticeWords(runState string) string {

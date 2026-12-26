@@ -40,6 +40,7 @@ test("the page may take keys and accounts only when the offer needs them", async
   await new Promise((done) => full.listen(0, "127.0.0.1", done));
   await fetch(`http://127.0.0.1:${full.address().port}/agents`, { method: "POST", headers: as("acme"), redirect: "manual" });
   full.close();
+  assert.equal("seller_name" in calls.at(-1).body, false); // the page's own name shows
   assert.deepEqual(calls.at(-1).body.scopes, ["platform_tenant:agents:run", "platform_tenant:agents:approve",
     "platform_tenant:agents:keys", "platform_tenant:agents:connect"]);
 });

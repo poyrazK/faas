@@ -191,6 +191,26 @@ func TestCustomerSchedules(t *testing.T) {
 	if got, err := s.ResumeCustomerSchedule(ctx, account, tenant, schedule.ID, next); err != nil || got.State != agents.ScheduleActive || got.PausedReason != "" {
 		t.Fatalf("resume = %+v, %v", got, err)
 	}
+	// The last run still runs, so it is kept; once it ended, a resume forgets
+	// it and its failure is not counted again.
+	resumed := func() string {
+		t.Helper()
+		if _, err := s.PauseCustomerSchedule(ctx, account, tenant, schedule.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.ResumeCustomerSchedule(ctx, account, tenant, schedule.ID, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.LastRunID
+	}
+	if got := resumed(); got != first {
+		t.Fatalf("resumed while %s runs: last run %q", first, got)
+	}
+	execSQL(t, pool, `UPDATE agent_runs SET state = 'failed', finished_at = now() WHERE id = $1`, first)
+	if got := resumed(); got != "" {
+		t.Fatalf("resumed after its last run failed: last run %q", got)
+	}
 	if err := s.DeleteCustomerSchedule(ctx, account, tenant, schedule.ID); err != nil {
 		t.Fatal(err)
 	}

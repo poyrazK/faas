@@ -448,6 +448,7 @@ func TestSellerPage(t *testing.T) {
 		"css":             {`{"accent_color":"red;}"}`, "accent_color"},
 		"hidden text":     {`{"seller_name":"Ac\u202eme"}`, "seller_name"},
 		"not theirs":      {`{"domain":"taken.example"}`, api.CodeAgentPageDomain},
+		"wildcard":        {`{"domain":"*.acme.example"}`, "wildcard"},
 		"ours":            {`{"domain":"api.example"}`, api.CodeAgentPageDomain},
 	} {
 		t.Run(name, func(t *testing.T) {
