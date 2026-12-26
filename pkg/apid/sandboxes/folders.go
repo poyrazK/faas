@@ -12,8 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +23,7 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/workspacearchive"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 // MountFolder handles POST /v1/sandboxes/{id}/folders.
@@ -105,10 +104,6 @@ func (h *Handler) folderSnapshot(ctx context.Context, acct state.Account, sb age
 	return snap, nil
 }
 
-// folderStagePrefix starts the name of a folder being unpacked, followed by the
-// Unix time it began, so a later mount can tell one an apid restart left behind.
-const folderStagePrefix = ".gregale-folder-"
-
 // clearStaleFolderStages removes what a mount that never finished left in the
 // workspace. A mount ends within api.SandboxDataTimeout; twice that is stale.
 // It is best effort: the mount itself does not depend on it.
@@ -121,15 +116,10 @@ func (h *Handler) clearStaleFolderStages(ctx context.Context, id, token string) 
 	if json.Unmarshal(raw, &list) != nil {
 		return
 	}
-	cutoff := h.now().Add(-2 * api.SandboxDataTimeout).Unix()
+	cutoff := h.now().Add(-2 * api.SandboxDataTimeout)
 	for _, entry := range list.Entries {
 		name := path.Base(entry.Path)
-		rest, ok := strings.CutPrefix(name, folderStagePrefix)
-		began, unique, found := strings.Cut(rest, "-")
-		if !ok || !found || uuid.Validate(unique) != nil {
-			continue
-		}
-		if at, err := strconv.ParseInt(began, 10, 64); err != nil || at >= cutoff {
+		if began, ok := wsync.FolderStageBegan(name); !ok || !began.Before(cutoff) {
 			continue
 		}
 		_, _ = h.JobClient.SandboxData(ctx, id, token, http.MethodPost, "/files:remove", nil, map[string]any{"path": name, "recursive": true})
@@ -153,7 +143,7 @@ func (h *Handler) mountFolder(ctx context.Context, acct state.Account, sb agents
 		return api.ErrCapacity("the sandbox snapshot is temporarily unavailable")
 	}
 	defer func() { _ = archive.Close() }()
-	stage := folderStagePrefix + strconv.FormatInt(h.now().Unix(), 10) + "-" + uuid.NewString()
+	stage := wsync.FolderStageName(h.now(), uuid.NewString())
 	change := func(ctx context.Context, op string, body map[string]any) error {
 		_, err := h.JobClient.SandboxData(ctx, sb.ID, token, http.MethodPost, op, nil, body)
 		return err

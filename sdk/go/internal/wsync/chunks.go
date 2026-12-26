@@ -233,9 +233,14 @@ const ChunkStoreDir = StagingPrefix + "chunks"
 // sync state rather than workspace content: the chunk store at the
 // workspace root, or an Apply's staging directory (StagingPrefix and a
 // UUID) at any depth, since each sync stages at the top of its directory.
-// A user's own directory that merely starts with StagingPrefix is not.
+// So is the stage of a folder snapshot being unpacked (FolderStageName) at
+// the workspace root. A user's own directory that merely starts with one of
+// the prefixes is not.
 func IsSyncState(name string) bool {
 	if name == ChunkStoreDir {
+		return true
+	}
+	if _, ok := FolderStageBegan(name); ok {
 		return true
 	}
 	rest, ok := strings.CutPrefix(path.Base(name), StagingPrefix)
