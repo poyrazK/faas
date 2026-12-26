@@ -157,15 +157,14 @@ func TestForkedWithoutACaptureClock(t *testing.T) {
 }
 
 func TestCaptureClock(t *testing.T) {
-	t.Cleanup(func() { clockBeforeRestore.Store(0) })
+	t.Cleanup(func() { clockBeforeRestore.Store(0); lastProgramExit.Store(0) })
+	if _, ok := captureClock(); ok {
+		t.Error("a guest that was not restored has a capture clock")
+	}
 	now := time.Now()
-	noteRestoreClock(now, now.Add(-time.Hour).UnixNano(), false)
+	noteRestoreClock(now, now.Add(-time.Hour).UnixNano())
 	if got := time.Unix(0, clockBeforeRestore.Load()); !got.Before(now.Add(-time.Hour)) {
 		t.Errorf("a clock stepped back leaves %s, not before the files written since", got)
-	}
-	noteRestoreClock(now, now.UnixNano(), true)
-	if got, ok := captureClock(); !ok || got.After(now.Add(-forkPointMargin)) {
-		t.Errorf("a program ran, and the clock is %s", got)
 	}
 	proc := t.TempDir()
 	add := func(pid, stat string) {
@@ -179,11 +178,24 @@ func TestCaptureClock(t *testing.T) {
 	add("2", "2 (kthreadd) S 0 0 0 0 -1 2129984 0 0")
 	add("9", "9 (kworker/0:1) x) I 2 0 0 0 -1 69238880 0 0")
 	add("self", "1 (init) S 0 1 1 0 -1 4194560 0 0")
-	if otherProcesses(proc) {
-		t.Error("a kernel thread counted as a program")
+	noteRestoreClock(now, now.Add(time.Hour).UnixNano())
+	check := func(name string, want time.Time) {
+		t.Helper()
+		if got, ok := captureClockIn(proc); !ok || !got.Equal(want) {
+			t.Errorf("%s: the clock is %s, want %s", name, got, want)
+		}
 	}
+	quiet := time.Unix(0, now.UnixNano())
+	busy := quiet.Add(-forkPointMargin)
+	check("only the kernel's threads run", quiet)
+	lastProgramExit.Store(now.Add(-time.Millisecond).UnixNano())
+	check("a program ended before the restore", quiet)
+	lastProgramExit.Store(now.Add(time.Hour).UnixNano())
+	check("a program ended after the restore", busy)
+	lastProgramExit.Store(0)
 	add("77", "77 (a) S 2 0 0 0 -1 2129984 0) S 1 77 77 0 -1 4194304 0 0")
-	if !otherProcesses(proc) || !otherProcesses(filepath.Join(proc, "none")) {
-		t.Error("a program, or an unreadable list of them, did not count")
+	check("a program runs", busy)
+	if !otherProcesses(filepath.Join(proc, "none")) {
+		t.Error("an unreadable list of programs did not count")
 	}
 }
