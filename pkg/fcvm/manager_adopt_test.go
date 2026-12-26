@@ -728,3 +728,50 @@ func TestOpenAdoptedGuestChannelsFollowsAdoption(t *testing.T) {
 		})
 	}
 }
+
+// Without adoption only a lost agent run's guest is killed: an app's may still
+// be live to schedd, and its row's reapers handle it.
+func TestEndLostAgentRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name, instance string
+		gone           bool
+		killErr        error
+		wantKill       bool
+	}{
+		{name: "agent run", instance: "agent-" + idLive, wantKill: true},
+		{name: "second attempt", instance: "agent-" + idLive + "-2", wantKill: true},
+		{name: "kill fails", instance: "agent-" + idLive, killErr: errors.New("pid reused"), wantKill: true},
+		{name: "already gone", instance: "agent-" + idLive, gone: true},
+		{name: "app", instance: idLive},
+		{name: "sandbox session", instance: "sandbox-" + idLive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			m, _ := adoptionManager(t, f, f.block())
+			r, ok, err := m.resourceJournal.lookup(idLive)
+			if err != nil || !ok {
+				t.Fatalf("fixture record: %v %v", ok, err)
+			}
+			process := *r.Process
+			if tc.gone {
+				process.StartTicks++
+			}
+			m.resourceJournal.mu.Lock()
+			clear(m.resourceJournal.records)
+			m.resourceJournal.records[tc.instance] = resourceJournalRecord{Version: r.Version, Lease: Lease{Instance: tc.instance, Slot: r.Lease.Slot}, Process: &process}
+			m.resourceJournal.mu.Unlock()
+			var kills []resourceProcessIdentity
+			m.killRefused = func(p resourceProcessIdentity) error {
+				kills = append(kills, p)
+				return tc.killErr
+			}
+			ended, err := m.endLostAgentRuns(t.Context(), f.classifier().procRoot)
+			if !errors.Is(err, tc.killErr) || (len(ended) == 1) != (tc.wantKill && tc.killErr == nil) {
+				t.Errorf("ended %v, %v", ended, err)
+			}
+			if (len(kills) == 1) != tc.wantKill || tc.wantKill && kills[0] != process {
+				t.Errorf("killed %v, want %v", kills, tc.wantKill)
+			}
+		})
+	}
+}
