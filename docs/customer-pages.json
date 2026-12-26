@@ -481,6 +481,7 @@
     {"path": "sidecars", "source": "docs/companions.md"},
     {"path": "static-egress-ip", "source": "docs/static-egress-ip.md"},
     {"path": "storage", "source": "docs/storage.md"},
+    {"path": "slos", "source": "docs/slos.md"},
     {"path": "synthetic-checks", "source": "docs/synthetic-checks.md"},
     {"path": "logs", "source": "docs/logs.md"},
     {"path": "logs-drains", "source": "docs/logs-drains.md"},
