@@ -138,6 +138,7 @@ internal hosting service and Gregale Agents are already unreachable.
 |---|---|---|---|---|---|
 | 24 | Rollback to a named revision | `rollback`, `gregale rollback` | `progressive-rollouts` beta | — | GA |
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
+| 187 | Release report: releases, failed releases and time to recover | `release-report`, `gregale release report`, `/v1/release-report` | `release-report` preview | — | preview |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
 | 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |
