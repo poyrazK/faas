@@ -74,6 +74,7 @@ class FakeGregale:
         self.controls: List[str] = []
         # ADR-20261209094558 amendment 1: resume bodies and agentd's refusal.
         self.resume_bodies: List[Dict[str, Any]] = []
+        self.pause_bodies: List[Dict[str, Any]] = []
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
@@ -87,6 +88,7 @@ class FakeGregale:
         self.ports: List[Dict[str, Any]] = []
         self.tcp_answer: Optional[str] = None
         self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
+        self.ignore_allowlist = False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
@@ -149,6 +151,8 @@ class FakeGregale:
                     self.fork_req = json.loads(text)
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
+                if op == "/pause":
+                    self.pause_bodies.append(json.loads(text) if text else {})
                 if op == "/resume":
                     req = json.loads(text) if text else {}
                     self.resume_bodies.append(req)
@@ -203,6 +207,8 @@ class FakeGregale:
                 if tcp:
                     view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
                     view["tcp_address"] = tcp
+                if req.get("allowed_ips") and not self.ignore_allowlist:
+                    view["allowed_ips"] = req["allowed_ips"]
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
                 return js(200, {"items": [
@@ -776,6 +782,22 @@ class ShimTest(unittest.TestCase):
             sbx.commands.run("true")
         self.assertEqual(self.fake.deleted, 1)
 
+    # adr: 20261224140700 — allowed_ips is sent only when set, and a control
+    # plane that ignores it is an error.
+    def test_ip_allowlists_on_ports(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        sbx.expose_port(3000, allowed_ips=["203.0.113.0/24"])
+        sbx.expose_port(3000)
+        sbx.expose_port(3000, allowed_ips=[])
+        self.assertEqual(self.fake.ports, [
+            {"port": 3000, "visibility": "private", "allowed_ips": ["203.0.113.0/24"]},
+            {"port": 3000, "visibility": "private"},
+            {"port": 3000, "visibility": "private", "allowed_ips": []},
+        ])
+        self.fake.ignore_allowlist = True
+        with self.assertRaisesRegex(SandboxException, "did not restrict"):
+            sbx.expose_port(3000, allowed_ips=["203.0.113.7"])
+
     # adr: 20261027090013 item 17 — tcp on expose_port is sent only when
     # set: left out, the server keeps the port's public TCP port.
     def test_public_tcp_ports(self) -> None:
@@ -816,6 +838,19 @@ class ShimTest(unittest.TestCase):
 
     # adr: 20261027090013 step 12 — a terminal is a background command on a
     # pty, driven through its input; background commands take stdin.
+    def test_a_filesystem_pause_sends_its_mode(self) -> None:
+        sbx = Sandbox.create(kind="persistent", **self.opts)
+        self.assertTrue(sbx.pause(mode="filesystem"))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(Sandbox.pause(ID, keep_memory=False, **self.opts))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(sbx.beta_pause())
+        self.assertEqual(self.fake.pause_bodies, [{"mode": "filesystem"}, {"mode": "filesystem"}, {}])
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="full", keep_memory=True)
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="disk")
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None

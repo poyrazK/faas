@@ -1,4 +1,4 @@
--- filename: 20261225195217100_agent_context_checks.sql
+-- filename: 20261226010000100_agent_context_checks.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 11: checks on pull requests that change a
 -- context package. The source holds the suite to run and its spending limit.

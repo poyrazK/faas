@@ -32564,9 +32564,11 @@ BEGIN
     END IF;
     IF NEW.state IS DISTINCT FROM OLD.state AND NEW.state <> 'queued'
        AND NOT (NEW.state = 'starting' AND EXISTS (SELECT 1 FROM agent_run_events e
-                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting')) THEN
+                 WHERE e.run_id = NEW.id AND e.type = 'state' AND e.data ->> 'state' = 'starting'
+                   AND coalesce((e.data ->> 'attempt')::integer, 1) = NEW.attempt)) THEN
         PERFORM append_agent_run_event(NEW.id, NEW.account_id, 'state', jsonb_strip_nulls(jsonb_build_object(
-            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code)), NULL);
+            'state', NEW.state, 'outcome_code', NEW.outcome_code, 'exit_code', NEW.exit_code,
+            'attempt', CASE WHEN NEW.state = 'starting' AND NEW.attempt > 1 THEN NEW.attempt END)), NULL);
     END IF;
     IF NEW.finished_at IS NOT NULL AND OLD.finished_at IS NULL THEN
         UPDATE agent_run_timelines SET finished_at = NEW.finished_at WHERE run_id = NEW.id;
@@ -43349,6 +43351,8 @@ CREATE TABLE public.agent_run_capability_summaries (
     last_call_at timestamp with time zone DEFAULT now() NOT NULL,
     tainted_at timestamp with time zone,
     taint_source text,
+    safe_tool_calls integer DEFAULT 0 NOT NULL,
+    acted_at timestamp with time zone,
     CONSTRAINT agent_run_capability_summaries_refused_calls_check CHECK ((refused_calls >= 0)),
     CONSTRAINT agent_run_capability_summaries_tool_calls_check CHECK ((tool_calls >= 0))
 );
@@ -43366,6 +43370,20 @@ COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 am
 --
 
 COMMENT ON COLUMN public.agent_run_capability_summaries.taint_source IS 'ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.safe_tool_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.safe_tool_calls IS 'ADR-20261224110000: the tool_calls that could only read, or never ran.';
+
+
+--
+-- Name: COLUMN agent_run_capability_summaries.acted_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_capability_summaries.acted_at IS 'ADR-20261224110000: when a model call of the run first could have acted at the provider.';
 
 
 --
@@ -43756,6 +43774,7 @@ CREATE TABLE public.agent_runs (
     offer_revision integer,
     customer_started boolean DEFAULT false NOT NULL,
     requested_ai_budget_millicents bigint,
+    workflow_wait_until timestamp with time zone,
     CONSTRAINT agent_runs_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_boot_ms_check CHECK (((boot_ms IS NULL) OR (boot_ms >= 0))),
@@ -43820,6 +43839,13 @@ COMMENT ON COLUMN public.agent_runs.input_untrusted IS 'ADR-20261027090016 amend
 
 
 --
+-- Name: COLUMN agent_runs.workflow_wait_until; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_runs.workflow_wait_until IS 'ADR-20261224110000: when the workflow step that started this run stops waiting for it.';
+
+
+--
 -- Name: agent_sandbox_spend; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43838,6 +43864,37 @@ CREATE TABLE public.agent_sandbox_spend (
 --
 
 COMMENT ON TABLE public.agent_sandbox_spend IS 'ADR-20261209153953 §3: an agent key''s measured sandbox use per UTC month; apid is the only writer.';
+
+
+--
+-- Name: agent_schedule_health; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_schedule_health (
+    agent_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text NOT NULL,
+    workflow_names text[] NOT NULL,
+    changed_at timestamp with time zone NOT NULL,
+    stopped_notice_at timestamp with time zone,
+    notice text DEFAULT 'none'::text NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    lease_until timestamp with time zone,
+    notice_subject text DEFAULT ''::text NOT NULL,
+    notice_body text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_schedule_health_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_schedule_health_notice_check CHECK ((notice = ANY (ARRAY['none'::text, 'pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT agent_schedule_health_state_check CHECK ((state = ANY (ARRAY['stopped'::text, 'working'::text]))),
+    CONSTRAINT agent_schedule_health_workflow_names_check CHECK ((cardinality(workflow_names) > 0))
+);
+
+
+--
+-- Name: TABLE agent_schedule_health; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_schedule_health IS 'ADR-20261225110748: whether each agent''s schedules work, and the email about the last change; meterd is the only writer.';
 
 
 --
@@ -44488,7 +44545,10 @@ CREATE TABLE public.alert_rules (
     anomaly_checked_at timestamp with time zone,
     anomaly_episode_channels boolean,
     environment_scope_id uuid,
+    agent_name text,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
+    CONSTRAINT alert_rules_agent_metrics_chk CHECK (((metric <> ALL (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))))),
+    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_cache_refresh_wakes_chk CHECK (((metric <> 'cache_refresh_wakes'::text) OR ((edge_rule_id IS NOT NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (1)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold)))),
@@ -44520,7 +44580,7 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_rules_negative_margin_customers_chk CHECK (((metric <> 'negative_margin_customers'::text) OR ((event_subscription_id IS NULL) AND (edge_rule_id IS NULL) AND (action = 'webhook'::text) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (0)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
@@ -44715,7 +44775,7 @@ CREATE TABLE public.analytics_events (
     id bigint NOT NULL,
     account_id uuid NOT NULL,
     environment_id uuid NOT NULL,
-    customer_id uuid NOT NULL,
+    customer_id uuid,
     subject_hash bytea,
     name text NOT NULL,
     at timestamp with time zone NOT NULL,
@@ -44724,6 +44784,7 @@ CREATE TABLE public.analytics_events (
     flags jsonb DEFAULT '{}'::jsonb NOT NULL,
     source text DEFAULT 'app'::text NOT NULL,
     CONSTRAINT analytics_events_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND ((subject_hash IS NULL) OR (length(subject_hash) = 32)) AND (jsonb_typeof(properties) = 'object'::text) AND (jsonb_typeof(flags) = 'object'::text))),
+    CONSTRAINT analytics_events_customer_chk CHECK (((customer_id IS NOT NULL) OR ((subject_hash IS NOT NULL) AND (source = 'browser'::text)))),
     CONSTRAINT analytics_events_source_chk CHECK ((source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text, 'request'::text])))
 );
 
@@ -57878,6 +57939,8 @@ CREATE TABLE public.flag_event_usage (
     month date NOT NULL,
     accepted bigint DEFAULT 0 NOT NULL,
     dropped bigint DEFAULT 0 NOT NULL,
+    accepted_anonymous bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT flag_event_usage_anonymous_chk CHECK (((accepted_anonymous >= 0) AND (accepted_anonymous <= accepted))),
     CONSTRAINT flag_event_usage_chk CHECK (((accepted >= 0) AND (dropped >= 0) AND (month = (date_trunc('month'::text, (month)::timestamp with time zone))::date)))
 );
 
@@ -70241,7 +70304,7 @@ CREATE TABLE public.platform_alert_notices (
     last_error text DEFAULT ''::text NOT NULL,
     CONSTRAINT platform_alert_notices_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT platform_alert_notices_detail_check CHECK ((jsonb_typeof(detail) = 'object'::text)),
-    CONSTRAINT platform_alert_notices_kind_v2_check CHECK ((kind = ANY (ARRAY['app_outage'::text, 'cron_failing_paused'::text, 'check_failing'::text, 'slo_burn'::text]))),
+    CONSTRAINT platform_alert_notices_kind_v3_check CHECK ((kind = ANY (ARRAY['app_outage'::text, 'cron_failing_paused'::text, 'check_failing'::text, 'slo_burn'::text, 'rollback_failed'::text]))),
     CONSTRAINT platform_alert_notices_last_error_check CHECK ((length(last_error) <= 512)),
     CONSTRAINT platform_alert_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT platform_alert_notices_subject_id_check CHECK (((subject_id <> ''::text) AND (length(subject_id) <= 128)))
@@ -80297,6 +80360,8 @@ CREATE TABLE public.sandbox_desktop_runs (
     finished_at timestamp with time zone,
     view text,
     confirm text,
+    start_url text,
+    closes_session boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_desktop_runs_answer_check CHECK (((answer IS NULL) OR (octet_length(answer) <= 65536))),
     CONSTRAINT sandbox_desktop_runs_browser_check CHECK ((((view IS NULL) = (confirm IS NULL)) AND ((view IS NULL) OR (view = ANY (ARRAY['text'::text, 'screenshots'::text]))) AND ((confirm IS NULL) OR (confirm = ANY (ARRAY['ask'::text, 'never'::text]))))),
     CONSTRAINT sandbox_desktop_runs_cache_read_tokens_check CHECK ((cache_read_tokens >= 0)),
@@ -80887,6 +80952,7 @@ CREATE TABLE public.sandbox_ports (
     visibility text DEFAULT 'private'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     tcp_public_port integer,
+    allowed_ips text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT sandbox_ports_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT sandbox_ports_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'public'::text])))
 );
@@ -80904,6 +80970,31 @@ COMMENT ON TABLE public.sandbox_ports IS 'ADR-20261027090013 §11 exposed sandbo
 --
 
 COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.';
+
+
+--
+-- Name: COLUMN sandbox_ports.allowed_ips; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_ports.allowed_ips IS 'ADR-20261224140700: addresses and CIDR ranges that may reach this port over its preview or public TCP port; empty is no restriction.';
+
+
+--
+-- Name: sandbox_preview_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_preview_policies (
+    account_id uuid NOT NULL,
+    allowed_ips text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE sandbox_preview_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_preview_policies IS 'ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.';
 
 
 --
@@ -81074,9 +81165,11 @@ CREATE TABLE public.sandbox_session_captures (
     uploaded_at timestamp with time zone,
     delta_base uuid,
     delta_depth smallint DEFAULT 0 NOT NULL,
+    disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
-    CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
     CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
+    CONSTRAINT sandbox_session_captures_disk_only_check CHECK (((NOT disk_only) OR ((purpose = 'pause'::text) AND (mem_bytes = 0) AND (vmstate_bytes = 0) AND (NOT has_backing) AND (delta_base IS NULL)))),
+    CONSTRAINT sandbox_session_captures_live_v2_check CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (disk_only OR (mem_bytes > 0))))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_session_captures_purpose_v2_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text, 'checkpoint'::text]))),
@@ -81085,6 +81178,13 @@ CREATE TABLE public.sandbox_session_captures (
     CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_vmstate_storage_key_check CHECK ((vmstate_storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/vmstate'::text))
 );
+
+
+--
+-- Name: COLUMN sandbox_session_captures.disk_only; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_session_captures.disk_only IS 'ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.';
 
 
 --
@@ -81324,6 +81424,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_payment_frames boolean DEFAULT false NOT NULL,
     lifetime_sec integer,
     identity_name text,
+    pause_disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -81545,6 +81646,13 @@ COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only IS 'ADR-202612181
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only_booted IS 'ADR-20261218142233 §5: an agentd that checks disk-only starts saw this session boot its disk only; an older one never sets it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.pause_disk_only; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.pause_disk_only IS 'ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.';
 
 
 --
@@ -85636,6 +85744,7 @@ CREATE TABLE public.workflow_schedule_cursors (
     last_run_id uuid,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_admitted_at timestamp with time zone,
+    schedule_since timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT workflow_schedule_cursors_status_check CHECK ((status = ANY (ARRAY['armed'::text, 'started'::text, 'skipped_overlap'::text, 'skipped_quota'::text]))),
     CONSTRAINT workflow_schedule_cursors_trigger_snapshot_check CHECK ((jsonb_typeof(trigger_snapshot) = 'object'::text)),
     CONSTRAINT workflow_schedule_cursors_workflow_name_check CHECK ((workflow_name <> ''::text))
@@ -87281,6 +87390,14 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_sandbox_task_calls
     ADD CONSTRAINT agent_sandbox_task_calls_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_schedule_health agent_schedule_health_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_schedule_health
+    ADD CONSTRAINT agent_schedule_health_pkey PRIMARY KEY (agent_id);
 
 
 --
@@ -103932,6 +104049,14 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_preview_policies sandbox_preview_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_policies
+    ADD CONSTRAINT sandbox_preview_policies_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: sandbox_private_apps sandbox_private_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -107526,6 +107651,13 @@ CREATE INDEX agent_runs_source_idx ON public.agent_runs USING btree (account_id,
 
 
 --
+-- Name: agent_runs_unsuccessful_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_runs_unsuccessful_idx ON public.agent_runs USING btree (agent_id, finished_at DESC) WHERE ((state = ANY (ARRAY['failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text])) AND (trigger <> ALL (ARRAY['dev'::text, 'test'::text])));
+
+
+--
 -- Name: agent_runs_workflow_finished_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107544,6 +107676,13 @@ CREATE INDEX agent_sandbox_task_calls_account_idx ON public.agent_sandbox_task_c
 --
 
 CREATE INDEX agent_sandbox_task_calls_undelivered_idx ON public.agent_sandbox_task_calls USING btree (created_at) WHERE (delivered_at IS NULL);
+
+
+--
+-- Name: agent_schedule_health_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health USING btree (account_id);
 
 
 --
@@ -134195,6 +134334,22 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 
 --
+-- Name: agent_schedule_health agent_schedule_health_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_schedule_health
+    ADD CONSTRAINT agent_schedule_health_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_schedule_health agent_schedule_health_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_schedule_health
+    ADD CONSTRAINT agent_schedule_health_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_task_charges agent_task_charges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -153736,6 +153891,14 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_preview_policies sandbox_preview_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_preview_policies
+    ADD CONSTRAINT sandbox_preview_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

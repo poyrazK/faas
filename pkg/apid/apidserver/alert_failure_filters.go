@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // alertFailureFilterLookups is what validateAlertFailureFilter reads.
@@ -23,10 +24,10 @@ type alertFailureFilterEnvironments interface {
 
 // alertFailureFilterChanged reports whether an update touches what
 // validateAlertFailureFilter looks up. An edit that leaves the filter alone
-// (a rename, disabling the rule) must still work after the job or cron it
-// names is gone; the evaluator degrades such a rule instead.
+// (a rename, disabling the rule) must still work after the job, cron or
+// agent it names is gone; the evaluator degrades such a rule instead.
 func alertFailureFilterChanged(req api.UpdateAlertRuleRequest) bool {
-	return req.JobName != nil || req.CronID != nil || req.Metric != nil
+	return req.JobName != nil || req.CronID != nil || req.AgentName != nil || req.Metric != nil
 }
 
 // validateAlertFailureFilter checks a failure rule's job or cron filter
@@ -40,6 +41,9 @@ func alertFailureFilterChanged(req api.UpdateAlertRuleRequest) bool {
 func validateAlertFailureFilter(ctx context.Context, store alertFailureFilterLookups, rule state.AlertRule, lookup bool) *api.Problem {
 	if p := alertFailureFilterShape(rule); p != nil || !lookup {
 		return p
+	}
+	if rule.AgentName != "" {
+		return validateAlertAgent(ctx, store, rule)
 	}
 	if rule.JobName != "" {
 		if _, err := store.JobGetByName(ctx, rule.AccountID, rule.JobName); errors.Is(err, state.ErrNotFound) {
@@ -76,6 +80,26 @@ func validateAlertFailureFilter(ctx context.Context, store alertFailureFilterLoo
 	return nil
 }
 
+// validateAlertAgent checks that the rule may watch its agent: one the app
+// declares or, to count failures, one of the account's that no app declares.
+// Only an app's own agents have schedules.
+func validateAlertAgent(ctx context.Context, store any, rule state.AlertRule) *api.Problem {
+	agents, ok := optional.As[state.AgentAlertStore](store)
+	if !ok {
+		return api.ErrCapacity("could not check the alert's agent")
+	}
+	declared, err := agents.AlertAgentTarget(ctx, rule.AccountID, rule.AppID, rule.AgentName)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return api.ErrAlertRuleInvalid("agent_name " + rule.AgentName + " is not an active agent this app's rules can watch")
+	case err != nil:
+		return api.ErrCapacity("could not check the alert's agent")
+	case !declared && rule.Metric == state.AlertMetricAgentMissedRuns:
+		return api.ErrAlertRuleInvalid("agent_name " + rule.AgentName + " is not declared by this app, so it has no schedule to miss; use agent_run_failures")
+	}
+	return nil
+}
+
 // alertFailureFilterShape is the part of validateAlertFailureFilter that
 // needs no lookup.
 func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
@@ -85,6 +109,14 @@ func alertFailureFilterShape(rule state.AlertRule) *api.Problem {
 		}
 		if len(rule.JobName) > api.AlertJobNameMaxBytes {
 			return api.ErrAlertRuleInvalid("job_name is longer than 128 bytes")
+		}
+	}
+	if rule.AgentName != "" {
+		if !api.IsAgentAlertMetric(string(rule.Metric)) {
+			return api.ErrAlertRuleInvalid("agent_name applies only to agent_run_failures and agent_missed_runs rules")
+		}
+		if !api.ValidAgentName(rule.AgentName) {
+			return api.ErrAlertRuleInvalid("agent_name must be an agent's name: lowercase letters, digits and dashes, starting with a letter, at most 63")
 		}
 	}
 	if rule.CronID == "" {

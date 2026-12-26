@@ -6,11 +6,11 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="QueueReceiveResponsePayload")
+T = TypeVar("T", bound="QueueSendBatchMessagePayload")
 
 
 @_attrs_define
-class QueueReceiveResponsePayload:
+class QueueSendBatchMessagePayload:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -23,10 +23,10 @@ class QueueReceiveResponsePayload:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        queue_receive_response_payload = cls()
+        queue_send_batch_message_payload = cls()
 
-        queue_receive_response_payload.additional_properties = d
-        return queue_receive_response_payload
+        queue_send_batch_message_payload.additional_properties = d
+        return queue_send_batch_message_payload
 
     @property
     def additional_keys(self) -> list[str]:

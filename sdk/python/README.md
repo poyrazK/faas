@@ -23,7 +23,7 @@ belongs to an unrelated company's package. See
 generated from `sdk/openapi.yaml` under `gregale.api` and `gregale.models`
 and the helpers for those capabilities (ADR-20261023115741). Preview and
 internal capabilities (realtime, operations, events, durable entities,
-queues, object storage, managed Postgres, disposable runs, issues, commit,
+object storage, managed Postgres, disposable runs, issues, commit,
 data repair, AI gateway, flags and more) are in `gregale.preview`: the
 complete generated client under `gregale.preview.api` and
 `gregale.preview.models`, and their helpers such as
