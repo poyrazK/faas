@@ -579,7 +579,7 @@ func TestCreateSandboxSaysItWasReused(t *testing.T) {
 	f := newSandboxAPI()
 	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}, AllowWrites: true}, nil)
 	for _, reuse := range []bool{true, false} {
-		out := callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"name": "triage", "get_or_create": reuse, "wait_seconds": 5}, false)
+		out := callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"preset": "codex", "name": "triage", "get_or_create": reuse, "wait_seconds": 5}, false)
 		if got := string(out["reused"]) == "true"; got != reuse || stringField(t, out, "state") != "ready" {
 			t.Errorf("get_or_create %v: %v", reuse, out)
 		}
