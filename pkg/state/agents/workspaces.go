@@ -161,19 +161,22 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		}
 		return nil
 	}
-	n, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
-		SizeBytes: w.Bytes, HasSession: w.Session, CheckpointsStopped: optText(w.CheckpointsStopped)})
+	conversationID, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
+		SizeBytes: w.Bytes, HasSession: w.Session, CheckpointsStopped: optText(w.CheckpointsStopped), ConversationRetentionDays: api.AgentConversationRetentionDays})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("keep run workspace: it was not reserved")
+	}
 	if err != nil {
 		return fmt.Errorf("keep run workspace: %w", err)
 	}
-	if n != 1 {
-		return errors.New("keep run workspace: it was not reserved")
-	}
-	kept, err := s.workspacesKept(ctx, tx, accountID)
+	plan, err := s.q.AgentRunAccountPlan(ctx, tx, accountID)
 	if err != nil {
 		return err
 	}
-	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: kept}); err != nil {
+	if conversationID != "" {
+		return s.recordConversationWorkspace(ctx, tx, accountID, conversationID, runID, api.Plan(plan))
+	}
+	if err := s.q.ExpireExtraAgentRunWorkspaces(ctx, tx, sqlc.ExpireExtraAgentRunWorkspacesParams{AccountID: accountID, Kept: planWorkspacesKept(plan)}); err != nil {
 		return fmt.Errorf("expire older workspaces: %w", err)
 	}
 	return nil
@@ -185,10 +188,14 @@ func (s *Store) workspacesKept(ctx context.Context, tx pgx.Tx, accountID string)
 	if err != nil {
 		return 0, fmt.Errorf("read plan: %w", err)
 	}
+	return planWorkspacesKept(plan), nil
+}
+
+func planWorkspacesKept(plan string) int32 {
 	if p := api.Plan(plan); p.Valid() {
-		return int32(api.AgentRunWorkspacesKept[p.PlanIndex()]), nil
+		return int32(api.AgentRunWorkspacesKept[p.PlanIndex()])
 	}
-	return 0, nil
+	return 0
 }
 
 // ExpiredWorkspace is a workspace to delete; Key is empty when it has no

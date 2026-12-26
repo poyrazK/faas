@@ -224,10 +224,10 @@ func cmdSandboxJobSavedDelete(args []string) int {
 	return 0
 }
 
-// cmdSandboxJobTrigger manages the pull request trigger of a saved
-// definition (ADR-20261223224611).
+// cmdSandboxJobTrigger manages what starts a saved definition on GitHub
+// events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -238,21 +238,36 @@ func cmdSandboxJobTrigger(args []string) int {
 		return 1
 	}
 	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
-	var trigger api.SandboxJobPullRequestTrigger
-	var bases stringList
+	var trigger api.SandboxJobTrigger
+	var schedule api.SandboxJobSchedule
+	var bases, pushes, matrix stringList
 	if action == "set" {
 		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
 		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
+		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
+		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
+		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
+		fs.Var(&matrix, "matrix", "run one job per value of this environment variable, as NAME=VALUE,VALUE (repeatable for every combination)")
+		fs.StringVar(&schedule.Cron, "schedule", "", "also run at these times, as a cron expression")
+		fs.StringVar(&schedule.Branch, "schedule-branch", "", "branch that the schedule tests")
+		fs.StringVar(&schedule.Timezone, "timezone", "", "IANA timezone of the schedule (default UTC)")
 	}
 	name, code, ok := parseSavedJobArgs(fs, args[1:], usage)
 	if !ok {
 		return code
 	}
-	trigger.BaseBranches = bases
+	trigger.BaseBranches, trigger.PushBranches = bases, pushes
+	if schedule != (api.SandboxJobSchedule{}) {
+		trigger.Schedule = &schedule
+	}
 	if action == "set" {
+		var prob *api.Problem
+		if trigger.Matrix, prob = parseJobMatrix(matrix); prob != nil {
+			return printErr("Invalid trigger", prob)
+		}
 		if prob := trigger.Validate(); prob != nil {
-			return printErr("Invalid pull request trigger", prob)
+			return printErr("Invalid trigger", prob)
 		}
 	}
 	client, err := authedClient()
@@ -262,29 +277,70 @@ func cmdSandboxJobTrigger(args []string) int {
 	ctx := context.Background()
 	switch action {
 	case "delete":
-		if err := client.DeleteSandboxJobPullRequestTrigger(ctx, name); err != nil {
-			return printErr("Could not delete the pull request trigger", err)
+		if err := client.DeleteSandboxJobTrigger(ctx, name); err != nil {
+			return printErr("Could not delete the trigger", err)
 		}
 		if jsonOutput {
 			return jsonOut(writeJSON(map[string]string{"name": name, "status": "deleted"}))
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on pull requests\n", name)
+		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on its own\n", name)
 		return 0
 	case "set":
-		trigger, err = client.PutSandboxJobPullRequestTrigger(ctx, name, trigger)
+		trigger, err = client.PutSandboxJobTrigger(ctx, name, trigger)
 	default:
-		trigger, err = client.GetSandboxJobPullRequestTrigger(ctx, name)
+		trigger, err = client.GetSandboxJobTrigger(ctx, name)
 	}
 	if err != nil {
-		return printErr("Could not "+action+" the pull request trigger", err)
+		return printErr("Could not "+action+" the trigger", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(trigger))
 	}
-	into := "any branch"
-	if len(trigger.BaseBranches) > 0 {
-		into = strings.Join(trigger.BaseBranches, ", ")
+	if !trigger.SkipPullRequests {
+		into := "any branch"
+		if len(trigger.BaseBranches) > 0 {
+			into = strings.Join(trigger.BaseBranches, ", ")
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
 	}
-	_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
+	if len(trigger.PushBranches) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
+	}
+	printJobSchedule(name, trigger)
+	if trigger.Workflow != "" {
+		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
+	}
+	if combinations := trigger.Matrix.Combinations(); len(trigger.Matrix) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Each run starts %d jobs, with a Check for each: %s\n", len(combinations), strings.Join(combinations, " | "))
+	}
 	return 0
+}
+
+func parseJobMatrix(flags []string) (api.SandboxJobMatrix, *api.Problem) {
+	if len(flags) == 0 {
+		return nil, nil
+	}
+	out := api.SandboxJobMatrix{}
+	for _, raw := range flags {
+		name, values, ok := strings.Cut(raw, "=")
+		if _, repeated := out[name]; !ok || repeated {
+			return nil, api.ErrValidation("--matrix takes NAME=VALUE,VALUE, once per name")
+		}
+		out[name] = strings.Split(values, ",")
+	}
+	return out, nil
+}
+
+func printJobSchedule(name string, trigger api.SandboxJobTrigger) {
+	s := trigger.Schedule
+	if s == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s runs on %s in %s at %q (%s)\nGitHub Check: Gregale / %s (schedule)\n", name, s.Branch, trigger.Repository, s.Cron, s.Timezone, name)
+	if s.NextRunAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "Next run: %s\n", s.NextRunAt.UTC().Format(time.RFC3339))
+	}
+	if s.LastError != "" {
+		_, _ = fmt.Fprintf(osStdout, "The last due run has not started: %s\n", s.LastError)
+	}
 }

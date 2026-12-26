@@ -64,6 +64,9 @@ const (
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
 	AgentRunCheckpoints = "agent_run_checkpoints"
+	// AgentConversationTurns lets accounts hold conversations with hosted
+	// agents (ADR-20261224213000).
+	AgentConversationTurns = "agent_conversation_turns"
 
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
@@ -144,6 +147,11 @@ const (
 	// base as a shared drive0, instead of a full rootfs, for the accounts it
 	// releases (ADR-20261205152258).
 	UpstreamSharedBases = "upstream_shared_bases"
+	// SharedSandboxImages lets sandbox sessions and image runs of the accounts
+	// it releases start from one prepared copy of a public image, shared
+	// across accounts, and has imaged prepare popular images ahead of time
+	// (ADR-20261225133000).
+	SharedSandboxImages = "shared_sandbox_images"
 	// PostgresCustomRoles releases custom group roles on managed databases
 	// (ADR-20261116213000): the roles API and CLI.
 	PostgresCustomRoles = "postgres_custom_roles"
@@ -350,23 +358,39 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224211500",
 		Parent:    AgentRunWorkspaces,
+	},
+	{
+		Key:   AgentConversationTurns,
+		Label: "Conversations with hosted agents",
+		Description: "Start conversations with hosted agents and send them messages. Turn it on only after every agentd runs a release that saves " +
+			"replies: an older one ends a turn with an empty reply. Reading, stopping and deleting work whatever it says.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224213000",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
 		Key:         AIGatewayModelComparisons,
+		Capability:  "ai-model-comparisons",
 		Label:       "AI gateway model comparisons",
 		Description: "Compare candidate models in the playground, apply stricter evaluation scoring and run extended route canary checks.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217151500",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayDevCredentialsAndCI,
+		Capability:  "ai-development-credentials",
 		Label:       "AI gateway development credentials and CI",
 		Description: "Issue scoped development credentials, isolate preview usage and check reviewed fixtures in CI. Includes the bring-your-own-key pilot.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217191000",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it, except the
+		// Free bring-your-own-key pilot, which stays off.
+		Default: Definition{Enabled: true, Default: true, Rules: []Rule{{ID: "no-free-pilot", Plans: []string{"free"}, Value: boolValue(false)}}},
 	},
 	{
 		Key:         GregaleModels,
@@ -379,19 +403,27 @@ var catalog = []Spec{
 	},
 	{
 		Key:         AIGatewayTaskOutcomes,
+		Capability:  "ai-task-studies",
 		Label:       "AI gateway task outcomes",
 		Description: "Record task outcomes and compare cost per completion across two routes without changing traffic.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217222500",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayTaskCanaries,
+		Capability:  "ai-task-canaries",
 		Label:       "AI gateway task canaries",
 		Description: "Compare pinned routes on live tasks for one deployment and require manual promotion.",
 		Consumers:   []string{"apid", "outboundd"},
 		ADR:         "ADR-20261217234800",
-		Default:     Definition{Enabled: false, Default: false},
+		Attributes:  []Attribute{AttributePlan},
+		// Beta (ADR-20261223121730): on until an operator writes it. The handlers
+		// refuse plans without the AI gateway.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         AIGatewayCanaryPlanning,
@@ -799,6 +831,15 @@ var catalog = []Spec{
 		ADR:         "ADR-20261205152258",
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         SharedSandboxImages,
+		Label:       "Shared sandbox images",
+		Description: "Start sandboxes and image runs of the accounts it releases from one prepared copy of a public registry image, shared across accounts, instead of downloading and preparing it per account. An image pulled with a registry credential always stays the account's own. While the kill switch is on, imaged also prepares the popular images in pkg/api/shared_images.go ahead of time. Off, each account prepares its own copy, as before; runner jobs already on a shared copy keep it.",
+		ADR:         "ADR-20261225133000",
+		Consumers:   []string{"imaged"},
+		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 	},
 	{
@@ -1320,3 +1361,5 @@ func IsConfigKey(configKey string) bool {
 	_, ok := FlagKeyFromConfigKey(configKey)
 	return ok
 }
+
+func boolValue(v bool) *bool { return &v }

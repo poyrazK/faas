@@ -7420,6 +7420,9 @@ FOR NO KEY UPDATE;
 SELECT count(*) FROM object_storage_s3_credentials
 WHERE bucket_id=$1 AND status='active' AND rotation_parent_id IS NULL AND url_request IS NULL;
 
+-- name: ObjectBucketScope :one
+SELECT scope FROM object_buckets WHERE id=$1;
+
 -- name: ObjectS3BindingLockApp :one
 SELECT a.id FROM apps a JOIN object_buckets b ON b.app_id=a.id
 WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid
@@ -7608,14 +7611,15 @@ INSERT INTO executions (
   account_id, runtime, profile, execution_class, status, network_mode, timeout_ms, memory_mb,
   cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max,
   source_bytes, input_bytes, deadline_at, created_at, updated_at, runs_principal_id,
-  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest
+  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest, network_allow
 ) VALUES (
   sqlc.arg(account_id), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(execution_class), 'queued', sqlc.arg(network_mode),
   sqlc.arg(timeout_ms), sqlc.arg(memory_mb), sqlc.arg(cpu_millicores),
   sqlc.arg(ephemeral_disk_mb), sqlc.arg(max_output_bytes), sqlc.arg(pids_max),
   sqlc.arg(source_bytes), sqlc.arg(input_bytes), sqlc.arg(deadline_at),
   sqlc.arg(admitted_at), sqlc.arg(admitted_at), sqlc.narg(runs_principal_id)::uuid,
-  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid)
+  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid),
+  sqlc.arg(network_allow)::text[]
 )
 RETURNING *;
 
@@ -11465,13 +11469,42 @@ WHERE a.id = ANY(sqlc.arg(app_ids)::uuid[]) AND a.status <> 'deleted' AND a.dele
 -- (ReadPublicRoutingHostPin, ReadPublicRoutingRevision). row_limit + 1 rows per
 -- app tell the reader the list was cut.
 -- name: ReadPublicRoutingViewLive :many
-SELECT app_id, id, scope, traffic_percent, pin_expires_at FROM (
-    SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
-           row_number() OVER (PARTITION BY d.app_id ORDER BY d.id) AS position
-    FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
-    WHERE d.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+SELECT app_id, id, scope, traffic_percent, pin_expires_at, coalesce(audience, 'null'::jsonb)::jsonb AS audience FROM (
+    SELECT live.*, row_number() OVER (PARTITION BY app_id ORDER BY audience IS NULL, id) AS position
+    FROM (
+        SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
+               CASE WHEN d.canary_preset = 'custom' AND d.canary_step < d.canary_total_steps
+                         AND d.rollout_state IN ('pending', 'rolling_out')
+                    THEN d.canary_stages->0->'audience' END AS audience
+        FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
+        WHERE d.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+    ) live
 ) ranked WHERE position <= sqlc.arg(row_limit)::integer
-ORDER BY app_id, id;
+ORDER BY app_id, position;
+-- name: AppInCanaryAudienceStage :one
+-- Whether one of the app's canaries currently serves only chosen customers.
+SELECT EXISTS (
+    SELECT 1 FROM deployments WHERE app_id = sqlc.arg(app_id)::uuid AND status = 'live' AND deleted_at IS NULL
+      AND canary_preset = 'custom' AND canary_step = 0 AND canary_step < canary_total_steps
+      AND coalesce(nullif(rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
+      AND canary_stages->0->'audience' IS NOT NULL
+)::boolean AS active;
+
+-- name: FirstRolloutHold :one
+-- When the current canary step was first held for a rule.
+SELECT a.at FROM deployment_audit a JOIN deployments d ON d.id = a.deployment_id
+WHERE a.deployment_id = sqlc.arg(deployment_id)::uuid AND a.kind = 'deploy.rollout_held'
+  AND a.at >= d.canary_step_started_at AND a.data->'decision'->>'rule' = sqlc.arg(rule)::text
+ORDER BY a.at, a.id LIMIT 1;
+
+-- name: ReadPublicRoutingAudiences :many
+-- The in-flight canaries of one scope that start with chosen customers
+-- (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+SELECT id, (canary_stages->0->'audience')::jsonb AS audience FROM deployments
+WHERE app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text AND status = 'live' AND deleted_at IS NULL
+  AND canary_preset = 'custom' AND canary_step < canary_total_steps AND rollout_state IN ('pending', 'rolling_out')
+  AND canary_stages->0->'audience' IS NOT NULL
+ORDER BY id;
 
 -- Rows of ReadPublicRoutingWeights for every scope; a scope with more than
 -- row_limit rows is refused like the per-request roster.
@@ -20278,7 +20311,9 @@ WHERE route_health_gates.account_id = EXCLUDED.account_id;
 
 -- name: ReadRouteHealthDeployment :one
 SELECT d.id::text AS id, d.app_id::text AS app_id, d.commit_sha, d.status::text AS status, d.traffic_percent,
- d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope
+ d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope,
+ coalesce(d.canary_preset, '')::text AS canary_preset, coalesce(d.canary_stages, 'null'::jsonb)::jsonb AS canary_stages,
+ coalesce(d.rollout_state, '')::text AS rollout_state
 FROM deployments d WHERE d.id = sqlc.arg(deployment_id)::text::uuid AND d.app_id = sqlc.arg(app_id)::text::uuid;
 
 -- name: RouteHealthStableIDs :many
@@ -23445,9 +23480,14 @@ ORDER BY created_at DESC,id DESC LIMIT 1;
 -- name: ReadPublicHostProductionDeployment :many
 SELECT jsonb_build_object('ID',d.id,'AppID',d.app_id,'Scope',d.scope,'Status',d.status,
     'Revision',d.revision,'CreatedAt',d.created_at,'traffic_percent',d.traffic_percent,'Sidecars',d.sidecars,
+    'canary_preset',d.canary_preset,'canary_step',d.canary_step,'canary_total_steps',d.canary_total_steps,
+    'canary_stages',d.canary_stages,'rollout_state',d.rollout_state,
     'parked_reason',d.parked_reason,'DeletedAt',d.deleted_at)::jsonb AS data
 FROM deployments d WHERE d.app_id=sqlc.arg(app_id)::uuid AND d.scope IN ('production','default')
-    AND d.status='live' AND d.deleted_at IS NULL AND d.traffic_percent>0
+    AND d.status='live' AND d.deleted_at IS NULL
+    -- A customer stage serves its customers at 0% (ADR-20261224150000).
+    AND (d.traffic_percent>0 OR (d.canary_step=0 AND d.canary_step<d.canary_total_steps AND d.canary_preset='custom'
+         AND d.canary_stages->0->'audience' IS NOT NULL AND coalesce(nullif(d.rollout_state,''),'pending') IN ('pending','rolling_out')))
 ORDER BY d.created_at DESC,d.id DESC LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: ReadSnapshotInvocationEnvironmentQueueAdmission :one
@@ -29627,7 +29667,8 @@ SELECT app_id,name,generation,'resumed','operator_resume',monitoring_since,sqlc.
 SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS slug, d.id::text AS candidate_id
 FROM route_health_gates g
 JOIN apps a ON a.id = g.app_id AND a.account_id = g.account_id AND a.status <> 'deleted'
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
@@ -29670,7 +29711,8 @@ SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS s
  d.id::text AS candidate_id, s.id::text AS stable_id,
  coalesce(a.manifest->'release_probe_paths', '[]'::jsonb)::jsonb AS probe_paths
 FROM apps a
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'

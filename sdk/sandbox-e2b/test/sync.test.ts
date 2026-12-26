@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { clockOffset } from '../src/api.js';
 import { Sandbox, SyncConflictError, keptSyncs, undoSync } from '../src/index.js';
 import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
 import { Bases, HashFile } from '../src/synckeep.js';
@@ -388,7 +389,7 @@ test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it'
     r = await sb.sync(local, { stateDir: state, onConflict: 'keep-both', dryRun: true });
     // The remote copy lands here and goes back up, so both sides keep it.
     assert.deepEqual(r.planned, [
-      { side: 'pull', op: 'put', path: 'src/a.ts.remote-conflict' },
+      { side: 'pull', op: 'put', path: 'src/a.ts.remote-conflict', version: 'f:b71199ebd070b36beab7317920c2c2f1d777df8d05e5527d8458fda57cb17a7a' },
       { side: 'push', op: 'put', path: 'src/a.ts' },
       { side: 'push', op: 'put', path: 'src/a.ts.remote-conflict' },
     ]);
@@ -950,6 +951,35 @@ test('Sandbox.syncWatch reports a conflict, goes on, and ends with the session',
   });
 });
 
+test('only syncs the picked paths, at the reviewed version', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  try {
+    for (const p of ['src/a', 'src/b', 'c', 'd']) await put(local, p, 'one');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    await sb.sync(local, { stateDir: state });
+    for (const p of ['src/a', 'src/b', 'c']) await put(remote, p, 'theirs');
+    await put(local, 'd', 'mine');
+    const plan = await sb.sync(local, { stateDir: state, dryRun: true });
+    const version = plan.planned.find((o) => o.path === 'c')?.version;
+    assert.ok(version);
+
+    let r = await sb.sync(local, { stateDir: state, only: ['./src/'] });
+    assert.equal(r.applied, true);
+    assert.deepEqual([r.leftOut, r.inSync], [['c', 'd'], 0]);
+    assert.deepEqual([await read(local, 'src/a'), await read(local, 'src/b'), await read(local, 'c'), await read(remote, 'd')], ['theirs', 'theirs', 'one', 'one']);
+
+    await put(remote, 'c', 'changed since');
+    await assert.rejects(sb.sync(local, { stateDir: state, only: [{ path: 'c', version }] }), /changed c since/);
+    await assert.rejects(sb.sync(local, { stateDir: state, only: ['../x'] }), /not a path/);
+    assert.equal(await read(local, 'c'), 'one');
+
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.leftOut, await read(local, 'c'), await read(remote, 'd')], [true, [], 'changed since', 'mine']);
+  } finally {
+    await Promise.all([local, remote, state].map((d) => fsp.rm(d, { recursive: true, force: true })));
+  }
+});
+
 test('directories are planned the way pkg/wsync plans them', () => {
   const files = (paths: string[] | null): w.Index => w.newIndex((paths ?? []).map((p) => ({ path: p, type: 'file', hash: w.hashLink(p) })));
   const side = (s: { dirs: Record<string, boolean>; files: string[] | null; after: string[] | null }): DirSide => ({ dirs: new Map(Object.entries(s.dirs)), files: files(s.files), after: files(s.after) });
@@ -1034,5 +1064,101 @@ test('making and removing directories passes through no link', async () => {
     await assert.rejects(applyDirs(root, ['../x'], []), /not a directory inside/);
   } finally {
     for (const d of [root, outside]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+for (const via of ['fork', 'checkpoint'] as const) {
+  test(`the first sync of a session started from a ${via} compares with its source's last sync`, async () => {
+    const [local, source, forked, stale, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir(), tmpdir(), tmpdir()]);
+    try {
+      for (const [p, text] of Object.entries({ 'a.txt': 'one\ntwo\nthree\n', 'b.txt': 'b', 'c.txt': 'c', 'gone.txt': 'g' })) await put(local, p, text);
+      const from = fakeSandbox(source);
+      const src = await Sandbox.connect(ID, from.opts);
+      assert.equal((await src.sync(local, { stateDir: state })).inheritedFrom, undefined);
+      const taken = new Date(Date.now() + 1).toISOString();
+      const start = async (id: string, dir: string) => {
+        await fsp.cp(source, dir, { recursive: true });
+        const f = fakeSandbox(dir);
+        const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+          const url = String(input);
+          if (url.endsWith('/v1/sandbox-checkpoints/cp-1')) return Response.json({ source_sandbox_id: ID, created_at: taken });
+          const res = await f.opts.fetch(url.replace(id, ID), init);
+          if (!url.endsWith(`/v1/sandboxes/${id}`)) return res;
+          const link = via === 'fork' ? { forked_from: ID } : { checkpoint_id: 'cp-1' };
+          return Response.json({ ...((await res.json()) as object), id, created_at: taken, ...link });
+        };
+        return Sandbox.connect(id, { ...f.opts, fetch });
+      };
+      const fork = await start('1b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', forked);
+      const old = await start('2b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', stale);
+
+      await put(local, 'a.txt', 'ONE\ntwo\nthree\n');
+      await put(local, 'c.txt', 'mine');
+      await put(forked, 'a.txt', 'one\ntwo\nTHREE\n');
+      await put(forked, 'b.txt', 'fork');
+      await fsp.rm(path.join(forked, 'gone.txt'));
+      const r = await fork.sync(local, { stateDir: state });
+      assert.equal(r.applied, true, JSON.stringify(r.conflicts));
+      assert.equal(r.inheritedFrom, ID);
+      for (const dir of [local, forked]) {
+        assert.deepEqual([await read(dir, 'a.txt'), await read(dir, 'b.txt'), await read(dir, 'c.txt'), existsSync(path.join(dir, 'gone.txt'))], ['ONE\ntwo\nTHREE\n', 'fork', 'mine', false]);
+      }
+
+      // Synced again since the fork was taken: its older files are not edits.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.equal((await src.sync(local, { stateDir: state, onConflict: 'local' })).applied, true);
+      const later = await old.sync(local, { stateDir: state });
+      assert.equal(later.applied, false);
+      assert.deepEqual(later.conflicts.map((c) => c.path), ['a.txt', 'b.txt', 'c.txt']);
+      assert.equal(await read(local, 'b.txt'), 'fork');
+    } finally {
+      for (const d of [local, source, forked, stale, state]) await fsp.rm(d, { recursive: true, force: true });
+    }
+  });
+}
+
+test('clockOffset trusts this clock within the Date header\'s second', () => {
+  const at = Date.UTC(2026, 11, 25, 10);
+  const date = new Date(at).toUTCString();
+  assert.equal(clockOffset(at + 500, at + 700, date), 0);
+  assert.equal(clockOffset(at - 60_000, at - 59_000, date), 59_000);
+  assert.equal(clockOffset(at + 60_000, at + 61_000, date), -59_000);
+  assert.equal(clockOffset(at, at, null), 0);
+});
+
+test('Sandbox.runSynced sends the edits, runs the command and brings its files back', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  try {
+    await put(local, 'a.txt', 'mine');
+    const f = fakeSandbox(remote);
+    const runs: { cmd: string[]; workdir: string }[] = [];
+    const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+      const url = new URL(String(input));
+      if (init.method === 'POST' && url.pathname.endsWith('/exec')) {
+        assert.equal(await read(remote, 'a.txt'), 'mine');
+        runs.push(JSON.parse(String(init.body)));
+        await put(remote, 'report.txt', 'r');
+        return Response.json({ handle: 'c1' });
+      }
+      if (url.pathname.endsWith('/exec/c1')) {
+        const first = url.searchParams.get('stdout_offset') === '0';
+        return Response.json({ handle: 'c1', running: false, exit_code: 2, stdout: first ? Buffer.from('out\n').toString('base64') : '', stderr: '', stdout_offset: 4, stderr_offset: 0 });
+      }
+      return f.opts.fetch(input, init);
+    };
+    const sb = await Sandbox.connect(ID, { ...f.opts, fetch });
+    let r = await sb.runSynced(local, ['npm', 'test'], { stateDir: state, to: '/workspace' });
+    assert.deepEqual([r.command?.exitCode, r.command?.stdout, r.after?.applied], [2, 'out\n', true]);
+    assert.deepEqual([runs[0]?.cmd, runs[0]?.workdir], [['npm', 'test'], '/workspace']);
+    assert.equal(await read(local, 'report.txt'), 'r');
+
+    await put(local, 'a.txt', 'here');
+    await put(remote, 'a.txt', 'there');
+    r = await sb.runSynced(local, 'npm test', { stateDir: state });
+    assert.equal(r.before.applied, false);
+    assert.equal(r.command, undefined);
+    assert.equal(runs.length, 1);
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }
 });

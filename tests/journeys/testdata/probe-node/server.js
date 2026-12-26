@@ -37,7 +37,9 @@
 //                     text as JSON instead; a model comparison's judge prompt
 //                     is answered {"winner":"tie"}). Model gpt-e2e-worse
 //                     answers "worse pong", which the judge calls the loser,
-//                     and model gpt-e2e-down answers 500
+//                     and model gpt-e2e-down answers 500. It also reports the
+//                     e2e-context-* markers in the messages it received and
+//                     the role of each one's message
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -53,7 +55,11 @@
 //                     (set by gregale add ai), on a fixed request, and
 //                     reports the status, the answer and the gateway's
 //                     headers; customer names the platform tenant the call
-//                     serves in X-Gregale-AI-Customer
+//                     serves in X-Gregale-AI-Customer; context and run name
+//                     an agent context package (X-Gregale-Agent-Context) and
+//                     a context run (X-Gregale-Context-Run). model=NAME calls
+//                     another model; case=stream reads a streamed answer and
+//                     case=store sends a field Gregale models refuse
 //   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
@@ -326,6 +332,15 @@ function chatContent(body) {
   return JSON.stringify({ title, heading, text: first });
 }
 
+// contextMarkers lists the e2e-context-* markers in a request's messages as
+// "<role>:<marker>", so a journey can tell which agent context files the
+// gateway added.
+function contextMarkers(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages.flatMap((m) =>
+    (JSON.stringify(m?.content ?? "").match(/e2e-context-[a-z0-9-]+/g) || []).map((marker) => `${m.role}:${marker}`));
+}
+
 function fakeChatCompletion(req, res) {
   let raw = "";
   let truncated = false;
@@ -360,6 +375,7 @@ function fakeChatCompletion(req, res) {
       e2e: {
         output_ceiling: ceiling,
         authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
+        context_markers: contextMarkers(body.messages),
       },
     });
   });
@@ -420,15 +436,22 @@ async function enrollRollout(rollout, count) {
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens, customer) {
+async function callAI(maxTokens, customer, context, run, model, variant) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
   }
-  const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
+  const request = { model: model || "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  if (variant === "store") request.store = true;
+  if (variant === "stream") {
+    request.stream = true;
+    request.stream_options = { include_usage: true };
+  }
   const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
   if (customer) headers["x-gregale-ai-customer"] = customer;
+  if (context) headers["x-gregale-agent-context"] = context;
+  if (run) headers["x-gregale-context-run"] = run;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -436,18 +459,23 @@ async function callAI(maxTokens, customer) {
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30000),
     });
-    const text = (await r.text()).slice(0, 4096);
+    const full = await r.text();
+    const text = full.slice(0, 4096);
     let body = text;
     try {
       body = JSON.parse(text);
     } catch {}
     return {
       configured: true,
+      stream_done: variant === "stream" ? /^data: \[DONE\]\s*$/m.test(full) : undefined,
       status: r.status,
       body,
       output_capped: r.headers.get("x-gregale-ai-output-capped"),
+      context: r.headers.get("x-gregale-agent-context"),
       rejection: r.headers.get("x-gregale-outbound-rejection"),
       retry_after: r.headers.get("retry-after"),
+      content_type: r.headers.get("content-type"),
+      header_names: [...r.headers.keys()],
     };
   } catch (err) {
     return { configured: true, error: String(err) };
@@ -651,7 +679,12 @@ const server = http.createServer((req, res) => {
         return json(res, 400, { error: "max_tokens must be a positive integer" });
       }
       const customer = url.searchParams.get("customer");
-      callAI(maxTokens, customer).then((out) => json(res, 200, out));
+      const model = url.searchParams.get("model") || "";
+      if (model && !/^[a-z0-9][a-z0-9._\/-]{0,127}$/.test(model)) {
+        return json(res, 400, { error: "model must be a model name" });
+      }
+      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"))
+        .then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":

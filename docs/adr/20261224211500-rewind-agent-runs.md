@@ -93,6 +93,10 @@ has exited.
   after every node's schedd, vmmd and guest-init know the request field.
 - **Worst case per account**, if every run fills its cap: 0.7 GB on Hobby, 6.7 GB
   on Pro, 27 GB on Scale, for at most 7 days, plus an image for each step gone back to.
+- **A conversation's turns take no checkpoints** (ADR-20261224213000), whatever
+  their version says: deleting a conversation must delete all that its turns
+  kept. The turn that fixes a refused result (ADR-20261224190100) is part of its
+  run, so its model calls are steps like the others.
 
 ## Checked on metal
 

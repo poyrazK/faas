@@ -41,12 +41,14 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 	var contextVersion *int
 	err := a.pool.QueryRow(ctx, `
 		SELECT coalesce(run.tenant_id::text, ''), run.ai_budget_millicents, coalesce(offer.model_key = 'customer', false), version.record_content,
-		       context.package, context.version
+		       context.package, context.version, coalesce(left(message.content, 1000), '')
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
 		  JOIN outbound_integrations integration
 		    ON integration.id = $5::uuid AND integration.account_id = run.account_id
+		  LEFT JOIN agent_conversation_messages message
+		    ON message.run_id = run.id AND message.role = 'user'
 		  LEFT JOIN agent_offer_revisions offer
 		    ON offer.agent_id = run.agent_id AND offer.revision = run.offer_revision
 		  LEFT JOIN agent_context_agent_bindings context
@@ -71,7 +73,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		   AND integration.ai_provider IS NOT NULL
 		   AND version.model_integrations ->> integration.ai_provider = integration.id::text`,
 		identity.RunID, identity.AccountID, identity.LeaseToken, identity.AgentID, integrationID, identity.AgentVersion, identity.TenantID, agentcontext.SuiteContextPrefix,
-	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion)
+	).Scan(&grant.TenantID, &grant.AIBudgetMillicents, &grant.CustomerKey, &grant.RecordContent, &contextPackage, &contextVersion, &grant.TurnMessage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunGrant{}, false, nil
 	}
@@ -82,6 +84,18 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 		grant.Context = &BindingContext{Package: *contextPackage, Version: *contextVersion}
 	}
 	return grant, true, nil
+}
+
+// noteAgentRunRefusal keeps whether the run's latest call was refused by its
+// cap, which explains a run that then fails (ADR-20261224190100). A call that
+// fits clears it: an earlier one may only have waited for reservations.
+func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END
+		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR $2)`, runID, refused); err != nil {
+		return fmt.Errorf("record agent run refusal: %w", err)
+	}
+	return nil
 }
 
 // ReserveAgentRunSpend serializes the run's calls on its spend row, drops
@@ -109,7 +123,11 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 			 WHERE run_id = $1::uuid AND expires_at > clock_timestamp()`, runID).Scan(&held); err != nil {
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
-		if spent >= budget || spent+held+reserve > budget {
+		fits := spent < budget && spent+held+reserve <= budget
+		if err := noteAgentRunRefusal(ctx, tx, runID, !fits); err != nil {
+			return err
+		}
+		if !fits {
 			decision = AgentRunSpendDecision{LeftMillicents: max(budget-spent, 0), HeldMillicents: held}
 			return nil
 		}

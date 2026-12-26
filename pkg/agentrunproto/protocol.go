@@ -183,6 +183,9 @@ type Request struct {
 	// output/ (ADR-20261027090010 amendment 2). Every host component and the
 	// guest must know the field, so agentd sends it behind a switch.
 	PartialOutputs bool `json:"partial_outputs,omitempty"`
+	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
+	Repair  *Repair  `json:"repair,omitempty"`
+	Changes *Changes `json:"changes,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.
@@ -251,6 +254,19 @@ func (r Request) Validate() error {
 	}
 	if r.Checkpoints != nil {
 		if err := r.Checkpoints.validate(r.KeepWorkspace); err != nil {
+			return err
+		}
+	}
+	if r.Repair != nil {
+		if err := r.Repair.validate(); err != nil {
+			return err
+		}
+	}
+	if r.Changes != nil {
+		if r.Checkout == nil && r.Restore == nil {
+			return fmt.Errorf("%w: changes need a checkout", ErrInvalidRequest)
+		}
+		if err := r.Changes.validate(); err != nil {
 			return err
 		}
 	}

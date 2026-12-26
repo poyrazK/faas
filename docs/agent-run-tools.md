@@ -211,6 +211,8 @@ The same happens with a preset when the earlier run ended before it called a mod
 
 - `continue_from` needs a `prompt`. The version, tenant, checkout and GitHub
   target come from the earlier run, and so do its inputs unless you send new ones.
+- If the earlier run ended with `budget_exhausted`, send a larger
+  `ai_budget_millicents` too. It is the new run's own cap.
 - The earlier run must have ended; how does not matter. It can be continued more
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.
@@ -272,6 +274,7 @@ includes what the agent did with commands inside its own machine.
   results the harness has not written to its session within a second.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
+- The turns of a [conversation](agent-conversations.md) take none.
 - A run stops taking checkpoints when they reach your plan's size, after 500
   steps, or when a copy takes longer than 2 seconds. The run goes on, the earlier
   steps stay usable, and `checkpoints.stopped` says why.

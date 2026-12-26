@@ -154,7 +154,7 @@ LEFT JOIN LATERAL (
 ) stable ON true
 WHERE p.enabled AND a.account_id=p.account_id AND a.status<>'deleted' AND ac.plan IN ('hobby','pro','scale')
  AND a.manifest #>> '{profiling,enabled}'='true'
- AND d.status='live' AND d.traffic_percent>0 AND d.canary_total_steps>0 AND d.canary_step<d.canary_total_steps
+ AND d.status='live' AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL)) AND d.canary_total_steps>0 AND d.canary_step<d.canary_total_steps
  AND COALESCE(NULLIF(d.rollout_state,''),'pending') IN ('pending','rolling_out')
  AND NOT EXISTS(SELECT 1 FROM profile_canary_checks j WHERE j.deployment_id=d.id AND j.canary_step=d.canary_step AND j.canary_step_started_at=d.canary_step_started_at AND j.policy_revision=p.revision)
 ORDER BY d.canary_step_started_at,d.id LIMIT $1::int
@@ -226,7 +226,7 @@ FROM deployments d JOIN profile_deployment_policies p ON p.app_id=d.app_id JOIN 
 WHERE d.id=$1::text::uuid AND d.app_id=$8::text::uuid AND p.account_id=$9::text::uuid
  AND d.canary_step=$10::int AND d.canary_step_started_at=$11::timestamptz AND p.revision=$12::bigint AND p.enabled
  AND a.account_id=p.account_id AND a.status<>'deleted' AND a.manifest #>> '{profiling,enabled}'='true'
- AND d.status='live' AND d.traffic_percent>0 AND d.canary_total_steps>0 AND d.canary_step<d.canary_total_steps AND COALESCE(NULLIF(d.rollout_state,''),'pending') IN ('pending','rolling_out')
+ AND d.status='live' AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL)) AND d.canary_total_steps>0 AND d.canary_step<d.canary_total_steps AND COALESCE(NULLIF(d.rollout_state,''),'pending') IN ('pending','rolling_out')
 ON CONFLICT(deployment_id,canary_step,canary_step_started_at,policy_revision) DO NOTHING
 `
 
@@ -528,7 +528,7 @@ FROM profile_canary_checks j WHERE j.deployment_id=$1::text::uuid AND j.canary_s
  AND j.lease_token=$7::text::uuid AND j.lease_until>$8::timestamptz
  AND (j.data->>'mode'<>'gate' OR EXISTS (SELECT 1 FROM deployments d JOIN profile_deployment_policies p ON p.app_id=d.app_id
  WHERE d.id=j.deployment_id AND d.canary_step=j.canary_step AND d.canary_step_started_at=j.canary_step_started_at
- AND d.status='live' AND d.traffic_percent>0 AND d.rollout_state IN ('pending','rolling_out') AND p.enabled AND p.revision=j.policy_revision)) FOR UPDATE
+ AND d.status='live' AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL)) AND d.rollout_state IN ('pending','rolling_out') AND p.enabled AND p.revision=j.policy_revision)) FOR UPDATE
 `
 
 type LockClaimedProfileCanaryCheckParams struct {

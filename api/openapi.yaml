@@ -8987,7 +8987,9 @@ paths:
       tags: [outbound]
       operationId: compareOutboundAIModels
       summary: Inspect a comparison or approve a quoted test run.
-      description: Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a quote no inference occurs. Prices use USD millicents.
+      description: Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD millicents.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -9012,6 +9014,31 @@ paths:
         '409': { description: Quote is stale. }
         '429': { description: Evaluation quota exhausted. }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/ai-routes/{route}/comparisons/preview:
+    parameters:
+      - $ref: '#/components/parameters/AIRouteIDPath'
+    post:
+      tags: [outbound]
+      operationId: previewOutboundAIComparison
+      summary: Estimate a comparison without running it.
+      description: Returns the eligible examples, or the estimate and the quote that approves this exact comparison. Calls no provider and starts nothing. Requires MFA, deploy write and AI content read. Prices use USD millicents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIComparisonRequest' }
+      responses:
+        '200':
+          description: The estimate and its quote, or the calls a comparison can use.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIComparison' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/outbound/ai-routes/{route}/comparisons/{comparison}:
     parameters:
       - $ref: '#/components/parameters/AIRouteIDPath'
@@ -9020,7 +9047,7 @@ paths:
       tags: [outbound]
       operationId: getOutboundAIComparison
       summary: Read a comparison and its redacted pairs.
-      description: Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30 minutes.
+      description: Requires MFA and AI content read. Runs expire after 30 minutes.
       responses:
         '200':
           description: The comparison.
@@ -9766,11 +9793,11 @@ paths:
     get:
       tags: [outbound]
       operationId: getAIDevelopment
-      summary: Read this app's scoped usage and the account's pilot totals.
-      description: 'Read this app''s scoped usage and the account''s pilot totals. Private pilot. Requires MFA and read scope.'
+      summary: List this app's development credentials and their usage.
+      description: 'List this app''s development credentials and their usage. Requires MFA and read scope.'
       responses:
         '200':
-          description: 'Success: Read this app''s scoped usage and the account''s pilot totals.'
+          description: 'Success: List this app''s development credentials and their usage.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AIDevelopmentOverview' }
@@ -9785,7 +9812,7 @@ paths:
       tags: [outbound]
       operationId: issueAIDevelopmentToken
       summary: Issue an expiring credential and return its secret once.
-      description: 'Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9810,7 +9837,7 @@ paths:
       tags: [outbound]
       operationId: revokeAIDevelopmentToken
       summary: Revoke a scoped credential before its next call.
-      description: 'Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.'
       responses:
         '204':
           description: The development credential is revoked.
@@ -9825,7 +9852,7 @@ paths:
       tags: [outbound]
       operationId: approveAIDevelopmentSuite
       summary: Pin an immutable version of reviewed synthetic cases.
-      description: 'Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -9850,7 +9877,7 @@ paths:
       tags: [outbound]
       operationId: verifyAIDevelopmentSuite
       summary: Verify the exact pinned version before comparing results.
-      description: 'Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read scope.'
+      description: 'Verify the exact pinned version before comparing results. Requires MFA and read scope.'
       requestBody:
         required: true
         content:
@@ -9875,7 +9902,7 @@ paths:
       tags: [outbound]
       operationId: listAITaskRollouts
       summary: List task canaries for the app.
-      description: 'List task canaries for the app. Private pilot. Requires MFA and read scope.'
+      description: 'List task canaries for the app. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: List task canaries for the app.'
@@ -9892,7 +9919,9 @@ paths:
       tags: [outbound]
       operationId: launchAITaskRollout
       summary: Approve enrollment in a pinned task canary.
-      description: 'Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -9942,7 +9971,7 @@ paths:
       tags: [outbound]
       operationId: prepareAIAgentTrial
       summary: Quote or approve a simulated support agent trial.
-      description: Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
+      description: Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
       requestBody:
         required: true
         content:
@@ -9973,7 +10002,7 @@ paths:
       tags: [outbound]
       operationId: getAIAgentTrial
       summary: Inspect a simulated support agent trial.
-      description: Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+      description: Requires MFA, read and AI content read. Reports expire after one day.
       responses:
         '200':
           description: Trial state and redacted evidence when complete.
@@ -10017,7 +10046,7 @@ paths:
       tags: [outbound]
       operationId: reviewAITaskRollout
       summary: Review a task canary decision and live evidence.
-      description: 'Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.'
+      description: 'Review a task canary decision and live evidence. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: Review a task canary decision and live evidence.'
@@ -10038,7 +10067,9 @@ paths:
       tags: [outbound]
       operationId: decideAITaskRollout
       summary: Promote a reviewed revision or stop new candidate assignments.
-      description: 'Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -10063,7 +10094,7 @@ paths:
       tags: [outbound]
       operationId: listAITaskStudies
       summary: List the active studies for this app.
-      description: 'List the active studies for this app. Private pilot. Requires MFA and read scope.'
+      description: 'List the active studies for this app. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: List the active studies for this app.'
@@ -10080,7 +10111,7 @@ paths:
       tags: [outbound]
       operationId: createAITaskStudy
       summary: Pin a pair of routes and thresholds for one task type.
-      description: 'Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -10106,7 +10137,7 @@ paths:
       tags: [outbound]
       operationId: getAITaskReport
       summary: Compare AI spend and task outcomes by assigned route.
-      description: 'Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.'
+      description: 'Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.'
       responses:
         '200':
           description: 'Success: Compare AI spend and task outcomes by assigned route.'
@@ -10128,7 +10159,7 @@ paths:
       tags: [outbound]
       operationId: startAITask
       summary: Assign one task UUID to a stable route and trace.
-      description: 'Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.'
       responses:
         '200':
           description: 'Success: Assign one task UUID to a stable route and trace.'
@@ -10150,7 +10181,7 @@ paths:
       tags: [outbound]
       operationId: reportAITaskOutcome
       summary: Record one immutable terminal event.
-      description: 'Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.'
+      description: 'Record one immutable terminal event. Requires MFA and deploy-write scope.'
       requestBody:
         required: true
         content:
@@ -120060,7 +120091,7 @@ components:
         cached: { type: boolean }
         created_at: { type: string, format: date-time }
     AIDevelopmentOverview:
-      description: 'An app''s scoped development usage and the account''s pilot totals.'
+      description: 'An app''s development credentials, their usage and recent calls.'
       type: object
       required: [tokens, calls, pilot, pilot_calls, pilot_cost_millicents, upgraded_after_pilot]
       properties:
@@ -120261,6 +120292,16 @@ components:
             quality_cost_clear: { type: integer }
             control_tasks: { type: integer }
             candidate_tasks: { type: integer }
+    AITaskCIEvidence:
+      description: 'The CI run that passed an approved fixture suite.'
+      type: object
+      required: [run, suite, version, digest, passed]
+      properties:
+        run: { type: string, pattern: '^[0-9]{1,20}$' }
+        suite: { type: string }
+        version: { type: integer }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        passed: { type: boolean, description: Operator attestation for this reviewed manifest. }
     AITaskRolloutConfig:
       description: 'Arms, split and stop rules of a task rollout.'
       allOf:
@@ -120275,15 +120316,7 @@ components:
             max_pass_loss_pp: { type: number, minimum: 0, maximum: 100, description: Optional maximum drop in passes per 100 assigned tasks. Fixed at launch for observation only. }
             success_rule: { type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$' }
             comparison_id: { type: string, format: uuid }
-            ci:
-              type: object
-              required: [run, suite, version, digest, passed]
-              properties:
-                run: { type: string, pattern: '^[0-9]{1,20}$' }
-                suite: { type: string }
-                version: { type: integer }
-                digest: { type: string, pattern: '^[0-9a-f]{64}$' }
-                passed: { type: boolean, description: Operator attestation for this reviewed manifest. }
+            ci: { $ref: '#/components/schemas/AITaskCIEvidence' }
     AITaskRollout:
       description: 'A task rollout and its current state.'
       type: object
@@ -124080,6 +124113,7 @@ components:
         default_region: { type: string }
         max_upload_bytes: { type: integer, format: int64 }
         max_buckets_per_app: { type: integer }
+        default_scope: { type: string, description: Environment of a bucket created without one. It is production for an app in a production release. }
         max_single_put_bytes: { type: integer, format: int64, description: Largest single PUT accepted by the configured upload profile. }
         max_part_bytes: { type: integer, format: int64, description: Largest multipart part accepted by the configured upload profile. }
         transfer_timeout_seconds: { type: integer, format: int64, description: Combined request staging and forwarding deadline in seconds. }
@@ -139485,8 +139519,11 @@ components:
         # SAFE-RELEASES-A/F: canary ladder and durable rollout state.
         canary_preset:
           type: string
-          enum: [none, slow, balanced, aggressive, 1-10-50-100, adaptive]
-          description: "Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path."
+          enum: [none, slow, balanced, aggressive, 1-10-50-100, adaptive, custom]
+          description: "Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment path; `custom` is a ladder given in the request, or one that starts with a customer stage."
+        canary_audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudienceRequest' }]
+          description: "The customers this release's canary starts with. Omitted without a customer stage; kept after the stage ended."
         canary_step:
           type: integer
           minimum: 0
@@ -149852,6 +149889,45 @@ components:
             - $ref: '#/components/schemas/MirrorCleanCondition'
             - type: 'null'
           description: "Require a clean traffic-mirror window before advancing out of this stage. Any status, schema, body, or crash diff aborts the rollout."
+        min_duration:
+          type: string
+          readOnly: true
+          description: "Shortest dwell of an evidence-paced stage. Gregale sets it on the ladder it stores for a canary with an audience; a request that sets it is refused."
+        audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudience' }]
+          readOnly: true
+          description: "Who a customer stage serves. Gregale sets it on the ladder it stores; ask for a customer stage with the audience beside preset."
+
+    CanaryAudience:
+      description: "The customers a customer stage serves. A verified customer who matches any list is included."
+      type: object
+      properties:
+        customers:
+          type: array
+          maxItems: 100
+          items: { type: string }
+          description: "Platform customer IDs. A deploy request may also use `ref:EXTERNAL_REF`; the stored audience holds the ID."
+        plans:
+          type: array
+          maxItems: 10
+          items: { type: string }
+          description: "Names of the account's customer plans."
+        cohorts:
+          type: array
+          maxItems: 10
+          items: { type: string }
+          description: "Cohort keys of the project's production environment."
+
+    CanaryAudienceRequest:
+      description: "A customer stage: only these customers get the new release first, then the canary continues to everyone. Preview."
+      allOf:
+        - $ref: '#/components/schemas/CanaryAudience'
+        - type: object
+          properties:
+            duration:
+              type: string
+              description: "Shortest time the stage lasts, from 5m to 24h; default 1h. The stage also waits for 20 requests from the chosen customers, and the release is aborted 24 hours after the set time without them."
+              example: "1h"
 
     MirrorCleanCondition:
       description: "Mirror quality gate for a canary stage."
@@ -149893,6 +149969,9 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CustomStage' }
           description: "Per-stage ladder. Required when preset='custom' (the API handler 422s otherwise); ignored for catalog presets (the catalog resolution runs server-side)."
+        audience:
+          allOf: [{ $ref: '#/components/schemas/CanaryAudienceRequest' }]
+          description: "Release to these customers before the ladder starts. The deployment then reports canary_preset 'custom' and its audience in canary_audience."
 
     # ─── Deployment audit timeline (issue #976 / ADR-122 / SAFE-RELEASES-E.2) ──
     # Drill-down surface added by production-leveling Stream A.
@@ -152537,6 +152616,10 @@ components:
         postgres_bindings:
           type: array
           description: Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
+          items: { type: string }
+        bucket_bindings:
+          type: array
+          description: Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are not copied.
           items: { type: string }
         replaced_variables:
           type: array
@@ -171416,7 +171499,7 @@ components:
           items: { $ref: '#/components/schemas/ExecutionProfileCapability' }
         network_modes:
           type: array
-          items: { type: string, enum: [none] }
+          items: { type: string, enum: [none, allowlist] }
         limits: { $ref: '#/components/schemas/ExecutionCapabilityLimits' }
 
     ExecutionProfileCapability:
@@ -171760,12 +171843,18 @@ components:
         max_output_bytes: { type: integer, minimum: 0, description: "Combined result/stdout/stderr/serialized-artifacts cap; zero uses the plan default." }
 
     ExecutionNetworkPolicy:
-      description: Network policy for a disposable run; v1 is loopback-only.
+      description: Network policy for a disposable run. The default is loopback only.
       type: object
       required: [mode]
       additionalProperties: false
       properties:
-        mode: { type: string, enum: [none], description: "Loopback only; no tenant bridge, DNS, or public egress." }
+        mode: { type: string, enum: [none, allowlist], description: "none is loopback only, without DNS or public egress. allowlist reaches only the domains in allow, on TCP 80 and 443; it needs a paid plan and a control plane that lists it in network_modes." }
+        allow:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, maxLength: 253 }
+          description: Lowercase public domain names an allowlist run may reach. A name covers every name below it. Addresses, ports and wildcards are refused.
 
     ResolvedExecutionLimits:
       description: Immutable limits admitted and enforced for one execution.
@@ -171956,6 +172045,7 @@ components:
         step_label: { type: string, maxLength: 128, description: "Optional step label, when assigned." }
         status: { type: string, enum: [queued, restoring, running, succeeded, failed, timed_out, out_of_memory, cancelled] }
         runtime: { type: string, enum: [node22, node24, python312, python313] }
+        network: { $ref: '#/components/schemas/ExecutionNetworkPolicy' }
         limits: { $ref: '#/components/schemas/ResolvedExecutionLimits' }
         artifacts:
           type: array
@@ -176490,6 +176580,7 @@ components:
           description: "The provider invoice's status as last read by Gregale; deleted means the provider no longer has it. Absent until the first sync."
         amount_paid_minor: { type: integer, format: int64, minimum: 0 }
         amount_remaining_minor: { type: integer, format: int64, minimum: 0 }
+        amount_refunded_minor: { type: integer, format: int64, minimum: 0, description: "What Stripe refunded of a paid invoice, as last read by Gregale. The status stays paid. Absent until it was read; Paddle and Lago refunds are not read." }
         due_at: { type: string, format: date-time }
         paid_at: { type: string, format: date-time }
         hosted_invoice_url: { type: string, format: uri, description: "The provider's customer-facing invoice or checkout page once there is one." }
@@ -176775,6 +176866,7 @@ components:
         payment_status: { type: string, enum: [draft, open, paid, void, uncollectible, deleted] }
         amount_minor: { type: integer, format: int64 }
         amount_remaining_minor: { type: integer, format: int64, minimum: 0 }
+        amount_refunded_minor: { type: integer, format: int64, minimum: 0, description: "What was refunded of a paid invoice. Absent until it was read." }
         due_at: { type: string, format: date-time }
         paid_at: { type: string, format: date-time }
         hosted_invoice_url: { type: string, format: uri, description: "Stripe's page where the customer views and pays the invoice." }

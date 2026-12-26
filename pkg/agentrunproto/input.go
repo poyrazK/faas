@@ -164,6 +164,12 @@ func OpenInputArchive(drive io.ReaderAt, c Checkout) (io.Reader, error) {
 // and the entry count and unpacked bytes are bounded. Directories, regular
 // files and symlinks are kept; anything else is skipped.
 func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
+	return ExtractCheckoutWithBaseline(archive, dir, c, nil)
+}
+
+// ExtractCheckoutWithBaseline is ExtractCheckout, and adds the version of
+// each file it writes to base.
+func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base CheckoutBaseline) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("agentrunproto: create checkout dir: %w", err)
 	}
@@ -198,7 +204,7 @@ func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
 		if !ok {
 			continue
 		}
-		if err := extractEntry(root, tr, hdr, name, &total, c.MaxExtractedBytes); err != nil {
+		if err := extractEntry(root, tr, hdr, name, &total, c.MaxExtractedBytes, base); err != nil {
 			return err
 		}
 	}
@@ -219,7 +225,7 @@ func checkoutPath(name string) (string, bool) {
 	return rest, true
 }
 
-func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, maxBytes int64) error {
+func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, maxBytes int64, base CheckoutBaseline) error {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		if err := root.MkdirAll(name, 0o755); err != nil {
@@ -232,24 +238,33 @@ func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, t
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir for %s: %w", name, err)
 		}
-		mode := fs.FileMode(0o644)
+		mode, kind := fs.FileMode(0o644), ModeFile
 		if hdr.Mode&0o111 != 0 {
-			mode = 0o755
+			mode, kind = 0o755, ModeExecutable
 		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
 			return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
 		}
-		_, copyErr := io.CopyN(f, tr, hdr.Size)
+		var dst io.Writer = f
+		sum := sha256.New()
+		if base != nil {
+			dst = io.MultiWriter(f, sum)
+		}
+		_, copyErr := io.CopyN(dst, tr, hdr.Size)
 		if err := errors.Join(copyErr, f.Close()); err != nil {
 			return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
 		}
+		base.add(name, kind, sum.Sum(nil))
 	case tar.TypeSymlink:
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir for %s: %w", name, err)
 		}
 		if err := root.Symlink(hdr.Linkname, name); err != nil {
 			return fmt.Errorf("agentrunproto: checkout symlink %s: %w", name, err)
+		}
+		if base != nil {
+			base.addSymlink(name, hdr.Linkname)
 		}
 	}
 	return nil

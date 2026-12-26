@@ -14,7 +14,9 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/executionworkflow"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -32,9 +34,6 @@ var (
 	// ending in a slash.
 	objectPrefix = regexp.MustCompile(`^[A-Za-z0-9!_.*'()-][A-Za-z0-9!_.*'()/-]{0,199}/$`)
 )
-
-// deliveryTypes are the destinations a version may declare (ADR-20261027090010 §8).
-var deliveryTypes = map[string]bool{api.AgentDeliveryGitHubComment: true, api.AgentDeliveryBucket: true, api.AgentDeliveryEmail: true}
 
 var modelProviders = map[string]bool{api.AgentModelOpenAI: true, api.AgentModelAnthropic: true}
 
@@ -113,6 +112,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	schema, prob := validResultSchema(in.ResultSchema)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
 	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -123,7 +126,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints, ResultSchema: schema}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take
@@ -142,8 +145,8 @@ func validCheckpoints(in api.AgentVersionSpec, harness agentstore.Harness) *api.
 	return nil
 }
 
-// validDeliveries allows each known destination once. A comment or an email
-// carries a named result.json string; an email goes only to the account's
+// validDeliveries allows each known destination once. Every destination but a
+// bucket carries a named result.json field; an email goes only to the account's
 // own address; a bucket delivery names one of the
 // account's buckets and a key prefix, and the store checks the bucket.
 func validDeliveries(in []api.AgentDelivery) ([]agentstore.Delivery, *api.Problem) {
@@ -173,13 +176,12 @@ func validDelivery(i int, d api.AgentDelivery, seen bool) *api.Problem {
 	_, bucketErr := uuid.Parse(d.Bucket)
 	bucket := d.Type == api.AgentDeliveryBucket
 	switch {
-	case !deliveryTypes[d.Type]:
-		return api.ErrValidation(fmt.Sprintf("deliveries[%d].type must be %q, %q or %q", i,
-			api.AgentDeliveryGitHubComment, api.AgentDeliveryBucket, api.AgentDeliveryEmail))
+	case !api.ValidAgentDeliveryType(d.Type):
+		return api.ErrValidation(fmt.Sprintf("deliveries[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", ")))
 	case seen:
 		return api.ErrValidation(fmt.Sprintf("deliveries[%d]: a version declares each delivery type once", i))
 	case d.Field != "" && (bucket || !resultField.MatchString(d.Field)):
-		return api.ErrValidation(fmt.Sprintf("deliveries[%d].field must name a top-level result.json string; a bucket delivery has none", i))
+		return api.ErrValidation(fmt.Sprintf("deliveries[%d].field must name a top-level result.json field; a bucket delivery has none", i))
 	case bucket && bucketErr != nil:
 		return api.ErrValidation(fmt.Sprintf("deliveries[%d].bucket must be a bucket ID", i))
 	case bucket && d.Prefix != "" && (!objectPrefix.MatchString(d.Prefix) || strings.Contains(d.Prefix, "//") ||
@@ -189,6 +191,21 @@ func validDelivery(i int, d api.AgentDelivery, seen bool) *api.Problem {
 		return api.ErrValidation(fmt.Sprintf("deliveries[%d]: only a bucket delivery names a bucket or prefix", i))
 	}
 	return nil
+}
+
+// validResultSchema requires a JSON Schema the platform can check offline.
+func validResultSchema(raw json.RawMessage) (json.RawMessage, *api.Problem) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	if len(raw) > api.AgentResultSchemaMaxBytes || !agentrunproto.IsJSONObject(raw) || bytes.Contains(raw, []byte(`\u0000`)) {
+		return nil, api.ErrValidation(fmt.Sprintf("result_schema must be a JSON Schema object of at most %d bytes", api.AgentResultSchemaMaxBytes))
+	}
+	if _, err := executionworkflow.CompileResultSchema(raw); err != nil {
+		return nil, api.ErrValidation(err.Error())
+	}
+	return raw, nil
 }
 
 // validIntegrations requires each provider to be one the harness reads a
@@ -297,6 +314,11 @@ func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Proble
 		}
 		a.TenantID = id.String()
 	}
+	if in.AIBudgetMillicents < 0 || in.AIBudgetMillicents > api.MaxOutboundAICostMillicents {
+		return a, api.ErrValidation(fmt.Sprintf("ai_budget_millicents must be between 1 and %d, or omitted for the agent's budget",
+			api.MaxOutboundAICostMillicents))
+	}
+	a.AIBudgetMillicents = in.AIBudgetMillicents
 	if in.DedupeKey != "" && !dedupeKey.MatchString(in.DedupeKey) {
 		return a, api.ErrValidation(fmt.Sprintf("dedupe_key must be 1-%d printable ASCII characters without spaces", api.AgentRunDedupeKeyMaxLen))
 	}
