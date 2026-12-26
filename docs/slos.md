@@ -5,11 +5,11 @@ example "99.9% of requests succeed over 30 days" or "99.5% of requests finish
 within 250 ms over 7 days". The gap between the objective and 100% is the
 error budget: the failures you can afford before the objective is missed.
 Gregale tracks each SLO's budget so you can see how much risk is left before
-a release (ADR-747).
+a release.
 
-Every app also has the fixed 99.5% availability panel from `gregale slo`
-(ADR-082). Use your own SLOs when a different target, a latency goal, or a
-30-day budget matters.
+Every app also has the fixed 99.5% availability panel from `gregale slo`.
+Use your own SLOs when a different target, a latency goal, or a 30-day budget
+matters.
 
 ## Define an SLO
 
@@ -23,6 +23,10 @@ gregale slos rm --app shop checkout
 
 The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
 `DELETE .../{id}` read and remove definitions.
+
+An SLO cannot be edited. To change one, create a new SLO, point its alert
+rules and release gates at it, then delete the old one. The new SLO starts
+with an empty window.
 
 | Field | Values |
 |---|---|
