@@ -207,7 +207,7 @@ If the package follows a branch, `open-pr` puts the change into your
 repository's own files and opens a pull request to that branch. Review and
 merge it as any other; the merge stores the version. Asking again returns
 the same pull request. Answers to your agents' open questions
-(`gregale agent context needs answer`) are proposals too.
+(`gregale agent context needs respond`) are proposals too.
 
 - The Gregale GitHub App needs write access to Contents and Pull requests.
 - If a file changed on the branch since the proposal was drafted, nothing is

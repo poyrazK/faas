@@ -302,7 +302,7 @@ func (c *Client) DiscardAgentContextProposal(ctx context.Context, name, id strin
 // changes on the branch the package follows, or returns the one it opened.
 func (c *Client) OpenAgentContextProposalPullRequest(ctx context.Context, name, id string) (AgentContextProposal, error) {
 	var out AgentContextProposal
-	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "discard"), nil, &out)
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "pull-request"), nil, &out)
 }
 
 // EvaluateAgentContext starts a replay evaluation of a candidate version
