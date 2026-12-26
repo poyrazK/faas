@@ -24383,7 +24383,71 @@ Deploy the agent afterwards.
 
 ### agent run
 
-approval · approve · deny
+list · get · trace · approval · approve · deny
+
+#### agent run list
+
+List agent runs, newest first
+
+`gregale agent run list [--agent <NAME>] [--state <STATE>] [--tenant <TENANT_ID>] [--limit <N>] [--before <RUN_ID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <NAME>` | only this agent&#39;s runs |  |
+| `--state <STATE>` | only runs in this state, such as failed or awaiting_approval |  |
+| `--tenant <TENANT_ID>` | only runs for this platform tenant |  |
+| `--limit <N>` | how many runs to list |  |
+| `--before <RUN_ID>` | continue a list after this run |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run list
+gregale agent run list --agent pr-triage --state failed
+```
+
+#### agent run get
+
+Show how a run went and what it used
+
+`gregale agent run get [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run get run_0123
+```
+
+#### agent run trace
+
+Show each step of a run: model calls, tool calls, approvals and state changes
+
+`gregale agent run trace [--follow] [--content] [--otlp] [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--follow` | keep printing until the run ends |  |
+| `--content` | also print what each step read and wrote |  |
+| `--otlp` | print a finished run as an OpenTelemetry trace (OTLP/JSON) |  |
+| `--json` | Print the run and its events as JSON; with --follow, once the run has ended |  |
+
+Examples:
+
+```sh
+gregale agent run trace run_0123
+gregale agent run trace run_0123 --follow
+gregale agent run trace run_0123 --content
+gregale agent run trace run_0123 --otlp > trace.json
+```
+
+A harness tool is one the agent ran inside its own machine, such as a shell command. Its time is an upper bound, and what it did is only in the recorded content.
+
+--content needs an agent version with record_content; content is deleted after 7 days. It can hold your users&#39; data.
 
 #### agent run approval
 
@@ -24907,6 +24971,28 @@ Examples:
 ```sh
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
+
+### agent stats
+
+Compare an agent&#39;s versions: success, cost per success, time and tools
+
+`gregale agent stats [--days <N>] [--json] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | how many days to look back (default 7, at most 90) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent stats pr-triage
+gregale agent stats pr-triage --days 30
+```
+
+SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.
+
+Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s own machine; only the Anthropic and Bedrock formats report its failures.
 
 ### agent oauth
 
