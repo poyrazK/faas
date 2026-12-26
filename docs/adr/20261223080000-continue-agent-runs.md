@@ -59,7 +59,7 @@ because they need persistent disks, reattach and longer caps.
 ## Rollout
 
 Deploy every agentd, schedd, vmmd and agent guest first, then set
-`FAAS_AGENTD_RUN_WORKSPACES=1`, then turn on the `agent_run_workspaces` platform
+`FAAS_AGENTD_RUN_WORKSPACES=1` (`faas_agentd_run_workspaces`), then turn on the `agent_run_workspaces` platform
 flag. An older schedd or vmmd drops the request's `keep_workspace`, so nothing is kept;
 an older guest refuses the request, which is why agentd has its own switch.
 
