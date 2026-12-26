@@ -644,6 +644,27 @@ tokens (ADR-20261223213000). Before turning it on:
 Turning the switch off stops new tokens at once. Tokens already minted last up
 to five minutes.
 
+## 14. Sandbox connectors
+
+ADR-20261226073706. Before turning them on, every node's vmmd, schedd, agentd
+and gatewayd-internal run a release that carries them, and the agent base image
+of that release is staged: an older guest refuses the names and the session
+fails with `sandbox_private_unavailable`.
+
+Set `faas_sandbox_connectors: true` in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+apid and faas-bridged get `FAAS_SANDBOX_CONNECTORS=1`, and faas-bridged starts
+if the laptop bridge had it off.
+
+Verify: `systemctl is-active faas-bridged`, then the `connector` step of
+`TestSandboxes`. faas-bridged logs `sandbox connector: connected` and
+`disconnected` with the connector's id. `connector list` answers `unknown` when
+apid cannot reach faas-bridged.
+
+A restart of faas-bridged or apid drops every open connection; connectors
+reconnect within seconds. To turn it off, set the variable to false and
+converge: new sessions cannot name connectors, and running ones lose them.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions

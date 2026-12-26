@@ -45,15 +45,16 @@ func (d PrivateDial) Validate() error {
 	return nil
 }
 
-// PrivateName is a parsed private host name: an app in an environment, or a
-// peer session of the caller's group.
+// PrivateName is a parsed private host name: an app in an environment, a peer
+// session of the caller's group, or a service of a connector.
 type PrivateName struct {
-	App, Environment string
-	Peer             string
+	App, Environment   string
+	Peer               string
+	Service, Connector string
 }
 
-// ParsePrivateName splits <app>.internal, <app>.<environment>.internal and
-// <peer>.sandbox.internal.
+// ParsePrivateName splits <app>.internal, <app>.<environment>.internal,
+// <peer>.sandbox.internal and <service>.<connector>.connector.internal.
 func ParsePrivateName(name string) (PrivateName, error) {
 	invalid := fmt.Errorf("%q is not a private name", name)
 	rest, ok := strings.CutSuffix(name, ".internal")
@@ -61,12 +62,16 @@ func ParsePrivateName(name string) (PrivateName, error) {
 		return PrivateName{}, invalid
 	}
 	labels := strings.Split(rest, ".")
-	if len(labels) > 2 || slices.ContainsFunc(labels, func(l string) bool { return !privateLabelRe.MatchString(l) }) {
+	if len(labels) > 3 || slices.ContainsFunc(labels, func(l string) bool { return !privateLabelRe.MatchString(l) }) {
 		return PrivateName{}, invalid
 	}
 	switch {
 	case len(labels) == 1:
 		return PrivateName{App: labels[0], Environment: api.DefaultEnvScope}, nil
+	case len(labels) == 3 && labels[2] == api.SandboxConnectorLabel:
+		return PrivateName{Service: labels[0], Connector: labels[1]}, nil
+	case len(labels) == 3:
+		return PrivateName{}, invalid
 	case labels[1] == api.SandboxPrivateGroupLabel:
 		return PrivateName{Peer: labels[0]}, nil
 	}
@@ -76,7 +81,7 @@ func ParsePrivateName(name string) (PrivateName, error) {
 // validPrivateDomains checks private_start's names: each a private name, or
 // the group's wildcard.
 func validPrivateDomains(names []string) bool {
-	if len(names) == 0 || len(names) > api.SandboxPrivateAppsMax+1 {
+	if len(names) == 0 || len(names) > api.SandboxPrivateAppsMax+1+api.SandboxPrivateServicesMax {
 		return false
 	}
 	for _, n := range names {

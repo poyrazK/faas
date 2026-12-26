@@ -137,6 +137,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_private_image", j.keepingMainAlive(j.dockerPrivateImage))
 	s.check("private_app_calls", j.keepingMainAlive(j.privateApp))
 	s.check("private_group", j.keepingMainAlive(j.privateGroup))
+	s.check("connector", j.keepingMainAlive(j.connector))
 	s.check("sdk_download", j.sdkDownload)
 	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))

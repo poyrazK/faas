@@ -256,6 +256,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225155208100_agent_conversations.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
+		// ADR-20261226073706: connectors to a customer's network.
+		"20261226073706100_sandbox_connectors.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.

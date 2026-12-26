@@ -10,14 +10,14 @@ import (
 )
 
 // privateAccess admits a session's private access (ADR-20261223130000 §1).
-// Calling apps needs what cli_app needs: a caller that may read the
+// Calling apps or a connector's services needs what cli_app needs: a caller that may read the
 // account's apps, and no platform tenant.
 func (h *Handler) privateAccess(r *http.Request, in *api.SandboxPrivate, a *agentstore.SandboxAdmission) *api.Problem {
 	p, problem := api.NormalizeSandboxPrivate(in)
 	if p == nil || problem != nil {
 		return problem
 	}
-	if len(p.Apps) > 0 {
+	if len(p.Apps) > 0 || len(p.Connectors) > 0 {
 		if a.TenantID != "" || !a.AppReadAllowed {
 			return linkedAppAccessDenied()
 		}
@@ -38,6 +38,8 @@ func (h *Handler) privateOff(in *api.SandboxPrivate) *api.Problem {
 		return privateDisabled("private.apps")
 	case (in.Group != "" || in.Name != "") && !h.PrivateGroups:
 		return privateDisabled("private.group")
+	case len(in.Connectors) > 0 && !h.Connectors:
+		return connectorsDisabled("private.connectors")
 	}
 	return nil
 }
@@ -52,7 +54,10 @@ func privateDisabled(field string) *api.Problem {
 func privateStoreProblem(err error) *api.Problem {
 	var app *agentstore.SandboxPrivateAppError
 	var limit *agentstore.LimitError
+	var connector *agentstore.SandboxConnectorError
 	switch {
+	case errors.As(err, &connector):
+		return connectorNotFound(connector.Connector)
 	case errors.As(err, &app):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found",
 			"private.apps must name apps in your personal account; there is no app "+app.App)
@@ -71,7 +76,7 @@ func privateView(p *api.SandboxPrivate) *api.SandboxPrivate {
 	if p == nil {
 		return nil
 	}
-	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name}
+	out := &api.SandboxPrivate{Group: p.Group, Name: p.Name, Connectors: p.Connectors}
 	for _, a := range p.Apps {
 		a.Environment = api.SandboxPrivateEnvironmentName(a.Environment)
 		out.Apps = append(out.Apps, a)

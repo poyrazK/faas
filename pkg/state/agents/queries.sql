@@ -4921,6 +4921,13 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
          AND t.account_id=sb.account_id AND t.tenant_id IS NOT DISTINCT FROM sb.tenant_id
          -- A session holding app data opens itself only to its like.
          AND (sb.requires_app_read OR NOT t.requires_app_read)
+         -- One holding a connector's services opens itself only to sessions
+         -- that hold them too (ADR-20261226073706 §4).
+         AND NOT EXISTS (
+             SELECT 1 FROM sandbox_private_services ts
+              WHERE ts.sandbox_id=t.id AND NOT EXISTS (
+                  SELECT 1 FROM sandbox_private_services ms
+                   WHERE ms.sandbox_id=sb.id AND ms.connector_id=ts.connector_id AND ms.service=ts.service))
          AND t.close_requested_at IS NULL AND t.state NOT IN ('closed', 'expired', 'failed')
          AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
        LIMIT 1
@@ -4934,6 +4941,81 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(peer.id::text, '')::te
    )
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: CreateSandboxConnector :one
+-- ADR-20261226073706 §1: apid registers a connector under the account's lock.
+INSERT INTO sandbox_connectors (account_id, name, token_sha256)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(token_sha256)::bytea)
+RETURNING id::text AS id, name, created_at;
+
+-- name: CountSandboxConnectors :one
+SELECT count(*)::integer FROM sandbox_connectors WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxConnectors :many
+SELECT id::text AS id, name, created_at FROM sandbox_connectors
+ WHERE account_id=sqlc.arg(account_id)::text::uuid ORDER BY name;
+
+-- name: DeleteSandboxConnector :execrows
+-- Sessions that hold its services keep running without them.
+DELETE FROM sandbox_connectors WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
+-- name: SandboxConnectorByToken :one
+-- The relay's check of a connector's token, on connect and while connected.
+SELECT c.id::text AS id, c.account_id::text AS account_id
+  FROM sandbox_connectors c JOIN accounts a ON a.id=c.account_id
+ WHERE c.token_sha256=sqlc.arg(token_sha256)::bytea
+   AND a.status IN ('active', 'past_due') AND a.abuse_hold_at IS NULL;
+
+-- name: InsertSandboxPrivateService :execrows
+INSERT INTO sandbox_private_services (sandbox_id, connector_id, service, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(session_id)::text::uuid, c.id, sqlc.arg(service)::text, nullif(sqlc.arg(issuer_key_id)::text, '')::uuid,
+       sqlc.arg(issued_by_account_session)::boolean
+  FROM sandbox_connectors c
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.name=sqlc.arg(connector)::text;
+
+-- name: SandboxPrivateServices :many
+SELECT c.name AS connector, p.service
+  FROM sandbox_private_services p JOIN sandbox_connectors c ON c.id=p.connector_id
+ WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid
+ ORDER BY c.name, p.service;
+
+-- name: AuthorizeSandboxConnectorDial :execrows
+-- ADR-20261226073706 §3: gatewayd-internal writes a ticket for one connection
+-- of a live session to a service it was given. No row means it may not. Keep
+-- the placement, owner and issuer predicates in sync with
+-- ResolveSandboxPrivate.
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, sandbox_id, service, expires_at)
+SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sb.id, g.service, now() + make_interval(secs => sqlc.arg(ttl_sec)::integer)
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_connectors c ON c.account_id=sb.account_id AND c.name=sqlc.arg(connector)::text
+  JOIN sandbox_private_services g ON g.sandbox_id=sb.id AND g.connector_id=c.id AND g.service=sqlc.arg(service)::text
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text
+          AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text
+          AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: PruneSandboxConnectorDials :exec
+-- Tickets are single use and seconds long; a minute covers clock skew.
+DELETE FROM sandbox_connector_dials WHERE expires_at < now() - interval '1 minute';
+
+-- name: SandboxConnectorDialByTicket :one
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+  FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
+ WHERE d.ticket_sha256=sqlc.arg(ticket_sha256)::bytea AND d.expires_at>now();
 
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (

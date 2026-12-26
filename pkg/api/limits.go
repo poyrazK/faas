@@ -24888,6 +24888,26 @@ const (
 	SandboxPrivateConnectTimeoutSec = 10
 )
 
+// SandboxConnectorsMax bounds the connectors an account registers to let its
+// sandbox sessions reach services of its own network (ADR-20261226073706).
+// Free registers none.
+var SandboxConnectorsMax = [4]int{0, 1, 5, 20}
+
+// Sandbox connectors (ADR-20261226073706 §5), the same on every plan that has
+// them: the services one connector serves and one session names, the places
+// one connector runs in at once, and the open connections through one
+// connector, of one account and of the relay. A gateway's ticket for one
+// connection lasts SandboxConnectorTicketTTLSec.
+const (
+	SandboxConnectorServicesMax       = 50
+	SandboxPrivateServicesMax         = 20
+	SandboxConnectorReplicasMax       = 4
+	SandboxConnectorConnsPerConnector = 128
+	SandboxConnectorConnsPerAccount   = 256
+	SandboxConnectorConnsPerRelay     = 512
+	SandboxConnectorTicketTTLSec      = 10
+)
+
 // An edit bounds both the original and resulting file, including when
 // one replacement expands many occurrences.
 const (

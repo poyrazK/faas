@@ -21306,6 +21306,39 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_connectors",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "name",
+      "token_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_private_services",
+    "columns": [
+      "connector_id",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "sandbox_id",
+      "service"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_connector_dials",
+    "columns": [
+      "connector_id",
+      "expires_at",
+      "sandbox_id",
+      "service",
+      "ticket_sha256"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_private_members",
     "columns": [
       "account_id",

@@ -171,3 +171,9 @@ faas_sandbox_preview_allowlist: false
 # carries them: an older vmmd drops the field and the names do not resolve.
 faas_sandbox_private_apps: false
 faas_sandbox_private_groups: false
+# ADR-20261226073706 §6: private.connectors (sandboxes reach services of the
+# customer's own network through a connector that runs there). It also starts
+# faas-bridged, which holds the tunnels. Turn on only after every node's vmmd,
+# schedd, agentd, gatewayd-internal and agent base image run the release that
+# carries them: an older guest refuses the names and the session fails.
+faas_sandbox_connectors: false

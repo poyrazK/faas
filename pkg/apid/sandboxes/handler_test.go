@@ -102,8 +102,10 @@ type fakeStore struct {
 	recordingSegs map[string][]agentstore.BrowserRecordingSegmentInfo
 	// proxies are the account's egress proxies, and proxyInUse the names a
 	// live session uses.
-	proxies    []agentstore.NewEgressProxy
-	proxyInUse map[string]bool
+	proxies         []agentstore.NewEgressProxy
+	proxyInUse      map[string]bool
+	connectors      []agentstore.SandboxConnector
+	connectorDigest []byte
 	// challengeChannels are each account's CAPTCHA alert channel IDs.
 	challengeChannels map[string][]string
 	// orgProfiles are each organization namespace's browser profiles.

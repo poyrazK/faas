@@ -72,12 +72,77 @@ psql -h db.sandbox.internal -U postgres
 - A session that can call apps is reachable only from sessions that can call
   apps too, so a group cannot be used to borrow that access.
 
+## Reach your own network
+
+A connector lets sessions use a database or an internal page of your own
+network. You run it there. It dials out to Gregale over HTTPS, so you open no
+inbound port. Paid plans only.
+
+1. Create a connector and keep the token it prints, which is shown once:
+
+   ```sh
+   gregale sandbox connector create office
+   ```
+
+2. Run it on a machine that can reach the services, and list them:
+
+   ```sh
+   export GREGALE_CONNECTOR_TOKEN=<token>
+   gregale sandbox connector run \
+     --service orders-db=10.0.3.7:5432 \
+     --service wiki=wiki.corp:80
+   ```
+
+   It needs no login and runs until you stop it. Use your service manager to
+   keep it running.
+
+3. Name the services a session may use:
+
+   ```sh
+   gregale sandbox session create --connector office:orders-db
+   ```
+
+   Over HTTP that is `"private": {"connectors": [{"connector": "office",
+   "services": ["orders-db"]}]}` on `POST /v1/sandboxes`.
+
+4. Connect from the session:
+
+   ```sh
+   psql -h orders-db.office.connector.internal -U reader orders
+   ```
+
+The connector connects sessions only to the addresses on its own list. A
+session never sees those addresses, and nothing Gregale sends can add one. Give
+the session its own database user with only the access it needs: code in a
+sandbox can use everything the service lets that user do.
+
+- `gregale sandbox connector list` shows which connectors run and what they serve.
+- Run a connector in up to 4 places with the same token. Connections spread
+  over them, and go to another one when a service cannot be reached from the
+  first.
+- The connector prints a line for each connection with the session's ID.
+- For HTTPS, the certificate must match the name the client checks. Set it in
+  the client, for example `curl --connect-to wiki.corp:443:wiki.office.connector.internal:443 https://wiki.corp/`.
+- Traffic passes through Gregale's servers. Use TLS to the service to keep it
+  unreadable on the way.
+- `gregale sandbox connector rm office` stops the token and closes open
+  connections within seconds.
+
+Your API key must be able to read apps (`apps:read`). A session created for a
+platform tenant cannot use a connector. In a group, a session with a
+connector's services is reachable only from sessions that have them too.
+
 ## Limits
 
 | Limit | Value |
 |---|---|
 | Apps a session can name | 20 |
 | Sessions in a group | 32 |
+| Connectors | Hobby 1, Pro 5, Scale 20 |
+| Services a connector lists | 50 |
+| Services a session can name | 20 |
+| Open connections through one connector | 128 |
+| Open connections through all your connectors | 256 |
 | Open private connections per session | 48 |
 | Open private connections into one session, from the sessions on one machine | 256 |
 | Open private connections per account on one machine | 512 |
@@ -94,4 +159,5 @@ whole connection ends.
 | 403 `sandbox_private_denied` | The app does not list the environment, or the session has no access to it. The answer says which |
 | 429 `sandbox_private_denied` | The session sent requests too fast. Wait for the `Retry-After` seconds |
 | 503 `sandbox_private_denied` | The app has no deployment in that environment, or is in maintenance; or access could not be checked, so retry |
+| A `.connector.internal` connection closes at once | The connector does not run, does not list the service or cannot reach it; its output says which. Or the session was not given the service |
 | The connection closes at once | The group has no running session with that name, nothing listens on the port, or a [limit](#limits) is reached |

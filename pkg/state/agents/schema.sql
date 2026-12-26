@@ -1429,6 +1429,32 @@ CREATE TABLE sandbox_private_members (
  name text NOT NULL
 );
 
+CREATE TABLE sandbox_connectors (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ token_sha256 bytea NOT NULL UNIQUE,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, name)
+);
+
+CREATE TABLE sandbox_private_services (
+ sandbox_id uuid NOT NULL,
+ connector_id uuid NOT NULL,
+ service text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ PRIMARY KEY (sandbox_id, connector_id, service)
+);
+
+CREATE TABLE sandbox_connector_dials (
+ ticket_sha256 bytea PRIMARY KEY,
+ connector_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ service text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
 CREATE TABLE agent_event_webhooks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

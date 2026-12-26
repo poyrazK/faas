@@ -80174,6 +80174,35 @@ CREATE TABLE public.sandbox_cli_apps (
 
 
 --
+-- Name: sandbox_connector_dials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_connector_dials (
+    ticket_sha256 bytea NOT NULL,
+    connector_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    service text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
+);
+
+
+--
+-- Name: sandbox_connectors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_connectors (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    token_sha256 bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_connectors_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_connectors_token_sha256_check CHECK ((octet_length(token_sha256) = 32))
+);
+
+
+--
 -- Name: sandbox_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80975,6 +81004,20 @@ CREATE TABLE public.sandbox_private_members (
     name text NOT NULL,
     CONSTRAINT sandbox_private_members_group_name_check CHECK ((group_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_private_members_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: sandbox_private_services; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_private_services (
+    sandbox_id uuid NOT NULL,
+    connector_id uuid NOT NULL,
+    service text NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    CONSTRAINT sandbox_private_services_service_check CHECK ((service ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))
 );
 
 
@@ -103666,6 +103709,38 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_pkey PRIMARY KEY (ticket_sha256);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_account_id_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_token_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_token_sha256_key UNIQUE (token_sha256);
+
+
+--
 -- Name: sandbox_credential_seal_audit sandbox_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -104031,6 +104106,14 @@ ALTER TABLE ONLY public.sandbox_private_apps
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_pkey PRIMARY KEY (sandbox_id, connector_id, service);
 
 
 --
@@ -120860,6 +120943,27 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 
 
 --
+-- Name: sandbox_connector_dials_connector_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_connector_idx ON public.sandbox_connector_dials USING btree (connector_id);
+
+
+--
+-- Name: sandbox_connector_dials_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_expires_idx ON public.sandbox_connector_dials USING btree (expires_at);
+
+
+--
+-- Name: sandbox_connector_dials_sandbox_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_sandbox_idx ON public.sandbox_connector_dials USING btree (sandbox_id);
+
+
+--
 -- Name: sandbox_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -121046,6 +121150,13 @@ CREATE INDEX sandbox_private_apps_app_idx ON public.sandbox_private_apps USING b
 --
 
 CREATE INDEX sandbox_private_members_group_idx ON public.sandbox_private_members USING btree (account_id, group_name, name);
+
+
+--
+-- Name: sandbox_private_services_connector_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_private_services_connector_idx ON public.sandbox_private_services USING btree (connector_id);
 
 
 --
@@ -153461,6 +153572,30 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_connector_id_fkey FOREIGN KEY (connector_id) REFERENCES public.sandbox_connectors(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connectors sandbox_connectors_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connectors
+    ADD CONSTRAINT sandbox_connectors_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_dedicated_egress_assignments sandbox_dedicated_egress_assignments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -153842,6 +153977,22 @@ ALTER TABLE ONLY public.sandbox_private_members
 
 ALTER TABLE ONLY public.sandbox_private_members
     ADD CONSTRAINT sandbox_private_members_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_connector_id_fkey FOREIGN KEY (connector_id) REFERENCES public.sandbox_connectors(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_private_services sandbox_private_services_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_private_services
+    ADD CONSTRAINT sandbox_private_services_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

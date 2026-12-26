@@ -362,7 +362,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	callsApps := a.Private != nil && len(a.Private.Apps) > 0
+	callsApps := a.Private != nil && (len(a.Private.Apps) > 0 || len(a.Private.Connectors) > 0)
 	requiresAppRead := a.CLIApp != "" || callsApps
 	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
 		return "", ErrSandboxCLIApp

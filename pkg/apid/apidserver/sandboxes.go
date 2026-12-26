@@ -72,6 +72,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// once every node's vmmd and gatewayd-internal carry them.
 		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
+		// ADR-20261226073706 §6: connectors to a customer's own network, once
+		// bridged and every node's gatewayd-internal, vmmd and agent base image
+		// carry them.
+		Connectors:      sandboxConnectorsOn(getenv),
+		ConnectorStatus: sandboxconnector.StatusClient{Relay: devBridgeRelayURL(getenv), HTTP: http.DefaultClient}.Status,
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
