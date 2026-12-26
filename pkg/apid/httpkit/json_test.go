@@ -226,3 +226,38 @@ func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, cod
 	}
 	return p
 }
+
+// A value of the wrong type is named by its JSON field, never by the
+// handler's Go types.
+func TestDecodeJSONNamesTheFieldNotTheGoType(t *testing.T) {
+	type Inner struct {
+		Browser bool `json:"browser"`
+		Network struct {
+			Mode string `json:"mode"`
+		} `json:"network"`
+		RAM int `json:"ram_mb"`
+	}
+	type body struct{ Inner }
+	for in, want := range map[string]string{
+		`{"browser":"yes"}`:      "malformed JSON: browser must be a boolean, not string",
+		`{"network":{"mode":3}}`: "malformed JSON: network.mode must be a string, not number",
+		`{"ram_mb":"big"}`:       "malformed JSON: ram_mb must be a number, not string",
+		`{"network":["a"]}`:      "malformed JSON: network must be an object, not array",
+		`[1]`:                    "malformed JSON: the request body must be an object, not array",
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(in))
+		var dst body
+		if DecodeJSONLimit(w, r, &dst, 1<<10) {
+			t.Errorf("%s decoded", in)
+			continue
+		}
+		var p api.Problem
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Detail != want || strings.Contains(p.Detail, "Inner") || strings.Contains(p.Detail, "Go ") {
+			t.Errorf("%s: detail %q, want %q", in, p.Detail, want)
+		}
+	}
+}
