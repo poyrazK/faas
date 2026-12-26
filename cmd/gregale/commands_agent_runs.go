@@ -110,7 +110,9 @@ func cmdAgentRunGet(args []string) int {
 
 func printAgentRun(w io.Writer, run api.AgentRun) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	row := func(name, value string) { _, _ = fmt.Fprintf(tw, "%s\t%s\n", name, terminalSafe(terminalSafeLine(value, 300))) }
+	row := func(name, value string) {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\n", name, terminalSafe(terminalSafeLine(value, 300)))
+	}
 	row("Run", run.ID)
 	row("Agent", fmt.Sprintf("%s version %d", run.Agent, run.AgentVersion))
 	row("State", run.State)
