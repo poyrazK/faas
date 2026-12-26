@@ -57,6 +57,9 @@ SELECT DISTINCT ON (g.name) g.name AS agent_name, coalesce(b.status,'')::text AS
 -- name: IdleAgentImage :one
 -- The least recently used image that no unfinished run and no deployment of
 -- the account needs: one that serves, is on its way, or can be rolled back to.
+-- An agent's old version is needed while its rollout runs or went back, and
+-- the version that takes the runs until another one does: the next rollout
+-- starts from it.
 SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM agent_images i
  WHERE i.last_used_at<sqlc.arg(unused_since)::timestamptz
  AND NOT EXISTS (SELECT 1 FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
@@ -68,6 +71,16 @@ SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM a
    AND (d.status IN ('pending','building','imaging','snapshot_prepare','snapshotting','live') OR d.status='superseded'
     AND (SELECT count(*) FROM deployments n WHERE n.app_id=d.app_id AND n.deleted_at IS NULL AND n.status IN ('live','superseded')
      AND n.created_at>d.created_at)<sqlc.arg(rollback_generations)::integer))
+ AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
+  JOIN agent_rollouts o ON o.agent_id=v.agent_id AND o.from_version=v.version AND o.state IN ('running','reverted')
+  WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
+   AND NOT EXISTS (SELECT 1 FROM agent_rollouts n WHERE n.agent_id=o.agent_id AND n.started_at>o.started_at))
+ AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
+  JOIN apps a ON a.id=g.app_id AND a.status<>'deleted'
+  JOIN agent_rollouts o ON o.agent_id=v.agent_id AND o.to_version=v.version AND o.state='completed'
+  WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
+   AND app_released_agents(g.app_id,'default')->>g.name IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_rollouts n WHERE n.agent_id=o.agent_id AND n.state='completed' AND n.finished_at>o.finished_at))
  ORDER BY i.last_used_at LIMIT 1 FOR UPDATE OF i SKIP LOCKED;
 
 -- name: DeleteAgentImage :exec
@@ -120,13 +133,13 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests,result_schema)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests,result_schema,rollout)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
   sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.narg(memory)::jsonb,
-  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb)
+  sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,result_schema;
 
@@ -230,9 +243,116 @@ SELECT slug FROM apps WHERE id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.
 -- The version an app has released to production; 0 when it released none.
 SELECT coalesce((app_released_agents(sqlc.arg(app_id)::text::uuid,'default')->>sqlc.arg(name)::text)::integer,0)::integer AS version;
 
+-- name: AgentRolloutPosition :one
+-- What decides which version takes the next run of an agent that has
+-- to_version released: the version that takes all runs now (0: none yet),
+-- whether to_version ever did, whether it went back from there, and what its
+-- file asks for. Before the agent's first row here, the version that takes
+-- the runs is the one of its newest run (from_history).
+SELECT coalesce(c.to_version,h.agent_version,0)::integer AS current_version,
+ (c.to_version IS NULL AND h.agent_version IS NOT NULL)::boolean AS from_history,
+ EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed' AND e.to_version=sqlc.arg(version)::integer)::boolean AS settled_before,
+ EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted' AND b.to_version=sqlc.arg(version)::integer
+  AND b.from_version=c.to_version AND b.started_at>=c.started_at)::boolean AS went_back,
+ v.rollout
+ FROM agents g
+ JOIN agent_versions v ON v.agent_id=g.id AND v.account_id=g.account_id AND v.version=sqlc.arg(version)::integer
+ LEFT JOIN LATERAL (SELECT o.to_version,o.started_at FROM agent_rollouts o WHERE o.agent_id=g.id AND o.state='completed'
+  ORDER BY o.finished_at DESC,o.started_at DESC LIMIT 1) c ON true
+ LEFT JOIN LATERAL (SELECT r.agent_version FROM agent_runs r WHERE c.to_version IS NULL AND r.agent_id=g.id AND NOT r.version_fixed
+  ORDER BY r.queued_at DESC LIMIT 1) h ON true
+ WHERE g.id=sqlc.arg(agent_id)::text::uuid AND g.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SupersedeAgentRollout :exec
+-- Ends the running rollout of a version that is no longer released.
+UPDATE agent_rollouts SET state='superseded', finished_at=clock_timestamp()
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND state='running' AND to_version<>sqlc.arg(released)::integer;
+
+-- name: InsertSettledAgentVersion :exec
+-- A version that takes all runs at once.
+INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,started_at,finished_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.narg(from_version)::integer,sqlc.arg(to_version)::integer,
+  'completed',clock_timestamp(),clock_timestamp());
+
+-- name: PromoteRevertedAgentRollout :execrows
+-- A person gives a version that went back all runs after all.
+UPDATE agent_rollouts SET state='completed',reason='person',finished_at=clock_timestamp(),notice_at=NULL
+ WHERE id=sqlc.arg(id)::text::uuid AND state='reverted';
+
+-- name: StartAgentRollout :exec
+INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,share_percent,runs_wanted,max_spend_increase,started_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(from_version)::integer,sqlc.arg(to_version)::integer,
+  'running',sqlc.arg(share_percent)::integer,sqlc.arg(runs_wanted)::integer,sqlc.narg(max_spend_increase)::integer,clock_timestamp())
+ ON CONFLICT (agent_id) WHERE state='running' DO NOTHING;
+
+-- name: TakeAgentRolloutRun :one
+-- Counts one run and says which version it gets: the new one whenever it has
+-- less than its share of the runs so far. other is the version it did not get.
+WITH r AS (SELECT id,(runs_new*100<share_percent*(runs_admitted+1))::boolean AS takes_new FROM agent_rollouts
+  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND state='running' FOR UPDATE)
+UPDATE agent_rollouts o SET runs_admitted=o.runs_admitted+1,runs_new=o.runs_new+CASE WHEN r.takes_new THEN 1 ELSE 0 END
+ FROM r WHERE o.id=r.id
+ RETURNING (CASE WHEN r.takes_new THEN o.to_version ELSE o.from_version END)::integer AS version,
+  (CASE WHEN r.takes_new THEN o.from_version ELSE o.to_version END)::integer AS other;
+
+-- name: MoveAgentRolloutRun :exec
+-- Counts the run just taken for the version that admitted it after all.
+UPDATE agent_rollouts SET runs_new=runs_new+CASE WHEN to_version=sqlc.arg(version)::integer THEN 1 ELSE -1 END
+ WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND state='running';
+
+-- name: LatestAgentRollout :one
+-- The newest rollout that had an old version to compare with.
+SELECT id::text AS id,agent_id::text AS agent_id,account_id::text AS account_id,from_version::integer AS from_version,to_version,state,reason,
+  coalesce(share_percent,0)::integer AS share_percent,coalesce(runs_wanted,0)::integer AS runs_wanted,
+  coalesce(max_spend_increase,0)::integer AS max_spend_increase,evidence,started_at,finished_at
+ FROM agent_rollouts WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND share_percent IS NOT NULL
+ ORDER BY started_at DESC LIMIT 1;
+
+-- name: ClaimDueAgentRollouts :many
+UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*interval '1 second'
+ FROM agents g WHERE g.id=d.agent_id AND d.id IN (SELECT o.id FROM agent_rollouts o WHERE o.state='running' AND o.next_check_at<=now()
+  ORDER BY o.next_check_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+ RETURNING d.id::text AS id,d.account_id::text AS account_id,d.agent_id::text AS agent_id,g.name AS agent_name,
+  coalesce(g.app_id::text,'')::text AS app_id;
+
+-- name: AgentVersionRunStats :one
+-- The latest finished runs of a version. A failed run counts only when it says
+-- something about the version (api.AgentRunJudgesAgent, also the rule of
+-- release tests), and one that a person cancelled does not. Runs whose caller
+-- chose the version are not the traffic a rollout compares.
+-- since compares the end of a run: the run that starts a rollout is queued at
+-- the start of its transaction, just before the rollout's own start.
+SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
+  coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id)),0)::bigint AS spent_millicents
+ FROM (SELECT id,state FROM agent_runs
+  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND agent_version=sqlc.arg(version)::integer AND finished_at IS NOT NULL
+   AND state IN ('succeeded','failed','timed_out','out_of_memory')
+   AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[]))
+   AND NOT version_fixed
+   AND (sqlc.narg(since)::timestamptz IS NULL OR finished_at>=sqlc.narg(since)::timestamptz)
+  ORDER BY finished_at DESC LIMIT sqlc.arg(max_rows)::integer) r;
+
+-- name: FinishAgentRollout :execrows
+UPDATE agent_rollouts SET state=sqlc.arg(state)::text,reason=sqlc.narg(reason)::text,evidence=sqlc.narg(evidence)::jsonb,
+  finished_at=clock_timestamp(),notice_at=CASE WHEN sqlc.arg(notify)::boolean THEN now() END
+ WHERE id=sqlc.arg(id)::text::uuid AND state='running';
+
+-- name: ClaimAgentRolloutNotices :many
+UPDATE agent_rollouts o SET notice_at=now()+sqlc.arg(lease_seconds)::integer*interval '1 second',notice_attempts=o.notice_attempts+1
+ FROM agents g LEFT JOIN apps a ON a.id=g.app_id
+ WHERE g.id=o.agent_id AND o.id IN (SELECT n.id FROM agent_rollouts n WHERE n.notice_at<=now()
+  ORDER BY n.notice_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+ RETURNING o.id::text AS id,o.account_id::text AS account_id,g.name AS agent_name,coalesce(a.slug,'')::text AS app_slug,
+  o.from_version::integer AS from_version,o.to_version,o.reason,coalesce(o.max_spend_increase,0)::integer AS max_spend_increase,
+  o.evidence,o.notice_attempts;
+
+-- name: FinishAgentRolloutNotice :exec
+UPDATE agent_rollouts SET notice_at=NULL WHERE id=sqlc.arg(id)::text::uuid;
+
 -- name: DeploymentAgentVersion :one
--- The version one deployment of the app pins; 0 when it pins none.
-SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version FROM deployments
+-- The version one deployment of the app pins, 0 when it pins none, and
+-- whether the deployment is one of production.
+SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version,(scope='default')::boolean AS production FROM deployments
  WHERE id=sqlc.arg(deployment_id)::text::uuid AND app_id=sqlc.arg(app_id)::text::uuid;
 
 -- name: AgentModelIntegrationsNamed :many
@@ -240,6 +360,19 @@ SELECT coalesce((agents->>sqlc.arg(name)::text)::integer,0)::integer AS version 
 SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider=sqlc.arg(ai_provider)::text
   AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentOutboundIntegrationsNamed :many
+-- An integration that is not a model provider, for a connection or for web
+-- search. At most two rows, as above.
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND ai_provider IS NULL
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2;
+
+-- name: AgentRunInputUntrusted :one
+-- Whether a run started tainted: with text an outsider may have written, or
+-- with a pull request or issue (RunTainted).
+SELECT (input_untrusted OR github_repository IS NOT NULL)::boolean AS untrusted FROM agent_runs
+ WHERE id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: AgentInboundEndpointNamed :one
 -- An app's inbound endpoint, and the workflow a person bound to it, if any.
@@ -307,7 +440,7 @@ SELECT count(*)::integer FROM agent_runs WHERE account_id=sqlc.arg(account_id)::
 -- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents)
+  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents,version_fixed)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(agent_id)::text::uuid,sqlc.arg(agent_version)::integer,sqlc.narg(tenant_id)::text::uuid,
   sqlc.arg(trigger)::text,sqlc.narg(dedupe_key)::text,sqlc.narg(prompt)::text,sqlc.arg(inputs)::jsonb,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.narg(checkout_repository)::text,sqlc.narg(checkout_commit)::text,sqlc.narg(checkout_installation_id)::bigint,
@@ -316,7 +449,7 @@ INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedu
   now()+make_interval(secs=>sqlc.narg(workflow_wait_seconds)::double precision),
   sqlc.arg(input_untrusted)::boolean,sqlc.narg(offer_revision)::integer,sqlc.arg(customer_started)::boolean,
   sqlc.narg(source_sha256)::text,sqlc.narg(source_bytes)::bigint,
-  sqlc.narg(requested_ai_budget_millicents)::bigint)
+  sqlc.narg(requested_ai_budget_millicents)::bigint,sqlc.arg(version_fixed)::boolean)
  RETURNING id::text AS id;
 
 -- name: ResolveGitHubInstallation :one
@@ -9001,10 +9134,10 @@ SELECT id::text AS id FROM agent_conversations
 
 -- name: InsertAgentConversation :one
 INSERT INTO agent_conversations (account_id, agent_id, agent_version, tenant_id, dedupe_key, inputs,
-  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, expires_at)
+  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, expires_at)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(agent_version)::integer, sqlc.narg(tenant_id)::text::uuid,
   sqlc.narg(dedupe_key)::text, sqlc.arg(inputs)::jsonb, sqlc.narg(checkout_repository)::text, sqlc.narg(checkout_commit)::text,
-  sqlc.narg(checkout_installation_id)::bigint, sqlc.arg(input_untrusted)::boolean,
+  sqlc.narg(checkout_installation_id)::bigint, sqlc.arg(input_untrusted)::boolean, sqlc.arg(version_fixed)::boolean,
   now()+make_interval(days=>sqlc.arg(retention_days)::integer))
 RETURNING id::text AS id;
 
@@ -9013,7 +9146,7 @@ RETURNING id::text AS id;
 -- one in progress.
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -9027,7 +9160,7 @@ SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.s
 -- Newest first, keyset-paged on (created_at, id).
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued

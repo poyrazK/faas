@@ -480,6 +480,18 @@ func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 }
 
+func (s *server) getAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRollout(w, r, acct)
+	}
+}
+
+func (s *server) changeAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChangeRollout(w, r, acct)
+	}
+}
+
 // listDeploymentAgentTests answers for a deployment of the caller only; any
 // other reads as missing.
 func (s *server) listDeploymentAgentTests(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -520,6 +532,12 @@ func (s *server) listAgentRuns(w http.ResponseWriter, r *http.Request, acct stat
 func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRun(w, r, acct)
+	}
+}
+
+func (s *server) getAgentRunInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunInputs(w, r, acct)
 	}
 }
 

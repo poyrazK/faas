@@ -192,6 +192,7 @@ type AgentConversation struct {
 	LastMessageAt          pgtype.Timestamptz
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
 }
 
 type AgentConversationDraft struct {
@@ -835,6 +836,27 @@ type AgentResourceLock struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+type AgentRollout struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AgentID          pgtype.UUID
+	FromVersion      pgtype.Int4
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     pgtype.Int4
+	RunsWanted       pgtype.Int4
+	MaxSpendIncrease pgtype.Int4
+	RunsAdmitted     int64
+	RunsNew          int64
+	Evidence         []byte
+	NextCheckAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	NoticeAt         pgtype.Timestamptz
+	NoticeAttempts   int32
+}
+
 type AgentRun struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -881,6 +903,7 @@ type AgentRun struct {
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
 	RequestedAiBudgetMillicents pgtype.Int8
+	VersionFixed                bool
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
 }
@@ -1170,6 +1193,7 @@ type AgentVersion struct {
 	Triggers              []byte
 	Tests                 []byte
 	ResultSchema          []byte
+	Rollout               []byte
 }
 
 type AgentWebhookReceipt struct {

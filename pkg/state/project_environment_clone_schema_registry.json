@@ -26230,6 +26230,7 @@
       "ram_mb",
       "record_content",
       "result_schema",
+      "rollout",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -26284,6 +26285,7 @@
       "timeout_sec",
       "trigger",
       "updated_at",
+      "version_fixed",
       "workflow_event",
       "workflow_run_id",
       "workflow_step",
@@ -27009,6 +27011,30 @@
     "kind": "operational"
   },
   {
+    "table": "agent_rollouts",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "evidence",
+      "finished_at",
+      "from_version",
+      "id",
+      "max_spend_increase",
+      "next_check_at",
+      "notice_at",
+      "notice_attempts",
+      "reason",
+      "runs_admitted",
+      "runs_new",
+      "runs_wanted",
+      "share_percent",
+      "started_at",
+      "state",
+      "to_version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_images",
     "columns": [
       "account_id",
@@ -27399,7 +27425,8 @@
       "inputs",
       "last_message_at",
       "next_seq",
-      "tenant_id"
+      "tenant_id",
+      "version_fixed"
     ],
     "kind": "operational"
   },

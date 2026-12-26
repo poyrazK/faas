@@ -661,6 +661,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
+	case errors.Is(err, agentstore.ErrNoRollout):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRolloutNotFound, "No rollout",
+			"the agent has no gradual rollout, or its rollout has ended")
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
 	case errors.Is(err, agentstore.ErrNoContent):

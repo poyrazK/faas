@@ -158,6 +158,7 @@ CREATE TABLE agent_versions (
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
  result_schema jsonb,
+ rollout jsonb,
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_runs (
@@ -205,7 +206,8 @@ CREATE TABLE agent_runs (
  input_untrusted boolean NOT NULL DEFAULT false,
  source_sha256 text,
  source_bytes bigint,
- requested_ai_budget_millicents bigint
+ requested_ai_budget_millicents bigint,
+ version_fixed boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_run_callbacks (
  run_id uuid PRIMARY KEY,
@@ -2433,7 +2435,8 @@ CREATE TABLE agent_conversations (
  created_at timestamptz NOT NULL DEFAULT now(),
  last_message_at timestamptz,
  expires_at timestamptz NOT NULL,
- deleted_at timestamptz
+ deleted_at timestamptz,
+ version_fixed boolean NOT NULL DEFAULT false
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2520,6 +2523,27 @@ CREATE TABLE agent_run_failure_explanations (
  had_content boolean NOT NULL,
  inputs_cleared boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_rollouts (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ from_version integer,
+ to_version integer NOT NULL,
+ state text NOT NULL,
+ reason text,
+ share_percent integer,
+ runs_wanted integer,
+ max_spend_increase integer,
+ runs_admitted bigint NOT NULL DEFAULT 0,
+ runs_new bigint NOT NULL DEFAULT 0,
+ evidence jsonb,
+ next_check_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ notice_at timestamptz,
+ notice_attempts integer NOT NULL DEFAULT 0
 );
 
 -- migrations/20261224201203800_agent_page_sessions.sql
