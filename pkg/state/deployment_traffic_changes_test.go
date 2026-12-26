@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func TestPgFunnelDeploymentComparisonReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.SaveFunnelReleaseReview(ctx, env.ID, deploy); err != state.ErrConflict {
+	if err := store.SaveFunnelReleaseReview(ctx, env.ID, deploy); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("saving again = %v, want conflict", err)
 	}
 	items, err := store.ListFunnelReleaseReviews(ctx, env.ID, true)

@@ -9,9 +9,15 @@ ALTER TABLE funnel_release_comparison_reviews
     ADD COLUMN IF NOT EXISTS change_id uuid,
     ALTER COLUMN release_id DROP NOT NULL;
 
-ALTER TABLE funnel_release_comparison_reviews
-    ADD CONSTRAINT funnel_release_comparison_reviews_subject_check
-    CHECK (num_nonnulls(release_id, change_id) = 1) NOT VALID;
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'funnel_release_comparison_reviews'::regclass AND conname = 'funnel_release_comparison_reviews_subject_check') THEN
+    ALTER TABLE funnel_release_comparison_reviews
+      ADD CONSTRAINT funnel_release_comparison_reviews_subject_check
+      CHECK (num_nonnulls(release_id, change_id) = 1) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
