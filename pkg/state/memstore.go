@@ -757,6 +757,7 @@ type MemStore struct {
 	analyticsDashboards  map[string]AnalyticsDashboard
 
 	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	deploymentTrafficChanges             []memDeploymentTrafficChange
 	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
 	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse

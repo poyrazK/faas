@@ -9923,6 +9923,7 @@ type FunnelReleaseComparisonReview struct {
 	ReportName    string
 	CreatedAt     pgtype.Timestamptz
 	Snapshot      []byte
+	ChangeID      pgtype.UUID
 }
 
 type FunnelReleaseMonitor struct {

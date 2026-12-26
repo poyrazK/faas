@@ -15,6 +15,7 @@ from ..models.analytics_release_review_summary_kind import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.funnel_deployment_comparison_evidence import FunnelDeploymentComparisonEvidence
     from ..models.funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
     from ..models.insight_funnel import InsightFunnel
     from ..models.insight_funnel_request import InsightFunnelRequest
@@ -39,7 +40,11 @@ class AnalyticsReleaseReview:
     kind: AnalyticsReleaseReviewSummaryKind | Unset = UNSET
     """Older funnel reviews may omit the kind."""
     release_id: UUID | Unset = UNSET
-    """Release ID for a saved deployment comparison."""
+    """Release ID for a saved release comparison."""
+    app: str | Unset = UNSET
+    """App slug for a saved deploy comparison."""
+    change_id: UUID | Unset = UNSET
+    """Deploy ID from the deployment-changes list for a saved deploy comparison."""
     query: InsightFunnelRequest | Unset = UNSET
     """A funnel query."""
     funnel: InsightFunnel | Unset = UNSET
@@ -50,6 +55,8 @@ class AnalyticsReleaseReview:
     """Retention release evidence."""
     release_comparison: FunnelReleaseComparisonEvidence | Unset = UNSET
     """An exact before-and-after funnel comparison observed at a fixed time."""
+    deployment_comparison: FunnelDeploymentComparisonEvidence | Unset = UNSET
+    """A before-and-after funnel around a deploy, observed at a fixed time."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +82,12 @@ class AnalyticsReleaseReview:
         if not isinstance(self.release_id, Unset):
             release_id = str(self.release_id)
 
+        app = self.app
+
+        change_id: str | Unset = UNSET
+        if not isinstance(self.change_id, Unset):
+            change_id = str(self.change_id)
+
         query: dict[str, Any] | Unset = UNSET
         if not isinstance(self.query, Unset):
             query = self.query.to_dict()
@@ -95,6 +108,10 @@ class AnalyticsReleaseReview:
         if not isinstance(self.release_comparison, Unset):
             release_comparison = self.release_comparison.to_dict()
 
+        deployment_comparison: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.deployment_comparison, Unset):
+            deployment_comparison = self.deployment_comparison.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -112,6 +129,10 @@ class AnalyticsReleaseReview:
             field_dict["kind"] = kind
         if release_id is not UNSET:
             field_dict["release_id"] = release_id
+        if app is not UNSET:
+            field_dict["app"] = app
+        if change_id is not UNSET:
+            field_dict["change_id"] = change_id
         if query is not UNSET:
             field_dict["query"] = query
         if funnel is not UNSET:
@@ -122,11 +143,14 @@ class AnalyticsReleaseReview:
             field_dict["retention"] = retention
         if release_comparison is not UNSET:
             field_dict["release_comparison"] = release_comparison
+        if deployment_comparison is not UNSET:
+            field_dict["deployment_comparison"] = deployment_comparison
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.funnel_deployment_comparison_evidence import FunnelDeploymentComparisonEvidence
         from ..models.funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
         from ..models.insight_funnel import InsightFunnel
         from ..models.insight_funnel_request import InsightFunnelRequest
@@ -161,6 +185,15 @@ class AnalyticsReleaseReview:
             release_id = UNSET
         else:
             release_id = UUID(_release_id)
+
+        app = d.pop("app", UNSET)
+
+        _change_id = d.pop("change_id", UNSET)
+        change_id: UUID | Unset
+        if isinstance(_change_id, Unset):
+            change_id = UNSET
+        else:
+            change_id = UUID(_change_id)
 
         _query = d.pop("query", UNSET)
         query: InsightFunnelRequest | Unset
@@ -197,6 +230,13 @@ class AnalyticsReleaseReview:
         else:
             release_comparison = FunnelReleaseComparisonEvidence.from_dict(_release_comparison)
 
+        _deployment_comparison = d.pop("deployment_comparison", UNSET)
+        deployment_comparison: FunnelDeploymentComparisonEvidence | Unset
+        if isinstance(_deployment_comparison, Unset):
+            deployment_comparison = UNSET
+        else:
+            deployment_comparison = FunnelDeploymentComparisonEvidence.from_dict(_deployment_comparison)
+
         analytics_release_review = cls(
             id=id,
             flag=flag,
@@ -207,11 +247,14 @@ class AnalyticsReleaseReview:
             requested_from=requested_from,
             kind=kind,
             release_id=release_id,
+            app=app,
+            change_id=change_id,
             query=query,
             funnel=funnel,
             requests=requests,
             retention=retention,
             release_comparison=release_comparison,
+            deployment_comparison=deployment_comparison,
         )
 
         analytics_release_review.additional_properties = d

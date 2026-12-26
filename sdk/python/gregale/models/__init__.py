@@ -1210,6 +1210,8 @@ from .deployment_stage_state_staged_preview_route_checks_additional_property imp
 )
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
+from .deployment_traffic_change import DeploymentTrafficChange
+from .deployment_traffic_change_list import DeploymentTrafficChangeList
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
@@ -1872,6 +1874,8 @@ from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransi
 from .funnel_alert_history_page import FunnelAlertHistoryPage
 from .funnel_alert_release_timeline import FunnelAlertReleaseTimeline
 from .funnel_alert_snapshot import FunnelAlertSnapshot
+from .funnel_deployment_comparison_evidence import FunnelDeploymentComparisonEvidence
+from .funnel_deployment_comparison_preview import FunnelDeploymentComparisonPreview
 from .funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
 from .funnel_release_comparison_pending import FunnelReleaseComparisonPending
 from .funnel_release_comparison_preview import FunnelReleaseComparisonPreview
@@ -2041,6 +2045,7 @@ from .insight_funnel_accounts_request_outcome import InsightFunnelAccountsReques
 from .insight_funnel_accounts_request_sort import InsightFunnelAccountsRequestSort
 from .insight_funnel_breakdown import InsightFunnelBreakdown
 from .insight_funnel_cohort_comparison import InsightFunnelCohortComparison
+from .insight_funnel_deployment_comparison import InsightFunnelDeploymentComparison
 from .insight_funnel_drop_off_path import InsightFunnelDropOffPath
 from .insight_funnel_drop_off_request import InsightFunnelDropOffRequest
 from .insight_funnel_drop_off_result import InsightFunnelDropOffResult
@@ -6804,6 +6809,8 @@ __all__ = (
     "DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty",
     "DeploymentSubmissionReceipt",
     "DeploymentSummaryResponse",
+    "DeploymentTrafficChange",
+    "DeploymentTrafficChangeList",
     "DeploymentWorkerDrainStatus",
     "DeployTokenResponse",
     "DeployTokenResponseScopesItem",
@@ -7449,6 +7456,8 @@ __all__ = (
     "FunnelAlertHistoryPage",
     "FunnelAlertReleaseTimeline",
     "FunnelAlertSnapshot",
+    "FunnelDeploymentComparisonEvidence",
+    "FunnelDeploymentComparisonPreview",
     "FunnelReleaseComparisonEvidence",
     "FunnelReleaseComparisonPending",
     "FunnelReleaseComparisonPreview",
@@ -7614,6 +7623,7 @@ __all__ = (
     "InsightFunnelAccountsRequestSort",
     "InsightFunnelBreakdown",
     "InsightFunnelCohortComparison",
+    "InsightFunnelDeploymentComparison",
     "InsightFunnelDropOffPath",
     "InsightFunnelDropOffRequest",
     "InsightFunnelDropOffResult",

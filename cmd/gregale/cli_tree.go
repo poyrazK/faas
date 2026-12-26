@@ -345,6 +345,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight saved create", "insights saved save"},
 	{"insight saved get", "insights saved get"},
 	{"insight saved run", "insights saved run"},
+	{"insight saved compare", "insights saved compare"},
 	{"insight saved delete", "insights saved delete"},
 	{"insight key list", "insights keys list"},
 	{"insight key create", "insights keys create"},

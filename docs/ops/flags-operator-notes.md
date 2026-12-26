@@ -38,6 +38,7 @@ time, or a rollout. Changes apply without a restart.
 | `product_analytics` | Stored raw events, insights, cohorts, ingest keys and export | Insight routes answer `403`; `track()` events still feed experiments but are not stored |
 | `analytics_anonymous_visitors` | Browser events that carry a subject and no customer, up to half the monthly event quota and only under event names other events already use (default off; turn it on only after every apid and meterd runs a release that reads them) | Such an event is counted `invalid`; stored ones stay readable |
 | `saved_insights` | Saved insights (on top of `product_analytics`) | Saved insight routes answer `403` |
+| `funnel_deployment_comparison` | Comparing a saved funnel around an ordinary deploy, on top of `saved_insights` (default off). Turn it on only once every apid runs a release that has it, and do not roll apid back past that release afterwards: an older apid cannot list a saved deploy comparison | Listing deploys, comparing and saving answer `403`; saved comparisons stay readable |
 | `flag_notifications` | Experiment and stale-flag notifications | `flag notify` answers `403` |
 | `flag_experiment_ai_cost` | The `ai_cost` experiment metric and the AI cost guardrail (default off) | Creating an experiment with either answers `422`; running ones keep them |
 | `edge_flags` | Gateway routing of variant flags | Changing routes answers `403`; the gateway serves requests unchanged |
