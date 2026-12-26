@@ -305,7 +305,8 @@ type Querier interface {
 	// property, flag, profile or empty; a series breaks down by the event's own
 	// value, or by the current profile of the event's user (subject units only,
 	// ADR-20261220100138 §4). profile_filter keeps events of users whose
-	// profile holds every given value.
+	// profile holds every given value. An anonymous visitor's event has no
+	// customer and counts only in subject series (§3).
 	AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error)
 	// At most one event per account. The arrays pair account IDs with their
 	// completed funnel step timestamps.
@@ -1134,6 +1135,7 @@ type Querier interface {
 	// contribute independently to each cohort's series.
 	CompareAnalyticsTrendCohorts(ctx context.Context, db DBTX, arg CompareAnalyticsTrendCohortsParams) ([]CompareAnalyticsTrendCohortsRow, error)
 	// A shared scan aligns both event counts and their distinct accounts.
+	// Anonymous visitors' events have no account and are left out.
 	CompareAnalyticsTrendEvents(ctx context.Context, db DBTX, arg CompareAnalyticsTrendEventsParams) ([]CompareAnalyticsTrendEventsRow, error)
 	CompareAndSetTrafficAppStatus(ctx context.Context, db DBTX, arg CompareAndSetTrafficAppStatusParams) (int64, error)
 	CompareAndSwapAppSecretEnvelope(ctx context.Context, db DBTX, arg CompareAndSwapAppSecretEnvelopeParams) (int64, error)
@@ -3921,7 +3923,8 @@ type Querier interface {
 	// Members must be platform tenants of the cohort's account.
 	InsertAnalyticsCohortMembers(ctx context.Context, db DBTX, arg InsertAnalyticsCohortMembersParams) error
 	// InsertAnalyticsEvents with the events' source. The arrays are parallel; an
-	// empty subject hash is no subject.
+	// empty subject hash is no subject, and a NULL customer an anonymous
+	// visitor (ADR-20261220100138 §3).
 	InsertAnalyticsEventsFrom(ctx context.Context, db DBTX, arg InsertAnalyticsEventsFromParams) error
 	InsertAppConfigGuard(ctx context.Context, db DBTX, arg InsertAppConfigGuardParams) (AppConfigGuard, error)
 	InsertAppConfigRevision(ctx context.Context, db DBTX, arg InsertAppConfigRevisionParams) (AppConfigRevision, error)
@@ -11523,7 +11526,9 @@ type Querier interface {
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
 	// Summarizes one environment's raw events of one UTC day per event name.
 	// Subjects count users with their linked anonymous identifiers resolved
-	// when the day is archived (ADR-20261220100138 §2).
+	// when the day is archived (ADR-20261220100138 §2). Events and value_sum
+	// cover events with a customer, as customer series do; anonymous visitors'
+	// events count only in the subject columns (§3).
 	UpsertAnalyticsDailyForDay(ctx context.Context, db DBTX, arg UpsertAnalyticsDailyForDayParams) error
 	UpsertAnalyticsSubjectLink(ctx context.Context, db DBTX, arg UpsertAnalyticsSubjectLinkParams) error
 	UpsertAnalyticsSubjectProfile(ctx context.Context, db DBTX, arg UpsertAnalyticsSubjectProfileParams) error

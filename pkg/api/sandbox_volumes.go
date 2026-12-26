@@ -44,6 +44,21 @@ const (
 	CodeSandboxVolumeVersionBehind = "sandbox_volume_version_behind"
 )
 
+// Pause modes (ADR-20261224185300): full keeps the session's memory and
+// disk, so its processes run on after the resume; filesystem keeps the disk
+// alone, so the pause is quick whatever the memory size and the resume starts
+// the session fresh on the same files.
+const (
+	SandboxPauseFull       = "full"
+	SandboxPauseFilesystem = "filesystem"
+)
+
+// PauseSandboxRequest is POST /v1/sandboxes/{id}/pause's optional body.
+type PauseSandboxRequest struct {
+	// Mode is SandboxPauseFull (the default) or SandboxPauseFilesystem.
+	Mode string `json:"mode,omitempty"`
+}
+
 // ResumeSandboxRequest is POST /v1/sandboxes/{id}/resume's optional body.
 type ResumeSandboxRequest struct {
 	// AcceptOlderVolumeVersions accepts that a session refused with

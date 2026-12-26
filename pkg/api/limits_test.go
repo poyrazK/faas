@@ -3569,3 +3569,13 @@ func TestEffectiveIdleTimeoutSClampsTheConfiguredValue(t *testing.T) {
 		}
 	}
 }
+
+// Anonymous visitors' events take half of the monthly event quota
+// (ADR-20261220100138 §3).
+func TestAnonymousEventsPerMonth(t *testing.T) {
+	for plan, want := range map[Plan]int64{PlanFree: 0, PlanHobby: 50_000, PlanPro: 500_000, PlanScale: 2_500_000, Plan("unknown"): 0} {
+		if got := plan.AnonymousEventsPerMonth(); got != want {
+			t.Errorf("%s = %d; want %d", plan, got, want)
+		}
+	}
+}

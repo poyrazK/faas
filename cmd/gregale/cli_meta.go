@@ -6474,6 +6474,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The node samples a running session every 5 seconds and keeps the last hour. Reading session stats never resumes a paused session or keeps one from idling out.", "With a handle, a running command returns status only unless you pass --live. Completed commands report final usage and termination reason."},
 				Examples: []string{"gregale sandbox session stats $SANDBOX_ID --watch", "gregale sandbox session stats $SANDBOX_ID $HANDLE --live --json"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "mode", Short: "full (the default) keeps memory and files; filesystem keeps the files alone, so processes start again on resume", Value: "MODE", ClosedSet: []string{"full", "filesystem"}},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},

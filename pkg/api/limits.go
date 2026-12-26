@@ -3885,6 +3885,11 @@ const (
 	// AnalyticsPropertyKeysMaxPerEnvironment bounds distinct property keys
 	// per environment; a new key over the bound is dropped from the event.
 	AnalyticsPropertyKeysMaxPerEnvironment = 50
+	// AnalyticsAnonymousEventsQuotaPercent is the part of the monthly event
+	// quota that anonymous visitors' events may take (ADR-20261220100138
+	// §3). They need only the browser key any page visitor can copy, so the
+	// rest stays available for events that name a customer.
+	AnalyticsAnonymousEventsQuotaPercent = 50
 	// AnalyticsEventMaxFlags bounds the flag decisions an event carries,
 	// the same bound as a propagated decision set.
 	AnalyticsEventMaxFlags = 32
@@ -16564,6 +16569,12 @@ func (p Plan) FlagEventsPerMonth() int64 {
 		return 0
 	}
 	return l.FlagEventsPerMonth
+}
+
+// AnonymousEventsPerMonth returns the part of FlagEventsPerMonth that
+// anonymous visitors' events may take (ADR-20261220100138 §3).
+func (p Plan) AnonymousEventsPerMonth() int64 {
+	return p.FlagEventsPerMonth() * AnalyticsAnonymousEventsQuotaPercent / 100
 }
 
 // DebugTelemetryFairSharePressure is the fraction of an account's telemetry
