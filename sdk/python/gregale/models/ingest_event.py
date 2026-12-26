@@ -19,7 +19,10 @@ T = TypeVar("T", bound="IngestEvent")
 
 @_attrs_define
 class IngestEvent:
-    """One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."""
+    """One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref. A browser key may
+    leave both out when subject is set, for a visitor who has not signed up.
+
+    """
 
     name: str
     customer_id: UUID | Unset = UNSET

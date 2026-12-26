@@ -32,7 +32,8 @@ ON CONFLICT (environment_id, key) DO NOTHING;
 -- property, flag, profile or empty; a series breaks down by the event's own
 -- value, or by the current profile of the event's user (subject units only,
 -- ADR-20261220100138 §4). profile_filter keeps events of users whose
--- profile holds every given value.
+-- profile holds every given value. An anonymous visitor's event has no
+-- customer and counts only in subject series (§3).
 SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, sqlc.arg(origin)::timestamptz)::timestamptz AS bucket_start,
        (CASE sqlc.arg(by_kind)::text
             WHEN 'property' THEN COALESCE(e.properties->>sqlc.arg(by_key)::text, '(none)')
@@ -53,7 +54,7 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
-  AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN sqlc.arg(unit)::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = sqlc.narg(cohort_id)::uuid AND m.customer_id = e.customer_id
@@ -81,6 +82,7 @@ ORDER BY 1, 2;
 
 -- name: CompareAnalyticsTrendEvents :many
 -- A shared scan aligns both event counts and their distinct accounts.
+-- Anonymous visitors' events have no account and are left out.
 SELECT e.name,
        date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, sqlc.arg(origin)::timestamptz)::timestamptz AS bucket_start,
        count(*)::bigint AS events,
@@ -89,6 +91,7 @@ SELECT e.name,
 FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name IN (sqlc.arg(name)::text, sqlc.arg(comparison_event)::text)
+  AND e.customer_id IS NOT NULL
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
@@ -109,7 +112,7 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(na
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
-  AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN sqlc.arg(unit)::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = sqlc.narg(cohort_id)::uuid AND m.customer_id = e.customer_id
@@ -132,7 +135,7 @@ WITH popular AS (
           AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
           AND e.properties @> sqlc.arg(filter)::jsonb AND e.properties ? sqlc.arg(property_key)::text
           AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
-          AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
+          AND CASE WHEN sqlc.arg(unit)::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
           AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
               SELECT 1 FROM analytics_cohort_members m
               WHERE m.cohort_id = sqlc.narg(cohort_id)::uuid AND m.customer_id = e.customer_id
@@ -159,7 +162,7 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(na
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
   AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
-  AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND CASE WHEN sqlc.arg(unit)::text = 'subject' THEN e.subject_hash IS NOT NULL ELSE e.customer_id IS NOT NULL END
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
       WHERE m.cohort_id = sqlc.narg(cohort_id)::uuid AND m.customer_id = e.customer_id
@@ -174,6 +177,7 @@ ORDER BY 1, 2 DESC, 3;
 SELECT DISTINCT ON (e.customer_id) e.customer_id, e.at, e.properties, e.flags
 FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
+  AND e.customer_id IS NOT NULL
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
@@ -219,6 +223,7 @@ WITH grouped AS (
            min(e.at)::timestamptz AS first_at, max(e.at)::timestamptz AS last_at
     FROM analytics_events e
     WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
+      AND e.customer_id IS NOT NULL
       AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
       AND e.properties @> sqlc.arg(filter)::jsonb
       AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
@@ -513,6 +518,7 @@ WHERE environment_id = sqlc.arg(environment_id)::uuid
   AND properties @> sqlc.arg(filter)::jsonb
   AND at >= sqlc.arg(since_at)::timestamptz
   AND source <> 'browser'
+  AND customer_id IS NOT NULL
 GROUP BY customer_id
 HAVING count(*) >= sqlc.arg(min_count)::bigint
 ORDER BY customer_id
@@ -527,6 +533,7 @@ FROM analytics_events e
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.at >= sqlc.arg(active_since)::timestamptz
   AND e.source <> 'browser'
+  AND e.customer_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM analytics_events x
     WHERE x.environment_id = sqlc.arg(environment_id)::uuid AND x.customer_id = e.customer_id
