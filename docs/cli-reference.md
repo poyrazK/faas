@@ -24381,6 +24381,34 @@ It follows links and the sitemap on that site only, obeys robots.txt, and does n
 
 Deploy the agent afterwards.
 
+### agent connect
+
+Use the agent in Slack, Discord and other AI apps
+
+`gregale agent connect [--path <DIR>] <slack|discord|mcp>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+
+Examples:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord --path ./support
+gregale agent connect mcp
+```
+
+slack: answers in a workspace when mentioned or written to directly. Prints a link that creates the Slack app with everything filled in, asks for its signing secret and bot token without showing them, and stores both as secrets of the app. Each thread is one conversation.
+
+discord: answers /ask in a server. Asks for the Discord app&#39;s bot token without showing it; the token adds the command and the address, and is not stored. A Discord app that already sends its commands elsewhere is refused.
+
+mcp: gives Claude, ChatGPT, Cursor and other AI apps what the agent knows. Sets &#34;mcp&#34; in agent.json and deploys the directory. Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.
+
+Without a terminal, set SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN, or DISCORD_BOT_TOKEN. Without them the command prints what is needed and changes nothing.
+
+Spending caps and limits per person apply as on your site.
+
 ### agent run
 
 approval · approve · deny

@@ -906,6 +906,7 @@ touch them. The tables below map each earlier name.
 | `gregale triggers dlq` | `gregale trigger dlq list` |
 | `gregale upload-cache cleanup` | `gregale config upload-cache prune` |
 | `gregale usage object-storage` | `gregale bucket usage` |
+| `gregale web-agents connect` | `gregale agent connect` |
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents update` | `gregale agent update` |

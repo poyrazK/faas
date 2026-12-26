@@ -84,8 +84,7 @@ func cmdWebAgentConnect(args []string) int {
 	}
 	connect, ok := places[args[0]]
 	if !ok {
-		parent, _ := lookupCliCommand("web-agents")
-		return printUnknownSubcommand(os.Stderr, "web-agents connect", parent, args[0])
+		return printErr("Invalid agent connect arguments", errors.New(webAgentConnectUsage))
 	}
 	fs := newFlagSet("web-agents connect "+args[0], flag.ContinueOnError)
 	dir := fs.String("path", ".", "the agent's directory")
