@@ -51,11 +51,8 @@ func TestFunnelDeploymentComparisonHTTP(t *testing.T) {
 			PreviousDeploymentID: uuid.NewString(), PreviousRevision: 6, StartedAt: started}
 	}
 	web, worker, fresh, old := change("web", at), change("worker", at.Add(2*time.Hour)), change("web", now.Add(-time.Hour)), change("web", now.AddDate(-1, 0, 0))
-	mem := store.(interface {
-		RecordDeploymentTrafficChange(accountID, projectID, environment string, change api.DeploymentTrafficChange)
-	})
 	for _, c := range []api.DeploymentTrafficChange{web, worker, fresh, old} {
-		mem.RecordDeploymentTrafficChange(accountID, project.ID, "production", c)
+		store.RecordDeploymentTrafficChange(accountID, project.ID, "production", c)
 	}
 	base := "/v1/projects/flags-events/environments/production/insights"
 	saved := api.SavedInsightRequest{Key: "checkout", Name: "Checkout", Kind: api.SavedInsightKindFunnel, RangeDays: 1,
