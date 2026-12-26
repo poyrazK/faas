@@ -199,6 +199,8 @@ type Querier interface {
 	// or non-identifier call ID also needs to check aliases on the same thread.
 	AgentInboxQueueOwners(ctx context.Context, db DBTX, arg AgentInboxQueueOwnersParams) ([]AgentInboxQueueOwnersRow, error)
 	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
+	// FOR SHARE: the domain cannot leave the account before the page takes it.
+	AgentPageDomainOwned(ctx context.Context, db DBTX, arg AgentPageDomainOwnedParams) (string, error)
 	// Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
 	// have only wire metadata and a deterministic schedule ID, not a call link.
 	AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]AgentPendingRepliesRow, error)
@@ -3333,6 +3335,10 @@ type Querier interface {
 	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
 	// with its standing cost against its monthly budget.
 	GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error)
+	// domain_live: the domain is still a verified custom domain of the account's
+	// own app, so the page is served on it (ADR-20261222164500 amendment 8).
+	GetAgentSellerPage(ctx context.Context, db DBTX, accountID pgtype.UUID) (GetAgentSellerPageRow, error)
+	GetAgentSellerPageLogo(ctx context.Context, db DBTX, accountID pgtype.UUID) (GetAgentSellerPageLogoRow, error)
 	GetAlertRollback(ctx context.Context, db DBTX, arg GetAlertRollbackParams) ([]byte, error)
 	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
@@ -5113,6 +5119,9 @@ type Querier interface {
 	ListAgentApprovalChannelBindings(ctx context.Context, db DBTX, arg ListAgentApprovalChannelBindingsParams) ([]NotificationChannel, error)
 	ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg ListAgentApprovalsForKeyParams) ([]AgentApprovalRequest, error)
 	ListAgentDependencyArtifacts(ctx context.Context, db DBTX, arg ListAgentDependencyArtifactsParams) ([]ListAgentDependencyArtifactsRow, error)
+	// The hosts the edge gives to the agents page. An app's other domains, and a
+	// domain its owner lost, are not in it.
+	ListAgentPageDomains(ctx context.Context, db DBTX, host pgtype.Text) ([]ListAgentPageDomainsRow, error)
 	// The newest failed runs a firing agent_run_failures rule counted, for the
 	// notification.
 	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
@@ -8424,6 +8433,8 @@ type Querier interface {
 	// of the account's active keys. No row when the key is not the account's or
 	// is no longer active.
 	PutAgentGitHubActionsTrust(ctx context.Context, db DBTX, arg PutAgentGitHubActionsTrustParams) (AgentGithubActionsTrust, error)
+	PutAgentSellerPage(ctx context.Context, db DBTX, arg PutAgentSellerPageParams) error
+	PutAgentSellerPageLogo(ctx context.Context, db DBTX, arg PutAgentSellerPageLogoParams) error
 	// A clear leaves a higher version but no bytes. The invocation lock
 	// blocks redelivery and settlement. Recheck wall time after taking locks.
 	PutAgentWorkCheckpoint(ctx context.Context, db DBTX, arg PutAgentWorkCheckpointParams) (PutAgentWorkCheckpointRow, error)
@@ -9807,6 +9818,8 @@ type Querier interface {
 	ReleaseActivatedManagedPostgresCutoverAdmission(ctx context.Context, db DBTX, arg ReleaseActivatedManagedPostgresCutoverAdmissionParams) (int64, error)
 	ReleaseAdmissionTime(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	ReleaseAgentInboxDispatch(ctx context.Context, db DBTX, arg ReleaseAgentInboxDispatchParams) error
+	// A page that kept a domain its account no longer owns gives it up.
+	ReleaseAgentPageDomain(ctx context.Context, db DBTX, arg ReleaseAgentPageDomainParams) error
 	ReleaseApplicationStandardEnrollmentWorker(ctx context.Context, db DBTX, arg ReleaseApplicationStandardEnrollmentWorkerParams) (int64, error)
 	ReleaseApplicationStandardOperationWorker(ctx context.Context, db DBTX, arg ReleaseApplicationStandardOperationWorkerParams) (int64, error)
 	ReleaseAutomationRollbackPending(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
