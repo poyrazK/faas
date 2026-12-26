@@ -1771,6 +1771,8 @@ type AgentRun struct {
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
 	RequestedAiBudgetMillicents pgtype.Int8
+	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
+	WorkflowWaitUntil pgtype.Timestamptz
 }
 
 type AgentRunAiReservation struct {
@@ -1862,6 +1864,10 @@ type AgentRunCapabilitySummary struct {
 	TaintedAt    pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
 	TaintSource pgtype.Text
+	// ADR-20261224110000: the tool_calls that could only read, or never ran.
+	SafeToolCalls int32
+	// ADR-20261224110000: when a model call of the run first could have acted at the provider.
+	ActedAt pgtype.Timestamptz
 }
 
 type AgentRunCharge struct {
@@ -2036,6 +2042,22 @@ type AgentSandboxTaskCall struct {
 	IssuedAt    pgtype.Timestamptz
 	DeliveredAt pgtype.Timestamptz
 	CreatedAt   pgtype.Timestamptz
+}
+
+// ADR-20261225110748: whether each agent's schedules work, and the email about the last change; meterd is the only writer.
+type AgentScheduleHealth struct {
+	AgentID         pgtype.UUID
+	AccountID       pgtype.UUID
+	State           string
+	WorkflowNames   []string
+	ChangedAt       pgtype.Timestamptz
+	StoppedNoticeAt pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
 }
 
 type AgentTaskCharge struct {
@@ -2464,6 +2486,7 @@ type AlertRule struct {
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
+	AgentName                       pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -9746,10 +9769,11 @@ type FlagEventName struct {
 }
 
 type FlagEventUsage struct {
-	AccountID pgtype.UUID
-	Month     pgtype.Date
-	Accepted  int64
-	Dropped   int64
+	AccountID         pgtype.UUID
+	Month             pgtype.Date
+	Accepted          int64
+	Dropped           int64
+	AcceptedAnonymous int64
 }
 
 type FlagExperiment struct {
@@ -22171,6 +22195,8 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	// ADR-20261201081510 amendment 1: the stored archive is encrypted to its session's record_recipient (object storage_key.age); bytes and sha256 stay the archive's own.
+	Sealed bool
 }
 
 type SandboxCachePolicy struct {
@@ -22285,6 +22311,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -22612,6 +22640,15 @@ type SandboxPort struct {
 	CreatedAt  pgtype.Timestamptz
 	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
 	TcpPublicPort pgtype.Int4
+	// ADR-20261224140700: addresses and CIDR ranges that may reach this port over its preview or public TCP port; empty is no restriction.
+	AllowedIps []string
+}
+
+// ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -22785,6 +22822,12 @@ type SandboxSession struct {
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
 	IdentityName             pgtype.Text
+	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
+	PauseDiskOnly bool
+	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
+	RecordRecipient pgtype.Text
+	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
+	RecordKeySealed []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -22825,6 +22868,8 @@ type SandboxSessionCapture struct {
 	UploadedAt        pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
+	DiskOnly bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.
@@ -25085,6 +25130,7 @@ type WorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	UpdatedAt       pgtype.Timestamptz
 	LastAdmittedAt  pgtype.Timestamptz
+	ScheduleSince   pgtype.Timestamptz
 }
 
 type WorkflowScheduleOccurrence struct {

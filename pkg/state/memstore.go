@@ -26722,6 +26722,9 @@ func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlert
 	if p.CronID != nil {
 		r.CronID = *p.CronID
 	}
+	if p.AgentName != nil {
+		r.AgentName = *p.AgentName
+	}
 	// Action (issue #976 / ADR-122 / SAFE-RELEASES-B). Pointer PATCH
 	// shape so a missing field leaves the row alone. Mirrors the
 	// pgstore's coalesce($N, action) in the UPDATE statement.

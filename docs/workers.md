@@ -5,7 +5,7 @@ consumer, a stream processor, a scheduler loop. Gregale runs each worker in its
 own Firecracker microVM, keeps it running instead of parking it, and scales a
 pool of them on the depth of the queues it consumes.
 
-Workers are in preview on the Hobby, Pro and Scale plans.
+Workers are in beta on the Hobby, Pro and Scale plans.
 
 ## Declare a worker
 
@@ -72,7 +72,7 @@ Consume the queue with the SDK, which leases, runs your handler, acks on
 success, nacks on an error and keeps long-running leases alive:
 
 ```js
-import { consumeQueue } from '@gregale/sdk-node/preview/queues/runtime';
+import { consumeQueue } from '@gregale/sdk-node/queues/runtime';
 
 consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message, { signal }) => {
   await processJob(message.payload, { signal });
@@ -81,13 +81,17 @@ consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message
 
 ```python
 import asyncio
-from gregale.preview.queue_consumer import consume_queue
+from gregale.queue_consumer import consume_queue
 
 async def handle(message):
     await process_job(message.payload)
 
 asyncio.run(consume_queue(app="my-worker", queue="jobs", handler=handle, concurrency=4))
 ```
+
+These import paths need an SDK newer than 0.1.15. In 0.1.15 and earlier, import
+from `@gregale/sdk-node/preview/queues/runtime` or
+`gregale.preview.queue_consumer`.
 
 Inside Gregale the SDK authenticates with a workload-identity token, so the
 image holds no API key. A **push** binding instead delivers each message to a
@@ -144,7 +148,8 @@ To hear when a worker falls behind, alert on `queue_backlog` or
 | How long a message waits for a worker | 1 day | 4 days | 14 days |
 
 A message that waits longer than its plan allows moves to the dead-letter queue,
-where `gregale dlq list <app>` lists it for replay. See
+where `gregale queue dlq list <app>` lists it and
+`gregale queue dlq replay <app> <row-id>` sends it again. See
 [queue limits](event-driven.md#queue-limits) for message size, delivery
 attempts and the errors a send returns at a limit.
 

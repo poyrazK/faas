@@ -156,7 +156,7 @@ func TestInterruptedPromotionRollsBackAndCannotResume(t *testing.T) {
 	f := newDirectPromotion(t)
 	preview := f.preview()
 	id, _ := f.interrupt(preview, "stuck", time.Hour)
-	if next := f.preview(); next.CanPromote || !strings.Contains(strings.Join(next.BlockingReasons, " "), id) {
+	if next := f.preview(); next.CanPromote || !strings.Contains(strings.Join(next.BlockingReasons, " "), "environment rollback shop "+id) {
 		t.Fatalf("a new promotion is not told about the unfinished one: %+v", next.BlockingReasons)
 	}
 	rec := f.call("rollback", http.MethodPost, "/v1/projects/shop/environments/qa/promotions/"+id+"/rollback", id, "undo", nil)
@@ -176,6 +176,9 @@ func TestInterruptedPromotionRollsBackAndCannotResume(t *testing.T) {
 func TestRunningPromotionIsNotCalledInterrupted(t *testing.T) {
 	f := newDirectPromotion(t)
 	id, _ := f.interrupt(f.preview(), "busy", 0)
+	if next := strings.Join(f.preview().BlockingReasons, " "); !strings.Contains(next, "still running") || strings.Contains(next, "roll it back") {
+		t.Fatalf("a preview during a promotion says %q", next)
+	}
 	rec := f.call("rollback", http.MethodPost, "/v1/projects/shop/environments/qa/promotions/"+id+"/rollback", id, "undo", nil)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "still running") {
 		t.Fatalf("rollback of a running promotion answered %d %s", rec.Code, rec.Body)
