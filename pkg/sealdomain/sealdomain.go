@@ -264,6 +264,9 @@ var registry = []Spec{
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
 		cols("sandbox_job_secrets", "ciphertext"),
+		// ADR-20261201081510 amendment 1: a recorded session's recording
+		// key; vmmd gets only its public half.
+		cols("sandbox_sessions", "record_key_sealed"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),

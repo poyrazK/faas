@@ -3270,5 +3270,8 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
 
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
 // LocalSpansWriterTarget exposes localSpansWriterTarget.
 var LocalSpansWriterTarget = localSpansWriterTarget

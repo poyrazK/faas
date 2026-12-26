@@ -107,6 +107,7 @@
     {"path": "internal-services-deadlines-retries", "source": "docs/internal-services-deadlines-retries.md"},
     {"path": "internal-services-allowed-callers", "source": "docs/internal-services-allowed-callers.md"},
     {"path": "internal-services-parked-targets", "source": "docs/internal-services-parked-targets.md"},
+    {"path": "project-environments", "source": "docs/project-environments.md"},
     {"path": "project-releases", "source": "docs/project-releases.md"},
     {"path": "release-controls", "source": "docs/release-controls.md"},
     {"path": "releases", "source": "docs/releases.md"},

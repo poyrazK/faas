@@ -71,3 +71,42 @@ func TestBackendStoresOnlyCiphertext(t *testing.T) {
 	}
 	var _ = errors.New
 }
+
+// adr: 20261201081510 amendment 1 — a writer holding only the public key
+// stores what the key's holder reads, and cannot read it back.
+func TestSealerWritesWhatOnlyTheKeyReads(t *testing.T) {
+	ctx := context.Background()
+	inner, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealer := Sealer{Inner: inner, Recipient: identity.Recipient()}
+	if err := sealer.Put(ctx, "rec/1", bytes.NewReader([]byte("a page"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inner.Get(ctx, "rec/1"); !storage.IsNotFound(err) {
+		t.Fatalf("plaintext object stored (err=%v)", err)
+	}
+	if _, err := sealer.Get(ctx, "rec/1"); !errors.Is(err, ErrWriteOnly) {
+		t.Fatalf("the writer reads back: %v", err)
+	}
+	rc, err := Backend{Inner: inner, Identity: identity}.Get(ctx, "rec/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || string(got) != "a page" {
+		t.Fatalf("read %q, %v", got, err)
+	}
+	if err := sealer.Delete(ctx, "rec/1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inner.Get(ctx, "rec/1"+Suffix); !storage.IsNotFound(err) {
+		t.Fatal("delete left the object")
+	}
+}

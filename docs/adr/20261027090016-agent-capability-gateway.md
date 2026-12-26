@@ -892,14 +892,16 @@ run read and think but not act:
 
 | Tool | Still runs on its own | Follows `taint_mode` |
 |---|---|---|
-| `gregale_browser` | open, scroll, wait, snapshot, tab_switch, tab_close, network, console, network_body, close | every other action, and any call that answers a dialog |
+| `gregale_browser` | open, scroll, wait, snapshot, tab_switch, tab_close, network, console, network_body, close | every other action, any call that answers a dialog, and an open with `dialogs: accept` |
 | `gregale_desktop` | open, screenshot, scroll, windows, tree, find_text, zoom, close | every other action |
 | `gregale_sandbox` | open, read_file, list_files, close | every other action |
 
 - An action missing from the middle column is treated as acting, so a new
   action is held until someone classifies it.
 - open starts a fresh session with no sign-in. It can do no more than
-  `gregale_browse`, which stays available.
+  `gregale_browse`, which stays available. The exception, added 2026-12-25,
+  is `dialogs: accept`: that session confirms whatever its pages ask. One
+  opened before the run was tainted keeps its setting.
 - `taint_mode: approve`, the default, holds the call as amendment 2 does,
   with `reason: taint` on the approval and its webhook. `deny` refuses it,
   also when the tool's own mode is `approve`.

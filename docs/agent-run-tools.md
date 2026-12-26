@@ -80,8 +80,9 @@ their own, even in `allow` mode:
 
 - it can still read: snapshots, screenshots, scrolling, files in a sandbox,
   `web_fetch` and `gregale_browse`;
-- a call that acts, such as a click, typed text, a navigation or a sandbox
-  command, waits for your approval.
+- a call that acts, such as a click, typed text, a navigation, a sandbox
+  command, or opening a browser session that accepts every dialog, waits for
+  your approval.
 
 A run counts as having read outside content after any web, browser or
 desktop result, or after it opens a sandbox with `network: web`. A run

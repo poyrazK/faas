@@ -75,9 +75,13 @@ func (f *browserRunStore) SandboxActionResult(_ context.Context, _, _ string, se
 }
 
 func workBrowserRun(store *browserRunStore, r agentstore.ActingSandboxDesktopRun) {
+	workBrowserRunOn(store, r, agentstore.SessionDevice{})
+}
+
+func workBrowserRunOn(store *browserRunStore, r agentstore.ActingSandboxDesktopRun, device agentstore.SessionDevice) {
 	s := agentd.New(nil, nil, agentd.Config{}, nil).NewSandboxes(nil, nil, agentd.SandboxConfig{BrowserRuns: true})
 	agentd.WorkBrowserRun(context.Background(), s, store, agentstore.SandboxClaim{ID: "sbx", AccountID: "acct", Plan: string(api.PlanPro),
-		Browser: true, Network: api.SandboxNetworkWeb}, r)
+		Browser: true, Network: api.SandboxNetworkWeb, Device: device}, r)
 }
 
 func acting(content string) agentstore.ActingSandboxDesktopRun {
@@ -167,5 +171,48 @@ func TestBrowserRunAsksAPerson(t *testing.T) {
 	workBrowserRun(gone, waiting)
 	if gone.resumed || gone.failCode != api.CodeSandboxDesktopRunHelpExpired {
 		t.Fatalf("an expired wait: %+v", gone)
+	}
+}
+
+// adr: 20261223230500 §2 — in the screenshots view the computer tools act
+// on the page's viewport: points come from the screenshot the model sees,
+// and each answer says what the viewport does not show.
+func TestBrowserRunScreenshotsView(t *testing.T) {
+	store := &browserRunStore{outputs: map[string]string{}}
+	for _, kind := range []string{"desktop_click", "desktop_type", "desktop_key", "snapshot", "navigate"} {
+		store.outputs[kind] = `{"url":"https://example.com/cart","title":"Cart","text":"Total $5","elements":[{"ref":1}],"dialogs":[{"type":"confirm"}]}`
+	}
+	run := acting(`[{"type":"tool_use","id":"t1","name":"navigate","input":{"url":"https://example.com/"}},
+		{"type":"tool_use","id":"t2","name":"left_click","toolset_name":"computer","input":{"coordinate":[640,400]}},
+		{"type":"tool_use","id":"t3","name":"type","toolset_name":"computer","input":{"text":"two"}},
+		{"type":"tool_use","id":"t4","name":"key","toolset_name":"computer","input":{"text":"Return"}},
+		{"type":"tool_use","id":"t5","name":"click_dialog","input":{"x":10,"y":20,"accept":true,"text":"yes"}},
+		{"type":"tool_use","id":"t6","name":"screenshot","toolset_name":"computer","input":{}}]`)
+	run.View = api.SandboxBrowserRunViewScreenshots
+	device := agentstore.SessionDevice{Viewport: &api.SandboxViewport{Width: 1920, Height: 1200, Scale: 1}}
+	workBrowserRunOn(store, run, device)
+	if !store.done || !slices.Equal(store.kinds, []string{"navigate", "desktop_click", "desktop_type", "desktop_key", "desktop_click", "snapshot"}) {
+		t.Fatalf("ran %q: %+v", store.kinds, store.results)
+	}
+	if a := store.args[1]; a.X == nil || *a.X != 960 || *a.Y != 600 {
+		t.Errorf("a click in the middle of the 1280x800 screenshot of a 1920x1200 page went to %+v", a)
+	}
+	if a := store.args[4]; *a.X != 15 || *a.Y != 30 || a.Dialog == nil || !a.Dialog.Accept || a.Dialog.Text != "yes" {
+		t.Errorf("click_dialog ran %+v", a)
+	}
+	if !store.args[0].Screenshot || store.args[1].Screenshot || !store.args[5].Screenshot {
+		t.Errorf("screenshots were taken by %+v", store.args)
+	}
+	for _, r := range store.results {
+		if r.IsError || !strings.Contains(r.Text, "https://example.com/cart") || !strings.Contains(r.Text, "Dialogs answered") || strings.Contains(r.Text, "Total") {
+			t.Errorf("%s answered %+v", r.Member, r)
+		}
+	}
+
+	off := &browserRunStore{}
+	run.Content = json.RawMessage(`[{"type":"tool_use","id":"t1","name":"left_click","toolset_name":"computer","input":{"coordinate":[1280,10]}}]`)
+	workBrowserRunOn(off, run, agentstore.SessionDevice{})
+	if len(off.kinds) != 0 || !off.results[0].IsError || !strings.Contains(off.results[0].Text, "1280x800") {
+		t.Fatalf("a point off the page ran %q: %+v", off.kinds, off.results)
 	}
 }

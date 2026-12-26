@@ -585,6 +585,9 @@ from .binding_verification_run_step import BindingVerificationRunStep
 from .binding_verification_run_step_resource_kind import BindingVerificationRunStepResourceKind
 from .binding_verification_run_summary import BindingVerificationRunSummary
 from .binding_verification_run_summary_status import BindingVerificationRunSummaryStatus
+from .browser_promotion_approval_exchange import BrowserPromotionApprovalExchange
+from .browser_promotion_approval_request import BrowserPromotionApprovalRequest
+from .browser_promotion_approval_response import BrowserPromotionApprovalResponse
 from .budget_threshold_webhook_payload import BudgetThresholdWebhookPayload
 from .build_export_response import BuildExportResponse
 from .build_list_response import BuildListResponse
@@ -885,6 +888,13 @@ from .create_outbound_integration_request_ai_provider import CreateOutboundInteg
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_platform_tenant_request import CreatePlatformTenantRequest
 from .create_preview_request import CreatePreviewRequest
+from .create_project_environment_approval_request import CreateProjectEnvironmentApprovalRequest
+from .create_project_environment_branch_request import CreateProjectEnvironmentBranchRequest
+from .create_project_environment_branch_request_egress import CreateProjectEnvironmentBranchRequestEgress
+from .create_project_environment_branch_request_private_networks import (
+    CreateProjectEnvironmentBranchRequestPrivateNetworks,
+)
+from .create_project_environment_request import CreateProjectEnvironmentRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -1066,6 +1076,8 @@ from .debug_running_response import DebugRunningResponse
 from .debug_suspected_dependency import DebugSuspectedDependency
 from .debug_suspected_dependency_reason import DebugSuspectedDependencyReason
 from .debug_suspected_dependency_type import DebugSuspectedDependencyType
+from .decide_environment_change_request import DecideEnvironmentChangeRequest
+from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
 from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
 from .declared_route import DeclaredRoute
@@ -1372,6 +1384,8 @@ from .environment_git_ops_changed_webhook_payload_status import EnvironmentGitOp
 from .environment_git_ops_changed_webhook_payload_version import EnvironmentGitOpsChangedWebhookPayloadVersion
 from .environment_git_ops_diagnostic import EnvironmentGitOpsDiagnostic
 from .environment_git_ops_diagnostic_actor import EnvironmentGitOpsDiagnosticActor
+from .environment_promotion_receipt import EnvironmentPromotionReceipt
+from .environment_rollback_receipt import EnvironmentRollbackReceipt
 from .error_new_webhook_payload import ErrorNewWebhookPayload
 from .event_acknowledgment_history_query import EventAcknowledgmentHistoryQuery
 from .event_acknowledgment_history_query_kind import EventAcknowledgmentHistoryQueryKind
@@ -1656,6 +1670,7 @@ from .execution_workflow_usage import ExecutionWorkflowUsage
 from .export_focus_invoices_format import ExportFOCUSInvoicesFormat
 from .export_outbound_ai_tag_usage_format import ExportOutboundAITagUsageFormat
 from .export_outbound_integration_ai_user_usage_format import ExportOutboundIntegrationAIUserUsageFormat
+from .extend_project_environment_branch_request import ExtendProjectEnvironmentBranchRequest
 from .failure_rule import FailureRule
 from .failure_rule_action import FailureRuleAction
 from .failure_rules import FailureRules
@@ -1902,8 +1917,10 @@ from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
 )
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
+from .get_org_project_environment_include import GetOrgProjectEnvironmentInclude
 from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
+from .get_project_environment_include import GetProjectEnvironmentInclude
 from .get_project_insight_event_catalog_response_200 import GetProjectInsightEventCatalogResponse200
 from .get_project_insight_event_catalog_response_200_events_item import (
     GetProjectInsightEventCatalogResponse200EventsItem,
@@ -2287,6 +2304,7 @@ from .list_deployment_audit_response import ListDeploymentAuditResponse
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_env_values import ListEnvValues
+from .list_environment_changes_response import ListEnvironmentChangesResponse
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
 from .list_event_deliveries_state import ListEventDeliveriesState
 from .list_event_replay_backfill_items_state import ListEventReplayBackfillItemsState
@@ -2308,7 +2326,9 @@ from .list_org_activity_response import ListOrgActivityResponse
 from .list_org_api_keys_response import ListOrgAPIKeysResponse
 from .list_org_bucket_objects_response_200 import ListOrgBucketObjectsResponse200
 from .list_org_bucket_objects_response_200_items_item import ListOrgBucketObjectsResponse200ItemsItem
+from .list_org_project_environment_promotions_status import ListOrgProjectEnvironmentPromotionsStatus
 from .list_production_rollout_outcomes_status import ListProductionRolloutOutcomesStatus
+from .list_project_environment_promotions_status import ListProjectEnvironmentPromotionsStatus
 from .list_release_approvals_response import ListReleaseApprovalsResponse
 from .list_release_event_routing_incident_handler_retry_selections_filter import (
     ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter,
@@ -3540,6 +3560,37 @@ from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
 from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_migration_writer_case import PostgresMigrationWriterCase
+from .postgres_migration_writer_case_check import PostgresMigrationWriterCaseCheck
+from .postgres_migration_writer_case_status import PostgresMigrationWriterCaseStatus
+from .postgres_observation_window import PostgresObservationWindow
+from .postgres_promotion_capture_history_item import PostgresPromotionCaptureHistoryItem
+from .postgres_promotion_capture_history_item_comparison_outcome import (
+    PostgresPromotionCaptureHistoryItemComparisonOutcome,
+)
+from .postgres_promotion_capture_history_item_status import PostgresPromotionCaptureHistoryItemStatus
+from .postgres_promotion_capture_timeline import PostgresPromotionCaptureTimeline
+from .postgres_promotion_query_capture import PostgresPromotionQueryCapture
+from .postgres_promotion_query_capture_metadata import PostgresPromotionQueryCaptureMetadata
+from .postgres_promotion_query_capture_metadata_status import PostgresPromotionQueryCaptureMetadataStatus
+from .postgres_promotion_query_capture_status import PostgresPromotionQueryCaptureStatus
+from .postgres_promotion_query_impact import PostgresPromotionQueryImpact
+from .postgres_promotion_query_impact_scope import PostgresPromotionQueryImpactScope
+from .postgres_promotion_query_impact_status import PostgresPromotionQueryImpactStatus
+from .postgres_promotion_query_incident_arguments import PostgresPromotionQueryIncidentArguments
+from .postgres_promotion_query_incident_call import PostgresPromotionQueryIncidentCall
+from .postgres_promotion_query_incident_call_tool import PostgresPromotionQueryIncidentCallTool
+from .postgres_promotion_query_notification import PostgresPromotionQueryNotification
+from .postgres_promotion_query_notification_status import PostgresPromotionQueryNotificationStatus
+from .postgres_promotion_timeline_arguments import PostgresPromotionTimelineArguments
+from .postgres_promotion_timeline_call import PostgresPromotionTimelineCall
+from .postgres_promotion_timeline_call_tool import PostgresPromotionTimelineCallTool
+from .postgres_promotion_timeline_snapshot import PostgresPromotionTimelineSnapshot
+from .postgres_promotion_timeline_snapshot_status import PostgresPromotionTimelineSnapshotStatus
+from .postgres_query_comparison import PostgresQueryComparison
+from .postgres_query_comparison_metrics import PostgresQueryComparisonMetrics
+from .postgres_query_comparison_row import PostgresQueryComparisonRow
+from .postgres_query_comparison_window import PostgresQueryComparisonWindow
 from .postgres_restore_switch_check import PostgresRestoreSwitchCheck
 from .postgres_restore_switch_check_current_target import PostgresRestoreSwitchCheckCurrentTarget
 from .postgres_restore_switch_check_status import PostgresRestoreSwitchCheckStatus
@@ -3761,6 +3812,36 @@ from .project_deployment_check_workload import ProjectDeploymentCheckWorkload
 from .project_deployment_readiness import ProjectDeploymentReadiness
 from .project_deployment_readiness_schema_version import ProjectDeploymentReadinessSchemaVersion
 from .project_deployment_readiness_status import ProjectDeploymentReadinessStatus
+from .project_environment_approval_response import ProjectEnvironmentApprovalResponse
+from .project_environment_approval_response_status import ProjectEnvironmentApprovalResponseStatus
+from .project_environment_approval_response_token_kind import ProjectEnvironmentApprovalResponseTokenKind
+from .project_environment_approval_status_response import ProjectEnvironmentApprovalStatusResponse
+from .project_environment_approval_status_response_status import ProjectEnvironmentApprovalStatusResponseStatus
+from .project_environment_approval_status_response_token_kind import ProjectEnvironmentApprovalStatusResponseTokenKind
+from .project_environment_binding_change_response import ProjectEnvironmentBindingChangeResponse
+from .project_environment_binding_change_response_change import ProjectEnvironmentBindingChangeResponseChange
+from .project_environment_binding_change_response_kind import ProjectEnvironmentBindingChangeResponseKind
+from .project_environment_binding_response import ProjectEnvironmentBindingResponse
+from .project_environment_binding_response_kind import ProjectEnvironmentBindingResponseKind
+from .project_environment_branch_bucket import ProjectEnvironmentBranchBucket
+from .project_environment_branch_bucket_consistency import ProjectEnvironmentBranchBucketConsistency
+from .project_environment_branch_database import ProjectEnvironmentBranchDatabase
+from .project_environment_branch_list_response import ProjectEnvironmentBranchListResponse
+from .project_environment_branch_response import ProjectEnvironmentBranchResponse
+from .project_environment_branch_response_data import ProjectEnvironmentBranchResponseData
+from .project_environment_branch_response_private_networks import ProjectEnvironmentBranchResponsePrivateNetworks
+from .project_environment_branch_summary import ProjectEnvironmentBranchSummary
+from .project_environment_branch_summary_data import ProjectEnvironmentBranchSummaryData
+from .project_environment_branch_summary_private_networks import ProjectEnvironmentBranchSummaryPrivateNetworks
+from .project_environment_branch_workload import ProjectEnvironmentBranchWorkload
+from .project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
+from .project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
+from .project_environment_clone_operation_response_status import ProjectEnvironmentCloneOperationResponseStatus
+from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
+from .project_environment_clone_resource_response_status import ProjectEnvironmentCloneResourceResponseStatus
+from .project_environment_clone_response import ProjectEnvironmentCloneResponse
+from .project_environment_clone_response_not_copied_item import ProjectEnvironmentCloneResponseNotCopiedItem
+from .project_environment_clone_response_shared_resources_item import ProjectEnvironmentCloneResponseSharedResourcesItem
 from .project_environment_config_change import ProjectEnvironmentConfigChange
 from .project_environment_config_change_kind import ProjectEnvironmentConfigChangeKind
 from .project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
@@ -3768,9 +3849,118 @@ from .project_environment_config_response import ProjectEnvironmentConfigRespons
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
 from .project_environment_config_version import ProjectEnvironmentConfigVersion
 from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
+from .project_environment_deletion_plan import ProjectEnvironmentDeletionPlan
+from .project_environment_deletion_resource import ProjectEnvironmentDeletionResource
+from .project_environment_diff_response import ProjectEnvironmentDiffResponse
+from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
+from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
+from .project_environment_domain_response import ProjectEnvironmentDomainResponse
+from .project_environment_edge_policy_diff_response import ProjectEnvironmentEdgePolicyDiffResponse
+from .project_environment_edge_policy_diff_response_kind import ProjectEnvironmentEdgePolicyDiffResponseKind
+from .project_environment_edge_policy_response import ProjectEnvironmentEdgePolicyResponse
+from .project_environment_edge_policy_response_ownership import ProjectEnvironmentEdgePolicyResponseOwnership
+from .project_environment_edge_rule_response import ProjectEnvironmentEdgeRuleResponse
+from .project_environment_edge_rule_response_action import ProjectEnvironmentEdgeRuleResponseAction
+from .project_environment_edge_rule_response_kind import ProjectEnvironmentEdgeRuleResponseKind
+from .project_environment_edge_rule_response_match_headers import ProjectEnvironmentEdgeRuleResponseMatchHeaders
+from .project_environment_promotion_change import ProjectEnvironmentPromotionChange
+from .project_environment_promotion_change_kind import ProjectEnvironmentPromotionChangeKind
+from .project_environment_promotion_change_source_revision_kind import (
+    ProjectEnvironmentPromotionChangeSourceRevisionKind,
+)
+from .project_environment_promotion_change_target_revision_kind import (
+    ProjectEnvironmentPromotionChangeTargetRevisionKind,
+)
+from .project_environment_promotion_list_response import ProjectEnvironmentPromotionListResponse
+from .project_environment_promotion_preview_response import ProjectEnvironmentPromotionPreviewResponse
+from .project_environment_promotion_release_graph_response import ProjectEnvironmentPromotionReleaseGraphResponse
+from .project_environment_promotion_response import ProjectEnvironmentPromotionResponse
+from .project_environment_promotion_response_status import ProjectEnvironmentPromotionResponseStatus
+from .project_environment_promotion_secret_preview_request import ProjectEnvironmentPromotionSecretPreviewRequest
+from .project_environment_promotion_secret_preview_request_secrets import (
+    ProjectEnvironmentPromotionSecretPreviewRequestSecrets,
+)
+from .project_environment_promotion_secret_preview_request_secrets_additional_property import (
+    ProjectEnvironmentPromotionSecretPreviewRequestSecretsAdditionalProperty,
+)
+from .project_environment_promotion_status_response import ProjectEnvironmentPromotionStatusResponse
+from .project_environment_promotion_status_response_rollback_status import (
+    ProjectEnvironmentPromotionStatusResponseRollbackStatus,
+)
+from .project_environment_promotion_status_response_status import ProjectEnvironmentPromotionStatusResponseStatus
+from .project_environment_promotion_status_response_verification_status import (
+    ProjectEnvironmentPromotionStatusResponseVerificationStatus,
+)
+from .project_environment_promotion_status_workload_response import ProjectEnvironmentPromotionStatusWorkloadResponse
+from .project_environment_promotion_status_workload_response_rollback_status import (
+    ProjectEnvironmentPromotionStatusWorkloadResponseRollbackStatus,
+)
+from .project_environment_promotion_status_workload_response_status import (
+    ProjectEnvironmentPromotionStatusWorkloadResponseStatus,
+)
+from .project_environment_promotion_status_workload_response_verification_status import (
+    ProjectEnvironmentPromotionStatusWorkloadResponseVerificationStatus,
+)
+from .project_environment_promotion_summary_response import ProjectEnvironmentPromotionSummaryResponse
+from .project_environment_promotion_summary_response_rollback_status import (
+    ProjectEnvironmentPromotionSummaryResponseRollbackStatus,
+)
+from .project_environment_promotion_summary_response_status import ProjectEnvironmentPromotionSummaryResponseStatus
+from .project_environment_promotion_summary_response_verification_status import (
+    ProjectEnvironmentPromotionSummaryResponseVerificationStatus,
+)
+from .project_environment_promotion_workload_response import ProjectEnvironmentPromotionWorkloadResponse
+from .project_environment_promotion_workload_response_status import ProjectEnvironmentPromotionWorkloadResponseStatus
+from .project_environment_qualification_check import ProjectEnvironmentQualificationCheck
+from .project_environment_qualification_check_name import ProjectEnvironmentQualificationCheckName
+from .project_environment_qualification_check_status import ProjectEnvironmentQualificationCheckStatus
+from .project_environment_qualification_response import ProjectEnvironmentQualificationResponse
+from .project_environment_qualification_response_secret_revision_hashes import (
+    ProjectEnvironmentQualificationResponseSecretRevisionHashes,
+)
+from .project_environment_qualification_response_status import ProjectEnvironmentQualificationResponseStatus
+from .project_environment_qualification_response_workload_config_hashes import (
+    ProjectEnvironmentQualificationResponseWorkloadConfigHashes,
+)
+from .project_environment_qualification_result import ProjectEnvironmentQualificationResult
+from .project_environment_qualification_result_error_code import ProjectEnvironmentQualificationResultErrorCode
+from .project_environment_qualification_result_status import ProjectEnvironmentQualificationResultStatus
+from .project_environment_queue_binding import ProjectEnvironmentQueueBinding
+from .project_environment_queue_binding_mode import ProjectEnvironmentQueueBindingMode
+from .project_environment_queue_binding_workload_class import ProjectEnvironmentQueueBindingWorkloadClass
+from .project_environment_queue_bindings_response import ProjectEnvironmentQueueBindingsResponse
+from .project_environment_queue_bindings_response_activation_state import (
+    ProjectEnvironmentQueueBindingsResponseActivationState,
+)
+from .project_environment_release_diff_response import ProjectEnvironmentReleaseDiffResponse
+from .project_environment_release_diff_response_kind import ProjectEnvironmentReleaseDiffResponseKind
+from .project_environment_release_list_response import ProjectEnvironmentReleaseListResponse
+from .project_environment_release_workload_response import ProjectEnvironmentReleaseWorkloadResponse
+from .project_environment_release_workload_response_status import ProjectEnvironmentReleaseWorkloadResponseStatus
+from .project_environment_response import ProjectEnvironmentResponse
+from .project_environment_route_policy_diff_response import ProjectEnvironmentRoutePolicyDiffResponse
+from .project_environment_route_policy_diff_response_kind import ProjectEnvironmentRoutePolicyDiffResponseKind
+from .project_environment_route_policy_response import ProjectEnvironmentRoutePolicyResponse
+from .project_environment_route_policy_response_ownership import ProjectEnvironmentRoutePolicyResponseOwnership
+from .project_environment_secret_cell_response import ProjectEnvironmentSecretCellResponse
+from .project_environment_secret_cell_response_managed_by import ProjectEnvironmentSecretCellResponseManagedBy
+from .project_environment_secret_change_response import ProjectEnvironmentSecretChangeResponse
+from .project_environment_secret_change_response_kind import ProjectEnvironmentSecretChangeResponseKind
+from .project_environment_secret_response import ProjectEnvironmentSecretResponse
+from .project_environment_secret_response_managed_by import ProjectEnvironmentSecretResponseManagedBy
+from .project_environment_shared_resource_response import ProjectEnvironmentSharedResourceResponse
+from .project_environment_shared_resource_response_kind import ProjectEnvironmentSharedResourceResponseKind
+from .project_environment_shared_resource_response_ownership import ProjectEnvironmentSharedResourceResponseOwnership
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
+from .project_environment_state_response import ProjectEnvironmentStateResponse
+from .project_environment_state_response_release_set_status import ProjectEnvironmentStateResponseReleaseSetStatus
+from .project_environment_state_workload_response import ProjectEnvironmentStateWorkloadResponse
+from .project_environment_variable_change_response import ProjectEnvironmentVariableChangeResponse
+from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
+from .project_environment_variable_response import ProjectEnvironmentVariableResponse
+from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
 from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
@@ -3783,11 +3973,48 @@ from .project_migration_recovery import ProjectMigrationRecovery
 from .project_migration_recovery_request import ProjectMigrationRecoveryRequest
 from .project_migration_recovery_status import ProjectMigrationRecoveryStatus
 from .project_postgres_changes_install import ProjectPostgresChangesInstall
+from .project_promotion_admission import ProjectPromotionAdmission
+from .project_promotion_control import ProjectPromotionControl
+from .project_promotion_control_action import ProjectPromotionControlAction
+from .project_promotion_control_request import ProjectPromotionControlRequest
+from .project_promotion_control_status import ProjectPromotionControlStatus
+from .project_promotion_health import ProjectPromotionHealth
+from .project_promotion_health_phase import ProjectPromotionHealthPhase
+from .project_promotion_health_policy import ProjectPromotionHealthPolicy
+from .project_promotion_health_verdict import ProjectPromotionHealthVerdict
+from .project_promotion_migration_policy import ProjectPromotionMigrationPolicy
+from .project_promotion_migration_policy_compatibility import ProjectPromotionMigrationPolicyCompatibility
+from .project_promotion_migration_recovery import ProjectPromotionMigrationRecovery
+from .project_promotion_migration_recovery_request import ProjectPromotionMigrationRecoveryRequest
+from .project_promotion_migration_recovery_request_action import ProjectPromotionMigrationRecoveryRequestAction
+from .project_promotion_migration_recovery_status import ProjectPromotionMigrationRecoveryStatus
+from .project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
+from .project_promotion_postgres_recovery_status import ProjectPromotionPostgresRecoveryStatus
+from .project_promotion_postgres_schema_baseline import ProjectPromotionPostgresSchemaBaseline
 from .project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
 from .project_promotion_postgres_schema_gate_status import ProjectPromotionPostgresSchemaGateStatus
+from .project_promotion_postgres_schema_manifest import ProjectPromotionPostgresSchemaManifest
+from .project_promotion_postgres_schema_manifest_schema_version import (
+    ProjectPromotionPostgresSchemaManifestSchemaVersion,
+)
 from .project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
+from .project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
 from .project_promotion_postgres_schema_row import ProjectPromotionPostgresSchemaRow
 from .project_promotion_postgres_schema_row_status import ProjectPromotionPostgresSchemaRowStatus
+from .project_promotion_postgres_writer_evidence import ProjectPromotionPostgresWriterEvidence
+from .project_promotion_postgres_writer_evidence_schema_version import (
+    ProjectPromotionPostgresWriterEvidenceSchemaVersion,
+)
+from .project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
+from .project_promotion_postgres_writer_observation import ProjectPromotionPostgresWriterObservation
+from .project_promotion_postgres_writer_preflight import ProjectPromotionPostgresWriterPreflight
+from .project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
+from .project_promotion_postgres_writer_release import ProjectPromotionPostgresWriterRelease
+from .project_promotion_postgres_writer_selection import ProjectPromotionPostgresWriterSelection
+from .project_promotion_recovery_binding import ProjectPromotionRecoveryBinding
+from .project_promotion_recovery_database import ProjectPromotionRecoveryDatabase
+from .project_promotion_recovery_database_status import ProjectPromotionRecoveryDatabaseStatus
+from .project_promotion_worker_health import ProjectPromotionWorkerHealth
 from .project_release_activation import ProjectReleaseActivation
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_command import ProjectReleaseCommand
@@ -3798,6 +4025,7 @@ from .project_release_control import ProjectReleaseControl
 from .project_release_control_action import ProjectReleaseControlAction
 from .project_release_control_request import ProjectReleaseControlRequest
 from .project_release_control_status import ProjectReleaseControlStatus
+from .project_release_deactivation_receipt import ProjectReleaseDeactivationReceipt
 from .project_release_probe import ProjectReleaseProbe
 from .project_release_probe_evidence import ProjectReleaseProbeEvidence
 from .project_release_secret_configuration import ProjectReleaseSecretConfiguration
@@ -3809,6 +4037,8 @@ from .project_release_secret_stage_request_workloads_additional_property import 
 from .project_release_secret_stage_response import ProjectReleaseSecretStageResponse
 from .project_release_secret_version_map import ProjectReleaseSecretVersionMap
 from .project_release_secret_version_map_additional_property import ProjectReleaseSecretVersionMapAdditionalProperty
+from .project_release_set_member_response import ProjectReleaseSetMemberResponse
+from .project_release_set_response import ProjectReleaseSetResponse
 from .project_release_stabilization import ProjectReleaseStabilization
 from .project_release_stabilization_health import ProjectReleaseStabilizationHealth
 from .project_release_stabilization_status import ProjectReleaseStabilizationStatus
@@ -3855,6 +4085,7 @@ from .project_worker_health import ProjectWorkerHealth
 from .project_worker_health_status import ProjectWorkerHealthStatus
 from .project_worker_job_sample import ProjectWorkerJobSample
 from .project_workload_response import ProjectWorkloadResponse
+from .promote_project_environment_request import PromoteProjectEnvironmentRequest
 from .promote_stored_workflow_live_baseline_request import PromoteStoredWorkflowLiveBaselineRequest
 from .promotion_repair_patch_request import PromotionRepairPatchRequest
 from .promotion_repair_patch_request_fixture import PromotionRepairPatchRequestFixture
@@ -4290,6 +4521,7 @@ from .reorder_deployment_response_200 import ReorderDeploymentResponse200
 from .repair_submission_apply import RepairSubmissionApply
 from .repair_submission_file import RepairSubmissionFile
 from .repair_submission_report import RepairSubmissionReport
+from .replace_project_environment_queue_bindings_request import ReplaceProjectEnvironmentQueueBindingsRequest
 from .replay_event_fanout_failure_request import ReplayEventFanoutFailureRequest
 from .replay_event_fanout_failure_response import ReplayEventFanoutFailureResponse
 from .replay_event_fanout_failure_response_state import ReplayEventFanoutFailureResponseState
@@ -4342,6 +4574,7 @@ from .restore_managed_postgres_database_request import RestoreManagedPostgresDat
 from .restore_mcp_readiness_policy_request import RestoreMCPReadinessPolicyRequest
 from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevisionRequest
 from .restored_object_probe import RestoredObjectProbe
+from .resume_environment_automation_response import ResumeEnvironmentAutomationResponse
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retention_alert_account import RetentionAlertAccount
@@ -5097,6 +5330,9 @@ from .update_notification_channel_request_pagerduty_region import UpdateNotifica
 from .update_outbound_binding_policy_request import UpdateOutboundBindingPolicyRequest
 from .update_project_environment_config_request import UpdateProjectEnvironmentConfigRequest
 from .update_project_environment_config_request_values import UpdateProjectEnvironmentConfigRequestValues
+from .update_project_environment_edge_policy_request import UpdateProjectEnvironmentEdgePolicyRequest
+from .update_project_environment_request import UpdateProjectEnvironmentRequest
+from .update_project_environment_route_policy_request import UpdateProjectEnvironmentRoutePolicyRequest
 from .update_project_request import UpdateProjectRequest
 from .update_queue_binding_request import UpdateQueueBindingRequest
 from .update_queue_binding_request_mode import UpdateQueueBindingRequestMode
@@ -5970,6 +6206,9 @@ __all__ = (
     "BindingVerificationRunStepResourceKind",
     "BindingVerificationRunSummary",
     "BindingVerificationRunSummaryStatus",
+    "BrowserPromotionApprovalExchange",
+    "BrowserPromotionApprovalRequest",
+    "BrowserPromotionApprovalResponse",
     "BudgetThresholdWebhookPayload",
     "BuildExportResponse",
     "BuildListResponse",
@@ -6259,6 +6498,11 @@ __all__ = (
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePlatformTenantRequest",
     "CreatePreviewRequest",
+    "CreateProjectEnvironmentApprovalRequest",
+    "CreateProjectEnvironmentBranchRequest",
+    "CreateProjectEnvironmentBranchRequestEgress",
+    "CreateProjectEnvironmentBranchRequestPrivateNetworks",
+    "CreateProjectEnvironmentRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -6435,6 +6679,8 @@ __all__ = (
     "DebugSuspectedDependency",
     "DebugSuspectedDependencyReason",
     "DebugSuspectedDependencyType",
+    "DecideEnvironmentChangeRequest",
+    "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
     "DecideReleaseApprovalRequestDecision",
     "DeclaredRoute",
@@ -6733,6 +6979,8 @@ __all__ = (
     "EnvironmentGitOpsChangedWebhookPayloadVersion",
     "EnvironmentGitOpsDiagnostic",
     "EnvironmentGitOpsDiagnosticActor",
+    "EnvironmentPromotionReceipt",
+    "EnvironmentRollbackReceipt",
     "ErrorNewWebhookPayload",
     "EventAcknowledgmentHistoryQuery",
     "EventAcknowledgmentHistoryQueryKind",
@@ -6999,6 +7247,7 @@ __all__ = (
     "ExportFOCUSInvoicesFormat",
     "ExportOutboundAITagUsageFormat",
     "ExportOutboundIntegrationAIUserUsageFormat",
+    "ExtendProjectEnvironmentBranchRequest",
     "FailureRule",
     "FailureRuleAction",
     "FailureRules",
@@ -7243,8 +7492,10 @@ __all__ = (
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
+    "GetOrgProjectEnvironmentInclude",
     "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
+    "GetProjectEnvironmentInclude",
     "GetProjectInsightEventCatalogResponse200",
     "GetProjectInsightEventCatalogResponse200EventsItem",
     "GetProjectInsightEventsAlign",
@@ -7617,6 +7868,7 @@ __all__ = (
     "ListDeployTokensResponse",
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
+    "ListEnvironmentChangesResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvValues",
     "ListEventDeliveriesState",
@@ -7639,7 +7891,9 @@ __all__ = (
     "ListOrgAPIKeysResponse",
     "ListOrgBucketObjectsResponse200",
     "ListOrgBucketObjectsResponse200ItemsItem",
+    "ListOrgProjectEnvironmentPromotionsStatus",
     "ListProductionRolloutOutcomesStatus",
+    "ListProjectEnvironmentPromotionsStatus",
     "ListReleaseApprovalsResponse",
     "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
     "ListReleaseFreezesResponse",
@@ -8729,6 +8983,35 @@ __all__ = (
     "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresMigrationWriterCase",
+    "PostgresMigrationWriterCaseCheck",
+    "PostgresMigrationWriterCaseStatus",
+    "PostgresObservationWindow",
+    "PostgresPromotionCaptureHistoryItem",
+    "PostgresPromotionCaptureHistoryItemComparisonOutcome",
+    "PostgresPromotionCaptureHistoryItemStatus",
+    "PostgresPromotionCaptureTimeline",
+    "PostgresPromotionQueryCapture",
+    "PostgresPromotionQueryCaptureMetadata",
+    "PostgresPromotionQueryCaptureMetadataStatus",
+    "PostgresPromotionQueryCaptureStatus",
+    "PostgresPromotionQueryImpact",
+    "PostgresPromotionQueryImpactScope",
+    "PostgresPromotionQueryImpactStatus",
+    "PostgresPromotionQueryIncidentArguments",
+    "PostgresPromotionQueryIncidentCall",
+    "PostgresPromotionQueryIncidentCallTool",
+    "PostgresPromotionQueryNotification",
+    "PostgresPromotionQueryNotificationStatus",
+    "PostgresPromotionTimelineArguments",
+    "PostgresPromotionTimelineCall",
+    "PostgresPromotionTimelineCallTool",
+    "PostgresPromotionTimelineSnapshot",
+    "PostgresPromotionTimelineSnapshotStatus",
+    "PostgresQueryComparison",
+    "PostgresQueryComparisonMetrics",
+    "PostgresQueryComparisonRow",
+    "PostgresQueryComparisonWindow",
     "PostgresRestoreSwitchCheck",
     "PostgresRestoreSwitchCheckCurrentTarget",
     "PostgresRestoreSwitchCheckStatus",
@@ -8946,6 +9229,36 @@ __all__ = (
     "ProjectDeploymentReadiness",
     "ProjectDeploymentReadinessSchemaVersion",
     "ProjectDeploymentReadinessStatus",
+    "ProjectEnvironmentApprovalResponse",
+    "ProjectEnvironmentApprovalResponseStatus",
+    "ProjectEnvironmentApprovalResponseTokenKind",
+    "ProjectEnvironmentApprovalStatusResponse",
+    "ProjectEnvironmentApprovalStatusResponseStatus",
+    "ProjectEnvironmentApprovalStatusResponseTokenKind",
+    "ProjectEnvironmentBindingChangeResponse",
+    "ProjectEnvironmentBindingChangeResponseChange",
+    "ProjectEnvironmentBindingChangeResponseKind",
+    "ProjectEnvironmentBindingResponse",
+    "ProjectEnvironmentBindingResponseKind",
+    "ProjectEnvironmentBranchBucket",
+    "ProjectEnvironmentBranchBucketConsistency",
+    "ProjectEnvironmentBranchDatabase",
+    "ProjectEnvironmentBranchListResponse",
+    "ProjectEnvironmentBranchResponse",
+    "ProjectEnvironmentBranchResponseData",
+    "ProjectEnvironmentBranchResponsePrivateNetworks",
+    "ProjectEnvironmentBranchSummary",
+    "ProjectEnvironmentBranchSummaryData",
+    "ProjectEnvironmentBranchSummaryPrivateNetworks",
+    "ProjectEnvironmentBranchWorkload",
+    "ProjectEnvironmentCloneErrorDetail",
+    "ProjectEnvironmentCloneOperationResponse",
+    "ProjectEnvironmentCloneOperationResponseStatus",
+    "ProjectEnvironmentCloneResourceResponse",
+    "ProjectEnvironmentCloneResourceResponseStatus",
+    "ProjectEnvironmentCloneResponse",
+    "ProjectEnvironmentCloneResponseNotCopiedItem",
+    "ProjectEnvironmentCloneResponseSharedResourcesItem",
     "ProjectEnvironmentConfigChange",
     "ProjectEnvironmentConfigChangeKind",
     "ProjectEnvironmentConfigDiffResponse",
@@ -8953,9 +9266,90 @@ __all__ = (
     "ProjectEnvironmentConfigResponseValues",
     "ProjectEnvironmentConfigVersion",
     "ProjectEnvironmentConfigVersionsResponse",
+    "ProjectEnvironmentDeletionPlan",
+    "ProjectEnvironmentDeletionResource",
+    "ProjectEnvironmentDiffResponse",
+    "ProjectEnvironmentDomainDiffResponse",
+    "ProjectEnvironmentDomainDiffResponseKind",
+    "ProjectEnvironmentDomainResponse",
+    "ProjectEnvironmentEdgePolicyDiffResponse",
+    "ProjectEnvironmentEdgePolicyDiffResponseKind",
+    "ProjectEnvironmentEdgePolicyResponse",
+    "ProjectEnvironmentEdgePolicyResponseOwnership",
+    "ProjectEnvironmentEdgeRuleResponse",
+    "ProjectEnvironmentEdgeRuleResponseAction",
+    "ProjectEnvironmentEdgeRuleResponseKind",
+    "ProjectEnvironmentEdgeRuleResponseMatchHeaders",
+    "ProjectEnvironmentPromotionChange",
+    "ProjectEnvironmentPromotionChangeKind",
+    "ProjectEnvironmentPromotionChangeSourceRevisionKind",
+    "ProjectEnvironmentPromotionChangeTargetRevisionKind",
+    "ProjectEnvironmentPromotionListResponse",
+    "ProjectEnvironmentPromotionPreviewResponse",
+    "ProjectEnvironmentPromotionReleaseGraphResponse",
+    "ProjectEnvironmentPromotionResponse",
+    "ProjectEnvironmentPromotionResponseStatus",
+    "ProjectEnvironmentPromotionSecretPreviewRequest",
+    "ProjectEnvironmentPromotionSecretPreviewRequestSecrets",
+    "ProjectEnvironmentPromotionSecretPreviewRequestSecretsAdditionalProperty",
+    "ProjectEnvironmentPromotionStatusResponse",
+    "ProjectEnvironmentPromotionStatusResponseRollbackStatus",
+    "ProjectEnvironmentPromotionStatusResponseStatus",
+    "ProjectEnvironmentPromotionStatusResponseVerificationStatus",
+    "ProjectEnvironmentPromotionStatusWorkloadResponse",
+    "ProjectEnvironmentPromotionStatusWorkloadResponseRollbackStatus",
+    "ProjectEnvironmentPromotionStatusWorkloadResponseStatus",
+    "ProjectEnvironmentPromotionStatusWorkloadResponseVerificationStatus",
+    "ProjectEnvironmentPromotionSummaryResponse",
+    "ProjectEnvironmentPromotionSummaryResponseRollbackStatus",
+    "ProjectEnvironmentPromotionSummaryResponseStatus",
+    "ProjectEnvironmentPromotionSummaryResponseVerificationStatus",
+    "ProjectEnvironmentPromotionWorkloadResponse",
+    "ProjectEnvironmentPromotionWorkloadResponseStatus",
+    "ProjectEnvironmentQualificationCheck",
+    "ProjectEnvironmentQualificationCheckName",
+    "ProjectEnvironmentQualificationCheckStatus",
+    "ProjectEnvironmentQualificationResponse",
+    "ProjectEnvironmentQualificationResponseSecretRevisionHashes",
+    "ProjectEnvironmentQualificationResponseStatus",
+    "ProjectEnvironmentQualificationResponseWorkloadConfigHashes",
+    "ProjectEnvironmentQualificationResult",
+    "ProjectEnvironmentQualificationResultErrorCode",
+    "ProjectEnvironmentQualificationResultStatus",
+    "ProjectEnvironmentQueueBinding",
+    "ProjectEnvironmentQueueBindingMode",
+    "ProjectEnvironmentQueueBindingsResponse",
+    "ProjectEnvironmentQueueBindingsResponseActivationState",
+    "ProjectEnvironmentQueueBindingWorkloadClass",
+    "ProjectEnvironmentReleaseDiffResponse",
+    "ProjectEnvironmentReleaseDiffResponseKind",
+    "ProjectEnvironmentReleaseListResponse",
+    "ProjectEnvironmentReleaseWorkloadResponse",
+    "ProjectEnvironmentReleaseWorkloadResponseStatus",
+    "ProjectEnvironmentResponse",
+    "ProjectEnvironmentRoutePolicyDiffResponse",
+    "ProjectEnvironmentRoutePolicyDiffResponseKind",
+    "ProjectEnvironmentRoutePolicyResponse",
+    "ProjectEnvironmentRoutePolicyResponseOwnership",
+    "ProjectEnvironmentSecretCellResponse",
+    "ProjectEnvironmentSecretCellResponseManagedBy",
+    "ProjectEnvironmentSecretChangeResponse",
+    "ProjectEnvironmentSecretChangeResponseKind",
+    "ProjectEnvironmentSecretResponse",
+    "ProjectEnvironmentSecretResponseManagedBy",
+    "ProjectEnvironmentSharedResourceResponse",
+    "ProjectEnvironmentSharedResourceResponseKind",
+    "ProjectEnvironmentSharedResourceResponseOwnership",
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
+    "ProjectEnvironmentStateResponse",
+    "ProjectEnvironmentStateResponseReleaseSetStatus",
+    "ProjectEnvironmentStateWorkloadResponse",
+    "ProjectEnvironmentVariableChangeResponse",
+    "ProjectEnvironmentVariableChangeResponseKind",
+    "ProjectEnvironmentVariableResponse",
+    "ProjectEnvironmentWorkloadDiffResponse",
     "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
@@ -8968,11 +9362,44 @@ __all__ = (
     "ProjectMigrationRecoveryRequest",
     "ProjectMigrationRecoveryStatus",
     "ProjectPostgresChangesInstall",
+    "ProjectPromotionAdmission",
+    "ProjectPromotionControl",
+    "ProjectPromotionControlAction",
+    "ProjectPromotionControlRequest",
+    "ProjectPromotionControlStatus",
+    "ProjectPromotionHealth",
+    "ProjectPromotionHealthPhase",
+    "ProjectPromotionHealthPolicy",
+    "ProjectPromotionHealthVerdict",
+    "ProjectPromotionMigrationPolicy",
+    "ProjectPromotionMigrationPolicyCompatibility",
+    "ProjectPromotionMigrationRecovery",
+    "ProjectPromotionMigrationRecoveryRequest",
+    "ProjectPromotionMigrationRecoveryRequestAction",
+    "ProjectPromotionMigrationRecoveryStatus",
+    "ProjectPromotionPostgresRecovery",
+    "ProjectPromotionPostgresRecoveryStatus",
+    "ProjectPromotionPostgresSchemaBaseline",
     "ProjectPromotionPostgresSchemaGate",
     "ProjectPromotionPostgresSchemaGateStatus",
+    "ProjectPromotionPostgresSchemaManifest",
+    "ProjectPromotionPostgresSchemaManifestSchemaVersion",
     "ProjectPromotionPostgresSchemaObservation",
+    "ProjectPromotionPostgresSchemaReceipt",
     "ProjectPromotionPostgresSchemaRow",
     "ProjectPromotionPostgresSchemaRowStatus",
+    "ProjectPromotionPostgresWriterEvidence",
+    "ProjectPromotionPostgresWriterEvidenceSchemaVersion",
+    "ProjectPromotionPostgresWriterGate",
+    "ProjectPromotionPostgresWriterObservation",
+    "ProjectPromotionPostgresWriterPreflight",
+    "ProjectPromotionPostgresWriterReceipt",
+    "ProjectPromotionPostgresWriterRelease",
+    "ProjectPromotionPostgresWriterSelection",
+    "ProjectPromotionRecoveryBinding",
+    "ProjectPromotionRecoveryDatabase",
+    "ProjectPromotionRecoveryDatabaseStatus",
+    "ProjectPromotionWorkerHealth",
     "ProjectReleaseActivation",
     "ProjectReleaseAddition",
     "ProjectReleaseCommand",
@@ -8983,6 +9410,7 @@ __all__ = (
     "ProjectReleaseControlAction",
     "ProjectReleaseControlRequest",
     "ProjectReleaseControlStatus",
+    "ProjectReleaseDeactivationReceipt",
     "ProjectReleaseProbe",
     "ProjectReleaseProbeEvidence",
     "ProjectReleaseSecretConfiguration",
@@ -8992,6 +9420,8 @@ __all__ = (
     "ProjectReleaseSecretStageResponse",
     "ProjectReleaseSecretVersionMap",
     "ProjectReleaseSecretVersionMapAdditionalProperty",
+    "ProjectReleaseSetMemberResponse",
+    "ProjectReleaseSetResponse",
     "ProjectReleaseStabilization",
     "ProjectReleaseStabilizationHealth",
     "ProjectReleaseStabilizationStatus",
@@ -9038,6 +9468,7 @@ __all__ = (
     "ProjectWorkerHealthStatus",
     "ProjectWorkerJobSample",
     "ProjectWorkloadResponse",
+    "PromoteProjectEnvironmentRequest",
     "PromoteStoredWorkflowLiveBaselineRequest",
     "PromotionRepairPatchRequest",
     "PromotionRepairPatchRequestFixture",
@@ -9443,6 +9874,7 @@ __all__ = (
     "RepairSubmissionApply",
     "RepairSubmissionFile",
     "RepairSubmissionReport",
+    "ReplaceProjectEnvironmentQueueBindingsRequest",
     "ReplayEventFanoutFailureRequest",
     "ReplayEventFanoutFailureResponse",
     "ReplayEventFanoutFailureResponseState",
@@ -9495,6 +9927,7 @@ __all__ = (
     "RestoreManagedPostgresDatabaseRequest",
     "RestoreMCPReadinessPolicyRequest",
     "RestoreStoredWorkflowRevisionRequest",
+    "ResumeEnvironmentAutomationResponse",
     "ResumeStoredWorkflowFailurePauseRequest",
     "ResumeWorkflowRunRequest",
     "RetentionAlertAccount",
@@ -10218,6 +10651,9 @@ __all__ = (
     "UpdateOutboundBindingPolicyRequest",
     "UpdateProjectEnvironmentConfigRequest",
     "UpdateProjectEnvironmentConfigRequestValues",
+    "UpdateProjectEnvironmentEdgePolicyRequest",
+    "UpdateProjectEnvironmentRequest",
+    "UpdateProjectEnvironmentRoutePolicyRequest",
     "UpdateProjectRequest",
     "UpdateQueueBindingRequest",
     "UpdateQueueBindingRequestMode",
