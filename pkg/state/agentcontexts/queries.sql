@@ -475,11 +475,48 @@ WHERE context_id = @context_id AND state IN ('pending', 'resolving');
 
 -- name: InsertBuild :one
 -- At most one open build per context: a request while one is open returns
--- no row and the caller reads the open one.
-INSERT INTO agent_context_builds (context_id, account_id, reason)
+-- no row and the caller reads the open one. An open build that only a push
+-- asked for becomes the request's, so that later pushes keep its version.
+INSERT INTO agent_context_builds AS b (context_id, account_id, reason)
 VALUES (@context_id, @account_id, @reason)
-ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO NOTHING
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO UPDATE SET reason = excluded.reason WHERE b.reason = 'push'
 RETURNING *;
+
+-- name: PushBuildAccounts :many
+-- githubd: the accounts with contexts that a push to the branch builds, for
+-- it to decide which may use them.
+SELECT DISTINCT a.id, a.plan FROM agent_contexts c JOIN accounts a ON a.id = c.account_id
+JOIN github_installations i ON i.account_id = c.account_id AND i.installation_id = @installation_id::bigint
+WHERE a.status = 'active' AND c.deleted_at IS NULL AND c.refresh = 'push'
+  AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(c.sources) s
+    WHERE s->>'kind' = 'git' AND lower(s->>'repository') = lower(@repository::text) AND s->>'ref' = @branch::text
+      AND COALESCE((s->>'installation_id')::bigint, 0) IN (0, @installation_id::bigint));
+
+-- name: RequestPushBuilds :execrows
+-- githubd: a push to a branch that contexts of the accounts with refresh =
+-- push read. An open
+-- build is handed out again: a replica resolving it may have read the
+-- branch's head before the push, and it loses the build.
+INSERT INTO agent_context_builds AS b (context_id, account_id, reason)
+SELECT c.id, c.account_id, 'push' FROM agent_contexts c JOIN accounts a ON a.id = c.account_id
+WHERE a.status = 'active' AND c.deleted_at IS NULL AND c.refresh = 'push' AND c.account_id = ANY(@accounts::uuid[])
+  AND EXISTS (SELECT 1 FROM github_installations i WHERE i.account_id = c.account_id AND i.installation_id = @installation_id::bigint)
+  AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(c.sources) s
+    WHERE s->>'kind' = 'git' AND lower(s->>'repository') = lower(@repository::text) AND s->>'ref' = @branch::text
+      AND COALESCE((s->>'installation_id')::bigint, 0) IN (0, @installation_id::bigint))
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO UPDATE SET state = 'pending', owner = '', lease_until = NULL;
+
+-- name: SupersedePushVersions :exec
+-- A push's version replaces older ones that only pushes asked for and no
+-- builder has started, so quick pushes leave one image build waiting.
+UPDATE agent_context_versions v SET status = 'retired'
+WHERE v.context_id = @context_id AND v.version < @version AND v.status = 'building'
+  AND v.build_attempts = 0 AND v.build_lease_until IS NULL
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.id = @build_id AND b.reason = 'push')
+  AND EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_builds b WHERE b.version_id = v.id AND b.reason <> 'push');
 
 -- name: OpenBuild :one
 SELECT * FROM agent_context_builds WHERE context_id = @context_id AND state IN ('pending', 'resolving');
