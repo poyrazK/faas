@@ -64,9 +64,12 @@ func TestApplyAgentOfferFlags(t *testing.T) {
 // adr: 20261222164500 — each command makes the calls it names.
 func TestAgentOfferCommands(t *testing.T) {
 	const tenant = "6f1d0c7e-3b2a-4f8e-9c1d-2a4b6c8d0e1f"
-	schema := filepath.Join(t.TempDir(), "inputs.json")
-	if err := os.WriteFile(schema, []byte(`{"type":"object"}`), 0o600); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	schema, logo, big := filepath.Join(dir, "inputs.json"), filepath.Join(dir, "logo.png"), filepath.Join(dir, "big.png")
+	for path, content := range map[string][]byte{schema: []byte(`{"type":"object"}`), logo: []byte("png"), big: make([]byte, api.AgentSellerPageLogoMaxBytes+1)} {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +88,11 @@ func TestAgentOfferCommands(t *testing.T) {
 			writeJSONTest(w, api.PlanAgentList{Items: []api.PlanAgent{{Agent: "other", IncludedRunsPerMonth: 9}, {Agent: "reviewer", IncludedRunsPerMonth: 5, MaxConcurrent: &two}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-customer-settings":
 			_, _ = w.Write([]byte(`{"starts_paused":true,"monthly_spend_millicents":7,"effective":{}}`))
-		case r.Method == http.MethodDelete:
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-offers/sold":
+			_, _ = w.Write([]byte(`{"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-page":
+			_, _ = w.Write([]byte(`{"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`))
+		case r.Method == http.MethodDelete, strings.HasSuffix(r.URL.Path, "/agent-page/logo"):
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			_, _ = w.Write([]byte(`{}`))
@@ -118,6 +125,19 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"charge-waive r1 --tenant " + tenant, ""},
 		{"key-delete openai --tenant " + tenant, "DELETE /v1/account/platform-tenants/" + tenant + "/agent-model-keys/openai"},
 		{"list --tenant " + tenant, ""},
+		{"set sold --title Renamed", `PUT /v1/agent-offers/sold {"title":"Renamed","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}]}`},
+		{"set sold --trial-runs 0 --connect none", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000}}`},
+		{"set sold --connect slack:chat:write,users:read --connect github:repo", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"slack","scopes":["chat:write","users:read"]},{"provider":"github","scopes":["repo"]}]}`},
+		{"set sold --connect github", ""},
+		{"link-create --tenant " + tenant + " --allow connect", `POST /v1/account/platform-tenants/` + tenant + `/agents-link {"scopes":["platform_tenant:agents:connect"]}`},
+		{"page", "GET /v1/account/agent-page"},
+		{"page-set --domain agents.acme.example --accent-color none", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","domain":"agents.acme.example"}`},
+		{"page-set --logo " + logo, `PUT /v1/account/agent-page/logo {"image":"cG5n"}`},
+		{"page-set --logo none", "DELETE /v1/account/agent-page/logo"},
+		{"page-set --logo " + big, ""},
+		{"page-set", ""},
+		{"schedules --tenant " + tenant, "GET /v1/account/platform-tenants/" + tenant + "/agent-schedules"},
+		{"schedule-delete s1 --tenant " + tenant, "DELETE /v1/account/platform-tenants/" + tenant + "/agent-schedules/s1"},
 	} {
 		calls = nil
 		sink.Reset()
