@@ -191,3 +191,19 @@ func TestFailureReportSenderReadsTLSAtDeliveryTime(t *testing.T) {
 		t.Fatalf("TLS config read %d times, want once per delivery", reads.Load())
 	}
 }
+
+// adr: 20261116191801 amendment "headroom scales with RAM" — schedd keeps no
+// instance row for a sandbox session: a report an older vmmd spooled for one
+// ends here instead of being refused and retried for ever.
+func TestFailureReportOfASandboxSessionIsDropped(t *testing.T) {
+	service := &failureAckServer{}
+	mgr := fcvm.NewManager(nil, nil, fcvm.Paths{}, "1.7.0", slog.Default(), nil)
+	sender := ownedFailureReportSender(mgr, failureReportTarget(t, service), func() *tls.Config { return nil })
+	r := failureoutbox.Report{InstanceID: "sandbox-a054e0ec", SourceNodeID: "node-host", Kind: failureoutbox.Liveness, Reason: "process_exited", Recovered: true}
+	if err := sender(t.Context(), r); err != nil {
+		t.Fatalf("a session's report = %v, want it dropped", err)
+	}
+	if service.calls.Load() != 0 {
+		t.Fatal("a session's report reached schedd")
+	}
+}

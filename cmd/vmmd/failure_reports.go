@@ -178,7 +178,7 @@ func clampMB(v int) uint32 {
 // sched.SandboxInstanceID): their owner sees the loss on its own stream, and
 // schedd can never apply a report about one, so it would be retried forever.
 func hasInstanceRow(instanceID string) bool {
-	return !strings.HasPrefix(instanceID, "agent-") && !strings.HasPrefix(instanceID, "sandbox-")
+	return !strings.HasPrefix(instanceID, "agent-") && !fcvm.IsSandboxSessionInstance(instanceID)
 }
 
 // Remember reconciliation for this Manager lifetime: after a confirmed destroy
