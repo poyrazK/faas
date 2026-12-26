@@ -159,20 +159,21 @@ func TestCaptureClock(t *testing.T) {
 		t.Errorf("a program ran, and the clock is %s", got)
 	}
 	proc := t.TempDir()
-	add := func(pid, cmdline string) {
+	add := func(pid, stat string) {
 		if err := os.MkdirAll(filepath.Join(proc, pid), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(proc, pid, "cmdline"), []byte(cmdline), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(proc, pid, "stat"), []byte(stat), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	add("2", "") // a kernel thread
-	add("self", "init")
+	add("2", "2 (kthreadd) S 0 0 0 0 -1 2129984 0 0")
+	add("9", "9 (kworker/0:1) x) I 2 0 0 0 -1 69238880 0 0")
+	add("self", "1 (init) S 0 1 1 0 -1 4194560 0 0")
 	if otherProcesses(proc) {
 		t.Error("a kernel thread counted as a program")
 	}
-	add("77", "server\x00")
+	add("77", "77 (a) S 2 0 0 0 -1 2129984 0) S 1 77 77 0 -1 4194304 0 0")
 	if !otherProcesses(proc) || !otherProcesses(filepath.Join(proc, "none")) {
 		t.Error("a program, or an unreadable list of them, did not count")
 	}
