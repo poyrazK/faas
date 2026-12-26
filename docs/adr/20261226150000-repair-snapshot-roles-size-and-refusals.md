@@ -33,7 +33,8 @@ Use of the internal capability found three failures:
 3. The 64 MiB limit stays. The sandbox holds the dump and the restored database
    in 512 MB of memory. The error now names the limit and the option.
 4. The first hosted apply reads the source before it claims the operation. An
-   unreachable source leaves it approved, and an expired plan fails it. When the
+   unreachable source leaves it approved, and an expired plan fails it, also when
+   the source can no longer be read. When the
    source refuses the correction, the response carries that reason
    (`repair_conflict` or `repair_check_failed`). The phase is still
    `outcome_unknown` until the source records the closure, as before: a response

@@ -320,13 +320,16 @@ func (s *Managed) apply(ctx context.Context, op state.Operation, b Binding) (sta
 	first := op.DataRepair.Phase == api.DataRepairApproved
 	if first {
 		p, err := b.Executor.Get(ctx, b.Scope, op.DataRepair.PlanID)
-		if err != nil {
-			return op, p, err
-		}
-		if !matchesPlan(op, p) {
+		if err == nil && !matchesPlan(op, p) {
 			return op, p, core.ErrConflict
 		}
-		if p.AppliedAt == nil && time.Now().After(p.ExpiresAt) {
+		// The recorded expiry also settles an operation whose source plan can no
+		// longer be read. It would otherwise hold its pending slot for good.
+		expired := time.Now().After(op.DataRepair.PlanExpiresAt)
+		if err != nil && !expired {
+			return op, p, err
+		}
+		if p.AppliedAt == nil && expired {
 			if op, err = s.advance(ctx, op, api.DataRepairFailed, nil); err == nil {
 				err = core.ErrConflict
 			}
