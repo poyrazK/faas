@@ -943,6 +943,43 @@ type AgentConversationToken struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentCustomerEmail struct {
+	TenantID         pgtype.UUID
+	AccountID        pgtype.UUID
+	Email            string
+	Runs             string
+	ConfirmSha256    pgtype.Text
+	ConfirmExpiresAt pgtype.Timestamptz
+	ConfirmedAt      pgtype.Timestamptz
+	StopToken        pgtype.Text
+	CountDay         pgtype.Date
+	ConfirmsSent     int32
+	NoticesSent      int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerSchedule struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	TenantID     pgtype.UUID
+	AgentID      pgtype.UUID
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	DueAt        pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	LastRunID    pgtype.UUID
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type AgentCustomerSetting struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -1529,6 +1566,8 @@ type AgentOfferRevision struct {
 	InputSchema                []byte
 	CustomerStart              bool
 	CreatedAt                  pgtype.Timestamptz
+	TrialRuns                  int32
+	Connections                []byte
 }
 
 type AgentPageSession struct {
@@ -1913,6 +1952,7 @@ type AgentRunCharge struct {
 type AgentRunChargeQueue struct {
 	RunID         pgtype.UUID
 	MaxMillicents int64
+	Trial         bool
 }
 
 type AgentRunChargeWaiver struct {
@@ -2009,6 +2049,15 @@ type AgentRunMemoryJob struct {
 	Attempts     int32
 	ClaimedUntil pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentRunNotice struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Attempts  int32
+	NextAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
@@ -2121,6 +2170,17 @@ type AgentScheduleHealth struct {
 	LeaseUntil      pgtype.Timestamptz
 	NoticeSubject   string
 	NoticeBody      string
+}
+
+type AgentSellerPage struct {
+	AccountID   pgtype.UUID
+	SellerName  string
+	HomeUrl     string
+	AccentColor string
+	Domain      interface{}
+	Logo        []byte
+	LogoType    pgtype.Text
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type AgentTaskCharge struct {

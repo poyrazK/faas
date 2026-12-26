@@ -41311,6 +41311,69 @@ COMMENT ON TABLE public.agent_conversations IS 'ADR-20261224213000: conversation
 
 
 --
+-- Name: agent_customer_emails; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_emails (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    email text DEFAULT ''::text NOT NULL,
+    runs text DEFAULT 'scheduled'::text NOT NULL,
+    confirm_sha256 text,
+    confirm_expires_at timestamp with time zone,
+    confirmed_at timestamp with time zone,
+    stop_token text,
+    count_day date DEFAULT ((now() AT TIME ZONE 'UTC'::text))::date NOT NULL,
+    confirms_sent integer DEFAULT 0 NOT NULL,
+    notices_sent integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_emails_confirm CHECK (((confirm_sha256 IS NULL) = (confirm_expires_at IS NULL))),
+    CONSTRAINT agent_customer_emails_confirm_sha256_check CHECK ((confirm_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_customer_emails_confirmed CHECK (((confirmed_at IS NULL) OR ((email <> ''::text) AND (stop_token IS NOT NULL)))),
+    CONSTRAINT agent_customer_emails_confirms_sent_check CHECK ((confirms_sent >= 0)),
+    CONSTRAINT agent_customer_emails_email_check CHECK ((char_length(email) <= 254)),
+    CONSTRAINT agent_customer_emails_notices_sent_check CHECK ((notices_sent >= 0)),
+    CONSTRAINT agent_customer_emails_runs_check CHECK ((runs = ANY (ARRAY['scheduled'::text, 'all'::text])))
+);
+
+
+--
+-- Name: agent_customer_schedules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_customer_schedules (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    cron text NOT NULL,
+    timezone text NOT NULL,
+    inputs jsonb NOT NULL,
+    state text DEFAULT 'active'::text NOT NULL,
+    paused_reason text DEFAULT ''::text NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    next_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    last_run_id uuid,
+    last_refusal text DEFAULT ''::text NOT NULL,
+    refusals integer DEFAULT 0 NOT NULL,
+    failures integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_customer_schedules_cron_check CHECK (((char_length(cron) >= 1) AND (char_length(cron) <= 100))),
+    CONSTRAINT agent_customer_schedules_failures_check CHECK ((failures >= 0)),
+    CONSTRAINT agent_customer_schedules_inputs_check CHECK ((jsonb_typeof(inputs) = 'object'::text)),
+    CONSTRAINT agent_customer_schedules_last_refusal_check CHECK ((char_length(last_refusal) <= 64)),
+    CONSTRAINT agent_customer_schedules_paused CHECK (((state = 'paused'::text) = (paused_reason <> ''::text))),
+    CONSTRAINT agent_customer_schedules_paused_reason_check CHECK ((paused_reason = ANY (ARRAY[''::text, 'customer'::text, 'refused'::text, 'failing'::text]))),
+    CONSTRAINT agent_customer_schedules_refusals_check CHECK ((refusals >= 0)),
+    CONSTRAINT agent_customer_schedules_state_check CHECK ((state = ANY (ARRAY['active'::text, 'paused'::text]))),
+    CONSTRAINT agent_customer_schedules_timezone_check CHECK (((char_length(timezone) >= 1) AND (char_length(timezone) <= 64)))
+);
+
+
+--
 -- Name: agent_customer_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42879,8 +42942,11 @@ CREATE TABLE public.agent_offer_revisions (
     input_schema json,
     customer_start boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    trial_runs integer DEFAULT 0 NOT NULL,
+    connections json,
     CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
     CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
+    CONSTRAINT agent_offer_revisions_connections_check CHECK (((json_typeof(connections) = 'array'::text) AND (octet_length((connections)::text) <= 8192))),
     CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
     CONSTRAINT agent_offer_revisions_input_schema_check CHECK (((json_typeof(input_schema) = 'object'::text) AND (octet_length((input_schema)::text) <= 65536))),
     CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
@@ -42893,7 +42959,8 @@ END),
     CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
     CONSTRAINT agent_offer_revisions_revision_check CHECK ((revision >= 1)),
     CONSTRAINT agent_offer_revisions_start_check CHECK (((NOT customer_start) OR (input_schema IS NOT NULL))),
-    CONSTRAINT agent_offer_revisions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120)))
+    CONSTRAINT agent_offer_revisions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120))),
+    CONSTRAINT agent_offer_revisions_trial_runs_check CHECK (((trial_runs >= 0) AND (trial_runs <= 1000)))
 );
 
 
@@ -42929,7 +42996,7 @@ CREATE TABLE public.agent_page_sessions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_page_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
     CONSTRAINT agent_page_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT agent_page_sessions_scopes_check CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
+    CONSTRAINT agent_page_sessions_scopes_v2_chk CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text, 'platform_tenant:agents:connect'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
     CONSTRAINT agent_page_sessions_seller_name_check CHECK ((char_length(seller_name) <= 100)),
     CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
 );
@@ -43380,6 +43447,7 @@ COMMENT ON COLUMN public.agent_run_capability_summaries.acted_at IS 'ADR-2026122
 CREATE TABLE public.agent_run_charge_queue (
     run_id uuid NOT NULL,
     max_millicents bigint NOT NULL,
+    trial boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_run_charge_queue_max_millicents_check CHECK ((max_millicents >= 0))
 );
 
@@ -43421,7 +43489,7 @@ CREATE TABLE public.agent_run_charges (
     CONSTRAINT agent_run_charges_compute_mb_ms_check CHECK ((compute_mb_ms >= 0)),
     CONSTRAINT agent_run_charges_free_check CHECK (((reason = ANY (ARRAY['succeeded'::text, 'unsuccessful'::text])) OR (amount_millicents = 0))),
     CONSTRAINT agent_run_charges_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
-    CONSTRAINT agent_run_charges_reason_check CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
+    CONSTRAINT agent_run_charges_reason_v2_chk CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
 );
 
 
@@ -43611,6 +43679,21 @@ CREATE TABLE public.agent_run_memory_jobs (
 --
 
 COMMENT ON TABLE public.agent_run_memory_jobs IS 'ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run''s end; deleted once read.';
+
+
+--
+-- Name: agent_run_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_notices (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_notices_attempts_check CHECK ((attempts >= 0))
+);
 
 
 --
@@ -43959,6 +44042,28 @@ CREATE TABLE public.agent_schedule_health (
 --
 
 COMMENT ON TABLE public.agent_schedule_health IS 'ADR-20261225110748: whether each agent''s schedules work, and the email about the last change; meterd is the only writer.';
+
+
+--
+-- Name: agent_seller_pages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_seller_pages (
+    account_id uuid NOT NULL,
+    seller_name text DEFAULT ''::text NOT NULL,
+    home_url text DEFAULT ''::text NOT NULL,
+    accent_color text DEFAULT ''::text NOT NULL,
+    domain public.citext,
+    logo bytea,
+    logo_type text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_seller_pages_accent_color_check CHECK ((accent_color ~ '^(#[0-9a-f]{6})?$'::text)),
+    CONSTRAINT agent_seller_pages_home_url_check CHECK ((octet_length(home_url) <= 2048)),
+    CONSTRAINT agent_seller_pages_logo CHECK (((logo IS NULL) = (logo_type IS NULL))),
+    CONSTRAINT agent_seller_pages_logo_check CHECK (((octet_length(logo) >= 1) AND (octet_length(logo) <= 262144))),
+    CONSTRAINT agent_seller_pages_logo_type_check CHECK ((logo_type = ANY (ARRAY['image/png'::text, 'image/jpeg'::text]))),
+    CONSTRAINT agent_seller_pages_seller_name_check CHECK ((char_length(seller_name) <= 100))
+);
 
 
 --
@@ -86715,6 +86820,38 @@ ALTER TABLE ONLY public.agent_conversations
 
 
 --
+-- Name: agent_customer_emails agent_customer_emails_confirm_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_emails
+    ADD CONSTRAINT agent_customer_emails_confirm_sha256_key UNIQUE (confirm_sha256);
+
+
+--
+-- Name: agent_customer_emails agent_customer_emails_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_emails
+    ADD CONSTRAINT agent_customer_emails_pkey PRIMARY KEY (tenant_id);
+
+
+--
+-- Name: agent_customer_emails agent_customer_emails_stop_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_emails
+    ADD CONSTRAINT agent_customer_emails_stop_token_key UNIQUE (stop_token);
+
+
+--
+-- Name: agent_customer_schedules agent_customer_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_schedules
+    ADD CONSTRAINT agent_customer_schedules_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_customer_settings agent_customer_settings_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -87403,6 +87540,14 @@ ALTER TABLE ONLY public.agent_run_memory_jobs
 
 
 --
+-- Name: agent_run_notices agent_run_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_notices
+    ADD CONSTRAINT agent_run_notices_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -87512,6 +87657,22 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_pkey PRIMARY KEY (agent_id);
+
+
+--
+-- Name: agent_seller_pages agent_seller_pages_domain_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_seller_pages
+    ADD CONSTRAINT agent_seller_pages_domain_key UNIQUE (domain);
+
+
+--
+-- Name: agent_seller_pages agent_seller_pages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_seller_pages
+    ADD CONSTRAINT agent_seller_pages_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -106834,6 +106995,27 @@ CREATE INDEX agent_conversations_tenant_idx ON public.agent_conversations USING 
 
 
 --
+-- Name: agent_customer_emails_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_emails_account_idx ON public.agent_customer_emails USING btree (account_id, count_day);
+
+
+--
+-- Name: agent_customer_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_schedules_due_idx ON public.agent_customer_schedules USING btree (next_at) WHERE (state = 'active'::text);
+
+
+--
+-- Name: agent_customer_schedules_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_customer_schedules_tenant_idx ON public.agent_customer_schedules USING btree (account_id, tenant_id);
+
+
+--
 -- Name: agent_deliveries_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -107692,6 +107874,20 @@ CREATE INDEX agent_run_memories_tenant_idx ON public.agent_run_memories USING bt
 --
 
 CREATE INDEX agent_run_memory_jobs_created_idx ON public.agent_run_memory_jobs USING btree (created_at);
+
+
+--
+-- Name: agent_run_notices_next_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_notices_next_idx ON public.agent_run_notices USING btree (next_at);
+
+
+--
+-- Name: agent_run_notices_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_notices_tenant_idx ON public.agent_run_notices USING btree (account_id, tenant_id);
 
 
 --
@@ -133438,6 +133634,46 @@ ALTER TABLE ONLY public.agent_conversations
 
 
 --
+-- Name: agent_customer_emails agent_customer_emails_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_emails
+    ADD CONSTRAINT agent_customer_emails_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_emails agent_customer_emails_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_emails
+    ADD CONSTRAINT agent_customer_emails_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_schedules agent_customer_schedules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_schedules
+    ADD CONSTRAINT agent_customer_schedules_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_schedules agent_customer_schedules_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_schedules
+    ADD CONSTRAINT agent_customer_schedules_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_customer_schedules agent_customer_schedules_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_customer_schedules
+    ADD CONSTRAINT agent_customer_schedules_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_customer_settings agent_customer_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -134406,6 +134642,30 @@ ALTER TABLE ONLY public.agent_run_memory_jobs
 
 
 --
+-- Name: agent_run_notices agent_run_notices_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_notices
+    ADD CONSTRAINT agent_run_notices_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_notices agent_run_notices_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_notices
+    ADD CONSTRAINT agent_run_notices_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_notices agent_run_notices_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_notices
+    ADD CONSTRAINT agent_run_notices_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -134571,6 +134831,22 @@ ALTER TABLE ONLY public.agent_schedule_health
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_seller_pages agent_seller_pages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_seller_pages
+    ADD CONSTRAINT agent_seller_pages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_seller_pages agent_seller_pages_domain_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_seller_pages
+    ADD CONSTRAINT agent_seller_pages_domain_fkey FOREIGN KEY (domain) REFERENCES public.custom_domains(domain) ON DELETE SET NULL;
 
 
 --

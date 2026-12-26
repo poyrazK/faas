@@ -928,8 +928,21 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun}); err != nil {
+		trial, err := s.trialRun(ctx, tx, a.TenantID, offer)
+		if err != nil {
+			return "", err
+		}
+		if trial {
+			maxRun = 0
+		}
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
+		}
+	}
+	if a.Customer != nil {
+		if err := s.q.QueueAgentRunNotice(ctx, tx, sqlc.QueueAgentRunNoticeParams{RunID: id, AccountID: a.AccountID, TenantID: a.TenantID,
+			Scheduled: a.Customer.Scheduled}); err != nil {
+			return "", fmt.Errorf("queue run notice: %w", err)
 		}
 	}
 	return id, nil

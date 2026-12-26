@@ -246,9 +246,13 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers link-create` | `gregale agent offer link create` |
 | `gregale agents offers link-revoke` | `gregale agent offer link revoke` |
 | `gregale agents offers list` | `gregale agent offer list` |
+| `gregale agents offers page-set` | `gregale agent offer page set` |
+| `gregale agents offers page` | `gregale agent offer page get` |
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
+| `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |

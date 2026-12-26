@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Your agents</title>
-<link rel="stylesheet" href="customer-agents.css">
-<script src="customer-agents.js" defer></script>
+<link rel="stylesheet" href="/v1/customer-agents.css">
+<script src="/v1/customer-agents.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <div>
+  <img id="logo" alt="" hidden>
+  <div class="who">
     <p id="seller" class="eyebrow">Agents</p>
     <h1 id="customer">Your agents</h1>
   </div>
@@ -23,10 +24,17 @@
   <section id="gate" class="card" hidden>
     <h2 id="gate-title"></h2>
     <p id="gate-text"></p>
-    <button id="open" type="button" hidden>Open your agents</button>
+    <p id="gate-home" hidden></p>
+    <button id="open" type="button" hidden></button>
   </section>
 
   <div id="home" hidden>
+    <p id="notice" class="card" role="status" hidden></p>
+    <section id="connections-section" class="card" hidden>
+      <h2>Your accounts</h2>
+      <p class="muted">Your agents work on these accounts. You sign in at the provider; neither the seller nor the agent sees your password.</p>
+      <div id="connections"></div>
+    </section>
     <section class="card">
       <h2>This month</h2>
       <dl id="usage" class="facts"></dl>
@@ -35,10 +43,18 @@
       <h2>Agents</h2>
       <div id="agents"></div>
     </section>
+    <section id="schedules-section" class="card" hidden>
+      <h2>Schedules</h2>
+      <ul id="schedules" class="runs"></ul>
+    </section>
     <section class="card">
       <h2>Runs</h2>
       <ul id="runs" class="runs"></ul>
       <button id="more" type="button" class="quiet" hidden>Show older runs</button>
+    </section>
+    <section id="email-section" class="card" hidden>
+      <h2>Email me when a run finishes</h2>
+      <div id="email"></div>
     </section>
     <section id="keys-section" class="card" hidden>
       <h2>Your model keys</h2>

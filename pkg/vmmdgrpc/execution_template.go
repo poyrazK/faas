@@ -24,7 +24,7 @@ func (s *Server) CaptureExecutionTemplate(ctx context.Context, req *vmmdpb.Captu
 	}
 	snap, info, err := capturer.CaptureExecutionTemplate(ctx, fcvm.ExecutionTemplateCapture{
 		AccountID: req.GetAccountId(), Runtime: req.GetRuntime(), BaseKey: req.GetBaseKey(), LayerKey: req.GetLayerKey(),
-		KernelDigest: req.GetKernelDigest(), BaseDigest: req.GetBaseDigest(), MemoryMB: int(req.GetMemoryMb()), EphemeralDiskMB: int(req.GetEphemeralDiskMb()),
+		KernelDigest: req.GetKernelDigest(), BaseDigest: req.GetBaseDigest(), MemoryMB: int(req.GetMemoryMb()), EphemeralDiskMB: int(req.GetEphemeralDiskMb()), Networked: req.GetNetworked(),
 	})
 	if err != nil {
 		return nil, grpcerr.ToStatus(toProblem(err))
@@ -33,7 +33,7 @@ func (s *Server) CaptureExecutionTemplate(ctx context.Context, req *vmmdpb.Captu
 		return nil, status.Error(codes.Internal, "execution template capture returned no snapshot")
 	}
 	return &vmmdpb.CaptureExecutionTemplateResponse{Snapshot: &vmmdpb.SnapshotRef{
-		StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey, FcVersion: snap.FCVersion, MemBytes: snap.MemBytes, Networkless: true,
+		StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey, FcVersion: snap.FCVersion, MemBytes: snap.MemBytes, Networkless: snap.Networkless,
 	}, VmstateBytes: info.VMStateBytes}, nil
 }
 
