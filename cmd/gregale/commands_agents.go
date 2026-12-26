@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|pull|adopt> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|rollout get|rollout promote|rollout rollback|pull|adopt> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -69,6 +69,12 @@ func cmdAgents(args []string) int {
 		return cmdAgentTest(args[1:])
 	case "tests":
 		return cmdAgentTests(args[1:])
+	case "replay":
+		return cmdAgentReplay(args[1:])
+	case "capture":
+		return cmdAgentCapture(args[1:])
+	case "rollout":
+		return cmdAgentRollout(args[1:])
 	case "pull":
 		return cmdAgentPull(args[1:])
 	case "adopt":

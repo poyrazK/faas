@@ -272,6 +272,7 @@
     {"path": "deploy-sveltekit", "source": "docs/deploy-sveltekit.md"},
     {"path": "deploy-laravel", "source": "docs/deploy-laravel.md"},
     {"path": "deploy-spring-boot", "source": "docs/deploy-spring-boot.md"},
+    {"path": "add-agent-to-site", "source": "docs/add-agent-to-site.md"},
     {"path": "deploy-ai-agent", "source": "docs/deploy-ai-agent.md"},
     {"path": "deployments", "source": "docs/deploys.md"},
     {"path": "deploys", "source": "docs/deploys.md"},

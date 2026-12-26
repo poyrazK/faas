@@ -249,3 +249,22 @@ func TestUnplacedCallWhenApidFailsIsNotReady(t *testing.T) {
 		t.Fatalf("ended: status = %d", rec.Code)
 	}
 }
+
+// adr: 20261116191801 amendment "headroom scales with RAM" — a command whose
+// VM died under it may have run in part: it is never sent again, though the
+// session could be resumed.
+func TestCallCutByItsVMsEndIsNotReplayed(t *testing.T) {
+	res := &fakeResumer{}
+	f := newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	f.vmmd.dies = true
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()), strings.NewReader(`{"cmd":"./charge-card"}`))
+	if rec.Code != http.StatusConflict || problemCode(t, rec) != api.CodeSandboxEnded || rec.Header().Get("Retry-After") != "" {
+		t.Fatalf("status = %d, Retry-After %q, body %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	f.vmmd.mu.Lock()
+	defer f.vmmd.mu.Unlock()
+	if len(f.vmmd.seen) != 1 || len(res.asked()) != 0 {
+		t.Fatalf("the command ran %d times and apid was asked %d times, want once and never", len(f.vmmd.seen), len(res.asked()))
+	}
+}
