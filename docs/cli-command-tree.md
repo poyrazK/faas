@@ -206,6 +206,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents approvals approve` | `gregale agent approval approve` |
 | `gregale agents approvals deny` | `gregale agent approval deny` |
 | `gregale agents approvals list` | `gregale agent approval list` |
+| `gregale agents capture` | `gregale agent capture` |
 | `gregale agents connections get` | `gregale agent connection get` |
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
@@ -255,6 +256,10 @@ touch them. The tables below map each earlier name.
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
 | `gregale agents remotes update` | `gregale agent remote update` |
+| `gregale agents replay` | `gregale agent replay` |
+| `gregale agents rollout get` | `gregale agent rollout get` |
+| `gregale agents rollout promote` | `gregale agent rollout promote` |
+| `gregale agents rollout rollback` | `gregale agent rollout rollback` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

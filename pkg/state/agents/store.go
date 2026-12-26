@@ -177,6 +177,9 @@ type VersionSpec struct {
 	// Tests run before a deployment that pins the version is released
 	// (ADR-20261223120000 §5). Only a deploy sets them.
 	Tests []api.AgentTest `json:",omitempty"`
+	// Rollout has the version take only a share of the runs at first
+	// (ADR-20261223120000 §11). Only a deploy sets it.
+	Rollout *api.AgentRolloutSettings `json:",omitempty"`
 	// RecordContent keeps what the version's runs read and wrote, redacted
 	// (ADR-20261222121500 amendment 1).
 	RecordContent bool
@@ -308,6 +311,8 @@ type Admission struct {
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
 	Limits   AdmitLimits
+	// versionFixed: neither the app's release nor a rollout chose the version.
+	versionFixed bool
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -486,6 +491,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var rollout []byte
+	if spec.Rollout != nil {
+		if rollout, err = json.Marshal(spec.Rollout); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode rollout: %w", err)
+		}
+	}
 	run := spec.Harness.Run
 	if run == nil {
 		run = []string{}
@@ -497,7 +508,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema,
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -697,19 +708,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 				return nil
 			}
 		}
-		offer, number, err := s.admissionOffer(ctx, tx, a, agent)
+		offer, choice, err := s.admissionOffer(ctx, tx, a, agent)
 		if err != nil {
 			return err
 		}
-		if err := s.followUp(ctx, tx, &a, agent.ID, number); err != nil {
-			return err
-		}
-		if a.Customer != nil {
-			if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
-				return err
-			}
-		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, offer)
+		id, err = s.admitChosen(ctx, tx, a, agent.ID, choice, offer)
 		return err
 	})
 	if err != nil {
@@ -723,6 +726,11 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 // inserts the run with its links. The run is charged under offer; an offer
 // of revision 0 charges nothing.
 func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentID string, number int, offer Offer) (string, error) {
+	if a.Customer != nil {
+		if err := s.checkCustomerStart(ctx, tx, a, offer, number); err != nil {
+			return "", err
+		}
+	}
 	version, err := s.version(ctx, tx, a.AccountID, agentID, number)
 	if err != nil {
 		return "", err
@@ -866,7 +874,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
-		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil,
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)

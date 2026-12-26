@@ -3079,6 +3079,39 @@ func (q *Queries) AgentModelIntegrationsNamed(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const agentOutboundIntegrationsNamed = `-- name: AgentOutboundIntegrationsNamed :many
+SELECT id::text AS id FROM outbound_integrations
+ WHERE account_id=$1::text::uuid AND name=$2::text AND ai_provider IS NULL
+  AND enabled AND owner_kind='customer' ORDER BY id LIMIT 2
+`
+
+type AgentOutboundIntegrationsNamedParams struct {
+	AccountID string
+	Name      string
+}
+
+// An integration that is not a model provider, for a connection or for web
+// search. At most two rows, as above.
+func (q *Queries) AgentOutboundIntegrationsNamed(ctx context.Context, db DBTX, arg AgentOutboundIntegrationsNamedParams) ([]string, error) {
+	rows, err := db.Query(ctx, agentOutboundIntegrationsNamed, arg.AccountID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentPlatformRegistrations = `-- name: AgentPlatformRegistrations :many
 SELECT id, account_id, endpoint_id, inbox_app_id, app_id, org_id, thread_id, tool_call_id, source, event_type, issued_at, issuer_org, issuer_account, issuer_revision, expires_at, cancelled_at FROM agent_platform_subscriptions WHERE endpoint_id = $1 AND expires_at > $2
 ORDER BY thread_id, tool_call_id
@@ -3169,6 +3202,54 @@ func (q *Queries) AgentPlatformTarget(ctx context.Context, db DBTX, arg AgentPla
 	return i, err
 }
 
+const agentRolloutPosition = `-- name: AgentRolloutPosition :one
+SELECT coalesce(c.to_version,h.agent_version,0)::integer AS current_version,
+ (c.to_version IS NULL AND h.agent_version IS NOT NULL)::boolean AS from_history,
+ EXISTS (SELECT 1 FROM agent_rollouts e WHERE e.agent_id=g.id AND e.state='completed' AND e.to_version=$1::integer)::boolean AS settled_before,
+ EXISTS (SELECT 1 FROM agent_rollouts b WHERE b.agent_id=g.id AND b.state='reverted' AND b.to_version=$1::integer
+  AND b.from_version=c.to_version AND b.started_at>=c.started_at)::boolean AS went_back,
+ v.rollout
+ FROM agents g
+ JOIN agent_versions v ON v.agent_id=g.id AND v.account_id=g.account_id AND v.version=$1::integer
+ LEFT JOIN LATERAL (SELECT o.to_version,o.started_at FROM agent_rollouts o WHERE o.agent_id=g.id AND o.state='completed'
+  ORDER BY o.finished_at DESC,o.started_at DESC LIMIT 1) c ON true
+ LEFT JOIN LATERAL (SELECT r.agent_version FROM agent_runs r WHERE c.to_version IS NULL AND r.agent_id=g.id AND NOT r.version_fixed
+  ORDER BY r.queued_at DESC LIMIT 1) h ON true
+ WHERE g.id=$2::text::uuid AND g.account_id=$3::text::uuid
+`
+
+type AgentRolloutPositionParams struct {
+	Version   int32
+	AgentID   string
+	AccountID string
+}
+
+type AgentRolloutPositionRow struct {
+	CurrentVersion int32
+	FromHistory    bool
+	SettledBefore  bool
+	WentBack       bool
+	Rollout        []byte
+}
+
+// What decides which version takes the next run of an agent that has
+// to_version released: the version that takes all runs now (0: none yet),
+// whether to_version ever did, whether it went back from there, and what its
+// file asks for. Before the agent's first row here, the version that takes
+// the runs is the one of its newest run (from_history).
+func (q *Queries) AgentRolloutPosition(ctx context.Context, db DBTX, arg AgentRolloutPositionParams) (AgentRolloutPositionRow, error) {
+	row := db.QueryRow(ctx, agentRolloutPosition, arg.Version, arg.AgentID, arg.AccountID)
+	var i AgentRolloutPositionRow
+	err := row.Scan(
+		&i.CurrentVersion,
+		&i.FromHistory,
+		&i.SettledBefore,
+		&i.WentBack,
+		&i.Rollout,
+	)
+	return i, err
+}
+
 const agentRunAccountPlan = `-- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=$1::text::uuid
 `
@@ -3228,6 +3309,25 @@ func (q *Queries) AgentRunConversation(ctx context.Context, db DBTX, runID strin
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const agentRunInputUntrusted = `-- name: AgentRunInputUntrusted :one
+SELECT (input_untrusted OR github_repository IS NOT NULL)::boolean AS untrusted FROM agent_runs
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type AgentRunInputUntrustedParams struct {
+	RunID     string
+	AccountID string
+}
+
+// Whether a run started tainted: with text an outsider may have written, or
+// with a pull request or issue (RunTainted).
+func (q *Queries) AgentRunInputUntrusted(ctx context.Context, db DBTX, arg AgentRunInputUntrustedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentRunInputUntrusted, arg.RunID, arg.AccountID)
+	var untrusted bool
+	err := row.Scan(&untrusted)
+	return untrusted, err
 }
 
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
@@ -3365,6 +3465,51 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 	)
 	var i AgentVersionPrivatePeakRow
 	err := row.Scan(&i.Runs, &i.PeakMb)
+	return i, err
+}
+
+const agentVersionRunStats = `-- name: AgentVersionRunStats :one
+SELECT count(*)::integer AS finished, (count(*) FILTER (WHERE r.state<>'succeeded'))::integer AS failed,
+  coalesce(sum((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=r.id)),0)::bigint AS spent_millicents
+ FROM (SELECT id,state FROM agent_runs
+  WHERE agent_id=$1::text::uuid AND agent_version=$2::integer AND finished_at IS NOT NULL
+   AND state IN ('succeeded','failed','timed_out','out_of_memory')
+   AND (state<>'failed' OR exit_code IS NOT NULL AND coalesce(outcome_code,'')=ANY($3::text[]))
+   AND NOT version_fixed
+   AND ($4::timestamptz IS NULL OR finished_at>=$4::timestamptz)
+  ORDER BY finished_at DESC LIMIT $5::integer) r
+`
+
+type AgentVersionRunStatsParams struct {
+	AgentID         string
+	Version         int32
+	JudgingOutcomes []string
+	Since           pgtype.Timestamptz
+	MaxRows         int32
+}
+
+type AgentVersionRunStatsRow struct {
+	Finished        int32
+	Failed          int32
+	SpentMillicents int64
+}
+
+// The latest finished runs of a version. A failed run counts only when it says
+// something about the version (api.AgentRunJudgesAgent, also the rule of
+// release tests), and one that a person cancelled does not. Runs whose caller
+// chose the version are not the traffic a rollout compares.
+// since compares the end of a run: the run that starts a rollout is queued at
+// the start of its transaction, just before the rollout's own start.
+func (q *Queries) AgentVersionRunStats(ctx context.Context, db DBTX, arg AgentVersionRunStatsParams) (AgentVersionRunStatsRow, error) {
+	row := db.QueryRow(ctx, agentVersionRunStats,
+		arg.AgentID,
+		arg.Version,
+		arg.JudgingOutcomes,
+		arg.Since,
+		arg.MaxRows,
+	)
+	var i AgentVersionRunStatsRow
+	err := row.Scan(&i.Finished, &i.Failed, &i.SpentMillicents)
 	return i, err
 }
 
@@ -5342,6 +5487,65 @@ func (q *Queries) ClaimAgentPlatformReceipts(ctx context.Context, db DBTX, arg C
 	return items, nil
 }
 
+const claimAgentRolloutNotices = `-- name: ClaimAgentRolloutNotices :many
+UPDATE agent_rollouts o SET notice_at=now()+$1::integer*interval '1 second',notice_attempts=o.notice_attempts+1
+ FROM agents g LEFT JOIN apps a ON a.id=g.app_id
+ WHERE g.id=o.agent_id AND o.id IN (SELECT n.id FROM agent_rollouts n WHERE n.notice_at<=now()
+  ORDER BY n.notice_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+ RETURNING o.id::text AS id,o.account_id::text AS account_id,g.name AS agent_name,coalesce(a.slug,'')::text AS app_slug,
+  o.from_version::integer AS from_version,o.to_version,o.reason,coalesce(o.max_spend_increase,0)::integer AS max_spend_increase,
+  o.evidence,o.notice_attempts
+`
+
+type ClaimAgentRolloutNoticesParams struct {
+	LeaseSeconds int32
+	MaxRows      int32
+}
+
+type ClaimAgentRolloutNoticesRow struct {
+	ID               string
+	AccountID        string
+	AgentName        string
+	AppSlug          string
+	FromVersion      int32
+	ToVersion        int32
+	Reason           pgtype.Text
+	MaxSpendIncrease int32
+	Evidence         []byte
+	NoticeAttempts   int32
+}
+
+func (q *Queries) ClaimAgentRolloutNotices(ctx context.Context, db DBTX, arg ClaimAgentRolloutNoticesParams) ([]ClaimAgentRolloutNoticesRow, error) {
+	rows, err := db.Query(ctx, claimAgentRolloutNotices, arg.LeaseSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentRolloutNoticesRow{}
+	for rows.Next() {
+		var i ClaimAgentRolloutNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AgentName,
+			&i.AppSlug,
+			&i.FromVersion,
+			&i.ToVersion,
+			&i.Reason,
+			&i.MaxSpendIncrease,
+			&i.Evidence,
+			&i.NoticeAttempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimDetachedSandboxSession = `-- name: ClaimDetachedSandboxSession :one
 UPDATE sandbox_sessions SET lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
@@ -5386,6 +5590,53 @@ func (q *Queries) ClaimDetachedSandboxSession(ctx context.Context, db DBTX, arg 
 		&i.InstanceID,
 	)
 	return i, err
+}
+
+const claimDueAgentRollouts = `-- name: ClaimDueAgentRollouts :many
+UPDATE agent_rollouts d SET next_check_at=now()+$1::integer*interval '1 second'
+ FROM agents g WHERE g.id=d.agent_id AND d.id IN (SELECT o.id FROM agent_rollouts o WHERE o.state='running' AND o.next_check_at<=now()
+  ORDER BY o.next_check_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+ RETURNING d.id::text AS id,d.account_id::text AS account_id,d.agent_id::text AS agent_id,g.name AS agent_name,
+  coalesce(g.app_id::text,'')::text AS app_id
+`
+
+type ClaimDueAgentRolloutsParams struct {
+	WaitSeconds int32
+	MaxRows     int32
+}
+
+type ClaimDueAgentRolloutsRow struct {
+	ID        string
+	AccountID string
+	AgentID   string
+	AgentName string
+	AppID     string
+}
+
+func (q *Queries) ClaimDueAgentRollouts(ctx context.Context, db DBTX, arg ClaimDueAgentRolloutsParams) ([]ClaimDueAgentRolloutsRow, error) {
+	rows, err := db.Query(ctx, claimDueAgentRollouts, arg.WaitSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimDueAgentRolloutsRow{}
+	for rows.Next() {
+		var i ClaimDueAgentRolloutsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AgentID,
+			&i.AgentName,
+			&i.AppID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const claimDueAgentTests = `-- name: ClaimDueAgentTests :many
@@ -8852,7 +9103,7 @@ func (q *Queries) DeploymentAgentImages(ctx context.Context, db DBTX, deployment
 }
 
 const deploymentAgentVersion = `-- name: DeploymentAgentVersion :one
-SELECT coalesce((agents->>$1::text)::integer,0)::integer AS version FROM deployments
+SELECT coalesce((agents->>$1::text)::integer,0)::integer AS version,(scope='default')::boolean AS production FROM deployments
  WHERE id=$2::text::uuid AND app_id=$3::text::uuid
 `
 
@@ -8862,12 +9113,18 @@ type DeploymentAgentVersionParams struct {
 	AppID        string
 }
 
-// The version one deployment of the app pins; 0 when it pins none.
-func (q *Queries) DeploymentAgentVersion(ctx context.Context, db DBTX, arg DeploymentAgentVersionParams) (int32, error) {
+type DeploymentAgentVersionRow struct {
+	Version    int32
+	Production bool
+}
+
+// The version one deployment of the app pins, 0 when it pins none, and
+// whether the deployment is one of production.
+func (q *Queries) DeploymentAgentVersion(ctx context.Context, db DBTX, arg DeploymentAgentVersionParams) (DeploymentAgentVersionRow, error) {
 	row := db.QueryRow(ctx, deploymentAgentVersion, arg.Name, arg.DeploymentID, arg.AppID)
-	var version int32
-	err := row.Scan(&version)
-	return version, err
+	var i DeploymentAgentVersionRow
+	err := row.Scan(&i.Version, &i.Production)
+	return i, err
 }
 
 const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
@@ -10894,6 +11151,43 @@ func (q *Queries) FinishAgentMissionBudgetNotice(ctx context.Context, db DBTX, a
 	return err
 }
 
+const finishAgentRollout = `-- name: FinishAgentRollout :execrows
+UPDATE agent_rollouts SET state=$1::text,reason=$2::text,evidence=$3::jsonb,
+  finished_at=clock_timestamp(),notice_at=CASE WHEN $4::boolean THEN now() END
+ WHERE id=$5::text::uuid AND state='running'
+`
+
+type FinishAgentRolloutParams struct {
+	State    string
+	Reason   pgtype.Text
+	Evidence []byte
+	Notify   bool
+	ID       string
+}
+
+func (q *Queries) FinishAgentRollout(ctx context.Context, db DBTX, arg FinishAgentRolloutParams) (int64, error) {
+	result, err := db.Exec(ctx, finishAgentRollout,
+		arg.State,
+		arg.Reason,
+		arg.Evidence,
+		arg.Notify,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishAgentRolloutNotice = `-- name: FinishAgentRolloutNotice :exec
+UPDATE agent_rollouts SET notice_at=NULL WHERE id=$1::text::uuid
+`
+
+func (q *Queries) FinishAgentRolloutNotice(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, finishAgentRolloutNotice, id)
+	return err
+}
+
 const finishAgentRun = `-- name: FinishAgentRun :execrows
 UPDATE agent_runs SET state=$1::text, outcome_code=$2::text,
   outcome_message=$3::text, exit_code=$4::integer, signal=$5::integer,
@@ -11488,7 +11782,7 @@ func (q *Queries) GetActiveAgent(ctx context.Context, db DBTX, arg GetActiveAgen
 const getAgentConversation = `-- name: GetAgentConversation :one
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -11516,6 +11810,7 @@ type GetAgentConversationRow struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	NextSeq                int64
 	CreatedAt              pgtype.Timestamptz
 	LastMessageAt          pgtype.Timestamptz
@@ -11542,6 +11837,7 @@ func (q *Queries) GetAgentConversation(ctx context.Context, db DBTX, arg GetAgen
 		&i.CheckoutCommit,
 		&i.CheckoutInstallationID,
 		&i.InputUntrusted,
+		&i.VersionFixed,
 		&i.NextSeq,
 		&i.CreatedAt,
 		&i.LastMessageAt,
@@ -14245,6 +14541,16 @@ SELECT i.account_id::text AS account_id,i.digest,i.app_id::text AS app_id FROM a
    AND (d.status IN ('pending','building','imaging','snapshot_prepare','snapshotting','live') OR d.status='superseded'
     AND (SELECT count(*) FROM deployments n WHERE n.app_id=d.app_id AND n.deleted_at IS NULL AND n.status IN ('live','superseded')
      AND n.created_at>d.created_at)<$2::integer))
+ AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
+  JOIN agent_rollouts o ON o.agent_id=v.agent_id AND o.from_version=v.version AND o.state IN ('running','reverted')
+  WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
+   AND NOT EXISTS (SELECT 1 FROM agent_rollouts n WHERE n.agent_id=o.agent_id AND n.started_at>o.started_at))
+ AND NOT EXISTS (SELECT 1 FROM agent_versions v JOIN agents g ON g.id=v.agent_id AND g.state='active'
+  JOIN apps a ON a.id=g.app_id AND a.status<>'deleted'
+  JOIN agent_rollouts o ON o.agent_id=v.agent_id AND o.to_version=v.version AND o.state='completed'
+  WHERE v.account_id=i.account_id AND v.harness_image='build:sha256:'||i.digest
+   AND app_released_agents(g.app_id,'default')->>g.name IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_rollouts n WHERE n.agent_id=o.agent_id AND n.state='completed' AND n.finished_at>o.finished_at))
  ORDER BY i.last_used_at LIMIT 1 FOR UPDATE OF i SKIP LOCKED
 `
 
@@ -14261,6 +14567,9 @@ type IdleAgentImageRow struct {
 
 // The least recently used image that no unfinished run and no deployment of
 // the account needs: one that serves, is on its way, or can be rolled back to.
+// An agent's old version is needed while its rollout runs or went back, and
+// the version that takes the runs until another one does: the next rollout
+// starts from it.
 func (q *Queries) IdleAgentImage(ctx context.Context, db DBTX, arg IdleAgentImageParams) (IdleAgentImageRow, error) {
 	row := db.QueryRow(ctx, idleAgentImage, arg.UnusedSince, arg.RollbackGenerations)
 	var i IdleAgentImageRow
@@ -14840,11 +15149,11 @@ func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg Inse
 
 const insertAgentConversation = `-- name: InsertAgentConversation :one
 INSERT INTO agent_conversations (account_id, agent_id, agent_version, tenant_id, dedupe_key, inputs,
-  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, expires_at)
+  checkout_repository, checkout_commit, checkout_installation_id, input_untrusted, version_fixed, expires_at)
 VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text::uuid,
   $5::text, $6::jsonb, $7::text, $8::text,
-  $9::bigint, $10::boolean,
-  now()+make_interval(days=>$11::integer))
+  $9::bigint, $10::boolean, $11::boolean,
+  now()+make_interval(days=>$12::integer))
 RETURNING id::text AS id
 `
 
@@ -14859,6 +15168,7 @@ type InsertAgentConversationParams struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	RetentionDays          int32
 }
 
@@ -14874,6 +15184,7 @@ func (q *Queries) InsertAgentConversation(ctx context.Context, db DBTX, arg Inse
 		arg.CheckoutCommit,
 		arg.CheckoutInstallationID,
 		arg.InputUntrusted,
+		arg.VersionFixed,
 		arg.RetentionDays,
 	)
 	var id string
@@ -15834,7 +16145,7 @@ func (q *Queries) InsertAgentPlatformSubscription(ctx context.Context, db DBTX, 
 const insertAgentRun = `-- name: InsertAgentRun :one
 INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedupe_key,prompt,inputs,ram_mb,timeout_sec,
   checkout_repository,checkout_commit,checkout_installation_id,github_repository,github_number,github_installation_id,
-  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents)
+  workflow_run_id,workflow_step,workflow_event,workflow_wait_until,input_untrusted,offer_revision,customer_started,source_sha256,source_bytes,requested_ai_budget_millicents,version_fixed)
  VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::text::uuid,
   $5::text,$6::text,$7::text,$8::jsonb,$9::integer,$10::integer,
   $11::text,$12::text,$13::bigint,
@@ -15843,7 +16154,7 @@ INSERT INTO agent_runs (account_id,agent_id,agent_version,tenant_id,trigger,dedu
   now()+make_interval(secs=>$20::double precision),
   $21::boolean,$22::integer,$23::boolean,
   $24::text,$25::bigint,
-  $26::bigint)
+  $26::bigint,$27::boolean)
  RETURNING id::text AS id
 `
 
@@ -15874,6 +16185,7 @@ type InsertAgentRunParams struct {
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
 	RequestedAiBudgetMillicents pgtype.Int8
+	VersionFixed                bool
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRunParams) (string, error) {
@@ -15904,6 +16216,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 		arg.SourceSha256,
 		arg.SourceBytes,
 		arg.RequestedAiBudgetMillicents,
+		arg.VersionFixed,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -16135,13 +16448,13 @@ func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema,rollout)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
   $14::boolean,$15::jsonb,$16::boolean,$17::boolean,
-  $18::text,$19::jsonb,$20::jsonb,$21::jsonb)
+  $18::text,$19::jsonb,$20::jsonb,$21::jsonb,$22::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
   model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema
 `
@@ -16168,6 +16481,7 @@ type InsertAgentVersionParams struct {
 	Triggers              []byte
 	Tests                 []byte
 	ResultSchema          []byte
+	Rollout               []byte
 }
 
 type InsertAgentVersionRow struct {
@@ -16213,6 +16527,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.Triggers,
 		arg.Tests,
 		arg.ResultSchema,
+		arg.Rollout,
 	)
 	var i InsertAgentVersionRow
 	err := row.Scan(
@@ -17661,6 +17976,30 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSettledAgentVersion = `-- name: InsertSettledAgentVersion :exec
+INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,started_at,finished_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::integer,
+  'completed',clock_timestamp(),clock_timestamp())
+`
+
+type InsertSettledAgentVersionParams struct {
+	AccountID   string
+	AgentID     string
+	FromVersion pgtype.Int4
+	ToVersion   int32
+}
+
+// A version that takes all runs at once.
+func (q *Queries) InsertSettledAgentVersion(ctx context.Context, db DBTX, arg InsertSettledAgentVersionParams) error {
+	_, err := db.Exec(ctx, insertSettledAgentVersion,
+		arg.AccountID,
+		arg.AgentID,
+		arg.FromVersion,
+		arg.ToVersion,
+	)
+	return err
+}
+
 const isCrossAccountHandoff = `-- name: IsCrossAccountHandoff :one
 SELECT EXISTS (SELECT 1 FROM agent_handoffs WHERE id=$1 AND recipient_account_id IS NOT NULL
  AND (account_id=$2 OR recipient_account_id=$2))
@@ -17795,6 +18134,52 @@ func (q *Queries) LastSuccessfulSandboxPipelinePlan(ctx context.Context, db DBTX
 	var plan []byte
 	err := row.Scan(&plan)
 	return plan, err
+}
+
+const latestAgentRollout = `-- name: LatestAgentRollout :one
+SELECT id::text AS id,agent_id::text AS agent_id,account_id::text AS account_id,from_version::integer AS from_version,to_version,state,reason,
+  coalesce(share_percent,0)::integer AS share_percent,coalesce(runs_wanted,0)::integer AS runs_wanted,
+  coalesce(max_spend_increase,0)::integer AS max_spend_increase,evidence,started_at,finished_at
+ FROM agent_rollouts WHERE agent_id=$1::text::uuid AND share_percent IS NOT NULL
+ ORDER BY started_at DESC LIMIT 1
+`
+
+type LatestAgentRolloutRow struct {
+	ID               string
+	AgentID          string
+	AccountID        string
+	FromVersion      int32
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     int32
+	RunsWanted       int32
+	MaxSpendIncrease int32
+	Evidence         []byte
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+// The newest rollout that had an old version to compare with.
+func (q *Queries) LatestAgentRollout(ctx context.Context, db DBTX, agentID string) (LatestAgentRolloutRow, error) {
+	row := db.QueryRow(ctx, latestAgentRollout, agentID)
+	var i LatestAgentRolloutRow
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.AccountID,
+		&i.FromVersion,
+		&i.ToVersion,
+		&i.State,
+		&i.Reason,
+		&i.SharePercent,
+		&i.RunsWanted,
+		&i.MaxSpendIncrease,
+		&i.Evidence,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const listActiveAgents = `-- name: ListActiveAgents :many
@@ -18268,7 +18653,7 @@ func (q *Queries) ListAgentConversationMessages(ctx context.Context, db DBTX, ar
 const listAgentConversations = `-- name: ListAgentConversations :many
 SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, a.state AS agent_state, c.agent_version,
   coalesce(c.tenant_id::text, '')::text AS tenant_id, c.inputs, c.checkout_repository, c.checkout_commit, c.checkout_installation_id,
-  c.input_untrusted, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
+  c.input_untrusted, c.version_fixed, c.next_seq, c.created_at, c.last_message_at, c.expires_at,
   coalesce(t.run_id::text, '')::text AS last_run_id, coalesce(t.state, '')::text AS last_run_state,
   (SELECT count(*) FROM agent_conversation_messages q WHERE q.conversation_id=c.id AND q.role='user'
     AND q.run_id IS NULL AND q.error_code IS NULL)::integer AS queued
@@ -18304,6 +18689,7 @@ type ListAgentConversationsRow struct {
 	CheckoutCommit         pgtype.Text
 	CheckoutInstallationID pgtype.Int8
 	InputUntrusted         bool
+	VersionFixed           bool
 	NextSeq                int64
 	CreatedAt              pgtype.Timestamptz
 	LastMessageAt          pgtype.Timestamptz
@@ -18342,6 +18728,7 @@ func (q *Queries) ListAgentConversations(ctx context.Context, db DBTX, arg ListA
 			&i.CheckoutCommit,
 			&i.CheckoutInstallationID,
 			&i.InputUntrusted,
+			&i.VersionFixed,
 			&i.NextSeq,
 			&i.CreatedAt,
 			&i.LastMessageAt,
@@ -24569,6 +24956,22 @@ func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([
 	return items, nil
 }
 
+const moveAgentRolloutRun = `-- name: MoveAgentRolloutRun :exec
+UPDATE agent_rollouts SET runs_new=runs_new+CASE WHEN to_version=$1::integer THEN 1 ELSE -1 END
+ WHERE agent_id=$2::text::uuid AND state='running'
+`
+
+type MoveAgentRolloutRunParams struct {
+	Version int32
+	AgentID string
+}
+
+// Counts the run just taken for the version that admitted it after all.
+func (q *Queries) MoveAgentRolloutRun(ctx context.Context, db DBTX, arg MoveAgentRolloutRunParams) error {
+	_, err := db.Exec(ctx, moveAgentRolloutRun, arg.Version, arg.AgentID)
+	return err
+}
+
 const nextAgentConversationMessage = `-- name: NextAgentConversationMessage :one
 SELECT seq, content, untrusted FROM agent_conversation_messages
  WHERE conversation_id=$1::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
@@ -25296,6 +25699,20 @@ type PromoteAgentLocksParams struct {
 func (q *Queries) PromoteAgentLocks(ctx context.Context, db DBTX, arg PromoteAgentLocksParams) error {
 	_, err := db.Exec(ctx, promoteAgentLocks, arg.AsOf, arg.AccountID)
 	return err
+}
+
+const promoteRevertedAgentRollout = `-- name: PromoteRevertedAgentRollout :execrows
+UPDATE agent_rollouts SET state='completed',reason='person',finished_at=clock_timestamp(),notice_at=NULL
+ WHERE id=$1::text::uuid AND state='reverted'
+`
+
+// A person gives a version that went back all runs after all.
+func (q *Queries) PromoteRevertedAgentRollout(ctx context.Context, db DBTX, id string) (int64, error) {
+	result, err := db.Exec(ctx, promoteRevertedAgentRollout, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const promoteSandboxJobDefinition = `-- name: PromoteSandboxJobDefinition :execrows
@@ -33001,6 +33418,36 @@ func (q *Queries) StartAgentMissionWork(ctx context.Context, db DBTX, arg StartA
 	return i, err
 }
 
+const startAgentRollout = `-- name: StartAgentRollout :exec
+INSERT INTO agent_rollouts (account_id,agent_id,from_version,to_version,state,share_percent,runs_wanted,max_spend_increase,started_at)
+ VALUES ($1::text::uuid,$2::text::uuid,$3::integer,$4::integer,
+  'running',$5::integer,$6::integer,$7::integer,clock_timestamp())
+ ON CONFLICT (agent_id) WHERE state='running' DO NOTHING
+`
+
+type StartAgentRolloutParams struct {
+	AccountID        string
+	AgentID          string
+	FromVersion      int32
+	ToVersion        int32
+	SharePercent     int32
+	RunsWanted       int32
+	MaxSpendIncrease pgtype.Int4
+}
+
+func (q *Queries) StartAgentRollout(ctx context.Context, db DBTX, arg StartAgentRolloutParams) error {
+	_, err := db.Exec(ctx, startAgentRollout,
+		arg.AccountID,
+		arg.AgentID,
+		arg.FromVersion,
+		arg.ToVersion,
+		arg.SharePercent,
+		arg.RunsWanted,
+		arg.MaxSpendIncrease,
+	)
+	return err
+}
+
 const startAgentRun = `-- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), started_at=now(), updated_at=now()
@@ -33362,6 +33809,22 @@ func (q *Queries) SupersedeAgentDeliveries(ctx context.Context, db DBTX) ([]Supe
 	return items, nil
 }
 
+const supersedeAgentRollout = `-- name: SupersedeAgentRollout :exec
+UPDATE agent_rollouts SET state='superseded', finished_at=clock_timestamp()
+ WHERE agent_id=$1::text::uuid AND state='running' AND to_version<>$2::integer
+`
+
+type SupersedeAgentRolloutParams struct {
+	AgentID  string
+	Released int32
+}
+
+// Ends the running rollout of a version that is no longer released.
+func (q *Queries) SupersedeAgentRollout(ctx context.Context, db DBTX, arg SupersedeAgentRolloutParams) error {
+	_, err := db.Exec(ctx, supersedeAgentRollout, arg.AgentID, arg.Released)
+	return err
+}
+
 const supersedeSandboxPipelines = `-- name: SupersedeSandboxPipelines :many
 WITH winner AS (
  SELECT d.run_id,d.event_order,d.branch_key,d.cancel_in_progress
@@ -33664,6 +34127,29 @@ func (q *Queries) TakeAgentConversationSeq(ctx context.Context, db DBTX, arg Tak
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const takeAgentRolloutRun = `-- name: TakeAgentRolloutRun :one
+WITH r AS (SELECT id,(runs_new*100<share_percent*(runs_admitted+1))::boolean AS takes_new FROM agent_rollouts
+  WHERE agent_id=$1::text::uuid AND state='running' FOR UPDATE)
+UPDATE agent_rollouts o SET runs_admitted=o.runs_admitted+1,runs_new=o.runs_new+CASE WHEN r.takes_new THEN 1 ELSE 0 END
+ FROM r WHERE o.id=r.id
+ RETURNING (CASE WHEN r.takes_new THEN o.to_version ELSE o.from_version END)::integer AS version,
+  (CASE WHEN r.takes_new THEN o.from_version ELSE o.to_version END)::integer AS other
+`
+
+type TakeAgentRolloutRunRow struct {
+	Version int32
+	Other   int32
+}
+
+// Counts one run and says which version it gets: the new one whenever it has
+// less than its share of the runs so far. other is the version it did not get.
+func (q *Queries) TakeAgentRolloutRun(ctx context.Context, db DBTX, agentID string) (TakeAgentRolloutRunRow, error) {
+	row := db.QueryRow(ctx, takeAgentRolloutRun, agentID)
+	var i TakeAgentRolloutRunRow
+	err := row.Scan(&i.Version, &i.Other)
+	return i, err
 }
 
 const takeSandboxNamedVolumeWriter = `-- name: TakeSandboxNamedVolumeWriter :execrows
