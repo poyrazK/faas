@@ -431,6 +431,62 @@ func TestSandboxJobPushRuns(t *testing.T) {
 	}
 }
 
+// ADR-20261223224611 amendment 6: only a commit that a job passed, with the
+// same definition, is what the next push is compared with.
+func TestSandboxJobPushBaseline(t *testing.T) {
+	f := newPullRequestRuns(t, "ci")
+	ctx := t.Context()
+	filter := &api.SandboxChanges{Include: []string{"web/**"}, Exclude: []string{"**/*.md"}}
+	trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, PushBranches: []string{"main"}, Changes: filter}
+	f.ok(f.PutSandboxJobTrigger(ctx, account, "ci", triggerRepositoryID, trigger, 32))
+	if got, err := f.SandboxJobTrigger(ctx, account, "ci"); err != nil || got.Changes == nil || got.Changes.Include[0] != "web/**" || got.Changes.Exclude[0] != "**/*.md" {
+		t.Fatalf("read the trigger %+v %v", got, err)
+	}
+	push := func(sha string) agents.SandboxJobPullRequestRun {
+		f.record(sha, func(e *agents.SandboxJobPullRequestEvent) { e.Number, e.BaseBranch, e.PushBranch = 0, "", "main" })
+		run := f.claimNamed(sha)
+		if run.Forced {
+			t.Fatal("a push ignores the paths")
+		}
+		return run
+	}
+	want := func(run agents.SandboxJobPullRequestRun, revision int, sha string) {
+		t.Helper()
+		if got, err := f.SandboxJobPushBaseline(ctx, run, revision); err != nil || got != sha {
+			t.Fatalf("baseline %q %v, want %q", got, err, sha)
+		}
+	}
+	finish := func(run agents.SandboxJobPullRequestRun, state, result string) {
+		f.endJob(f.start(run), state)
+		f.ok(f.FinishSandboxJobPullRequestRun(ctx, f.claimAfter(run.RunID), result, ""))
+	}
+	a, b, c, d := pullRequestSHA("a"), pullRequestSHA("b"), pullRequestSHA("c"), pullRequestSHA("d")
+	first := push(a)
+	want(first, 1, "")
+	finish(first, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
+	skipped := push(b)
+	want(skipped, 1, a)
+	want(skipped, 2, "") // The definition changed.
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, skipped, agents.SandboxJobPullRequestSuccess, agents.SandboxJobPullRequestPathsUnchanged))
+	failed := push(c)
+	want(failed, 1, a)
+	finish(failed, api.SandboxJobFailed, agents.SandboxJobPullRequestFailure)
+	last := push(d)
+	want(last, 1, a)
+	finish(last, api.SandboxJobSucceeded, agents.SandboxJobPullRequestSuccess)
+
+	// Re-run tests a skipped commit whatever it changed. Only the run itself is
+	// forced: the same commit pushed again is not.
+	f.rerun(1, func(e *agents.SandboxJobPullRequestRerun) { e.HeadSHA = b })
+	again := f.claimNamed(b)
+	if !again.Forced {
+		t.Fatal("a re-run keeps to the paths")
+	}
+	want(again, 1, d)
+	f.ok(f.FinishSandboxJobPullRequestRun(ctx, again, agents.SandboxJobPullRequestCancelled, agents.SandboxJobPullRequestSuperseded))
+	push(b)
+}
+
 // claimNamed claims the run of a commit now.
 func (f *pullRequestRuns) claimNamed(sha string) agents.SandboxJobPullRequestRun {
 	f.t.Helper()

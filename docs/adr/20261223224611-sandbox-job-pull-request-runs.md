@@ -390,3 +390,30 @@ A manual resume of an ended pipeline does not change its Check. Re-run does.
 
 The migration is a contract change: a running record may now have a workflow run and no
 job.
+
+## Amendment 6 (2026-12-26): paths
+
+In a repository with several projects, every job ran on every commit. GitHub Actions
+users solve this with `paths`, but a workflow skipped that way never reports, and a
+required check then blocks the pull request for good.
+
+**The trigger** gets an optional `changes` with `include` and `exclude`, the grammar and
+matcher that pipeline stages and CI already use. It does not go with a workflow, whose
+stages filter themselves, nor with a trigger that only has a schedule.
+
+**A commit that changes none of the paths** ends as a success without a job, with the
+reason `paths_unchanged` and a Check that says "Nothing to test".
+
+- **A pull request** is compared with the commit it left its base branch at.
+- **A push** is compared with the branch's newest commit that passed the same job, matrix
+  combination and definition revision. A skipped commit is no baseline, so changes add up
+  until one matters, and a failure is tested again with the next push. GitHub's own
+  "before" commit was not chosen: a docs commit would turn a broken branch green.
+- **Any doubt runs the job:** no baseline, a rewritten branch, or a comparison that
+  GitHub refuses or cuts short.
+- **Re-run ignores the paths.** A person asked for that run. The record notes it.
+- **The decision is made last,** when the runs it replaces are gone. A waiting run
+  therefore reads GitHub's comparison once, and sees the result of the job it waited for.
+- **A later event of the pull request** decides again, since its base branch may differ.
+
+The migration only adds columns. An older apid ignores the paths and runs the job.

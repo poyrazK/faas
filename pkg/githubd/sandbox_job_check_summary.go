@@ -113,6 +113,9 @@ var sandboxJobCheckReasons = map[string][2]string{
 }
 
 func sandboxJobCheckVerdict(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob) (string, string) {
+	if check.Reason == agentstore.SandboxJobPullRequestPathsUnchanged {
+		return "Nothing to test", "The commit changes no file that the job is set to test, so it did not run. Re-run this Check to run it anyway."
+	}
 	if check.Result == agentstore.SandboxJobPullRequestSuccess {
 		return "Passed", "The job passed."
 	}

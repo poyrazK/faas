@@ -314,6 +314,14 @@ func TestSandboxPipelineCheck(t *testing.T) {
 	}
 }
 
+func TestSandboxJobCheckWithoutChanges(t *testing.T) {
+	payload, ok := sandboxJobCheckPayload(agentstore.SandboxJobPullRequestCheck{Definition: "ci", State: agentstore.SandboxJobPullRequestDone,
+		Result: agentstore.SandboxJobPullRequestSuccess, Reason: agentstore.SandboxJobPullRequestPathsUnchanged}, nil, nil)
+	if !ok || payload.Status != checkCompleted || payload.Conclusion != "success" || payload.Output.Title != "Nothing to test" {
+		t.Fatalf("a commit without changes shows %+v", payload)
+	}
+}
+
 func TestSandboxPipelineCheckVerdict(t *testing.T) {
 	check := agentstore.SandboxJobPullRequestCheck{Definition: "ci", Workflow: "release", State: agentstore.SandboxJobPullRequestDone}
 	for _, tc := range []struct{ run, result, reason, title string }{

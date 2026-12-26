@@ -1861,6 +1861,7 @@ type SandboxJobPullRequestRun struct {
 	Matrix              string
 	Workflow            string
 	WorkflowRunID       pgtype.UUID
+	Forced              bool
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1894,6 +1895,7 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

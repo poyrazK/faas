@@ -82,6 +82,33 @@ one did not start:
 | `missed` | The run was more than an hour late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
+## Run only when certain files change
+
+In a repository with several projects, run each job only for its own files:
+
+```sh
+gregale sandbox job trigger set web --repo acme/api --base main \
+  --paths 'web/**' --paths package.json --paths-ignore '**/*.md'
+```
+
+A commit that changes none of these files starts no job, and its Check passes with
+"Nothing to test". You can therefore keep the Check required.
+
+- `--paths` names the files that matter. Without it, every file does.
+  `--paths-ignore` takes files out again, and wins over `--paths`. Repeat both for up
+  to 16 patterns each.
+- A pattern matches a whole path from the root of the repository. `*` stands for part
+  of one name and `**` for any number of directories: `*.md` matches only files in the
+  root, and `**/*.md` matches them everywhere. Quote patterns in the shell.
+- For a pull request, all its changes count, not only those of the last commit.
+- For a push, the changes since the branch's last commit that passed the job count. A
+  failed job therefore runs again on the next push, whatever that changed. The job also
+  runs when no commit has passed yet, or when you saved a new revision of the job.
+- The job runs when GitHub can't say what changed, for example after a force-push.
+- **Re-run** on GitHub always runs the job. A schedule does too.
+- The stages of a [pipeline](#run-a-pipeline) have their own `changes`, so a trigger
+  with a workflow takes no paths.
+
 ## Split tests, or test several versions
 
 `--matrix` runs the job once per value of an environment variable, each in its own
