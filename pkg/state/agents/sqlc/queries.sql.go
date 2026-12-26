@@ -1554,6 +1554,11 @@ const agentConversationWorkspaceRun = `-- name: AgentConversationWorkspaceRun :o
 SELECT m.run_id::text AS run_id, m.seq, w.has_session
  FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
  WHERE w.conversation_id=$1::text::uuid AND w.status='kept' AND w.expires_at > now()
+  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
+  AND (SELECT count(*) FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.boot_ms IS NULL
+    AND r.outcome_code IN ('transport_failed','lease_lost')) < 2
  ORDER BY m.seq DESC LIMIT 1
 `
 
@@ -1563,7 +1568,10 @@ type AgentConversationWorkspaceRunRow struct {
 	HasSession bool
 }
 
-// The newest turn whose workspace is kept, for the next turn to continue.
+// The newest turn whose workspace is kept, for the next turn to continue. A
+// workspace that a turn could not start from is passed over, so the next turn
+// goes on from the transcript. A missing object looks like a lost machine:
+// two turns lost before their VMs booted count as one that could not start.
 func (q *Queries) AgentConversationWorkspaceRun(ctx context.Context, db DBTX, conversationID string) (AgentConversationWorkspaceRunRow, error) {
 	row := db.QueryRow(ctx, agentConversationWorkspaceRun, conversationID)
 	var i AgentConversationWorkspaceRunRow

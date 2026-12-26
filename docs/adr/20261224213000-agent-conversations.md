@@ -94,8 +94,9 @@ it on only once every agentd runs a release that saves replies: an older one end
 turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
 whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the
 rest of `/v1/agents` does. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
-it conversations work from the transcript alone. Do not turn it off while conversations
-hold kept workspaces: their next turn would fail with `workspace_unavailable`.
+it conversations work from the transcript alone. Turning it off again costs every
+conversation with a kept workspace one turn, which fails with `workspace_unavailable`
+(amendment 3).
 
 ## Not decided here
 
@@ -151,3 +152,20 @@ the transaction that records the request. The agentd that drives the run renews 
 at once, sees the request and stops the run, also while it still prepares the run's
 checkout. The renewal stays the fallback, for a lost notification and for an apid that does
 not send it yet. It applies to every agent run, not only to turns.
+
+## Amendment 3 (2026-12-26): files kept in production
+
+`faas_agentd_run_workspaces` is on, so a conversation's files carry over between turns.
+Two rules keep a kept workspace from ending a conversation:
+
+- **A workspace that a turn could not start from is not used again.** The transcript is
+  the truth and the workspace a cache, but the next turn continued the same workspace, so
+  one that cannot be restored failed every later turn. Now that turn fails, with
+  `workspace` or `workspace_unavailable`, and the next one starts from the transcript
+  without the files. A missing object cannot be told from a lost machine, so there it
+  takes two turns lost before their VMs booted.
+- **A run returns only the output files it wrote or changed.** A restored workspace holds
+  the earlier turns' `output/`, which counted against each turn's file and byte limits: a
+  conversation that wrote files ended up failing every turn with `output_limit`. Files the
+  run left as they were stay in the workspace, and are neither returned nor counted. This
+  holds for every run that continues another (ADR-20261223080000).
