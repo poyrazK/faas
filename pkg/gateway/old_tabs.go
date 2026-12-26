@@ -237,7 +237,8 @@ func markOldTabRefused(r *http.Request) {
 // of the app's instances, the serving release answers, as it would without
 // protection.
 func (h *Handler) serveTabRequest(w http.ResponseWriter, r *http.Request, tab *oldTabRequest) {
-	r = r.WithContext(context.WithValue(r.Context(), oldTabRequestKey{}, tab))
+	ctx := context.WithValue(r.Context(), oldTabRequestKey{}, tab)
+	r = r.WithContext(ctx)
 	if !nextTabRequest(r) {
 		h.serveRequest(w, r)
 		return
@@ -245,8 +246,8 @@ func (h *Handler) serveTabRequest(w http.ResponseWriter, r *http.Request, tab *o
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = &oldTabBody{ReadCloser: r.Body, tab: tab}
 	}
-	again, headers := r.Clone(r.Context()), w.Header().Clone()
-	first := &oldTabRefusalWriter{ResponseWriter: w, tab: tab, visitor: r.Context()}
+	again, headers := r.Clone(ctx), w.Header().Clone()
+	first := &oldTabRefusalWriter{ResponseWriter: w, tab: tab, visitor: ctx}
 	h.serveRequest(first, r)
 	if !first.held {
 		return
