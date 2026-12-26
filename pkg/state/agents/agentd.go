@@ -513,7 +513,8 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
-		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode}
+		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,
+		NoResult: run.NoResult}
 	if run.FinishedAt != nil {
 		payload.FinishedAt = *run.FinishedAt
 	}
