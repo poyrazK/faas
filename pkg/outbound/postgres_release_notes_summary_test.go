@@ -68,7 +68,7 @@ func TestPostgresReleaseNoteSummaryClaim(t *testing.T) {
 	}
 	code := func(when, want string) {
 		t.Helper()
-		if got, err := store.LatestReleaseNoteSummary(ctx, ids[1], ids[0]); err != nil || got.ErrorCode != want {
+		if got, err := store.LatestReleaseNoteSummary(ctx, ids[1], ids[0], false); err != nil || got.ErrorCode != want {
 			t.Fatalf("%s: error code = %q, %v; want %q", when, got.ErrorCode, err, want)
 		}
 	}

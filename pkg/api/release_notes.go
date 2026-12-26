@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -106,11 +107,29 @@ func (c *Client) CreateReleaseNotesSummary(ctx context.Context, deploymentID str
 	return out, c.do(ctx, http.MethodPost, releaseNotesPath(deploymentID, "/summary", ""), req, &out)
 }
 
-// markdownText makes one line of someone else's text inert in Markdown: no
-// HTML, no link of its own, no table cell break, and no @mention, which would
-// notify a person when the notes are posted on GitHub.
-var markdownText = strings.NewReplacer("\\", "\\\\", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]", "`", "\\`", "*", "\\*", "_", "\\_",
-	"|", "\\|", "!", "\\!", "@", "@\u200b", "\n", " ", "\r", " ")
+// markdownInert escapes someone else's text for Markdown: no HTML, no link,
+// no table cell break, and no @mention, which would notify a person when the
+// notes are posted on GitHub. GitHub turns bare addresses, #12 and GH-12 into
+// links by itself, which only a character between their parts prevents, and it
+// decodes entities first, so & is escaped too.
+var markdownInert = strings.NewReplacer("\\", "\\\\", "&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]", "`", "\\`", "*", "\\*", "_", "\\_",
+	"~", "\\~", "|", "\\|", "!", "\\!", "@", "@\u200b", "#", "#\u200b", "://", ":\u200b//", "GH-", "GH\u200b-", "\n", " ", "\r", " ")
+
+var (
+	// markdownWWW matches the start of an address without a scheme.
+	markdownWWW = regexp.MustCompile(`(?i)\bwww\.`)
+	// markdownListStart matches a line that would open a nested list or rule.
+	markdownListStart = regexp.MustCompile(`^\s*([-+=]|\d+[.)])`)
+)
+
+// markdownText makes one line of someone else's text inert in Markdown.
+func markdownText(s string) string {
+	s = markdownWWW.ReplaceAllString(markdownInert.Replace(s), "www\u200b.")
+	if markdownListStart.MatchString(s) {
+		return "\u200b" + s
+	}
+	return s
+}
 
 func releaseNotesName(side ReleaseDiffSide) string {
 	if side.Revision > 0 {
@@ -124,12 +143,12 @@ func (n ReleaseNotes) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s %s\n\n", n.App, releaseNotesName(n.Changes.To))
 	if n.Summary != nil && n.Summary.State == ReleaseNotesSummaryReady {
-		b.WriteString(markdownText.Replace(n.Summary.Text) + "\n\n_Summary written by AI from the commit messages._\n\n")
+		b.WriteString(markdownText(n.Summary.Text) + "\n\n_Summary written by AI from the commit messages._\n\n")
 	}
 	if len(n.PullRequests) > 0 {
 		b.WriteString("### Pull requests\n\n")
 		for _, p := range n.PullRequests {
-			fmt.Fprintf(&b, "- %s ([#%d](%s))%s\n", markdownText.Replace(p.Title), p.Number, p.URL, markdownAuthor(p.Author))
+			fmt.Fprintf(&b, "- %s ([#%d](%s))%s\n", markdownText(p.Title), p.Number, p.URL, markdownAuthor(p.Author))
 		}
 		b.WriteString("\n")
 	}
@@ -138,7 +157,7 @@ func (n ReleaseNotes) Markdown() string {
 		b.WriteString("Commits: " + n.CommitsNote + ".\n\n")
 	}
 	if n.Changes.Summary != "" {
-		b.WriteString("### Changes\n\n" + markdownText.Replace(n.Changes.Summary) + "\n\n")
+		b.WriteString("### Changes\n\n" + markdownText(n.Changes.Summary) + "\n\n")
 	}
 	if n.Changes.Code.CompareURL != "" {
 		b.WriteString("[Full comparison](" + n.Changes.Code.CompareURL + ")\n")
@@ -156,7 +175,7 @@ func (n ReleaseNotes) markdownCommits(b *strings.Builder) {
 		}
 		b.WriteString("### " + list.title + "\n\n")
 		for _, c := range list.items {
-			fmt.Fprintf(b, "- %s ([%s](%s))%s\n", markdownText.Replace(c.Subject), c.SHA[:min(7, len(c.SHA))], c.URL, markdownAuthor(c.Author))
+			fmt.Fprintf(b, "- %s ([%s](%s))%s\n", markdownText(c.Subject), c.SHA[:min(7, len(c.SHA))], c.URL, markdownAuthor(c.Author))
 		}
 		b.WriteString("\n")
 	}
@@ -180,7 +199,7 @@ func markdownAuthor(author string) string {
 	if author == "" {
 		return ""
 	}
-	return " by " + markdownText.Replace(author)
+	return " by " + markdownText(author)
 }
 
 // ReleaseNotesSummaryNotStarted is the error code of a summary that no worker

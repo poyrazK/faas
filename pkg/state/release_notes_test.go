@@ -36,7 +36,7 @@ func TestReleaseNoteSummaries(t *testing.T) {
 				}
 				ids = append(ids, d.ID)
 			}
-			if _, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0]); !errors.Is(err, state.ErrNotFound) {
+			if _, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0], false); !errors.Is(err, state.ErrNotFound) {
 				t.Fatalf("before any request: %v", err)
 			}
 			in := state.ReleaseNoteSummary{AccountID: account.ID, DeploymentID: ids[1], BaselineID: ids[0], IntegrationID: uuid.NewString(),
@@ -49,7 +49,7 @@ func TestReleaseNoteSummaries(t *testing.T) {
 			if err != nil || created || again.ID != first.ID {
 				t.Fatalf("while one is written = %+v created=%t, %v", again, created, err)
 			}
-			if got, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0]); err != nil || got.ID != first.ID {
+			if got, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0], false); err != nil || got.ID != first.ID {
 				t.Fatalf("latest = %+v, %v", got, err)
 			}
 			other := in
@@ -66,8 +66,26 @@ func TestReleaseNoteSummaries(t *testing.T) {
 			if got, created, err := s.RequestReleaseNoteSummary(ctx, in, false, 9); err != nil || created || got.Text != "Done." || got.FinishedAt == nil {
 				t.Fatalf("a ready summary = %+v created=%t, %v", got, created, err)
 			}
-			if got, created, err := s.RequestReleaseNoteSummary(ctx, in, true, 9); err != nil || !created || got.ID == first.ID {
-				t.Fatalf("regenerate = %+v created=%t, %v", got, created, err)
+			second, created, err := s.RequestReleaseNoteSummary(ctx, in, true, 9)
+			if err != nil || !created || second.ID == first.ID {
+				t.Fatalf("regenerate = %+v created=%t, %v", second, created, err)
+			}
+			finished := func(when string) {
+				t.Helper()
+				if got, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0], true); err != nil || got.ID != first.ID {
+					t.Fatalf("%s the notes show %+v, %v; want the finished summary", when, got, err)
+				}
+				if got, err := s.LatestReleaseNoteSummary(ctx, ids[1], ids[0], false); err != nil || got.ID != second.ID {
+					t.Fatalf("%s the newest is %+v, %v", when, got, err)
+				}
+			}
+			finished("while another is written")
+			if _, err := pool.Exec(ctx, `UPDATE release_note_summaries SET status='failed', error_code='x', facts='', finished_at=now() WHERE id=$1`, second.ID); err != nil {
+				t.Fatal(err)
+			}
+			finished("after another failed")
+			if got, created, err := s.RequestReleaseNoteSummary(ctx, in, false, 9); err != nil || created || got.ID != first.ID {
+				t.Fatalf("a request after a failed rewrite = %+v created=%t, %v; want the finished summary", got, created, err)
 			}
 			if ok, err := s.ReleaseNoteIntegrationUsable(ctx, account.ID, uuid.NewString()); err != nil || ok {
 				t.Fatalf("an unknown integration is usable=%t, %v", ok, err)

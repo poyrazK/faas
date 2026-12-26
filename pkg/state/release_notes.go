@@ -27,11 +27,14 @@ type ReleaseNoteSummary struct {
 
 // ReleaseNotesStore is apid's side of the summaries; outboundd finishes them.
 type ReleaseNotesStore interface {
-	// RequestReleaseNoteSummary returns the pair's newest summary when it is
-	// being written, or is ready and regenerate is false. Otherwise it adds
-	// one, at most perDay a UTC day for the account.
+	// RequestReleaseNoteSummary returns the pair's summary that is being
+	// written or, when regenerate is false, its newest finished one. Without
+	// either it adds one, at most perDay a UTC day for the account.
 	RequestReleaseNoteSummary(ctx context.Context, s ReleaseNoteSummary, regenerate bool, perDay int) (out ReleaseNoteSummary, created bool, err error)
-	LatestReleaseNoteSummary(ctx context.Context, deploymentID, baselineID string) (ReleaseNoteSummary, error)
+	// LatestReleaseNoteSummary reads the pair's newest summary. With
+	// preferReady a finished one comes first, so that writing another, or
+	// failing to, does not hide it.
+	LatestReleaseNoteSummary(ctx context.Context, deploymentID, baselineID string, preferReady bool) (ReleaseNoteSummary, error)
 	// ReleaseNoteIntegrationUsable reports an enabled AI integration of the
 	// account that Gregale may call for it.
 	ReleaseNoteIntegrationUsable(ctx context.Context, accountID, integrationID string) (bool, error)
@@ -61,12 +64,17 @@ func (s *PgStore) RequestReleaseNoteSummary(ctx context.Context, in ReleaseNoteS
 	if _, err := q.LockReleaseNoteAccount(ctx, tx, ids[0]); err != nil {
 		return ReleaseNoteSummary{}, false, mapErr(err)
 	}
-	latest, err := q.LatestReleaseNoteSummary(ctx, tx, sqlc.LatestReleaseNoteSummaryParams{DeploymentID: ids[1], BaselineID: ids[2]})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return ReleaseNoteSummary{}, false, fmt.Errorf("state: read release note summary: %w", err)
-	}
-	if err == nil && keepReleaseNoteSummary(latest.Status, regenerate) {
-		return releaseNoteSummary(latest), false, nil
+	for _, preferReady := range []bool{false, true} {
+		row, err := q.LatestReleaseNoteSummary(ctx, tx, sqlc.LatestReleaseNoteSummaryParams{DeploymentID: ids[1], BaselineID: ids[2], PreferReady: preferReady})
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return ReleaseNoteSummary{}, false, fmt.Errorf("state: read release note summary: %w", err)
+		}
+		if keepReleaseNoteSummary(row.Status, regenerate) {
+			return releaseNoteSummary(row), false, nil
+		}
 	}
 	used, err := q.CountReleaseNoteSummariesSince(ctx, tx, sqlc.CountReleaseNoteSummariesSinceParams{AccountID: ids[0],
 		Since: pgtype.Timestamptz{Time: time.Now().UTC().Truncate(24 * time.Hour), Valid: true}})
@@ -88,7 +96,7 @@ func keepReleaseNoteSummary(status string, regenerate bool) bool {
 	return status == api.ReleaseNotesSummaryWriting || status == api.ReleaseNotesSummaryReady && !regenerate
 }
 
-func (s *PgStore) LatestReleaseNoteSummary(ctx context.Context, deploymentID, baselineID string) (ReleaseNoteSummary, error) {
+func (s *PgStore) LatestReleaseNoteSummary(ctx context.Context, deploymentID, baselineID string, preferReady bool) (ReleaseNoteSummary, error) {
 	deployment, err := parsePgUUID(deploymentID)
 	if err != nil {
 		return ReleaseNoteSummary{}, ErrNotFound
@@ -97,7 +105,7 @@ func (s *PgStore) LatestReleaseNoteSummary(ctx context.Context, deploymentID, ba
 	if err != nil {
 		return ReleaseNoteSummary{}, ErrNotFound
 	}
-	row, err := sqlc.New().LatestReleaseNoteSummary(ctx, s.pool, sqlc.LatestReleaseNoteSummaryParams{DeploymentID: deployment, BaselineID: baseline})
+	row, err := sqlc.New().LatestReleaseNoteSummary(ctx, s.pool, sqlc.LatestReleaseNoteSummaryParams{DeploymentID: deployment, BaselineID: baseline, PreferReady: preferReady})
 	if err != nil {
 		return ReleaseNoteSummary{}, mapErr(err)
 	}
@@ -132,12 +140,9 @@ func (m *MemStore) RequestReleaseNoteSummary(_ context.Context, in ReleaseNoteSu
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	used, day := 0, time.Now().UTC().Truncate(24*time.Hour)
-	for _, s := range slices.Backward(m.releaseNoteSummaries) {
-		if s.DeploymentID == in.DeploymentID && s.BaselineID == in.BaselineID {
-			if keepReleaseNoteSummary(s.State, regenerate) {
-				return s, false, nil
-			}
-			break
+	for _, preferReady := range []bool{false, true} {
+		if s, ok := m.latestReleaseNoteSummaryLocked(in.DeploymentID, in.BaselineID, preferReady); ok && keepReleaseNoteSummary(s.State, regenerate) {
+			return s, false, nil
 		}
 	}
 	for _, s := range m.releaseNoteSummaries {
@@ -153,15 +158,28 @@ func (m *MemStore) RequestReleaseNoteSummary(_ context.Context, in ReleaseNoteSu
 	return in, true, nil
 }
 
-func (m *MemStore) LatestReleaseNoteSummary(_ context.Context, deploymentID, baselineID string) (ReleaseNoteSummary, error) {
+func (m *MemStore) LatestReleaseNoteSummary(_ context.Context, deploymentID, baselineID string, preferReady bool) (ReleaseNoteSummary, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, s := range slices.Backward(m.releaseNoteSummaries) {
-		if s.DeploymentID == deploymentID && s.BaselineID == baselineID {
-			return s, nil
-		}
+	if s, ok := m.latestReleaseNoteSummaryLocked(deploymentID, baselineID, preferReady); ok {
+		return s, nil
 	}
 	return ReleaseNoteSummary{}, ErrNotFound
+}
+
+func (m *MemStore) latestReleaseNoteSummaryLocked(deploymentID, baselineID string, preferReady bool) (latest ReleaseNoteSummary, ok bool) {
+	for _, s := range slices.Backward(m.releaseNoteSummaries) {
+		if s.DeploymentID != deploymentID || s.BaselineID != baselineID {
+			continue
+		}
+		if !preferReady || s.State == api.ReleaseNotesSummaryReady {
+			return s, true
+		}
+		if !ok {
+			latest, ok = s, true
+		}
+	}
+	return latest, ok
 }
 
 // ReleaseNoteIntegrationUsable accepts any ID: MemStore keeps no integrations.

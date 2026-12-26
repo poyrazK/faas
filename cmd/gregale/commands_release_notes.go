@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -76,15 +77,26 @@ func requestReleaseNotesSummary(ctx context.Context, client *api.Client, id stri
 	deadline := time.Now().Add(2*api.ReleaseNotesSummaryCallTimeoutSecs*time.Second + releaseNotesPollInterval)
 	for out.State == api.ReleaseNotesSummaryWriting {
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the summary is still being written; run `gregale release notes %s` again in a moment", id)
+			again := "gregale release notes " + id
+			if req.Against != "" {
+				again += " --against " + req.Against
+			}
+			return fmt.Errorf("the summary is not written yet, which can take up to %d minutes when many are waiting; run `%s` later to see it",
+				api.ReleaseNotesSummaryQueueMinutes, again)
 		}
 		time.Sleep(releaseNotesPollInterval)
 		if out, err = client.GetReleaseNotesSummary(ctx, id, req.Against); err != nil {
 			return err
 		}
 	}
+	if out.State == api.ReleaseNotesSummaryFailed && out.ErrorCode == api.ReleaseNotesSummaryNotStarted {
+		return errors.New("Gregale could not start the summary in time; it cost nothing and does not count toward your daily limit. Run the command again")
+	}
 	if out.State == api.ReleaseNotesSummaryFailed {
 		return fmt.Errorf("model %s wrote no summary (%s); check the AI allowance with `gregale ai credit`, or name another --model", out.Model, out.ErrorCode)
+	}
+	if req.Model != "" && out.Model != req.Model {
+		_, _ = fmt.Fprintf(os.Stderr, "%s was already writing a summary; run again with --regenerate for one by %s\n", terminalSafe(out.Model), req.Model)
 	}
 	return nil
 }

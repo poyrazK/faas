@@ -53,7 +53,7 @@ func (s *server) getReleaseNotes(w http.ResponseWriter, r *http.Request, acct st
 	}
 	notes := s.releaseNotes(r.Context(), acct, pair)
 	if store, ok := optional.As[state.ReleaseNotesStore](s.store); ok && pair.From != nil {
-		summary, err := store.LatestReleaseNoteSummary(r.Context(), pair.To.ID, pair.From.ID)
+		summary, err := store.LatestReleaseNoteSummary(r.Context(), pair.To.ID, pair.From.ID, true)
 		switch {
 		case err == nil:
 			notes.Summary = &summary.ReleaseNotesSummary
@@ -155,7 +155,7 @@ func (s *server) getReleaseNotesSummary(w http.ResponseWriter, r *http.Request, 
 		s.notFound(w, "this release has no summary")
 		return
 	}
-	summary, err := store.LatestReleaseNoteSummary(r.Context(), pair.To.ID, pair.From.ID)
+	summary, err := store.LatestReleaseNoteSummary(r.Context(), pair.To.ID, pair.From.ID, false)
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		s.notFound(w, "this release has no summary")
@@ -200,8 +200,21 @@ func (s *server) createReleaseNotesSummary(w http.ResponseWriter, r *http.Reques
 		s.releaseNotesFailure(w, "choose release notes model", err)
 		return
 	}
+	regenerate := req.Regenerate || releaseNotesModelChanged(r.Context(), store, pair, req)
 	s.requestReleaseNotesSummary(w, r, acct, store, state.ReleaseNoteSummary{AccountID: acct.ID, DeploymentID: pair.To.ID, BaselineID: pair.From.ID,
-		IntegrationID: model.IntegrationID, Facts: releasenotes.SummaryInput(notes), ReleaseNotesSummary: api.ReleaseNotesSummary{Model: model.Model}}, req.Regenerate)
+		IntegrationID: model.IntegrationID, Facts: releasenotes.SummaryInput(notes), ReleaseNotesSummary: api.ReleaseNotesSummary{Model: model.Model}}, regenerate)
+}
+
+// releaseNotesModelChanged reports whether the caller named a model or an
+// integration that did not write the finished summary: they get a new one, not
+// the other model's text.
+func releaseNotesModelChanged(ctx context.Context, store state.ReleaseNotesStore, pair releaseNotesPair, req api.CreateReleaseNotesSummaryRequest) bool {
+	if req.Model == "" && req.IntegrationID == "" {
+		return false
+	}
+	ready, err := store.LatestReleaseNoteSummary(ctx, pair.To.ID, pair.From.ID, true)
+	return err == nil && ready.State == api.ReleaseNotesSummaryReady &&
+		(req.Model != "" && ready.Model != req.Model || req.IntegrationID != "" && !strings.EqualFold(ready.IntegrationID, req.IntegrationID))
 }
 
 func (s *server) requestReleaseNotesSummary(w http.ResponseWriter, r *http.Request, acct state.Account, store state.ReleaseNotesStore, in state.ReleaseNoteSummary, regenerate bool) {

@@ -2,9 +2,11 @@
 SELECT id FROM accounts WHERE id = sqlc.arg(account_id) FOR NO KEY UPDATE;
 
 -- name: LatestReleaseNoteSummary :one
+-- With prefer_ready, a finished summary comes before a newer one that is
+-- still being written or that failed.
 SELECT * FROM release_note_summaries
 WHERE deployment_id = sqlc.arg(deployment_id) AND baseline_id = sqlc.arg(baseline_id)
-ORDER BY created_at DESC, id DESC
+ORDER BY (sqlc.arg(prefer_ready)::boolean AND status = 'ready') DESC, created_at DESC, id DESC
 LIMIT 1;
 
 -- name: CountReleaseNoteSummariesSince :one

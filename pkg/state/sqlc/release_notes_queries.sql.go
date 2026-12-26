@@ -76,17 +76,20 @@ func (q *Queries) InsertReleaseNoteSummary(ctx context.Context, db DBTX, arg Ins
 const latestReleaseNoteSummary = `-- name: LatestReleaseNoteSummary :one
 SELECT id, account_id, deployment_id, baseline_id, integration_id, model, facts, status, summary, error_code, claimed_until, created_at, finished_at FROM release_note_summaries
 WHERE deployment_id = $1 AND baseline_id = $2
-ORDER BY created_at DESC, id DESC
+ORDER BY ($3::boolean AND status = 'ready') DESC, created_at DESC, id DESC
 LIMIT 1
 `
 
 type LatestReleaseNoteSummaryParams struct {
 	DeploymentID pgtype.UUID
 	BaselineID   pgtype.UUID
+	PreferReady  bool
 }
 
+// With prefer_ready, a finished summary comes before a newer one that is
+// still being written or that failed.
 func (q *Queries) LatestReleaseNoteSummary(ctx context.Context, db DBTX, arg LatestReleaseNoteSummaryParams) (ReleaseNoteSummary, error) {
-	row := db.QueryRow(ctx, latestReleaseNoteSummary, arg.DeploymentID, arg.BaselineID)
+	row := db.QueryRow(ctx, latestReleaseNoteSummary, arg.DeploymentID, arg.BaselineID, arg.PreferReady)
 	var i ReleaseNoteSummary
 	err := row.Scan(
 		&i.ID,
