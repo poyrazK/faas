@@ -1222,18 +1222,17 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		s.log.Warn("sandbox: thaw before a pause failed", "instance", instance, "err", err)
 		return refuse("failed")
 	}
-	// The pause's named volume versions read the drives alone, for readers
-	// and for a session that ends without resuming. A guest that cannot sync
+	// The drives must be whole without the memory: a resume that cannot
+	// restore it cold boots on them (ADR-20261209094558 §1.4), and the
+	// pause's named volume versions read them alone. A guest that cannot sync
 	// is paused anyway: its capture's memory still holds the writes.
-	// A disk-only pause keeps the drives alone, so a guest that cannot sync
-	// is captured with its memory instead (ADR-20261224185300).
+	// A disk-only pause keeps the drives alone, so there it is captured with
+	// its memory instead (ADR-20261224185300).
 	started := time.Now()
-	diskOnly := p.GetDiskOnly()
-	if diskOnly || len(act.namedWriters) > 0 {
-		if synced := s.syncSandboxGuest(ctx, instance, act); diskOnly && !synced {
-			s.log.Warn("sandbox: the guest did not sync before a filesystem pause; capturing its memory too", "instance", instance)
-			diskOnly = false
-		}
+	synced, diskOnly := s.syncSandboxGuest(ctx, instance, act), p.GetDiskOnly()
+	if diskOnly && !synced {
+		s.log.Warn("sandbox: the guest did not sync before a filesystem pause; capturing its memory too", "instance", instance)
+		diskOnly = false
 	}
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
 		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey(), DiskOnly: diskOnly})
