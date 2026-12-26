@@ -70,7 +70,7 @@ const (
 
 // agentLayer builds the platform agent layer: drive1 holding only the agent
 // marker, with room for the run's writes, and any programs named, by path.
-func agentLayer(t *testing.T, dir string, programs map[string]string) string {
+func agentLayer(t *testing.T, dir string, programs ...map[string]string) string {
 	t.Helper()
 	skel := filepath.Join(dir, "layer-skel")
 	marker := filepath.Join(skel, "upper", "etc", "faas", "agent.json")
@@ -80,13 +80,15 @@ func agentLayer(t *testing.T, dir string, programs map[string]string) string {
 	if err := os.WriteFile(marker, []byte(`{"kind":"agent","version":1}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for path, script := range programs {
-		file := filepath.Join(skel, "upper", path)
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
+	for _, set := range programs {
+		for path, script := range programs {
+			file := filepath.Join(skel, "upper", path)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	layer := filepath.Join(dir, "agent-layer.ext4")
@@ -323,7 +325,7 @@ func TestMetalAgentPRTriage(t *testing.T) {
 		env = append(env, serveAgentBaseToImaged(t, baseLayer)...)
 	} else {
 		admitAgentBase(t, ctx, base)
-		env = append(env, "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base, "FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir(), nil))
+		env = append(env, "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base, "FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))
 	}
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, which, env...)
