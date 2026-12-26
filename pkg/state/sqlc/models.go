@@ -22827,7 +22827,8 @@ type SandboxSession struct {
 	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
 	RecordRecipient pgtype.Text
 	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
-	RecordKeySealed []byte
+	RecordKeySealed       []byte
+	BrowserSignedRequests bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
