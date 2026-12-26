@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 )
 
 // The input drive (ADR-20261027090010 §3) is a raw, read-only block device: one
@@ -44,6 +45,39 @@ var (
 	// ErrCheckoutTooLarge means the archive unpacks past the run's limits.
 	ErrCheckoutTooLarge = errors.New("agentrunproto: checkout exceeds the run's limits")
 )
+
+// CheckoutTooLargeError says how large a refused checkout is and what a run
+// takes. It matches ErrCheckoutTooLarge.
+type CheckoutTooLargeError struct {
+	// Bytes and Entries are what the archive unpacks to; with More set,
+	// counting stopped there and it is larger.
+	Bytes      int64
+	Entries    int
+	More       bool
+	MaxBytes   int64
+	MaxEntries int
+	// DiskFull means the run's disk had no room, although the archive may be
+	// within the limits.
+	DiskFull bool
+}
+
+func (e *CheckoutTooLargeError) Error() string {
+	over := ""
+	if e.More {
+		over = "over "
+	}
+	size := fmt.Sprintf("it has %s%d MiB in %s%d files and directories", over, mebibytes(e.Bytes), over, e.Entries)
+	limit := fmt.Sprintf("a run takes at most %d MiB in %d", mebibytes(e.MaxBytes), e.MaxEntries)
+	if e.DiskFull {
+		return "the run's disk is full: " + size + "; " + limit
+	}
+	return size + "; " + limit
+}
+
+func (e *CheckoutTooLargeError) Unwrap() error { return ErrCheckoutTooLarge }
+
+// mebibytes rounds up, so a size just over a limit never reads as equal.
+func mebibytes(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 
 // Checkout names the archive on the run's input drive and bounds what
 // guest-init unpacks from it.
@@ -178,6 +212,7 @@ func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base
 	tr := tar.NewReader(gz)
 	var entries int
 	var total int64
+	tooLarge := func(diskFull bool) error { return measureCheckout(tr, entries, total, c, diskFull) }
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -190,14 +225,48 @@ func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base
 			continue
 		}
 		if entries++; entries > c.MaxEntries {
-			return fmt.Errorf("%w: more than %d entries", ErrCheckoutTooLarge, c.MaxEntries)
+			if hdr.Typeflag == tar.TypeReg {
+				total += max(hdr.Size, 0)
+			}
+			return tooLarge(false)
 		}
 		name, ok := checkoutPath(hdr.Name)
 		if !ok {
 			continue
 		}
 		if err := extractEntry(root, tr, hdr, name, &total, c.MaxExtractedBytes, base); err != nil {
+			if full := errors.Is(err, syscall.ENOSPC); full || errors.Is(err, ErrCheckoutTooLarge) {
+				return tooLarge(full)
+			}
 			return err
+		}
+	}
+}
+
+// checkoutMeasureFactor is how many times its limits a refused checkout is
+// counted up to, so a hostile archive cannot keep the guest counting.
+const checkoutMeasureFactor = 4
+
+// measureCheckout counts the rest of a refused checkout without writing it,
+// so its owner learns how much too large it is.
+func measureCheckout(tr *tar.Reader, entries int, total int64, c Checkout, diskFull bool) error {
+	e := &CheckoutTooLargeError{Bytes: total, Entries: entries, MaxBytes: c.MaxExtractedBytes, MaxEntries: c.MaxEntries, DiskFull: diskFull}
+	for {
+		if e.Bytes/checkoutMeasureFactor > c.MaxExtractedBytes || e.Entries/checkoutMeasureFactor > c.MaxEntries {
+			e.More = true
+			return e
+		}
+		hdr, err := tr.Next()
+		if err != nil {
+			e.More = !errors.Is(err, io.EOF)
+			return e
+		}
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		e.Entries++
+		if hdr.Typeflag == tar.TypeReg {
+			e.Bytes += max(hdr.Size, 0)
 		}
 	}
 }
@@ -225,7 +294,7 @@ func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, t
 		}
 	case tar.TypeReg:
 		if *total += hdr.Size; hdr.Size < 0 || *total > maxBytes {
-			return fmt.Errorf("%w: more than %d bytes", ErrCheckoutTooLarge, maxBytes)
+			return ErrCheckoutTooLarge
 		}
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir for %s: %w", name, err)
