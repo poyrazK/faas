@@ -6510,7 +6510,7 @@ var cliCommands = []cliCommand{
 				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
 				{Name: "merge", Short: "merge a text file edited in both sessions when the edits are on different lines (default true)", Bool: true},
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
-			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
@@ -7350,6 +7350,18 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "export", Short: "Write an agent's test cases as Harbor tasks", Positionals: []string{"<name>"},
+				Notes: []string{
+					"Each task has the case's prompt, inputs and checkout, and gives the reward 1 when its checks pass. Any Harbor agent can run it.",
+					"It needs no login. The code of a checkout comes from the local repository, or from GitHub with your Git credentials.",
+				},
+				Flags: []cliFlag{
+					{Name: "case", Short: "export only this case", Value: "NAME"},
+					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
+					{Name: "output", Short: "directory for the tasks (default harbor-tasks)", Value: "DIR"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
