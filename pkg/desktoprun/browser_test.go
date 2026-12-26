@@ -132,3 +132,18 @@ func TestBrowserPage(t *testing.T) {
 		t.Errorf("other output = %q", got)
 	}
 }
+
+// §6: a one-call run's session opens on an empty page, so both providers
+// are told where to start.
+func TestStartURLIsInTheGoal(t *testing.T) {
+	in := desktoprun.Input{Model: "m", Goal: "find the price", View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmAsk}
+	const want = "Start with navigate to https://shop.example.com/a"
+	for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+		for start, told := range map[string]bool{"": false, "https://shop.example.com/a": true} {
+			in.StartURL = start
+			if body, err := build(in); err != nil || strings.Contains(string(body), want) != told {
+				t.Errorf("%s with start %q told = %v, %v; want %v", name, start, !told, err, told)
+			}
+		}
+	}
+}

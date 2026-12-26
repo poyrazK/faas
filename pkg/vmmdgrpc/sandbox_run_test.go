@@ -300,6 +300,8 @@ func TestRunSandboxRefusals(t *testing.T) {
 func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 	for key, ok := range map[string]bool{
 		"jobs/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4":                  true,
+		"jobs/shared-0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4":           true,
+		"jobs/shared-other.ext4":                                          false,
 		"apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4": true,
 		"apps/acme/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4":             false,
 		"base/runner-agent-amd64.ext4":                                    false,

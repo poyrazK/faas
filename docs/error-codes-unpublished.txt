@@ -65,11 +65,13 @@ tool_*
 task_*
 publication_*
 
-# Events, event subscriptions and keyed replays (preview; docs unpublished).
-event_*
-app_event_*
-plan_event_subscription_quota
-keyed_*
+# Event acknowledgments, recoveries and delivery controls (preview). The rest
+# of events is beta and published (ADR-20261225004730).
+event_acknowledgment_*
+event_recovery_*
+event_lineage_*
+event_subscription_capacity_*
+event_subscription_rate_*
 
 # Realtime, live queries, durable entities and the Data API (preview; docs
 # unpublished).

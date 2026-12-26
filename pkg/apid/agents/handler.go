@@ -70,6 +70,7 @@ type Handler struct {
 	// capability gate sees only requests that carry an account's key.
 	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
 	conversationStreams streamCounter
+	conversationWakes   conversationWakes
 	chatStreams         streamCounter
 	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files
@@ -77,6 +78,9 @@ type Handler struct {
 	Files storage.StorageBackend
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// InProductionRelease reports whether that app's buckets are in the
+	// production scope (ADR-20261223170000).
+	InProductionRelease func(ctx context.Context, app state.App) (bool, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
 	Account func(ctx context.Context, id string) (state.Account, error)

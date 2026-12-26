@@ -227,7 +227,7 @@ func cmdSandboxJobSavedDelete(args []string) int {
 // cmdSandboxJobTrigger manages what starts a saved definition on GitHub
 // events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -247,6 +247,7 @@ func cmdSandboxJobTrigger(args []string) int {
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
 		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
 		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
+		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
 		fs.Var(&matrix, "matrix", "run one job per value of this environment variable, as NAME=VALUE,VALUE (repeatable for every combination)")
 		fs.StringVar(&schedule.Cron, "schedule", "", "also run at these times, as a cron expression")
 		fs.StringVar(&schedule.Branch, "schedule-branch", "", "branch that the schedule tests")
@@ -306,6 +307,9 @@ func cmdSandboxJobTrigger(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
 	}
 	printJobSchedule(name, trigger)
+	if trigger.Workflow != "" {
+		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
+	}
 	if combinations := trigger.Matrix.Combinations(); len(trigger.Matrix) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Each run starts %d jobs, with a Check for each: %s\n", len(combinations), strings.Join(combinations, " | "))
 	}

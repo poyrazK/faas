@@ -62,25 +62,61 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 
 // ReserveToolCall admits one call when the run has made fewer than budget.
 // The conditional upsert serializes a run's calls on its summary row, so
-// concurrent calls cannot pass the budget together.
-func (a *PostgresAgentRuns) ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int) (bool, error) {
+// concurrent calls cannot pass the budget together. The run's row lock
+// orders the count with a restart (ADR-20261224110000): the restart either
+// sees this call, or has already taken the lease it needs.
+func (a *PostgresAgentRuns) ReserveToolCall(ctx context.Context, run AgentRunIdentity, budget int, readsOnly bool) (bool, error) {
 	if budget < 1 {
 		return false, nil
 	}
-	var calls int
-	err := a.pool.QueryRow(ctx, `
-		INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tool_calls)
-		VALUES ($1::uuid, $2::uuid, 1)
-		ON CONFLICT (run_id) DO UPDATE SET tool_calls = s.tool_calls + 1, last_call_at = now()
-		 WHERE s.tool_calls < $3
-		RETURNING tool_calls`, run.RunID, run.AccountID, budget).Scan(&calls)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+	safe := 0
+	if readsOnly {
+		safe = 1
 	}
+	var live, counted bool
+	err := a.pool.QueryRow(ctx, `
+		WITH live AS (`+lockLiveRun+`), counted AS (
+			INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tool_calls, safe_tool_calls)
+			SELECT id, account_id, 1, $5::int FROM live
+			ON CONFLICT (run_id) DO UPDATE SET tool_calls = s.tool_calls + 1,
+			       safe_tool_calls = s.safe_tool_calls + excluded.safe_tool_calls, last_call_at = now()
+			 WHERE s.tool_calls < $4
+			RETURNING 1
+		)
+		SELECT EXISTS (SELECT 1 FROM live), EXISTS (SELECT 1 FROM counted)`,
+		run.RunID, run.AccountID, run.LeaseToken, budget, safe).Scan(&live, &counted)
 	if err != nil {
 		return false, fmt.Errorf("reserve agent run tool call: %w", err)
 	}
-	return true, nil
+	if !live {
+		return false, fmt.Errorf("reserve agent run tool call: %w", errAgentRunNotRunning)
+	}
+	return counted, nil
+}
+
+// lockLiveRun selects run $1 of account $2 while it runs under lease $3, and
+// holds it there until the statement's transaction ends.
+const lockLiveRun = `SELECT id, account_id FROM agent_runs
+	 WHERE id = $1::uuid AND account_id = $2::uuid AND lease_token = $3 AND state = 'running'
+	   AND lease_expires_at > clock_timestamp() AND cancel_requested_at IS NULL
+	   FOR SHARE`
+
+var errAgentRunNotRunning = errors.New("the run no longer runs under this lease")
+
+// MarkAgentRunActed records that the run is about to make a model call that
+// can act at the provider, so it never starts again on its own
+// (ADR-20261224110000). live is false when the run no longer runs under the
+// identity's lease.
+func (a *PostgresAgentRuns) MarkAgentRunActed(ctx context.Context, run AgentRunIdentity) (live bool, err error) {
+	tag, err := a.pool.Exec(ctx, `
+		WITH live AS (`+lockLiveRun+`)
+		INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, acted_at)
+		SELECT id, account_id, now() FROM live
+		ON CONFLICT (run_id) DO UPDATE SET acted_at = coalesce(s.acted_at, now())`, run.RunID, run.AccountID, run.LeaseToken)
+	if err != nil {
+		return false, fmt.Errorf("mark agent run acted: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // RecordDecision counts a refused call on the run's summary and writes its

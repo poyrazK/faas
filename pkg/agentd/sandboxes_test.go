@@ -241,6 +241,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
+	if script == "recording-segments" {
+		if err := f.recordingSegments(stream); err != nil {
+			return err
+		}
+	}
 	if script == "profile-save" {
 		if err := f.profileSave(stream); err != nil {
 			return err
@@ -313,6 +318,13 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				f.mu.Lock()
 				f.volumeBackups = append(f.volumeBackups, volumeBackup)
 				f.mu.Unlock()
+			}
+			if frame.GetPause().GetDiskOnly() && script != "pause-keeps-memory" {
+				// A filesystem pause (ADR-20261224185300); one whose guest
+				// could not sync, or an older node's, keeps the memory below.
+				return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
+					StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
+					PauseMs: 200, VolumeBackupId: volumeBackup, DiskOnly: true}}})
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",

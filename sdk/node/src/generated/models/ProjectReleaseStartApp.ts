@@ -24,6 +24,10 @@ export type ProjectReleaseStartApp = {
    */
   postgres_bindings?: Array<string>;
   /**
+   * Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are not copied.
+   */
+  bucket_bindings?: Array<string>;
+  /**
    * Names of the unused production variables the start replaces or removes.
    */
   replaced_variables?: Array<string>;

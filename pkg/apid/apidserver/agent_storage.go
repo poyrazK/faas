@@ -54,7 +54,7 @@ func (s *server) agentStorageAccess(r *http.Request, c agents.CallbackCaller) ag
 
 func (a *agentBucketAccess) allowed(ctx context.Context, app state.App, b state.ObjectBucket, write bool) bool {
 	if !a.s.object.ObjectStorageEnabled() || app.AccountID != a.caller.Account.ID || app.OrgID != "" && app.OrgID != a.org ||
-		b.AccountID != app.AccountID || b.AppID != app.ID || b.OrgID != "" && b.OrgID != a.org || b.Scope != api.DefaultEnvScope || b.State != "ready" ||
+		b.AccountID != app.AccountID || b.AppID != app.ID || b.OrgID != "" && b.OrgID != a.org || !state.ProductionDeploymentScope(b.Scope) || b.State != "ready" ||
 		b.EnvironmentCloneSourceBucketID != "" || write && (!a.write || b.PublicRead || b.ServeAt != "") {
 		return false
 	}
@@ -243,7 +243,7 @@ func (s *server) authorizeAgentDownloadLink(r *http.Request, c agents.CallbackCa
 	if err != nil {
 		return err
 	}
-	if bucket.State != "ready" || bucket.Scope != api.DefaultEnvScope || bucket.EnvironmentCloneSourceBucketID != "" {
+	if bucket.State != "ready" || !state.ProductionDeploymentScope(bucket.Scope) || bucket.EnvironmentCloneSourceBucketID != "" {
 		return state.ErrNotFound
 	}
 	if err := requireInboxBucketRead(ctx, store, bucket, access.IssuerKeyID); err != nil {

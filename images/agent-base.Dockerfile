@@ -138,7 +138,8 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
 # run); these copies only serve containers started from the OCI image, such
 # as the image contract check.
 ENV DISABLE_AUTOUPDATER=1 \
-    USE_BUILTIN_RIPGREP=0
+    USE_BUILTIN_RIPGREP=0 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
 # ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
 # sessions, with legacy iptables (the guest kernel has no NFT_MASQ).

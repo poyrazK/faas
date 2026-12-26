@@ -404,3 +404,75 @@ func TestSandboxDesktopRunsActiveCapPerPlan(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261223230500 §6 — one call admits a session and its run together or
+// not at all, and the session is asked to close once the run ends.
+func TestCreateSandboxWithRun(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	a := sandboxAdmission(agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true})
+	req := api.SandboxDesktopRunRequest{Goal: "find the price", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5, View: api.SandboxBrowserRunViewText, Confirm: api.SandboxBrowserRunConfirmAsk}
+	const start = "https://shop.example.com/a"
+	held, heldRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	if err != nil || !held.Browser {
+		t.Fatalf("create = %+v, %v", held, err)
+	}
+	if run, err := s.GetSandboxDesktopRun(ctx, account, held.ID, heldRun); err != nil || run.StartURL != start || run.State != api.SandboxDesktopRunQueued {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	waiting, waitingRun, err := s.CreateSandboxWithRun(ctx, a, req, start, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := func() (n int) {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM sandbox_sessions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := sessions()
+	var busy *agents.SandboxDesktopRunsBusyError
+	if _, _, err := s.CreateSandboxWithRun(ctx, a, req, start, 2); !errors.As(err, &busy) || busy.Active != 2 {
+		t.Fatalf("a run past the cap = %v", err)
+	}
+	if after := sessions(); after != before {
+		t.Fatalf("a refused run left a session: %d, then %d", before, after)
+	}
+	if c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || !found || c.ID != heldRun || c.StartURL != start {
+		t.Fatalf("claim = %+v, %v, %v", c, found, err)
+	}
+
+	// A run in an open session never closes it.
+	open := admitSandbox(t, s, agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true})
+	openRun, _, err := s.CreateSandboxDesktopRun(ctx, account, open.ID, "k1", req, nil, 20, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready' WHERE id = ANY($1::text[]::uuid[])`, []string{held.ID, open.ID}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{held.ID, open.ID}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil || n != 0 {
+		t.Fatalf("closed %d sessions of active runs, %v", n, err)
+	}
+	for id, run := range map[string]string{held.ID: heldRun, open.ID: openRun, waiting.ID: waitingRun} {
+		if ok, err := s.CancelSandboxDesktopRun(ctx, account, id, run); err != nil || !ok {
+			t.Fatalf("cancel %s = %v, %v", run, ok, err)
+		}
+	}
+	if n, err := s.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil || n != 1 {
+		t.Fatalf("closed %d sessions of ended runs, %v; want the one-call run's", n, err)
+	}
+	// The sweep closes the one no replica holds, and asks nothing twice.
+	if closed, asked, err := s.CloseEndedRunSandboxSessions(ctx); err != nil || closed != 1 || asked != 0 {
+		t.Fatalf("sweep = %d closed, %d asked, %v", closed, asked, err)
+	}
+	for id, want := range map[string]string{held.ID: "ready true run_ended ", open.ID: "ready false  ", waiting.ID: "closed false  run_ended"} {
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT concat(state, ' ', CASE WHEN close_requested_at IS NULL THEN 'false' ELSE 'true' END, ' ',
+			close_reason_code, ' ', outcome_code) FROM sandbox_sessions WHERE id=$1::uuid`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("session %s = %q, %v; want %q", id, got, err, want)
+		}
+	}
+}

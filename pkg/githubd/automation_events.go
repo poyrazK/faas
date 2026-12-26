@@ -79,6 +79,10 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 	if !api.GitHubPullRequestEventAction(wire.Action) {
 		return api.GitHubPullRequestEvent{}, false, nil
 	}
+	return wire.event(), true, nil
+}
+
+func (wire gitHubPullRequestWire) event() api.GitHubPullRequestEvent {
 	pr := wire.PullRequest
 	event := api.GitHubPullRequestEvent{Action: wire.Action, InstallationID: wire.Installation.ID, Sender: wire.Sender.Login,
 		Repository: api.GitHubEventRepository{ID: wire.Repository.ID, FullName: wire.Repository.FullName, DefaultBranch: wire.Repository.DefaultBranch, Private: wire.Repository.Private},
@@ -100,7 +104,7 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 			event.PullRequest.Labels = append(event.PullRequest.Labels, name)
 		}
 	}
-	return event, true, nil
+	return event
 }
 
 // forwardPullRequest publishes a pull_request delivery as an automation

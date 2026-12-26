@@ -347,6 +347,10 @@ type SnapshotSpec struct {
 	// upload was handed ("" when it uploads whole).
 	memDeltaBase string
 	memDeltaUsed *string
+	// diskOnly captures the private drive alone (a sandbox filesystem
+	// pause, ADR-20261224185300): no memory, vmstate or backing is written.
+	// StorageKey still names the capture; its drive key derives from it.
+	diskOnly bool
 }
 
 // SnapshotInfo is the result of a snapshot create.

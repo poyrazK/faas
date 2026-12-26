@@ -103,12 +103,20 @@ with `sandbox_desktop_run_active`. Reads of the capture stay open.
 
 ### 6. One call (slice 3)
 
-`POST /v1/browser-runs` takes a run's body, a `start_url` and the session
-fields a run needs (`profile`, `egress_proxy`, `device`, `record`,
-`lifetime_s`). apid creates the session and the run in one transaction, and
-the session closes when the run ends. It answers the run, which names its
-session. The run row and its trace outlive the session for a day, so the
-caller can read the answer.
+`POST /v1/browser-runs` takes a run's body, a required `start_url` and the
+session fields a run needs, named as on `POST /v1/sandboxes`:
+`browser_profile`, `network` (mode `web`), `device`, `locale`, `timezone`,
+`request_rules`, `block_resource_types`, `record`, `lifetime_s` and `labels`.
+apid creates the session and the run in one transaction, so a run past the
+plan's cap leaves no session. The model is told to start at `start_url`.
+
+The session closes when the run ends, whatever its outcome: agentd asks for
+the close within about a second (outcome `run_ended`), and its sweep covers
+sessions no replica holds. The call answers the run, which names its session;
+the run is read and cancelled on that session's routes, also after the
+session closed. An `Idempotency-Key` replays the answer, and with another
+body is refused. The route is behind the `agents` capability, like creating a
+session, and `desktop_runs` owns it.
 
 ### 7. Limits
 
@@ -122,7 +130,8 @@ and `snapshot` may ask for up to `SandboxBrowseMaxChars`.
 
 `sandbox_desktop_runs` gains `view` and `confirm` (NULL on a desktop) and its
 help reason takes `payment`. `sandbox_actions` takes `browser_help_status`
-(kind CHECK v20). The table keeps its name.
+(kind CHECK v20). A one-call run sets `start_url` and `closes_session`. The
+table keeps its name.
 
 ### 9. Rollout
 

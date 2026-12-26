@@ -476,6 +476,26 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	return builds, err
 }
 
+const nodeBuildsSharedImage = `-- name: NodeBuildsSharedImage :one
+SELECT EXISTS (
+    SELECT 1 FROM shared_image_layers
+     WHERE id = $1::uuid AND builder_node = $2::text AND ready_at IS NULL
+) AS builds
+`
+
+type NodeBuildsSharedImageParams struct {
+	ID       pgtype.UUID
+	NodeName string
+}
+
+// The node reserved the shared image copy and has not published it.
+func (q *Queries) NodeBuildsSharedImage(ctx context.Context, db DBTX, arg NodeBuildsSharedImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsSharedImage, arg.ID, arg.NodeName)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
 const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
 SELECT EXISTS (
     SELECT 1 FROM deployment_image_preparations p

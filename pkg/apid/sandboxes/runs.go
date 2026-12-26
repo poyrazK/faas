@@ -25,6 +25,8 @@ import (
 type RunStore interface {
 	CreateSandboxDesktopRun(ctx context.Context, accountID, sessionID, key string, req api.SandboxDesktopRunRequest,
 		typed []agentstore.SandboxDesktopRunTypedCredential, maxRuns, maxActive int) (string, bool, error)
+	CreateSandboxWithRun(ctx context.Context, a agentstore.SandboxAdmission, req api.SandboxDesktopRunRequest, startURL string,
+		maxActive int) (agentstore.Sandbox, string, error)
 	GetSandboxDesktopRun(ctx context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error)
 	ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID string, limit int) ([]agentstore.SandboxDesktopRun, error)
 	SandboxDesktopRunSteps(ctx context.Context, runID string) ([]agentstore.SandboxDesktopRunStep, error)
@@ -303,7 +305,7 @@ func (h *Handler) CancelRun(w http.ResponseWriter, r *http.Request, acct state.A
 func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktopRunStep) api.SandboxDesktopRun {
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
-		Model: run.Model, View: run.View, Confirm: run.Confirm, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
+		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
 		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID}
 	if run.ErrorCode != "" {
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}

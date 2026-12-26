@@ -44,6 +44,11 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, prob)
 		return
 	}
+	var prob *api.Problem
+	if body.AllowedIPs, prob = h.allowedIPs(acct, body.AllowedIPs); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	sb, ok := h.executionSandbox(w, r, acct, "sandbox.port.expose")
 	if !ok {
 		return
@@ -64,7 +69,7 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	if h.Audit != nil {
 		h.Audit(r.Context(), "sandbox.port.exposed", acct.ID, map[string]any{"sandbox_id": r.PathValue("id"), "port": port.Port,
-			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort})
+			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort, "allowed_ips": len(port.AllowedIPs)})
 	}
 	h.writePort(w, acct, sb, http.StatusCreated, port)
 }
@@ -72,12 +77,12 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
 	idx := acct.Plan.PlanIndex()
 	if body.WantsTCP() {
-		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility,
+		return h.Store.ExposeSandboxTCPPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, body.AllowedIPs,
 			api.SandboxExposedPortsMax[idx], api.SandboxTCPPublicPortsMax[idx])
 	}
 	// tcp left out keeps a TCP port the port holds (the SDKs' expose
 	// helpers send none); only tcp: false gives it up.
-	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, api.SandboxExposedPortsMax[idx],
+	return h.Store.ExposeSandboxPort(r.Context(), acct.ID, r.PathValue("id"), body.Port, body.Visibility, body.AllowedIPs, api.SandboxExposedPortsMax[idx],
 		body.TCP != nil)
 }
 
@@ -230,7 +235,7 @@ func (h *Handler) previewsConfigured(w http.ResponseWriter) bool {
 }
 
 func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.SandboxPort {
-	out := api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt,
+	out := api.SandboxPort{Port: p.Port, Visibility: p.Visibility, CreatedAt: p.CreatedAt, AllowedIPs: p.AllowedIPs,
 		URL: "https://" + api.SandboxPreviewHost(p.Port, sandboxID, h.PreviewDomain)}
 	if p.TCPPublicPort != 0 && h.TCPHost != "" {
 		out.TCPPublicPort, out.TCPAddress = p.TCPPublicPort, net.JoinHostPort(h.TCPHost, strconv.Itoa(p.TCPPublicPort))

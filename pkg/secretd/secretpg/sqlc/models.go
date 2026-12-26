@@ -287,6 +287,12 @@ type SecretVerificationAudit struct {
 	VerifiedAt   pgtype.Timestamptz
 }
 
+type SharedImageLayer struct {
+	ID          pgtype.UUID
+	BuilderNode string
+	ReadyAt     pgtype.Timestamptz
+}
+
 type Snapshot struct {
 	ID              pgtype.UUID
 	DeploymentID    pgtype.UUID

@@ -348,3 +348,45 @@ Not chosen: one Check for the whole matrix. It would need a second record that
 aggregates runs, and hides which part to re-run.
 
 The migration is a contract change: it widens the runs' unique key.
+
+## Amendment 5 (2026-12-25): pipelines
+
+Stored workflows can chain up to 16 saved definitions (ADR-20261206154100), but only
+app events, schedules and manual starts run them, on the branches that the definitions
+name. A pull request could only run one job.
+
+**The trigger** gets an optional `workflow`: the name of a stored workflow in the app of
+the definition's `workflow` binding. The binding is the owner's existing consent for that
+app to run the definition, so a trigger needs one that names the trigger's repository. A
+trigger takes a workflow or a matrix, not both.
+
+**Runs.** The run's record, limits, worker, Re-run and switch stay. Instead of a job, the
+worker starts a workflow run through `workflowstart`, with the record's key as the
+idempotency key, and follows it. A workflow with any step that is not a sandbox stage is
+refused: a GitHub event must not call an app or run its code.
+
+- **The commit comes from the record.** The planner finds the GitHub run by the workflow
+  run's key and tests its commit in every stage that names a branch of that repository. The
+  source is kept in the locked plan. The workflow's input repeats it for readers only. A
+  workflow run whose GitHub run ended or started over fails, and never falls back to the
+  branch.
+- **One Check** for the pipeline, `Gregale / <definition> (pipeline <workflow>)`, with a
+  table of stages. Stages are not separate Checks: one that is never reached would block a
+  pull request that requires it.
+- **`changes` filters** compare a pull request with its merge base, not with the last
+  successful run. If all stages are filtered out, the Check passes with "Nothing to run".
+- **Baselines.** A pull request's run is no baseline for filters, comparisons or regression
+  gates. Its own gate compares with the branch's runs.
+- **Replacing** a run cancels its workflow run. The next commit starts when the last
+  stage's sandbox is gone, or after ten minutes. `supersession` does not apply.
+- **Caches and concurrency groups** of the stages are scoped as for a job (§6, amendment 2).
+- **No secrets** in any stage's definition, checked when the run is planned.
+- **A quota on concurrent workflow runs** makes the run wait, like a full session limit.
+
+Not chosen: building the chain into triggers. Pipelines already have handoffs, budgets,
+gates and retries, and a second chain would need them all again.
+
+A manual resume of an ended pipeline does not change its Check. Re-run does.
+
+The migration is a contract change: a running record may now have a workflow run and no
+job.

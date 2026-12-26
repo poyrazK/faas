@@ -98,6 +98,9 @@ type issueMetalHost struct {
 	ack    byte
 	events []issueMetalEvent
 	seen   chan struct{}
+	// spans, when set, takes every frame instead: the tracing tests share
+	// this receiver's vsock port.
+	spans func(instance string, codec byte, body []byte)
 }
 
 func (h *issueMetalHost) handle(instance string, conn net.Conn) (string, error) {
@@ -107,12 +110,21 @@ func (h *issueMetalHost) handle(instance string, conn net.Conn) (string, error) 
 		return "read", err
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n < 2 || n > api.IssueEventMaxBytes+1 {
+	limit := uint32(api.IssueEventMaxBytes + 1)
+	if h.spans != nil {
+		limit = api.TraceMaxFrameBytes + 1
+	}
+	if n < 2 || n > limit {
 		return "read", fmt.Errorf("frame of %d bytes", n)
 	}
 	frame := make([]byte, n)
 	if _, err := io.ReadFull(conn, frame); err != nil {
 		return "read", err
+	}
+	if h.spans != nil {
+		h.spans(instance, frame[0], frame[1:])
+		_, err := conn.Write([]byte{api.TraceAckAccepted})
+		return "write", err
 	}
 	event := issueMetalEvent{instance: instance, codec: frame[0]}
 	if err := json.Unmarshal(frame[1:], &event); err != nil {

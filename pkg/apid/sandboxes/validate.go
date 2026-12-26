@@ -200,7 +200,15 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))
 		}
 		seen[p.Port] = true
-		a.Ports = append(a.Ports, agentstore.SandboxPort{Port: p.Port, Visibility: p.Visibility})
+		port := agentstore.SandboxPort{Port: p.Port, Visibility: p.Visibility}
+		list, prob := h.allowedIPs(acct, p.AllowedIPs)
+		if prob != nil {
+			return prob
+		}
+		if list != nil {
+			port.AllowedIPs = *list
+		}
+		a.Ports = append(a.Ports, port)
 	}
 	return nil
 }
