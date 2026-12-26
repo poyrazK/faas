@@ -131,3 +131,35 @@ func TestResolveDeploymentKeepsWorkspaces(t *testing.T) {
 		t.Fatalf("problem %+v", prob)
 	}
 }
+
+// adr: 20261222164500 — amendment 9: a file sells its agent, and the block is
+// checked before anything is stored.
+func TestResolveDeploymentOffer(t *testing.T) {
+	const sold = agentsYAML + "    offer: { title: Triage, price_usd: 0.50, trial_runs: 2 }\n"
+	store, asked := &fakeStore{}, api.AgentOfferRequest{}
+	h := newHandler(store)
+	resolve := func(yaml string) *api.Problem {
+		_, prob := h.ResolveDeployment(context.Background(), state.Account{ID: "acct", Plan: api.PlanPro}, agentstore.DeployTarget{AppID: "app"}, manifestWithPrompt(t, yaml))
+		return prob
+	}
+	if prob := resolve(sold); prob == nil || !strings.Contains(prob.Detail, "agents.triage.offer") || store.declared != nil {
+		t.Fatalf("an offer where none can be made: %+v", prob)
+	}
+	h.CheckOffer = func(_ context.Context, _ state.Account, agent string, in api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		asked = in
+		return agentstore.OfferSpec{Title: agent + in.Title}, nil
+	}
+	if prob := resolve(sold); prob != nil || *asked.Pricing.PriceMillicents != 50_000 || asked.TrialRuns != 2 || store.declared[0].Spec.Offer.Title != "triageTriage" {
+		t.Fatalf("%+v, asked %+v", prob, asked)
+	}
+	if prob := resolve(agentsYAML); prob != nil || store.declared[0].Spec.Offer != nil {
+		t.Fatalf("an agent that is not sold: %+v, %+v", prob, store.declared[0].Spec.Offer)
+	}
+	h.CheckOffer = func(context.Context, state.Account, string, api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		return agentstore.OfferSpec{}, api.ErrValidation("no")
+	}
+	store.declared = nil
+	if prob := resolve(sold); prob == nil || store.declared != nil {
+		t.Fatalf("a refused offer was stored: %+v", prob)
+	}
+}

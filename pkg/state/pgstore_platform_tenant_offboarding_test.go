@@ -85,6 +85,17 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		accountID, created.Tenant.ID, neighbour.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Amendment 9: and its own webhook and files.
+	for _, tenantID := range []string{created.Tenant.ID, neighbour.ID} {
+		if _, err := store.PutCustomerAgentWebhook(ctx, accountID, tenantID, state.CustomerAgentWebhook{URL: "https://hooks.example/" + tenantID,
+			Events: []string{"platform_tenant.agent_run.finished"}}, []byte("sealed")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `insert into agent_customer_files (account_id, tenant_id, sha256, bytes, files, ready_at, expires_at)
+			values ($1::uuid, $2::uuid, encode(sha256($2::text::bytea), 'hex'), 1, '[{"name":"a"}]', now(), now() + interval '1 day')`, accountID, tenantID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	plan, err := store.PlanPlatformTenantOffboarding(ctx, accountID, created.Tenant.ID)
 	if err != nil {
@@ -116,6 +127,12 @@ func TestPgPlatformTenantOffboardingApplyRevokesAndPersistsReceipt(t *testing.T)
 		(select string_agg(tenant_id::text, ',') from agent_customer_schedules where account_id = $1::uuid)`, accountID).Scan(&emails, &schedules); err != nil ||
 		emails != neighbour.ID || schedules != neighbour.ID {
 		t.Fatalf("after offboarding, emails belong to %s and schedules to %s, want only %s, %v", emails, schedules, neighbour.ID, err)
+	}
+	var hooks, files string
+	if err := pool.QueryRow(ctx, `select (select string_agg(platform_tenant_id::text, ',') from app_webhooks where account_id = $1::uuid),
+		(select string_agg(tenant_id::text, ',') from agent_customer_files where account_id = $1::uuid and expires_at > now())`, accountID).Scan(&hooks, &files); err != nil ||
+		hooks != neighbour.ID || files != neighbour.ID {
+		t.Fatalf("after offboarding, webhooks belong to %s and kept files to %s, want only %s, %v", hooks, files, neighbour.ID, err)
 	}
 	tenant, err := store.GetPlatformTenant(ctx, accountID, created.Tenant.ID)
 	if err != nil || tenant.Status != state.PlatformTenantSuspended {

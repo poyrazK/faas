@@ -326,7 +326,7 @@ func TestCustomerWebhook(t *testing.T) {
 }
 
 func TestReleasedOffersAreApplied(t *testing.T) {
-	f := &fake{}
+	f := &fake{status: state.AccountActive}
 	f.stale = []agentstore.StaleOffer{{AccountID: "a", Agent: "broken", Offer: &agentstore.OfferSpec{}}, {AccountID: "a", Agent: "good", Offer: &agentstore.OfferSpec{}}, {AccountID: "a", Agent: "gone"}}
 	s := &agentoffers.Service{Host: f}
 	if n := s.ApplyReleasedOffers(context.Background()); n != 2 || !slices.Equal(f.applied, []string{"good", "gone"}) {
