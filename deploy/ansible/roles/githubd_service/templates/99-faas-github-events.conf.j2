@@ -1,0 +1,7 @@
+# Managed by Ansible (githubd_service). Local edits are overwritten.
+[Service]
+# ADR-20261223224611: GitHub Checks, pushes and re-runs of saved sandbox jobs.
+# control_plane_service renders the same switch for apid.
+Environment=FAAS_SANDBOX_JOB_PULL_REQUESTS={{ '1' if (faas_sandbox_job_pull_requests | default(false) | bool) else '0' }}
+# ADR-20261027090010 §9: forward pull_request deliveries to apid.
+Environment=FAAS_GITHUBD_AUTOMATION_EVENTS={{ '1' if (faas_githubd_automation_events | default(false) | bool) else '0' }}

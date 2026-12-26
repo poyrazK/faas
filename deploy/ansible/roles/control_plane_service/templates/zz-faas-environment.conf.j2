@@ -117,6 +117,9 @@ Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | defa
 Environment=FAAS_SANDBOX_JOB_SECRETS={{ '1' if (faas_sandbox_job_secrets | default(false) | bool) else '0' }}
 # Template-backed sandbox jobs (faas_sandbox_job_templates).
 Environment=FAAS_SANDBOX_JOB_TEMPLATES={{ '1' if (faas_sandbox_job_templates | default(false) | bool) else '0' }}
+# ADR-20261223224611: saved jobs started by GitHub. githubd_service renders the
+# same switch for githubd.
+Environment=FAAS_SANDBOX_JOB_PULL_REQUESTS={{ '1' if (faas_sandbox_job_pull_requests | default(false) | bool) else '0' }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image
