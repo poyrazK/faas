@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,12 +36,12 @@ func TestPipelineAlertConfigReloadsFileAndStopsWhenDisabled(t *testing.T) {
 	}
 	write("[data_pipelines]\nenabled=false\n")
 	now = now.Add(api.DataPipelineAlertWorkerInterval)
-	if _, err = cache.current(); err == nil {
+	if _, err = cache.current(); !errors.Is(err, datapipeline.ErrAlertsDisabled) {
 		t.Fatal("disabled config kept the previous scope")
 	}
 	write("[data_pipelines\n")
 	now = now.Add(api.DataPipelineAlertWorkerInterval)
-	if _, err = cache.current(); err == nil {
+	if _, err = cache.current(); err == nil || errors.Is(err, datapipeline.ErrAlertsDisabled) {
 		t.Fatal("malformed config kept the previous scope")
 	}
 }
