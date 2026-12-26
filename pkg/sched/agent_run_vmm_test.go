@@ -244,6 +244,7 @@ func TestVMMClientRunAgentRelaysCheckpoints(t *testing.T) {
 	} {
 		fake := &agentRunVmmd{output: "log", steps: tc.steps, result: agentrunproto.Result{Status: agentrunproto.StatusFailed}}
 		req := agentRunRequest()
+		req.KeepWorkspace = &agentrunproto.KeepWorkspace{MaxBytes: 1 << 10, MaxExtractedBytes: 1 << 10, MaxEntries: 1, HomePaths: []string{".codex/sessions"}}
 		req.Checkpoints = tc.asked
 		var got [][2]string
 		result, err := agentRunClient(t, fake).RunAgent(context.Background(), sched.AgentRunSpec{Plan: api.PlanPro}, req, sched.AgentRunHooks{
