@@ -275,3 +275,47 @@ func TestClaimedSchemaIsCompact(t *testing.T) {
 		}
 	}, agents.Finish{State: agents.StateFailed})
 }
+
+// A run that succeeded and left nothing says so, in its state and in its
+// webhook. One that left a result or a file, or did not succeed, does not.
+func TestRunWithoutAResultSaysSo(t *testing.T) {
+	pool, s := deliveryFixture(t)
+	agentWith(t, s, "quiet")
+	for name, tc := range map[string]struct {
+		finish agents.Finish
+		want   bool
+	}{
+		"nothing":        {agents.Finish{State: agents.StateSucceeded, LogTail: "All done."}, true},
+		"empty result":   {agents.Finish{State: agents.StateSucceeded, Result: json.RawMessage(`{}`)}, false},
+		"a file":         {agents.Finish{State: agents.StateSucceeded, Files: []agents.OutputFile{{Name: "a.txt", Size: 1, SHA256: "x"}}}, false},
+		"did not finish": {agents.Finish{State: agents.StateFailed}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := endRun(t, s, agents.Admission{Agent: "quiet"}, nil, tc.finish)
+			if run.NoResult != tc.want {
+				t.Errorf("no result %v, want %v", run.NoResult, tc.want)
+			}
+			var body []byte
+			if err := pool.QueryRow(context.Background(), `SELECT payload FROM app_webhook_deliveries WHERE source_event_id=$1`, run.ID).Scan(&body); err != nil {
+				t.Fatal(err)
+			}
+			var payload api.AgentRunFinishedWebhookPayload
+			if err := json.Unmarshal(body, &payload); err != nil || payload.NoResult != tc.want {
+				t.Errorf("webhook %s %v, want no_result %v", body, err, tc.want)
+			}
+		})
+	}
+	page, err := s.Runs(context.Background(), account, agents.RunFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := 0
+	for _, run := range page {
+		if run.NoResult {
+			marked++
+		}
+	}
+	if marked != 1 {
+		t.Errorf("%d listed runs without a result, want 1", marked)
+	}
+}
