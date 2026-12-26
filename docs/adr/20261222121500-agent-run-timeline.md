@@ -160,3 +160,10 @@ know. outboundd alone writes them.
 Rejected: events from guest-init (it sees processes, not the harness's tools,
 and would need a release of every node), and hooks inside each harness (they
 differ, and an image of the customer's own has none).
+
+5. **A run is one OpenTelemetry trace.** `pkg/agenttrace` builds spans from the
+   run and its timeline, with the GenAI conventions' names. The trace ID is the
+   run's UUID and span IDs are digests of the step, so nothing new is stored and
+   an export can be repeated. `gregale agent run trace --otlp` prints it as
+   OTLP/JSON. Sending finished runs to a customer's backend by itself needs a
+   destination, its credentials and platform egress, and is not decided here.

@@ -7561,9 +7561,10 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{
 						{Name: "follow", Short: "keep printing until the run ends", Bool: true},
 						{Name: "content", Short: "also print what each step read and wrote", Bool: true},
+						{Name: "otlp", Short: "print a finished run as an OpenTelemetry trace (OTLP/JSON)", Bool: true},
 						{Name: "json", Short: "Print the run and its events as JSON; with --follow, once the run has ended", Bool: true},
 					},
-					Examples: []string{"gregale agent run trace run_0123", "gregale agent run trace run_0123 --follow", "gregale agent run trace run_0123 --content"}},
+					Examples: []string{"gregale agent run trace run_0123", "gregale agent run trace run_0123 --follow", "gregale agent run trace run_0123 --content", "gregale agent run trace run_0123 --otlp > trace.json"}},
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},
 					Notes:    []string{"ARGUMENTS is the agent's own summary of the call, shortened to one line; --json prints it whole with the SHA-256 of the exact arguments."},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

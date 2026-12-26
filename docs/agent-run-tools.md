@@ -165,6 +165,17 @@ gregale agent run get "$RUN_ID"               # outcome, spend and calls
 gregale agent run trace "$RUN_ID" --follow    # every step, until the run ends
 ```
 
+To see a finished run in your own tracing tool, export it as one OpenTelemetry
+trace. Its trace ID is the run ID without dashes, and exporting twice gives the
+same spans:
+
+```bash
+gregale agent run trace "$RUN_ID" --otlp |
+  curl -H "Content-Type: application/json" --data-binary @- "$OTLP_ENDPOINT/v1/traces"
+```
+
+The export has names, times, tokens and cost, and no recorded content.
+
 Agents read it over MCP with `gregale_list_agent_runs` and
 `gregale_get_agent_run_trace`, in the opt-in `sandbox` toolset.
 

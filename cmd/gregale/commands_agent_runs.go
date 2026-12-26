@@ -17,13 +17,14 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttrace"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
 	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--state STATE] [--tenant TENANT_ID] [--limit N] [--before RUN_ID] [--json]"
 	agentRunGetUsage   = "usage: gregale agent run get <run-id> [--json]"
-	agentRunTraceUsage = "usage: gregale agent run trace <run-id> [--follow] [--content] [--json]"
+	agentRunTraceUsage = "usage: gregale agent run trace <run-id> [--follow] [--content] [--otlp] [--json]"
 )
 
 // agentRunTracePoll is how often --follow reads new events.
@@ -160,10 +161,11 @@ func cmdAgentRunTrace(args []string) int {
 	fs := newFlagSet("agents runs trace", flag.ContinueOnError)
 	follow := fs.Bool("follow", false, "keep printing until the run ends")
 	content := fs.Bool("content", false, "also print what each step read and wrote")
+	otlp := fs.Bool("otlp", false, "print the run as an OpenTelemetry trace")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || fs.Arg(0) == "" {
+	if fs.NArg() != 1 || fs.Arg(0) == "" || (*otlp && *content) {
 		PrintUsage(os.Stderr, agentRunTraceUsage, "agents")
 		return 1
 	}
@@ -175,7 +177,7 @@ func cmdAgentRunTrace(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	trace := agentRunTrace{Events: []api.AgentRunEvent{}}
-	if err := readAgentRunTrace(ctx, client, id, *follow, *content, &trace); err != nil {
+	if err := readAgentRunTrace(ctx, client, id, *follow, *content, *otlp || jsonOutput, &trace); err != nil {
 		if ctx.Err() != nil {
 			return 130
 		}
@@ -184,6 +186,9 @@ func cmdAgentRunTrace(args []string) int {
 	// Read last, so that the totals include every event above.
 	if trace.Run, err = client.GetAgentRun(ctx, id); err != nil {
 		return printErr("Could not read the run", err)
+	}
+	if *otlp {
+		return printAgentRunOTLP(trace)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(trace))
@@ -208,9 +213,27 @@ func cmdAgentRunTrace(args []string) int {
 	return 0
 }
 
+// printAgentRunOTLP prints the body of an OTLP/HTTP trace export. A run that
+// goes on would be exported with steps missing, so it is refused.
+func printAgentRunOTLP(trace agentRunTrace) int {
+	if !trace.Finished {
+		return printErr("Could not export the trace", errors.New("the run has not ended; add --follow to wait for it"))
+	}
+	spans := agenttrace.Build(trace.Run, trace.Events)
+	if len(spans) == 0 {
+		return printErr("Could not export the trace", errors.New("the run's ID is not a trace ID"))
+	}
+	raw, err := agenttrace.OTLP(trace.Run.Agent, spans)
+	if err != nil {
+		return printErr("Could not export the trace", err)
+	}
+	_, err = fmt.Fprintln(osStdout, string(raw))
+	return jsonOut(err)
+}
+
 // readAgentRunTrace reads the timeline into trace, printing each event as it
-// arrives unless the output is JSON. With follow it goes on until the run ends.
-func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, content bool, trace *agentRunTrace) error {
+// arrives unless quiet. With follow it goes on until the run ends.
+func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, content, quiet bool, trace *agentRunTrace) error {
 	after, steps := int64(0), agentRunSteps{}
 	for {
 		page, err := client.ListAgentRunEvents(ctx, id, after)
@@ -219,7 +242,7 @@ func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, c
 		}
 		for _, e := range page.Items {
 			trace.Events = append(trace.Events, e)
-			if !jsonOutput {
+			if !quiet {
 				steps.print(osStdout, e)
 				printAgentRunEvent(osStdout, id, e)
 			}

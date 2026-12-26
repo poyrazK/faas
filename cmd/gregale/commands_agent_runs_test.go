@@ -18,7 +18,7 @@ func serveAgentRuns(t *testing.T) map[string]int {
 	t.Helper()
 	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	started, finished := at.Add(time.Second), at.Add(63500*time.Millisecond)
-	run := api.AgentRun{ID: "run-1", Agent: "triage", AgentVersion: 3, Trigger: "api", State: "failed", Attempt: 1, QueuedAt: at, StartedAt: &started, FinishedAt: &finished,
+	run := api.AgentRun{ID: "7f9c2ba4-0000-4000-8000-000000000001", Agent: "triage", AgentVersion: 3, Trigger: "api", State: "failed", Attempt: 1, QueuedAt: at, StartedAt: &started, FinishedAt: &finished,
 		Outcome: &api.AgentRunOutcome{Code: "harness_failed", Message: "exit 1\x1b[31m"},
 		Usage:   &api.AgentRunUsage{ModelSpendMillicents: 150_000, ModelBudgetMillicents: 1_000_000, ModelCalls: 2, ToolCalls: 1}}
 	answer := "I will search\x1b]52;c;evil\x07\nthen fix it\n"
@@ -28,10 +28,10 @@ func serveAgentRuns(t *testing.T) map[string]int {
 		var out any
 		switch r.URL.Path {
 		case "/v1/agent-runs":
-			out = api.AgentRunList{Items: []api.AgentRun{run}, NextBefore: "run-1"}
-		case "/v1/agent-runs/run-1":
+			out = api.AgentRunList{Items: []api.AgentRun{run}, NextBefore: "7f9c2ba4-0000-4000-8000-000000000001"}
+		case "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001":
 			out = run
-		case "/v1/agent-runs/run-1/events":
+		case "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events":
 			if r.URL.Query().Get("after") == "0" {
 				out = api.AgentRunEventList{NextAfter: 2, Items: []api.AgentRunEvent{
 					{Seq: 1, Type: api.AgentRunEventState, At: at, Data: json.RawMessage(`{"state":"queued"}`)},
@@ -44,7 +44,7 @@ func serveAgentRuns(t *testing.T) map[string]int {
 						Data: json.RawMessage(`{"model":"claude","outcome":"ok","cached":true,"duration_ms":1000,"tool_results":[{"id":"t1"},{"id":"t2","error":true},{"id":"unknown"}]}`)},
 					{Seq: 6, Type: api.AgentRunEventState, At: finished, Data: json.RawMessage(`{"state":"failed"}`)}}}
 			}
-		case "/v1/agent-runs/run-1/events/2/content":
+		case "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events/2/content":
 			out = api.AgentRunEventContent{Seq: 2, Type: api.AgentRunEventModelCall, Output: &answer, OutputTruncated: true}
 		default: // event 3's content has expired
 			w.Header().Set("Content-Type", "application/problem+json")
@@ -80,18 +80,18 @@ func TestAgentRunReads(t *testing.T) {
 		requests []string
 	}{
 		{name: "list", args: []string{"agent", "run", "list", "--agent", "triage", "--state", "failed", "--limit", "5"},
-			want:     []string{"run-1", "triage", "harness_failed", "1m2.5s", "--before run-1"},
+			want:     []string{"7f9c2ba4-0000-4000-8000-000000000001", "triage", "harness_failed", "1m2.5s", "--before 7f9c2ba4-0000-4000-8000-000000000001"},
 			requests: []string{"/v1/agent-runs?agent=triage&limit=5&state=failed"}},
 		{name: "list without filters", args: []string{"agents", "runs", "list"}, requests: []string{"/v1/agent-runs"}},
-		{name: "get", args: []string{"agent", "run", "get", "run-1"},
-			want: []string{"triage version 3", "harness_failed exit 1", "USD 1.50 of USD 10.00", "agent run trace run-1"}, not: []string{"\x1b"}},
-		{name: "trace reads every page", args: []string{"agent", "run", "trace", "run-1"},
+		{name: "get", args: []string{"agent", "run", "get", "7f9c2ba4-0000-4000-8000-000000000001"},
+			want: []string{"triage version 3", "harness_failed exit 1", "USD 1.50 of USD 10.00", "agent run trace 7f9c2ba4-0000-4000-8000-000000000001"}, not: []string{"\x1b"}},
+		{name: "trace reads every page", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001"},
 			want:     []string{"queued", "model claude ok: 10 in, 5 out, USD 1.50 (900 ms)", "harness tool Bash ran (at most 4000 ms)", "harness tool Edit failed", "from the response cache", "tool web_fetch ok (12 ms)", "7 event(s) are missing", "harness_failed"},
 			not:      []string{"I will search", "has not ended"},
-			requests: []string{"/v1/agent-runs/run-1/events?limit=100&after=0", "/v1/agent-runs/run-1/events?limit=100&after=2"}},
-		{name: "trace with content", args: []string{"agent", "run", "trace", "run-1", "--content"},
+			requests: []string{"/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events?limit=100&after=0", "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/events?limit=100&after=2"}},
+		{name: "trace with content", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001", "--content"},
 			want: []string{"out | I will search", "then fix it", "(shortened)"}, not: []string{"\x1b", "\x07", "No recorded content"}},
-		{name: "follow stops at the end", args: []string{"agent", "run", "trace", "run-1", "--follow"}, want: []string{"tool web_fetch"}},
+		{name: "follow stops at the end", args: []string{"agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001", "--follow"}, want: []string{"tool web_fetch"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,7 +121,7 @@ func TestAgentRunReads(t *testing.T) {
 
 func TestAgentRunTraceJSON(t *testing.T) {
 	serveAgentRuns(t)
-	code, out := runAgentRuns(t, "agent", "run", "trace", "run-1", "--content", "--json")
+	code, out := runAgentRuns(t, "agent", "run", "trace", "7f9c2ba4-0000-4000-8000-000000000001", "--content", "--json")
 	var trace struct {
 		Run      api.AgentRun                       `json:"run"`
 		Events   []api.AgentRunEvent                `json:"events"`
@@ -132,7 +132,24 @@ func TestAgentRunTraceJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &trace); code != 0 || err != nil {
 		t.Fatalf("exit %d, %v:\n%s", code, err, out)
 	}
-	if trace.Run.ID != "run-1" || len(trace.Events) != 5 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
+	if trace.Run.ID != "7f9c2ba4-0000-4000-8000-000000000001" || len(trace.Events) != 5 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
 		t.Fatalf("trace = %+v", trace)
+	}
+}
+
+func TestAgentRunTraceOTLP(t *testing.T) {
+	serveAgentRuns(t)
+	const id = "7f9c2ba4-0000-4000-8000-000000000001"
+	code, out := runAgentRuns(t, "agent", "run", "trace", id, "--otlp")
+	if code != 0 || !json.Valid([]byte(out)) {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{`"traceId":"7f9c2ba4000040008000000000000001"`, `"name":"invoke_agent triage"`, `"name":"execute_tool Bash"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("trace lacks %s:\n%s", want, out)
+		}
+	}
+	if code, _ := runAgentRuns(t, "agent", "run", "trace", id, "--otlp", "--content"); code == 0 {
+		t.Error("--otlp accepted --content, which it cannot export")
 	}
 }
