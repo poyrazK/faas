@@ -57,6 +57,7 @@ An agent on the Gregale MCP server uses `gregale_start_sandbox_browser_run`.
 | `browser_profile` | Starts signed in from a saved browser profile. |
 | `credentials` | Logins the run may type but never sees. |
 | `record` | Records the session. |
+| `signed_requests` | Signs the browser's requests as Gregale's (paid plans). See [Sign the browser's requests](#sign-the-browsers-requests). |
 
 A payment always goes to a person, whatever `confirm` says.
 
@@ -90,11 +91,84 @@ gregale sandbox browser runs cancel <sandbox-id> <run-id>
 A run ends `succeeded`, `failed` or `cancelled`, and its session closes with
 it. You can still read the run afterwards.
 
+## Repeat a run without the model
+
+A run that succeeded can be saved as a recipe. A recipe plays the saved steps
+again, which is faster and calls the model only for the answer.
+
+```sh
+gregale sandbox browser recipes save mug-price <sandbox-id> <run-id> --input colour=blue
+gregale sandbox browser run --recipe mug-price --input colour=red
+```
+
+Name each value that changes from run to run with `--input`, exactly as the
+saved run typed or opened it. A run of the recipe then gives its own value for
+each name.
+
+- Only a run in the `text` view saves.
+- The recipe has its own page, goal, schema and `confirm`, so leave them out.
+- When a step no longer fits the page, the model takes over from there. The
+  run's `recipe` says at which step and why.
+- `--skip-answer` ends after the last step, with no model call. Nothing then
+  checks the result.
+- A recipe that signs in needs a `--type-credential` of the same name.
+
+`recipes list`, `get` and `rm` manage them. `recipes save --replace` saves over
+one.
+
+## Run a list
+
+A batch starts one run for each object of `--inputs`. The values fill a
+recipe's inputs or, without a recipe, `{{name}}` in the goal and the page:
+
+```sh
+gregale sandbox browser batches create "https://shop.example.com/p/{{sku}}" \
+  --goal "Read the price of {{sku}}" --inputs '[{"sku":"41"},{"sku":"77"}]' \
+  --integration <integration-id> --model claude-sonnet-5-5
+gregale sandbox browser batches get <batch-id>
+```
+
+`--inputs` also takes `@FILE`. Runs over your plan's active-run limit wait for
+a place, up to a day. `batches cancel` ends the waiting and the active ones. A
+finished batch is kept for 30 days.
+
+## Run at set times
+
+```sh
+gregale sandbox browser schedules set morning-price --recipe mug-price --input colour=blue \
+  --cron "0 9 * * 1-5" --timezone Europe/Istanbul
+gregale sandbox browser batches list --schedule morning-price
+```
+
+A schedule runs at most 12 times an hour. It skips a time while its last run is
+still active. `schedules list` shows the next run and why the last due one did
+not start. `schedules set` with `--paused` stops it without deleting it.
+
+Batches and schedules are stored, so their logins come from a secret group, not
+from `--type-credential-value`. They need an API key or your own sign-in, and
+stop when that key is revoked.
+
+From the API, these are `/v1/browser-recipes`, `/v1/browser-run-batches` and
+`/v1/browser-run-schedules`. In TypeScript, use `client.browserRuns.recipes`,
+`.batches` and `.schedules`.
+
+## Sign the browser's requests
+
+Some sites turn automated browsers away but let known agents in. With
+`--signed-requests` the browser signs its HTTPS requests to the page's own site
+with Gregale's key (Web Bot Auth), so a site that checks can tell who is asking.
+It proves the browser is Gregale's. It does not make a site accept it, and it
+does not solve a CAPTCHA. When a signature cannot be made in time, the request
+goes out unsigned.
+
 ## Limits
 
 | Limit | Hobby | Pro | Scale |
 |---|---:|---:|---:|
 | Active runs per account, browsers and desktops together | 2 | 5 | 20 |
+| Recipes | 10 | 50 | 200 |
+| Schedules | 2 | 20 | 100 |
+| Runs of batches waiting for a place | 50 | 500 | 2,000 |
 
 A run waiting for a person counts as active. One run over the limit answers 429
 `agent_limit`; wait for a run to end, or cancel one.

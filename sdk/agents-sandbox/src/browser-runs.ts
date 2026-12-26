@@ -18,7 +18,22 @@ export interface GregaleBrowserRunCredential {
   totp?: boolean;
 }
 
-export interface GregaleBrowserRunOptions {
+/** What every browser run takes, whether it has a goal or repeats a recipe. */
+export interface GregaleBrowserRunSession {
+  /** Model turns the run may take, 1-100 (default 40, more for a long recipe). */
+  maxSteps?: number;
+  /** Start signed in from a saved browser profile. */
+  browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  credentials?: GregaleBrowserRunCredential[];
+  record?: boolean;
+  /** Sign the browser's requests as Gregale's, for sites that let known agents in (paid plans). */
+  signedRequests?: boolean;
+  lifetimeS?: number;
+  labels?: Record<string, string>;
+}
+
+/** A run that works a page towards a goal. */
+export interface GregaleBrowserGoalRunOptions extends GregaleBrowserRunSession {
   /** The page the run starts at. */
   startUrl: string;
   /** What the run is to get done on the site, in words. */
@@ -32,38 +47,287 @@ export interface GregaleBrowserRunOptions {
   confirm?: 'ask' | 'never';
   /** The answer's JSON Schema; the run answers text without it. */
   schema?: Record<string, unknown>;
-  /** Model turns the run may take, 1-100 (default 40). */
-  maxSteps?: number;
-  /** Start signed in from a saved browser profile. */
-  browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
-  credentials?: GregaleBrowserRunCredential[];
-  record?: boolean;
-  lifetimeS?: number;
-  labels?: Record<string, string>;
+}
+
+/**
+ * A run that repeats a saved recipe without the model, which takes over when
+ * a step no longer fits the page (ADR-20261226090000). The recipe has its own
+ * page, goal, schema and rule.
+ */
+export interface GregaleBrowserRecipeRunOptions extends GregaleBrowserRunSession {
+  recipe: string;
+  /** A value for each of the recipe's inputs. */
+  inputs?: Record<string, string>;
+  /** End after the last step, with no answer and no model call. */
+  skipAnswer?: boolean;
+  /** Default: the saved run's. */
+  integrationId?: string;
+  /** Default: the saved run's. */
+  model?: string;
+}
+
+export type GregaleBrowserRunOptions = GregaleBrowserGoalRunOptions | GregaleBrowserRecipeRunOptions;
+
+function runWire(options: GregaleBrowserRunOptions): Record<string, unknown> {
+  const own =
+    'recipe' in options
+      ? { recipe: options.recipe, inputs: options.inputs, skip_answer: options.skipAnswer }
+      : { start_url: options.startUrl, goal: options.goal, view: options.view, confirm: options.confirm, schema: options.schema };
+  return {
+    ...own,
+    integration_id: options.integrationId,
+    model: options.model,
+    max_steps: options.maxSteps,
+    browser_profile: options.browserProfile,
+    credentials: options.credentials?.map((c) => ({ use: 'type', ...c })),
+    record: options.record,
+    signed_requests: options.signedRequests,
+    lifetime_s: options.lifetimeS,
+    labels: options.labels,
+  };
+}
+
+/** A saved run to repeat (ADR-20261226090000). */
+export interface GregaleBrowserRecipe {
+  name: string;
+  revision: number;
+  goal: string;
+  startUrl?: string;
+  integrationId: string;
+  model: string;
+  /** The inputs a run of it takes. */
+  inputs: string[];
+  stepCount: number;
+  /** The typed credentials a run of it needs, by name. */
+  credentials: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+type RecipeView = {
+  name: string;
+  revision: number;
+  goal: string;
+  start_url?: string;
+  integration_id: string;
+  model: string;
+  inputs: string[];
+  step_count: number;
+  credentials?: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+function recipeOf(v: RecipeView): GregaleBrowserRecipe {
+  return {
+    name: v.name,
+    revision: v.revision,
+    goal: v.goal,
+    ...(v.start_url ? { startUrl: v.start_url } : {}),
+    integrationId: v.integration_id,
+    model: v.model,
+    inputs: v.inputs,
+    stepCount: v.step_count,
+    credentials: v.credentials ?? [],
+    createdAt: v.created_at,
+    updatedAt: v.updated_at,
+  };
+}
+
+/** The account's browser recipes. */
+export class BrowserRecipes {
+  constructor(readonly api: SandboxApi) {}
+
+  /**
+   * Saves a succeeded run. `inputs` names the values that change from run to
+   * run, each exactly as the saved run typed or opened it.
+   */
+  async save(
+    name: string,
+    run: Pick<GregaleDesktopRun, 'id' | 'sandboxId'>,
+    options: { inputs?: Record<string, string>; replace?: boolean } = {},
+  ): Promise<GregaleBrowserRecipe> {
+    const json = { name, sandbox_id: run.sandboxId, run_id: run.id, inputs: options.inputs, replace: options.replace };
+    return recipeOf(await this.api.control<RecipeView>('POST', '/v1/browser-recipes', { json }));
+  }
+
+  async list(): Promise<GregaleBrowserRecipe[]> {
+    return (await this.api.control<{ recipes: RecipeView[] }>('GET', '/v1/browser-recipes')).recipes.map(recipeOf);
+  }
+
+  async delete(name: string): Promise<void> {
+    await this.api.control('DELETE', `/v1/browser-recipes/${encodeURIComponent(name)}`);
+  }
+}
+
+/** One browser run for each of a list of inputs (ADR-20261226110000). */
+export interface GregaleBrowserBatch {
+  id: string;
+  /** `finished` once no run waits or is active. */
+  state: 'active' | 'finished';
+  /** The schedule that started it. */
+  schedule?: string;
+  runs: { waiting: number; active: number; succeeded: number; failed: number; cancelled: number };
+  createdAt: string;
+  /** Each run with its result; not in a list. */
+  items: GregaleBrowserBatchItem[];
+}
+
+export interface GregaleBrowserBatchItem {
+  /** Its place in the inputs, from 1. */
+  n: number;
+  inputs: Record<string, string>;
+  state: 'waiting' | GregaleDesktopRun['state'];
+  sandboxId?: string;
+  runId?: string;
+  answer?: string;
+  data?: unknown;
+  error?: { code: string; detail: string };
+}
+
+type BatchView = {
+  id: string;
+  state: 'active' | 'finished';
+  schedule?: string;
+  runs: GregaleBrowserBatch['runs'];
+  created_at: string;
+  next_after?: number;
+  items?: {
+    n: number;
+    inputs: Record<string, string>;
+    state: GregaleBrowserBatchItem['state'];
+    sandbox_id?: string;
+    run_id?: string;
+    answer?: string;
+    data?: unknown;
+    error?: { code: string; detail: string };
+  }[];
+};
+
+function batchOf(v: BatchView): GregaleBrowserBatch {
+  return {
+    id: v.id,
+    state: v.state,
+    ...(v.schedule ? { schedule: v.schedule } : {}),
+    runs: v.runs,
+    createdAt: v.created_at,
+    items: (v.items ?? []).map((i) => ({
+      n: i.n,
+      inputs: i.inputs,
+      state: i.state,
+      ...(i.sandbox_id ? { sandboxId: i.sandbox_id } : {}),
+      ...(i.run_id ? { runId: i.run_id } : {}),
+      ...(i.answer !== undefined ? { answer: i.answer } : {}),
+      ...(i.data !== undefined ? { data: i.data } : {}),
+      ...(i.error ? { error: i.error } : {}),
+    })),
+  };
+}
+
+/** The account's batches of browser runs. */
+export class BrowserBatches {
+  constructor(readonly api: SandboxApi) {}
+
+  /**
+   * Starts a run for each object of `inputs`: the recipe's inputs or, without
+   * one, `{{name}}` in the goal and startUrl.
+   */
+  async create(run: GregaleBrowserRunOptions, inputs: Record<string, string>[]): Promise<GregaleBrowserBatch> {
+    return batchOf(await this.api.control<BatchView>('POST', '/v1/browser-run-batches', { json: { run: runWire(run), inputs } }));
+  }
+
+  /** The newest batches; `schedule` keeps the ones it started. */
+  async list(options: { schedule?: string } = {}): Promise<GregaleBrowserBatch[]> {
+    const query = { schedule: options.schedule };
+    return (await this.api.control<{ batches: BatchView[] }>('GET', '/v1/browser-run-batches', { query })).batches.map(batchOf);
+  }
+
+  /** A batch with all its items. */
+  async get(id: string): Promise<GregaleBrowserBatch> {
+    const path = `/v1/browser-run-batches/${encodeURIComponent(id)}`;
+    let page = await this.api.control<BatchView>('GET', path);
+    const items = page.items ?? [];
+    while (page.next_after) {
+      page = await this.api.control<BatchView>('GET', path, { query: { after: page.next_after } });
+      items.push(...(page.items ?? []));
+    }
+    return batchOf({ ...page, items });
+  }
+
+  /** Cancels the waiting and active runs. */
+  async cancel(id: string): Promise<GregaleBrowserBatch> {
+    return batchOf(await this.api.control<BatchView>('POST', `/v1/browser-run-batches/${encodeURIComponent(id)}/cancel`));
+  }
+}
+
+/** A browser run at set times (ADR-20261226110000 §2). */
+export interface GregaleBrowserSchedule {
+  name: string;
+  cron: string;
+  timezone: string;
+  paused: boolean;
+  nextRunAt?: string;
+  /** Why the last due run did not start. */
+  lastError?: string;
+}
+
+type ScheduleView = { name: string; cron: string; timezone: string; paused: boolean; next_run_at?: string; last_error?: string };
+
+function scheduleOf(v: ScheduleView): GregaleBrowserSchedule {
+  return {
+    name: v.name,
+    cron: v.cron,
+    timezone: v.timezone,
+    paused: v.paused,
+    ...(v.next_run_at ? { nextRunAt: v.next_run_at } : {}),
+    ...(v.last_error ? { lastError: v.last_error } : {}),
+  };
+}
+
+/** The account's schedules of browser runs. */
+export class BrowserSchedules {
+  constructor(readonly api: SandboxApi) {}
+
+  /** Creates the schedule or replaces the one with this name. */
+  async set(
+    name: string,
+    options: { cron: string; timezone?: string; paused?: boolean; run: GregaleBrowserRunOptions },
+  ): Promise<GregaleBrowserSchedule> {
+    const json = { cron: options.cron, timezone: options.timezone, paused: options.paused, run: runWire(options.run) };
+    return scheduleOf(await this.api.control<ScheduleView>('PUT', `/v1/browser-run-schedules/${encodeURIComponent(name)}`, { json }));
+  }
+
+  async list(): Promise<GregaleBrowserSchedule[]> {
+    return (await this.api.control<{ schedules: ScheduleView[] }>('GET', '/v1/browser-run-schedules')).schedules.map(scheduleOf);
+  }
+
+  async delete(name: string): Promise<void> {
+    await this.api.control('DELETE', `/v1/browser-run-schedules/${encodeURIComponent(name)}`);
+  }
 }
 
 /** The account's browser runs; GregaleSandboxClient wraps them. */
 export class BrowserRuns {
   constructor(readonly api: SandboxApi) {}
 
+  /** Saved runs to repeat without the model. */
+  get recipes(): BrowserRecipes {
+    return new BrowserRecipes(this.api);
+  }
+
+  /** A run for each of a list of inputs. */
+  get batches(): BrowserBatches {
+    return new BrowserBatches(this.api);
+  }
+
+  /** Runs at set times. */
+  get schedules(): BrowserSchedules {
+    return new BrowserSchedules(this.api);
+  }
+
   /** Opens the session and queues the run. */
   async start(options: GregaleBrowserRunOptions): Promise<GregaleDesktopRun> {
-    const json = {
-      start_url: options.startUrl,
-      goal: options.goal,
-      integration_id: options.integrationId,
-      model: options.model,
-      view: options.view,
-      confirm: options.confirm,
-      schema: options.schema,
-      max_steps: options.maxSteps,
-      browser_profile: options.browserProfile,
-      credentials: options.credentials?.map((c) => ({ use: 'type', ...c })),
-      record: options.record,
-      lifetime_s: options.lifetimeS,
-      labels: options.labels,
-    };
-    return runOf(await this.api.control<RunView>('POST', '/v1/browser-runs', { json }));
+    return runOf(await this.api.control<RunView>('POST', '/v1/browser-runs', { json: runWire(options) }));
   }
 
   /** The runs of one session, to read or cancel a run by the session it names. */
