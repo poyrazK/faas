@@ -49,6 +49,7 @@ const credentialStatusSQL = `select 'api_keys.key_sha256' as col, case when octe
 	union all select 'issue_slack_oauth_flows.state_hash' as col, case when length(state_hash) = 66 then ('x' || substr(state_hash, 1, 2))::bit(8)::int else -1 end as kid, count(*) as n from issue_slack_oauth_flows where state_hash is not null group by 2
 	union all select 'issue_tracker_linear_oauth_flows.state_hash' as col, case when length(state_hash) = 66 then ('x' || substr(state_hash, 1, 2))::bit(8)::int else -1 end as kid, count(*) as n from issue_tracker_linear_oauth_flows where state_hash is not null group by 2
 	union all select 'product_control_email_deliveries.unsubscribe_hash' as col, case when octet_length(unsubscribe_hash) = 33 then get_byte(unsubscribe_hash, 0) else -1 end as kid, count(*) as n from product_control_email_deliveries where unsubscribe_hash is not null group by 2
+	union all select 'customer_outreach_messages.stop_token_hash' as col, case when octet_length(stop_token_hash) = 33 then get_byte(stop_token_hash, 0) else -1 end as kid, count(*) as n from customer_outreach_messages where stop_token_hash is not null group by 2
 	union all select 'platform_mail_producer_outbox.verification_token_hash' as col, case when octet_length(verification_token_hash) = 33 then get_byte(verification_token_hash, 0) else -1 end as kid, count(*) as n from platform_mail_producer_outbox where verification_token_hash is not null group by 2
 	union all select 'consumer_keys.hashed_secret' as col, case when octet_length(hashed_secret) = 33 then get_byte(hashed_secret, 0) else -1 end as kid, count(*) as n from consumer_keys where hashed_secret is not null group by 2
 	union all select 'app_forks.access_token_hash' as col, case when octet_length(access_token_hash) = 33 then get_byte(access_token_hash, 0) else -1 end as kid, count(*) as n from app_forks where access_token_hash is not null group by 2
@@ -162,6 +163,11 @@ var credentialRekeys = []credentialRekey{
 		tag:  CredentialColumnEmailUnsubscribe,
 		next: `select id, unsubscribe_hash from product_control_email_deliveries where octet_length(unsubscribe_hash) = 32 order by id limit $1`,
 		set:  `update product_control_email_deliveries set unsubscribe_hash = $1 where id = $2 and unsubscribe_hash = $3`,
+	},
+	{
+		tag:  credTagOutreachStop,
+		next: `select id, stop_token_hash from customer_outreach_messages where octet_length(stop_token_hash) = 32 order by id limit $1`,
+		set:  `update customer_outreach_messages set stop_token_hash = $1 where id = $2 and stop_token_hash = $3`,
 	},
 }
 
