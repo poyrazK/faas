@@ -21,12 +21,15 @@ An error response looks like this:
   "detail": "free plan allows 1 deployed app(s); you have 1.",
   "limit": 1,
   "observed": 1,
+  "plan_upgrade": { "plan": "hobby", "monthly_price_cents": 1000, "currency": "usd" },
   "docs_url": "https://gregale.dev/docs/plans#at-a-glance"
 }
 ```
 
-A limit error carries the plan's `limit` and the `observed` value. Some codes
-add fields of their own, such as `retry_after_seconds`.
+A limit error carries the plan's `limit` and the `observed` value. When a
+higher plan lifts the limit, `plan_upgrade` names the lowest one that does and
+its monthly price in cents, before tax. Some codes add fields of their own,
+such as `retry_after_seconds`.
 
 The [error code reference](error-codes.md) lists every code with the HTTP
 status it is sent with, its title and hint, and the page that explains it.

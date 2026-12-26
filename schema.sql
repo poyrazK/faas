@@ -43039,6 +43039,21 @@ COMMENT ON TABLE public.agent_pause_notifications IS 'ADR-20261213183141 §4: em
 
 
 --
+-- Name: agent_plan_mandates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_plan_mandates (
+    key_id uuid NOT NULL,
+    max_plan text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid,
+    CONSTRAINT agent_plan_mandates_check CHECK ((expires_at > created_at)),
+    CONSTRAINT agent_plan_mandates_max_plan_check CHECK ((max_plan = ANY (ARRAY['hobby'::text, 'pro'::text, 'scale'::text])))
+);
+
+
+--
 -- Name: agent_platform_subscriptions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -87188,6 +87203,14 @@ ALTER TABLE ONLY public.agent_page_sessions
 
 ALTER TABLE ONLY public.agent_pause_notifications
     ADD CONSTRAINT agent_pause_notifications_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_plan_mandates agent_plan_mandates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_plan_mandates
+    ADD CONSTRAINT agent_plan_mandates_pkey PRIMARY KEY (key_id);
 
 
 --
@@ -134021,6 +134044,14 @@ ALTER TABLE ONLY public.agent_page_sessions
 
 ALTER TABLE ONLY public.agent_pause_notifications
     ADD CONSTRAINT agent_pause_notifications_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_plan_mandates agent_plan_mandates_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_plan_mandates
+    ADD CONSTRAINT agent_plan_mandates_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --

@@ -1290,7 +1290,13 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 	if cron {
 		var quota *state.CronQuotaError
 		if errors.As(err, &quota) {
-			return api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
+			// A manifest reports the count it would reach. A frequency refusal
+			// keeps its own offer.
+			problem := api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
+			if string(quota.Scope) != api.CronQuotaScopeFrequency {
+				problem = problem.WithPlanUpgrade(plan, api.PlanFitsCrons(string(quota.Scope), quota.Observed))
+			}
+			return problem
 		}
 	} else {
 		var quota *state.TriggerQuotaError

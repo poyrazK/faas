@@ -2802,10 +2802,12 @@ func (s *server) scanService(
 		case tooFrequentCronProblem(acct.Plan, limits, desiredCrons) != nil:
 			prob = tooFrequentCronProblem(acct.Plan, limits, desiredCrons)
 		case projectedApps > limits.DeployedApps:
-			prob = api.ErrPlanLimitApps(limits, projectedApps)
+			prob = api.ErrPlanLimitApps(limits, projectedApps).
+				WithPlanUpgrade(acct.Plan, api.PlanFitsApps(projectedApps))
 		default:
 			prob = api.ErrPlanCronQuota(acct.Plan, "account",
-				limits.CronLimitPerAccount, projectedCrons)
+				limits.CronLimitPerAccount, projectedCrons).
+				WithPlanUpgrade(acct.Plan, api.PlanFitsCrons(api.PlanQuotaScopeAccount, projectedCrons))
 		}
 		return resp, state.Project{}, nil, nil, nil, nil, prob
 	}

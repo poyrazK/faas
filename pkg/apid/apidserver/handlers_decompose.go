@@ -555,7 +555,8 @@ func quotaProblem(plan api.Plan, l api.Limits, qe *state.QuotaError) *api.Proble
 		}
 		return api.ErrPlanCronQuota(plan, "account", qe.Limit, qe.Observed)
 	case state.QuotaErrorKindApps:
-		return api.ErrPlanLimitApps(l, qe.Observed)
+		// A project apply reports the count it would reach.
+		return api.ErrPlanLimitApps(l, qe.Observed).WithPlanUpgrade(plan, api.PlanFitsApps(qe.Observed))
 	default:
 		return api.ErrInternal("unknown quota kind")
 	}

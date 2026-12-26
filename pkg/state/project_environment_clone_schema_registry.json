@@ -546,6 +546,17 @@
     "kind": "operational"
   },
   {
+    "table": "agent_plan_mandates",
+    "columns": [
+      "created_at",
+      "created_by",
+      "expires_at",
+      "key_id",
+      "max_plan"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "agent_key_budgets",
     "columns": [
       "key_id",

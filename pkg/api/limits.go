@@ -16007,6 +16007,14 @@ func (p Plan) AgentBudgetDefaultCents() int64 {
 // (ADR-20261111114059): $1,000,000 a month, the column CHECK.
 const MaxAgentBudgetCents int64 = 100_000_000
 
+// A plan mandate lets one agent upgrade the plan without asking, for
+// AgentPlanMandateDefaultDays unless the person chooses another lifetime up
+// to AgentPlanMandateMaxDays (ADR-20261225143614 §2).
+const (
+	AgentPlanMandateDefaultDays = 90
+	AgentPlanMandateMaxDays     = 365
+)
+
 // AgentBudgetHoursPerMonth prices committed cost over an average month
 // (8,760 h / 12).
 const AgentBudgetHoursPerMonth = 730

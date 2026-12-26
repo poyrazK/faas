@@ -250,6 +250,9 @@ export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
 export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
 export type { AgentMCPOAuthBinding } from './AgentMCPOAuthBinding.js';
+export type { AgentPlanMandateRequest } from './AgentPlanMandateRequest.js';
+export type { AgentPlanMandateResponse } from './AgentPlanMandateResponse.js';
+export type { AgentPlanUpgradeRequest } from './AgentPlanUpgradeRequest.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
@@ -3284,6 +3287,7 @@ export type { PlanPlatformTenantReconciliationRequest } from './PlanPlatformTena
 export type { PlanProjectBackupScheduleChangeRequest } from './PlanProjectBackupScheduleChangeRequest.js';
 export type { PlanResponse } from './PlanResponse.js';
 export type { PlanSourceHost } from './PlanSourceHost.js';
+export type { PlanUpgrade } from './PlanUpgrade.js';
 export type { PlanWorkload } from './PlanWorkload.js';
 export type { PlatformFlagDefinition } from './PlatformFlagDefinition.js';
 export type { PlatformFlagOptIns } from './PlatformFlagOptIns.js';

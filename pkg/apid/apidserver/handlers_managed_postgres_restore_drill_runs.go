@@ -33,7 +33,7 @@ func (s *server) startManagedPostgresRestoreDrill(w http.ResponseWriter, r *http
 	var commitBudget func()
 	run, created, err := s.managedPostgres.StartRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), req, func(source managedpostgres.Database) error {
 		if !restoreDrillWithinPlan(acct.Plan, source) {
-			managedPostgresPlanDenied(w, acct.Plan, "the source database exceeds the current plan allowance")
+			managedPostgresSpecDenied(w, acct.Plan, "the source database exceeds the current plan allowance", managedPostgresSpecFits(source.Spec))
 			return errRestoreDrillAdmissionAnswered
 		}
 		commit, answered := s.chargeAgentBudget(w, r, acct.Plan, 0, postgresStanding(source.Spec))

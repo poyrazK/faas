@@ -30,7 +30,7 @@ func (s *server) createManagedPostgresMaskedBranch(w http.ResponseWriter, r *htt
 	}
 	spec := managedpostgres.MaskedBranchSpec(source.Spec)
 	if !managedPostgresSpecWithinPlan(limits, spec) {
-		managedPostgresPlanDenied(w, acct.Plan, "the masked branch would exceed the current plan allowance")
+		managedPostgresSpecDenied(w, acct.Plan, "the masked branch would exceed the current plan allowance", managedPostgresSpecFits(spec))
 		return
 	}
 	commitBudget, answered := s.chargeAgentBudget(w, r, acct.Plan, 0, postgresStanding(spec))

@@ -1291,7 +1291,7 @@ func cmdPlan(args []string) int {
 			return code
 		}
 	}
-	updated, response, err := changePlanFor(client, target)
+	updated, response, err := changePlanFor(client, target, agentKeyCredential(acct))
 	if err != nil {
 		// 402 with a checkout / portal URL is not a failure: the provider
 		// must confirm the paid upgrade, and the URL is where the customer
@@ -1339,8 +1339,14 @@ func cmdPlan(args []string) int {
 // changePlanFor changes the personal account's plan, or under --org the
 // organization's (ADR-20261127200000). It returns the fields the human output
 // reads and the response as apid sent it, for --json.
-func changePlanFor(client *Client, target api.Plan) (api.AccountResponse, any, error) {
+func changePlanFor(client *Client, target api.Plan, asAgent bool) (api.AccountResponse, any, error) {
 	ctx := context.Background()
+	if asAgent {
+		// An agent key upgrades through its own route: under the person's plan
+		// mandate, or after they approve it (ADR-20261225143614 §2).
+		res, err := client.AgentUpgradePlan(ctx, target)
+		return res, res, err
+	}
 	if org := client.ProjectOrganization(); org != "" {
 		res, err := client.ChangeOrgPlan(ctx, org, target)
 		if err != nil {

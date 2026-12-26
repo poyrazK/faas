@@ -150,6 +150,17 @@ func TestRenderAPIError_PrintsBillingHandoffURLs(t *testing.T) {
 			raw:  `{"Problem":{"title":"Billing subscription required","code":"payment_required","status":402,"billing_portal_url":"https://polar.example/portal"}}`,
 			want: "Billing portal: https://polar.example/portal",
 		},
+		{
+			name: "plan upgrade",
+			raw:  `{"Problem":{"title":"App limit reached","code":"plan_limit_apps","status":403,"plan_upgrade":{"plan":"hobby","monthly_price_cents":1000,"currency":"usd"}}}`,
+			want: "Upgrade: the hobby plan allows this, $10.00 a month before tax: gregale billing plan hobby",
+		},
+		{
+			name:   "no plan lifts it",
+			raw:    `{"Problem":{"title":"App limit reached","code":"plan_limit_apps","status":403}}`,
+			want:   "App limit reached",
+			forbid: "Upgrade:",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -883,6 +883,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 	} else if p.BillingPortalURL != "" {
 		_, _ = fmt.Fprintf(w, "  Billing portal: %s\n", p.BillingPortalURL)
 	}
+	if up := p.PlanUpgrade; up != nil {
+		_, _ = fmt.Fprintf(w, "  Upgrade: the %s plan allows this, %s a month before tax: %s\n", up.Plan, api.FormatBillingCents(up.MonthlyPriceCents), billingPlanCommand(string(up.Plan)))
+	}
 	// An agent key's request that needs a person's approval names the page
 	// where they decide it (ADR-20261104140058 §6).
 	if a := p.AgentApproval; a != nil && a.ReviewURL != "" && p.Code == api.CodeApprovalRequired {

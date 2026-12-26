@@ -1008,6 +1008,8 @@ type Querier interface {
 	// Claims always allow an event to inspect demand and drain surplus workers.
 	// The returned failure deadline gates new admission inside the reconciler.
 	ClaimWorkerRecovery(ctx context.Context, db DBTX, arg ClaimWorkerRecoveryParams) (WorkerRecovery, error)
+	// A person who lowers or cancels the plan ends every mandate of the account.
+	ClearAccountAgentPlanMandates(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// A correct authenticator code clears the account's counted attempts
 	// (ADR 20261110120000).
 	ClearAccountMailSlot(ctx context.Context, db DBTX, arg ClearAccountMailSlotParams) error
@@ -1815,6 +1817,7 @@ type Querier interface {
 	// §5: every cap back to the plan default.
 	DeleteAgentConnectionLimits(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) error
+	DeleteAgentPlanMandate(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentRunChargeQueue(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	DeleteAgentUndoRecordsBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	DeleteAlertChannelResolveRetry(ctx context.Context, db DBTX, arg DeleteAlertChannelResolveRetryParams) error
@@ -3332,6 +3335,8 @@ type Querier interface {
 	GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error)
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
+	// ADR-20261225143614 §2: the key's plan mandate, live or expired.
+	GetAgentPlanMandate(ctx context.Context, db DBTX, keyID pgtype.UUID) (AgentPlanMandate, error)
 	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
 	// with its standing cost against its monthly budget.
 	GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error)
@@ -11585,6 +11590,7 @@ type Querier interface {
 	// whether this pause should notify, and stamps it.
 	UpsertAgentConnectionPause(ctx context.Context, db DBTX, arg UpsertAgentConnectionPauseParams) (bool, error)
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
+	UpsertAgentPlanMandate(ctx context.Context, db DBTX, arg UpsertAgentPlanMandateParams) (AgentPlanMandate, error)
 	// Summarizes one environment's raw events of one UTC day per event name.
 	// Subjects count users with their linked anonymous identifiers resolved
 	// when the day is archived (ADR-20261220100138 §2). Events and value_sum

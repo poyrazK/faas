@@ -6267,7 +6267,9 @@ func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.A
 			api.WriteProblem(w, prob)
 			return
 		}
-		s.scheduleProviderPlanChange(w, r, acct, billingAcct, changer, plan)
+		if s.clearAgentPlanMandates(w, r, acct) {
+			s.scheduleProviderPlanChange(w, r, acct, billingAcct, changer, plan)
+		}
 		return
 	}
 	// Asking for the plan already paid for keeps the subscription: a

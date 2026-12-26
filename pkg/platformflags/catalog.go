@@ -213,6 +213,9 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// AgentPlanPurchase releases plan mandates and an agent's own plan
+	// upgrade (ADR-20261225143614).
+	AgentPlanPurchase = "agent_plan_purchase"
 	// MCPServerStatus releases a sold MCP server's status (availability,
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
@@ -1107,6 +1110,16 @@ var catalog = []Spec{
 		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
 			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
 		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   AgentPlanPurchase,
+		Label: "Agent plan purchase",
+		Description: "Let a person allow one agent to upgrade the account's plan up to a ceiling, and let agents ask to upgrade it. " +
+			"Off, the plan mandate and agent upgrade routes answer 404; stored mandates stay but let nothing through.",
+		ADR:        "ADR-20261225143614",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

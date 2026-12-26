@@ -180,6 +180,9 @@ type Problem struct {
 	// reached its plan's limit (ADR-20261124094745), or the customer's plan
 	// page on a tenant refusal a bigger plan lifts.
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// PlanUpgrade is the lowest Gregale plan that lifts this refusal and its
+	// price, on plan-limit refusals a higher plan admits (ADR-20261225143614).
+	PlanUpgrade *PlanUpgrade `json:"plan_upgrade,omitempty"`
 	// Feature is the plan feature the customer lacks, on
 	// tenant_feature_not_included (ADR-20261221215854).
 	Feature string `json:"feature,omitempty"`
@@ -3044,11 +3047,15 @@ func StatusForCode(code string) int {
 // one line and guarantee the limit/observed/docs fields are always populated.
 
 // ErrPlanLimitApps is returned when a deploy would exceed the plan's app count.
+// observed is the current count, so the offered plan admits one more; a caller
+// whose observed value already includes the new apps replaces the offer with
+// WithPlanUpgrade(plan, PlanFitsApps(observed)).
 func ErrPlanLimitApps(l Limits, observed int) *Problem {
 	return NewProblem(http.StatusForbidden, CodePlanLimitApps,
 		"App limit reached",
 		fmt.Sprintf("%s plan allows %d deployed app(s); you have %d.", l.Plan, l.DeployedApps, observed)).
 		WithLimit(int64(l.DeployedApps), int64(observed)).
+		WithPlanUpgrade(l.Plan, PlanFitsApps(observed+1)).
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 
@@ -3136,6 +3143,7 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		"RAM over plan limit",
 		fmt.Sprintf("%s plan caps %d MB/app; requested %d MB.", l.Plan, l.RAMMB, requestedMB)).
 		WithLimit(int64(l.RAMMB), int64(requestedMB)).
+		WithPlanUpgrade(l.Plan, func(next Limits) bool { return next.RAMMB >= requestedMB }).
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 
@@ -5102,6 +5110,7 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 	return NewProblem(http.StatusPaymentRequired, CodePlanCronsNotAllowed,
 		"Crons unavailable on this plan",
 		fmt.Sprintf("the %s plan does not include cron; upgrade to Hobby or above to schedule synthetic requests.", p)).
+		WithPlanUpgrade(p, PlanFitsCrons(PlanQuotaScopeApp, 1)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5120,6 +5129,7 @@ func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, PlanFitsCrons(scope, observed+1)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5136,6 +5146,7 @@ func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
 			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, planFitsCronRate(observed)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5148,6 +5159,7 @@ func ErrCronRunOverPlan(plan Plan, scope string, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan runs at most %d crons for %s; %d of your enabled crons count toward it and this cron is not among the oldest %d, so it does not run. Disable or delete a cron, or upgrade.",
 			plan, limit, PlanQuotaScopeDisplayName(scope), observed, limit)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, PlanFitsCrons(scope, observed)).
 		WithDocs(docsBase + "/crons")
 }
 

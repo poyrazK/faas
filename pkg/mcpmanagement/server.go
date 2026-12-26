@@ -532,7 +532,10 @@ type ToolError struct {
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`
-	Recovery Recovery      `json:"recovery"`
+	// PlanUpgrade is the lowest plan that lifts a plan refusal, with its price
+	// (ADR-20261225143614).
+	PlanUpgrade *api.PlanUpgrade `json:"plan_upgrade,omitempty"`
+	Recovery    Recovery         `json:"recovery"`
 }
 
 func (m *management) toolError(err error) *mcp.CallToolResult {
@@ -541,7 +544,7 @@ func (m *management) toolError(err error) *mcp.CallToolResult {
 	var local *inputError
 	switch {
 	case errors.As(err, &apiErr):
-		p = ToolError{Code: apiErr.Problem.Code, Status: apiErr.Problem.Status, Message: apiErr.Problem.Detail, Hint: apiErr.Problem.Hint, RetryAfterSeconds: apiErr.Problem.RetryAfterSeconds}
+		p = ToolError{Code: apiErr.Problem.Code, Status: apiErr.Problem.Status, Message: apiErr.Problem.Detail, Hint: apiErr.Problem.Hint, RetryAfterSeconds: apiErr.Problem.RetryAfterSeconds, PlanUpgrade: apiErr.Problem.PlanUpgrade}
 		if p.Message == "" {
 			p.Message = apiErr.Problem.Title
 		}
