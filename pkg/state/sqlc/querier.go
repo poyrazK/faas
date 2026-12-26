@@ -1396,8 +1396,10 @@ type Querier interface {
 	CountOperationChildren(ctx context.Context, db DBTX, parentOperationID pgtype.UUID) (int64, error)
 	CountOperationConcurrencyPolicies(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountOperationsInFlight(ctx context.Context, db DBTX, arg CountOperationsInFlightParams) (int64, error)
-	// The rows an insert would join, not counting the one it would replace.
+	// The rows an insert would join. Zero when it replaces one: that adds nothing,
+	// also for an app over the cap after a downgrade.
 	CountOtherDataUpstreams(ctx context.Context, db DBTX, arg CountOtherDataUpstreamsParams) (int32, error)
+	// The breakers one more would join. Zero when this one is already on.
 	CountOtherEnabledEgressCircuitBreakers(ctx context.Context, db DBTX, arg CountOtherEnabledEgressCircuitBreakersParams) (int32, error)
 	CountOutstandingManagedPostgresRestoreDrills(ctx context.Context, db DBTX, policySubjectID pgtype.UUID) (int64, error)
 	CountOwnedActiveOperationJobTasksForPurge(ctx context.Context, db DBTX, arg CountOwnedActiveOperationJobTasksForPurgeParams) (int64, error)

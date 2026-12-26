@@ -12494,9 +12494,10 @@ func (q *Queries) CountOpenUploadSessionsByAccountApp(ctx context.Context, db DB
 
 const countOtherDataUpstreams = `-- name: CountOtherDataUpstreams :one
 SELECT count(*)::integer FROM data_upstreams
-WHERE app_id = $1
-  AND (scope, deployment_scope, kind, host, port) IS DISTINCT FROM
-      ($2::text, $3::text, $4::text, $5::text, $6::integer)
+WHERE data_upstreams.app_id = $1
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.app_id = $1
+      AND same.scope = $2::text AND same.deployment_scope = $3::text
+      AND same.kind = $4::text AND same.host = $5::text AND same.port = $6::integer)
 `
 
 type CountOtherDataUpstreamsParams struct {
@@ -12508,7 +12509,8 @@ type CountOtherDataUpstreamsParams struct {
 	Port            int32
 }
 
-// The rows an insert would join, not counting the one it would replace.
+// The rows an insert would join. Zero when it replaces one: that adds nothing,
+// also for an app over the cap after a downgrade.
 func (q *Queries) CountOtherDataUpstreams(ctx context.Context, db DBTX, arg CountOtherDataUpstreamsParams) (int32, error) {
 	row := db.QueryRow(ctx, countOtherDataUpstreams,
 		arg.AppID,
@@ -12525,7 +12527,8 @@ func (q *Queries) CountOtherDataUpstreams(ctx context.Context, db DBTX, arg Coun
 
 const countOtherEnabledEgressCircuitBreakers = `-- name: CountOtherEnabledEgressCircuitBreakers :one
 SELECT count(*)::integer FROM data_upstreams
-WHERE app_id = $1 AND id <> $2 AND circuit_breaker_enabled
+WHERE data_upstreams.app_id = $1 AND data_upstreams.circuit_breaker_enabled
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.id = $2 AND same.circuit_breaker_enabled)
 `
 
 type CountOtherEnabledEgressCircuitBreakersParams struct {
@@ -12533,6 +12536,7 @@ type CountOtherEnabledEgressCircuitBreakersParams struct {
 	ID    pgtype.UUID
 }
 
+// The breakers one more would join. Zero when this one is already on.
 func (q *Queries) CountOtherEnabledEgressCircuitBreakers(ctx context.Context, db DBTX, arg CountOtherEnabledEgressCircuitBreakersParams) (int32, error) {
 	row := db.QueryRow(ctx, countOtherEnabledEgressCircuitBreakers, arg.AppID, arg.ID)
 	var column_1 int32

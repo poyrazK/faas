@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -22,6 +23,7 @@ import (
 type upstreamFixture struct {
 	t         *testing.T
 	s         *state.PgStore
+	pool      *pgxpool.Pool
 	appID     string
 	accountID string
 }
@@ -38,7 +40,7 @@ func newUpstreamFixture(t *testing.T, slug string) upstreamFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return upstreamFixture{t: t, s: s, appID: appID, accountID: app.AccountID}
+	return upstreamFixture{t: t, s: s, pool: pool, appID: appID, accountID: app.AccountID}
 }
 
 func upstreamUUID(id string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(id), Valid: true} }
@@ -120,6 +122,13 @@ func TestPgStoreDataUpstreamLimitHoldsForParallelCreates(t *testing.T) {
 	if err := f.breaker(rows[0].ID, 2); err != nil {
 		t.Fatalf("a breaker that is already on counted against itself: %v", err)
 	}
+	// After a downgrade the app is over both caps. What it has keeps working.
+	if err := f.breaker(rows[0].ID, 1); err != nil {
+		t.Fatalf("tuning a breaker over the cap: %v", err)
+	}
+	if _, err := f.s.InsertDataUpstreamWithinLimit(t.Context(), f.params("default", rows[0].Host, "a", 5432), 1); err != nil {
+		t.Fatalf("repeating an upstream over the cap: %v", err)
+	}
 }
 
 func TestPgStoreListsUpstreamsByScopeWithTheirBreaker(t *testing.T) {
@@ -184,6 +193,20 @@ func TestPgStoreCircuitCandidatesUseTheirOwnPortAndAReachedUpstream(t *testing.T
 		if r.Host == "private.example.com" && !r.Sampled.IsZero() {
 			t.Fatal("an upstream the prober never reached has failure samples")
 		}
+	}
+	// An upstream without a sample does not hide the others' placement scores.
+	if _, err := f.pool.Exec(t.Context(), `UPDATE data_upstreams SET declared_region='r'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.InsertDataUpstream(t.Context(), f.params("default", "new.example.com", "c", 5432)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE data_upstreams SET declared_region='r' WHERE host='new.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	scores, err := f.s.ListAppUpstreamProbeScores(t.Context(), f.accountID, f.appID, "default")
+	if err != nil || len(scores) != 2 {
+		t.Fatalf("placement scores = %+v, %v", scores, err)
 	}
 	// The success is stamped, and naming the upstream again keeps it.
 	if _, err := f.s.InsertDataUpstream(t.Context(), f.params("default", "db.example.com", "a", 5432)); err != nil {

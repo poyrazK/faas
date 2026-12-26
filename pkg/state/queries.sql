@@ -3417,15 +3417,19 @@ WHERE host_redacted_hash = sqlc.arg('host_redacted_hash') AND port = sqlc.arg('p
 SELECT id FROM apps WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE;
 
 -- name: CountOtherDataUpstreams :one
--- The rows an insert would join, not counting the one it would replace.
+-- The rows an insert would join. Zero when it replaces one: that adds nothing,
+-- also for an app over the cap after a downgrade.
 SELECT count(*)::integer FROM data_upstreams
-WHERE app_id = sqlc.arg('app_id')
-  AND (scope, deployment_scope, kind, host, port) IS DISTINCT FROM
-      (sqlc.arg('scope')::text, sqlc.arg('deployment_scope')::text, sqlc.arg('kind')::text, sqlc.arg('host')::text, sqlc.arg('port')::integer);
+WHERE data_upstreams.app_id = sqlc.arg('app_id')
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.app_id = sqlc.arg('app_id')
+      AND same.scope = sqlc.arg('scope')::text AND same.deployment_scope = sqlc.arg('deployment_scope')::text
+      AND same.kind = sqlc.arg('kind')::text AND same.host = sqlc.arg('host')::text AND same.port = sqlc.arg('port')::integer);
 
 -- name: CountOtherEnabledEgressCircuitBreakers :one
+-- The breakers one more would join. Zero when this one is already on.
 SELECT count(*)::integer FROM data_upstreams
-WHERE app_id = $1 AND id <> $2 AND circuit_breaker_enabled;
+WHERE data_upstreams.app_id = $1 AND data_upstreams.circuit_breaker_enabled
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.id = $2 AND same.circuit_breaker_enabled);
 
 -- name: ListDataUpstreamProbesByHostRegion :many
 -- schedd's wake-side read path (PR-B/C). Returns the

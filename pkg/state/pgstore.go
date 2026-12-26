@@ -34854,10 +34854,10 @@ type AppUpstreamProbeScore struct {
 //	       u.host_redacted_hash, p.region, u.kind, u.port,
 //	       p.rtt_ms, p.ok
 //	FROM data_upstreams u
-//	LEFT JOIN LATERAL (
+//	JOIN LATERAL (
 //	  SELECT region, rtt_ms, ok
 //	  FROM data_upstream_probes
-//	  WHERE host_redacted_hash = u.host_redacted_hash
+//	  WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
 //	  ORDER BY sampled_at DESC
 //	  LIMIT 1
 //	) p ON true
@@ -34880,7 +34880,7 @@ func (s *PgStore) ListAppUpstreamProbeScores(ctx context.Context, accountID, app
 		       u.host_redacted_hash, p.region, u.kind, u.port,
 		       p.rtt_ms, p.ok
 		FROM data_upstreams u
-		LEFT JOIN LATERAL (
+		JOIN LATERAL (
 			SELECT region, rtt_ms, ok
 			FROM data_upstream_probes
 			WHERE host_redacted_hash = u.host_redacted_hash AND port = u.port
