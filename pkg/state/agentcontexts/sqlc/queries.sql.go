@@ -967,7 +967,7 @@ func (q *Queries) DismissNeeds(ctx context.Context, db DBTX, arg DismissNeedsPar
 }
 
 const draftedProposals = `-- name: DraftedProposals :many
-SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, pkg.name AS package_name
+SELECT p.id, p.account_id, p.package_id, p.base_version, p.version, p.status, p.run_key, p.correction, p.path, p.draft_with, p.model, p.draft_diff, p.error_code, p.claimed_until, p.created_at, p.updated_at, p.pull_request_number, p.pull_request_url, pkg.name AS package_name
 FROM agent_context_proposals p JOIN agent_context_packages pkg ON pkg.id = p.package_id
 WHERE p.status = 'drafted'
 ORDER BY p.created_at LIMIT $1
@@ -975,23 +975,25 @@ FOR UPDATE OF p SKIP LOCKED
 `
 
 type DraftedProposalsRow struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	PackageID    pgtype.UUID
-	BaseVersion  int32
-	Version      pgtype.Int4
-	Status       string
-	RunKey       string
-	Correction   string
-	Path         string
-	DraftWith    pgtype.UUID
-	Model        string
-	DraftDiff    string
-	ErrorCode    string
-	ClaimedUntil pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	PackageName  string
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	PackageID         pgtype.UUID
+	BaseVersion       int32
+	Version           pgtype.Int4
+	Status            string
+	RunKey            string
+	Correction        string
+	Path              string
+	DraftWith         pgtype.UUID
+	Model             string
+	DraftDiff         string
+	ErrorCode         string
+	ClaimedUntil      pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	PullRequestNumber int64
+	PullRequestUrl    string
+	PackageName       string
 }
 
 // Proposals whose draft_with diff is in, oldest first, for apid to turn
@@ -1022,6 +1024,8 @@ func (q *Queries) DraftedProposals(ctx context.Context, db DBTX, lim int32) ([]D
 			&i.ClaimedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PullRequestNumber,
+			&i.PullRequestUrl,
 			&i.PackageName,
 		); err != nil {
 			return nil, err
@@ -1663,7 +1667,7 @@ func (q *Queries) GetGitSource(ctx context.Context, db DBTX, arg GetGitSourcePar
 }
 
 const getProposal = `-- name: GetProposal :one
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at FROM agent_context_proposals WHERE id = $1 AND package_id = $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE id = $1 AND package_id = $2
 `
 
 type GetProposalParams struct {
@@ -1691,6 +1695,8 @@ func (q *Queries) GetProposal(ctx context.Context, db DBTX, arg GetProposalParam
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }
@@ -2356,7 +2362,7 @@ func (q *Queries) InsertPackage(ctx context.Context, db DBTX, arg InsertPackageP
 const insertProposal = `-- name: InsertProposal :one
 INSERT INTO agent_context_proposals (account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at
+RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
 `
 
 type InsertProposalParams struct {
@@ -2403,6 +2409,8 @@ func (q *Queries) InsertProposal(ctx context.Context, db DBTX, arg InsertProposa
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }
@@ -3028,7 +3036,7 @@ func (q *Queries) ListPackages(ctx context.Context, db DBTX, accountID pgtype.UU
 }
 
 const listProposals = `-- name: ListProposals :many
-SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+SELECT id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url FROM agent_context_proposals WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
 `
 
 type ListProposalsParams struct {
@@ -3062,6 +3070,8 @@ func (q *Queries) ListProposals(ctx context.Context, db DBTX, arg ListProposalsP
 			&i.ClaimedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PullRequestNumber,
+			&i.PullRequestUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -4489,10 +4499,48 @@ func (q *Queries) SemanticSearchByName(ctx context.Context, db DBTX, arg Semanti
 	return i, err
 }
 
+const setProposalPullRequest = `-- name: SetProposalPullRequest :one
+UPDATE agent_context_proposals
+SET pull_request_number = $1, pull_request_url = $2, updated_at = now()
+WHERE id = $3 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
+`
+
+type SetProposalPullRequestParams struct {
+	PullRequestNumber int64
+	PullRequestUrl    string
+	ID                pgtype.UUID
+}
+
+func (q *Queries) SetProposalPullRequest(ctx context.Context, db DBTX, arg SetProposalPullRequestParams) (AgentContextProposal, error) {
+	row := db.QueryRow(ctx, setProposalPullRequest, arg.PullRequestNumber, arg.PullRequestUrl, arg.ID)
+	var i AgentContextProposal
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.Version,
+		&i.Status,
+		&i.RunKey,
+		&i.Correction,
+		&i.Path,
+		&i.DraftWith,
+		&i.Model,
+		&i.DraftDiff,
+		&i.ErrorCode,
+		&i.ClaimedUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
+	)
+	return i, err
+}
+
 const setProposalStatus = `-- name: SetProposalStatus :one
 UPDATE agent_context_proposals
 SET status = $1, version = coalesce($2, version), error_code = $3, updated_at = now()
-WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at
+WHERE id = $4 RETURNING id, account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model, draft_diff, error_code, claimed_until, created_at, updated_at, pull_request_number, pull_request_url
 `
 
 type SetProposalStatusParams struct {
@@ -4527,6 +4575,8 @@ func (q *Queries) SetProposalStatus(ctx context.Context, db DBTX, arg SetProposa
 		&i.ClaimedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
 	)
 	return i, err
 }

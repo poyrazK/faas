@@ -336,6 +336,11 @@ UPDATE agent_context_proposals
 SET status = @status, version = coalesce(sqlc.narg(version), version), error_code = @error_code, updated_at = now()
 WHERE id = @id RETURNING *;
 
+-- name: SetProposalPullRequest :one
+UPDATE agent_context_proposals
+SET pull_request_number = @pull_request_number, pull_request_url = @pull_request_url, updated_at = now()
+WHERE id = @id RETURNING *;
+
 -- name: BaseRuns :many
 -- The runs that used one package version, most recent first.
 SELECT r.run_key, count(*) OVER ()::int AS total
