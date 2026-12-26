@@ -109,6 +109,9 @@ func runResumeHookTimed(hostTimeUnixNano int64, hostEntropy []byte, t *resumetim
 	if t == nil {
 		t = &resumetimingproto.Timings{}
 	}
+	// First, so that little runs before it.
+	busy := recordsForkPoints.Load() && otherProcesses("/proc")
+	noteRestoreClock(time.Now(), hostTimeUnixNano, busy)
 	step := time.Now()
 	lap := func(dst *int64) {
 		now := time.Now()
@@ -125,7 +128,6 @@ func runResumeHookTimed(hostTimeUnixNano int64, hostEntropy []byte, t *resumetim
 		return fmt.Errorf("resume: reseed entropy: %w", err)
 	}
 	lap(&t.HWRNGUs)
-	noteRestoreClock(time.Now(), hostTimeUnixNano)
 	if err := stepClockTo(hostTimeUnixNano); err != nil {
 		resumeDiag(fmt.Sprintf("resume: stepClockTo err=%v", err))
 		return fmt.Errorf("resume: step clock: %w", err)

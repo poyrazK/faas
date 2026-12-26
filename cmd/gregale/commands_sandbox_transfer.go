@@ -99,7 +99,10 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 		_, _ = fmt.Fprintf(osStderr, "conflict %s (%s)\n", c.Path, sandboxTransferConflictKind(c))
 	}
 	if len(res.Conflicts) > 0 {
-		_, _ = fmt.Fprintf(osStderr, "%d path(s) differ in both sessions. Nothing was changed. Pick a side with --on-conflict=from or to, or some paths with --only.\n", len(res.Conflicts))
+		_, _ = fmt.Fprintf(osStderr, "%d path(s) differ in both sessions. Nothing was changed. Pick a side for them with --on-conflict=from or to, or some paths with --only.\n", len(res.Conflicts))
+		if len(res.Merged) > 0 {
+			_, _ = fmt.Fprintln(osStderr, "The files listed as merged are merged then too, unless --merge=false is given.")
+		}
 		if res.First {
 			_, _ = fmt.Fprintln(osStderr, "These sessions have no common starting point on record, so every file that differs is a conflict.")
 		}
@@ -132,6 +135,10 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 
 func sandboxTransferConflictKind(c sandboxtransfer.Conflict) string {
 	switch {
+	case c.Base == wsync.Absent && c.To == wsync.Absent:
+		return "only in the first; it is not known whether the second deleted it"
+	case c.Base == wsync.Absent && c.From == wsync.Absent:
+		return "only in the second; it is not known whether the first deleted it"
 	case c.To == wsync.Absent:
 		return "changed in the first, deleted in the second"
 	case c.From == wsync.Absent:
