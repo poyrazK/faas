@@ -615,7 +615,7 @@ file.
 - A program runs in every fork at once, after the comparison, so its own
   output files are not listed as the fork's work. A failing program is an
   answer; only a fork that cannot be compared or run is an error, and it does
-  not hide the others. An MCP call runs it for at most 60 seconds.
+  not hide the others. An interrupted comparison exits 130. An MCP call runs it for at most 60 seconds.
 - Nothing picks a winner: tests that pass say little of which change is best.
 
 ### Tool surfaces (slice 5b)

@@ -116,7 +116,11 @@ func cmdSandboxSessionCompare(args []string) int {
 	if len(command) > 0 {
 		out.run(ctx, client, command, path.Join("/workspace", rel), *timeout)
 	}
-	return out.print()
+	code := out.print()
+	if ctx.Err() != nil { // what is printed is not the whole answer
+		return 130
+	}
+	return code
 }
 
 // run runs the program in every fork that could be compared, at once: each is
