@@ -32,6 +32,7 @@ from gregale_sandbox_e2b import (
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
+    SyncSelected,
     UnsupportedException,
     VolumeVersionBehindException,
     WatchHandle,
@@ -868,6 +869,37 @@ class ShimTest(unittest.TestCase):
         forks = back.fork(1, metadata={"run": "a"})
         self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+
+    # adr: 20261218140941 amendment 20 — the target's data plane makes the
+    # transfer; the source is named with its own token.
+    def test_transfer_to_brings_a_forks_changes_into_its_source(self) -> None:
+        bodies: List[Dict[str, Any]] = []
+        inner = self.opts["transport"]
+
+        def transport(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> Any:
+            if urlsplit(url).path != f"/v1/sandboxes/{ID}/files:transfer":
+                return inner(method, url, headers, body, timeout)
+            bodies.append(json.loads(body or b"{}"))
+            answer: Dict[str, Any] = {"from": FORK, "to": ID, "applied": len(bodies) == 1, "changes": [{"op": "put", "path": "a", "version": "f:1"}], "written": 1, "left_out": ["b"]}
+            if len(bodies) > 1:
+                answer["held_deletes"] = {"side": "pull", "lost": 60, "of": 80, "paths": ["x"]}
+                answer["conflicts"] = [{"path": "c", "from": "f:1", "to": "f:2", "base": "-"}]
+            return FakeResponse(200, json.dumps(answer).encode())
+
+        opts = {**self.opts, "transport": transport}
+        sbx = Sandbox.create(kind="persistent", **opts)
+        (fork,) = sbx.fork()
+        res = fork.transfer_to(sbx, dir="/workspace/app", only=["a", SyncSelected("src", "f:2")], merge=False)
+        self.assertEqual(bodies[0]["from"], {"sandbox_id": FORK, "token": "sbx-1", "path": "app"})
+        self.assertEqual((bodies[0]["path"], bodies[0]["no_merge"], bodies[0]["only"]), ("app", True, [{"path": "a"}, {"path": "src", "version": "f:2"}]))
+        self.assertTrue(res.applied)
+        self.assertEqual((res.changes[0].path, res.left_out, res.held_deletes), ("a", ["b"], None))
+        res = fork.transfer_to(sbx, to_dir="/workspace/other", on_conflict="from", dry_run=True)
+        assert res.held_deletes is not None
+        self.assertEqual((res.applied, res.held_deletes.lost, res.conflicts[0].to_version), (False, 60, "f:2"))
+        self.assertEqual((bodies[1]["path"], bodies[1]["on_conflict"], bodies[1]["dry_run"]), ("other", "from", True))
+        with self.assertRaises(ValueError):
+            fork.transfer_to(sbx, dir="/etc")
 
     # adr: 20261209094558 amendment 1 — a resume refused because a written
     # volume's newer copy went with its node raises at once; the flag sends

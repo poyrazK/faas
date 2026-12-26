@@ -113,6 +113,11 @@ export class Connection {
     }
   }
 
+  /** A token the data plane takes, for a call that names this session in its body. */
+  async token(): Promise<string> {
+    return this.#token_();
+  }
+
   async #token_(): Promise<string> {
     // Not waitReady: a paused session would never get there, while its fresh
     // token makes the call resume it.
