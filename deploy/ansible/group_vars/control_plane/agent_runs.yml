@@ -52,5 +52,7 @@ faas_agent_run_browse: true
 # time runs out while it is off have to be connected again.
 faas_agent_connections: false
 # The tools a new preset agent gets when it names no policy, comma
-# separated. Set it to gregale_browse once a production run has used it.
-faas_agent_preset_default_tools: ""
+# separated. gregale_browse since a production run used it (2026-12-26,
+# rc.423). web_fetch stays out while it fetches from the control-plane host.
+# A seller asks for models only with capability_policy {}.
+faas_agent_preset_default_tools: "gregale_browse"

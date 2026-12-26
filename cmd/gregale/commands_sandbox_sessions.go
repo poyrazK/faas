@@ -248,7 +248,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		return 1
 	}
 	if req.Preset == "" && req.Template == "" && req.Checkpoint == "" {
-		req.Preset = "codex"
+		req.Preset = api.AgentPresetCodex
 	}
 	if *idempotencyKey != "" && !api.ValidSandboxJobKey(*idempotencyKey) {
 		printCommandValidation(os.Stderr, "--idempotency-key must be printable ASCII without spaces, at most %d bytes\n", api.OperationIdempotencyKeyMaxBytes)
