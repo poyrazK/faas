@@ -17,13 +17,14 @@ import (
 
 // Policy is the capability policy a case runs with. A tool that acts, or
 // that would wait for a person, is refused unless the case allows it, and
-// one it allows runs without asking. Data sources can act, so none is kept.
+// one it allows runs without asking. The same holds for the tools of
+// connections; one the run may not use is left out.
 func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityPolicy {
 	if policy == nil {
 		return nil
 	}
 	out := *policy
-	out.Tools, out.Data = nil, nil
+	out.Tools, out.Data = nil, connections(policy, allow)
 	for _, tool := range policy.Tools {
 		switch {
 		case tool.Mode == api.AgentCapabilityDeny:
@@ -35,6 +36,32 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		out.Tools = append(out.Tools, tool)
 	}
 	return &out
+}
+
+// connections keeps the connection tools a case may use: those it allows, and
+// read-only ones the policy neither holds for a person nor marks sensitive.
+func connections(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityData {
+	var data api.AgentCapabilityData
+	for _, connection := range policy.Connections() {
+		var tools []api.AgentConnectionTool
+		for _, tool := range connection.Tools {
+			name, mode := connection.ToolName(tool.Name), tool.EffectiveMode()
+			if mode == api.AgentCapabilityDeny || !slices.Contains(allow, name) &&
+				(mode != api.AgentCapabilityAllow || agenttools.Sensitive(policy, name)) {
+				continue
+			}
+			tool.Mode = api.AgentCapabilityAllow
+			tools = append(tools, tool)
+		}
+		if len(tools) > 0 {
+			connection.Tools = tools
+			data.Connections = append(data.Connections, connection)
+		}
+	}
+	if len(data.Connections) == 0 {
+		return nil
+	}
+	return &data
 }
 
 // Evaluate returns why the result does not meet the expectations; none when

@@ -137153,6 +137153,12 @@ components:
           type: integer
           minimum: 0
           example: 2
+        spare_instances:
+          description: "Ready instances to keep above what current requests need, while the app is serving. A burst reaches a running instance instead of waiting for one to start. A quiet app drops its spare instances after about a minute and still scales to zero. Pro and Scale only (at most 3 and 10); must be lower than the most instances the app may run. Spare instances are billed as running instances and count toward the app's instance limit. 0 is off."
+          type: integer
+          minimum: 0
+          maximum: 10
+          example: 1
         timezone:
           description: "IANA timezone every schedule's cron expression is evaluated in. Empty means UTC. One zone per app rather than one per schedule: a business has a working day, not a working day per rule."
           type: string
