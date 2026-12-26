@@ -42,8 +42,9 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 
 ## The pull request
 
-- githubd's `OpenAgentPullRequest` gains `draft`. The branch is `gregale/agent/issue-fix-<run id>`. The base is the app's production branch, or the repository's default branch.
+- githubd gains `OpenAgentDraftPullRequest`, with the request of `OpenAgentPullRequest`. It is an RPC of its own because an older githubd would ignore a field and open a ready pull request. The branch is `gregale/agent/issue-fix-<run id>`. The base is the app's production branch, or the repository's default branch.
 - Its rules hold: a new branch only, and no change to GitHub Actions workflows.
+- GitHub refuses drafts in a private repository on its free plan. The request then fails and names the branch that holds the changes. Gregale does not open a ready pull request instead.
 - The title and commit message are fixed text with the issue's ID. The model's summary goes in the body as a code block, so it cannot mention anyone, close an issue or format the page.
 - The issue is not resolved by the pull request. A fixing deployment resolves it, as always.
 
@@ -53,7 +54,7 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 
 ## Order of release
 
-1. Migration, then githubd. An older githubd would ignore `draft` and open a ready pull request, so apid opens none until githubd's answer to a capability check includes drafts.
+1. Migration, then githubd. An older githubd answers `Unimplemented`, and the diff stays readable.
 2. agentd, then apid. Without the new agentd a fix ends as `changes_unavailable`.
 3. The flag for the owner's account, then the journey `TestIssueFix` on the fixture repository, which closes its pull request and deletes the branch.
 

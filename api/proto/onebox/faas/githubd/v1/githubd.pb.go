@@ -7629,7 +7629,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x15EnqueueBuildEventKind\x12\x1a\n" +
 	"\x16EVENT_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fEVENT_KIND_PUSH\x10\x01\x12\x1b\n" +
-	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\x8d$\n" +
+	"\x17EVENT_KIND_PULL_REQUEST\x10\x022\x93%\n" +
 	"\aGithubd\x12r\n" +
 	"\x0fGetInstallState\x12..onebox.faas.githubd.v1.GetInstallStateRequest\x1a/.onebox.faas.githubd.v1.GetInstallStateResponse\x12x\n" +
 	"\x11ExchangeOAuthCode\x120.onebox.faas.githubd.v1.ExchangeOAuthCodeRequest\x1a1.onebox.faas.githubd.v1.ExchangeOAuthCodeResponse\x12\x81\x01\n" +
@@ -7665,7 +7665,8 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x12UpsertIssueComment\x121.onebox.faas.githubd.v1.UpsertIssueCommentRequest\x1a2.onebox.faas.githubd.v1.UpsertIssueCommentResponse\x12x\n" +
 	"\x11CreateAgentReview\x120.onebox.faas.githubd.v1.CreateAgentReviewRequest\x1a1.onebox.faas.githubd.v1.AgentGitHubResultResponse\x12t\n" +
 	"\x0fWriteAgentCheck\x12..onebox.faas.githubd.v1.WriteAgentCheckRequest\x1a1.onebox.faas.githubd.v1.AgentGitHubResultResponse\x12~\n" +
-	"\x14OpenAgentPullRequest\x123.onebox.faas.githubd.v1.OpenAgentPullRequestRequest\x1a1.onebox.faas.githubd.v1.AgentGitHubResultResponse\x12{\n" +
+	"\x14OpenAgentPullRequest\x123.onebox.faas.githubd.v1.OpenAgentPullRequestRequest\x1a1.onebox.faas.githubd.v1.AgentGitHubResultResponse\x12\x83\x01\n" +
+	"\x19OpenAgentDraftPullRequest\x123.onebox.faas.githubd.v1.OpenAgentPullRequestRequest\x1a1.onebox.faas.githubd.v1.AgentGitHubResultResponse\x12{\n" +
 	"\x12PublishGitHubEvent\x121.onebox.faas.githubd.v1.PublishGitHubEventRequest\x1a2.onebox.faas.githubd.v1.PublishGitHubEventResponse\x12\x8a\x01\n" +
 	"\x17EnsurePullRequestBranch\x126.onebox.faas.githubd.v1.EnsurePullRequestBranchRequest\x1a7.onebox.faas.githubd.v1.EnsurePullRequestBranchResponse\x12\x87\x01\n" +
 	"\x16ClosePullRequestBranch\x125.onebox.faas.githubd.v1.ClosePullRequestBranchRequest\x1a6.onebox.faas.githubd.v1.ClosePullRequestBranchResponseBHZFgithub.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1;githubdpbb\x06proto3"
@@ -7855,48 +7856,50 @@ var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	59, // 67: onebox.faas.githubd.v1.Githubd.CreateAgentReview:input_type -> onebox.faas.githubd.v1.CreateAgentReviewRequest
 	60, // 68: onebox.faas.githubd.v1.Githubd.WriteAgentCheck:input_type -> onebox.faas.githubd.v1.WriteAgentCheckRequest
 	62, // 69: onebox.faas.githubd.v1.Githubd.OpenAgentPullRequest:input_type -> onebox.faas.githubd.v1.OpenAgentPullRequestRequest
-	64, // 70: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
-	71, // 71: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
-	74, // 72: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
-	19, // 73: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
-	21, // 74: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	24, // 75: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
-	26, // 76: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
-	28, // 77: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
-	30, // 78: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
-	13, // 79: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
-	32, // 80: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	36, // 81: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
-	34, // 82: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
-	17, // 83: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
-	70, // 84: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
-	38, // 85: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
-	41, // 86: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	41, // 87: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	43, // 88: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
-	45, // 89: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	47, // 90: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
-	95, // 91: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
-	52, // 92: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	50, // 93: onebox.faas.githubd.v1.Githubd.GetMergeBase:output_type -> onebox.faas.githubd.v1.GetMergeBaseResponse
-	54, // 94: onebox.faas.githubd.v1.Githubd.GetPullRequestDiff:output_type -> onebox.faas.githubd.v1.GetPullRequestDiffResponse
-	67, // 95: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	77, // 96: onebox.faas.githubd.v1.Githubd.GetReleaseJob:output_type -> onebox.faas.githubd.v1.GetReleaseJobResponse
-	79, // 97: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:output_type -> onebox.faas.githubd.v1.GetPushWorkflowRunResponse
-	68, // 98: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	6,  // 99: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	9,  // 100: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	9,  // 101: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	15, // 102: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
-	56, // 103: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	63, // 104: onebox.faas.githubd.v1.Githubd.CreateAgentReview:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
-	63, // 105: onebox.faas.githubd.v1.Githubd.WriteAgentCheck:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
-	63, // 106: onebox.faas.githubd.v1.Githubd.OpenAgentPullRequest:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
-	65, // 107: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
-	72, // 108: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
-	75, // 109: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
-	73, // [73:110] is the sub-list for method output_type
-	36, // [36:73] is the sub-list for method input_type
+	62, // 70: onebox.faas.githubd.v1.Githubd.OpenAgentDraftPullRequest:input_type -> onebox.faas.githubd.v1.OpenAgentPullRequestRequest
+	64, // 71: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
+	71, // 72: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	74, // 73: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	19, // 74: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
+	21, // 75: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	24, // 76: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
+	26, // 77: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
+	28, // 78: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
+	30, // 79: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
+	13, // 80: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
+	32, // 81: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	36, // 82: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
+	34, // 83: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
+	17, // 84: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
+	70, // 85: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
+	38, // 86: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
+	41, // 87: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	41, // 88: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	43, // 89: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
+	45, // 90: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	47, // 91: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
+	95, // 92: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	52, // 93: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	50, // 94: onebox.faas.githubd.v1.Githubd.GetMergeBase:output_type -> onebox.faas.githubd.v1.GetMergeBaseResponse
+	54, // 95: onebox.faas.githubd.v1.Githubd.GetPullRequestDiff:output_type -> onebox.faas.githubd.v1.GetPullRequestDiffResponse
+	67, // 96: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	77, // 97: onebox.faas.githubd.v1.Githubd.GetReleaseJob:output_type -> onebox.faas.githubd.v1.GetReleaseJobResponse
+	79, // 98: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:output_type -> onebox.faas.githubd.v1.GetPushWorkflowRunResponse
+	68, // 99: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	6,  // 100: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	9,  // 101: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	9,  // 102: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	15, // 103: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
+	56, // 104: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	63, // 105: onebox.faas.githubd.v1.Githubd.CreateAgentReview:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
+	63, // 106: onebox.faas.githubd.v1.Githubd.WriteAgentCheck:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
+	63, // 107: onebox.faas.githubd.v1.Githubd.OpenAgentPullRequest:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
+	63, // 108: onebox.faas.githubd.v1.Githubd.OpenAgentDraftPullRequest:output_type -> onebox.faas.githubd.v1.AgentGitHubResultResponse
+	65, // 109: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
+	72, // 110: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	75, // 111: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	74, // [74:112] is the sub-list for method output_type
+	36, // [36:74] is the sub-list for method input_type
 	36, // [36:36] is the sub-list for extension type_name
 	36, // [36:36] is the sub-list for extension extendee
 	0,  // [0:36] is the sub-list for field type_name

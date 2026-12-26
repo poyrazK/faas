@@ -44,6 +44,8 @@ func TestAgentResultRoundTrip(t *testing.T) {
 	check := api.AgentCheck{Conclusion: "failure", Title: "t", Summary: "s"}
 	pr := githubdgrpc.AgentPullRequest{Branch: "x", Title: "t", Body: "b", Base: "release", Files: []githubdgrpc.AgentFileChange{
 		{Path: "a", Mode: "100644", Content: []byte("\xff")}, {Path: "b", Deleted: true}}}
+	draft := pr
+	draft.Draft = true
 	for name, tc := range map[string]struct {
 		call func(*githubdgrpc.Client) (githubdgrpc.AgentResult, error)
 		want []any
@@ -57,6 +59,9 @@ func TestAgentResultRoundTrip(t *testing.T) {
 		"pull request": {func(c *githubdgrpc.Client) (githubdgrpc.AgentResult, error) {
 			return c.OpenAgentPullRequest(t.Context(), target, pr)
 		}, []any{target, pr}},
+		"draft pull request": {func(c *githubdgrpc.Client) (githubdgrpc.AgentResult, error) {
+			return c.OpenAgentPullRequest(t.Context(), target, draft)
+		}, []any{target, draft}},
 	} {
 		svc.err = nil
 		if got, err := tc.call(client); err != nil || got.ID != 5 || got.URL == "" || !reflect.DeepEqual(svc.got, tc.want) {

@@ -66,6 +66,7 @@ const (
 	Githubd_CreateAgentReview_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/CreateAgentReview"
 	Githubd_WriteAgentCheck_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/WriteAgentCheck"
 	Githubd_OpenAgentPullRequest_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/OpenAgentPullRequest"
+	Githubd_OpenAgentDraftPullRequest_FullMethodName   = "/onebox.faas.githubd.v1.Githubd/OpenAgentDraftPullRequest"
 	Githubd_PublishGitHubEvent_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
 	Githubd_EnsurePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
 	Githubd_ClosePullRequestBranch_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
@@ -296,6 +297,10 @@ type GithubdClient interface {
 	// OpenAgentPullRequest commits the files on a new branch and opens a pull
 	// request. It never writes to an existing branch.
 	OpenAgentPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
+	// OpenAgentDraftPullRequest is OpenAgentPullRequest for a draft. It is an RPC
+	// of its own because an older githubd would ignore a field and open a pull
+	// request that is ready for review.
+	OpenAgentDraftPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -691,6 +696,16 @@ func (c *githubdClient) OpenAgentPullRequest(ctx context.Context, in *OpenAgentP
 	return out, nil
 }
 
+func (c *githubdClient) OpenAgentDraftPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_OpenAgentDraftPullRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) PublishGitHubEvent(ctx context.Context, in *PublishGitHubEventRequest, opts ...grpc.CallOption) (*PublishGitHubEventResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PublishGitHubEventResponse)
@@ -946,6 +961,10 @@ type GithubdServer interface {
 	// OpenAgentPullRequest commits the files on a new branch and opens a pull
 	// request. It never writes to an existing branch.
 	OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error)
+	// OpenAgentDraftPullRequest is OpenAgentPullRequest for a draft. It is an RPC
+	// of its own because an older githubd would ignore a field and open a pull
+	// request that is ready for review.
+	OpenAgentDraftPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -1084,6 +1103,9 @@ func (UnimplementedGithubdServer) WriteAgentCheck(context.Context, *WriteAgentCh
 }
 func (UnimplementedGithubdServer) OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenAgentPullRequest not implemented")
+}
+func (UnimplementedGithubdServer) OpenAgentDraftPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenAgentDraftPullRequest not implemented")
 }
 func (UnimplementedGithubdServer) PublishGitHubEvent(context.Context, *PublishGitHubEventRequest) (*PublishGitHubEventResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishGitHubEvent not implemented")
@@ -1713,6 +1735,24 @@ func _Githubd_OpenAgentPullRequest_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_OpenAgentDraftPullRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenAgentPullRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).OpenAgentDraftPullRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_OpenAgentDraftPullRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).OpenAgentDraftPullRequest(ctx, req.(*OpenAgentPullRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_PublishGitHubEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PublishGitHubEventRequest)
 	if err := dec(in); err != nil {
@@ -1901,6 +1941,10 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenAgentPullRequest",
 			Handler:    _Githubd_OpenAgentPullRequest_Handler,
+		},
+		{
+			MethodName: "OpenAgentDraftPullRequest",
+			Handler:    _Githubd_OpenAgentDraftPullRequest_Handler,
 		},
 		{
 			MethodName: "PublishGitHubEvent",

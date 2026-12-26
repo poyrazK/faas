@@ -433,3 +433,18 @@ func TestAgentPullRequestToANamedBranch(t *testing.T) {
 		t.Fatalf("%v, pulls %v", err, repo.pulls)
 	}
 }
+
+// A repository that cannot have drafts gets none, not a ready pull request.
+func TestAgentDraftPullRequest(t *testing.T) {
+	repo, svc := agentResultsFixture(t)
+	pr := agentPR()
+	pr.Draft = true
+	repo.refuse["POST /pulls"] = http.StatusUnprocessableEntity
+	_, err := svc.OpenAgentPullRequest(t.Context(), agentTarget(), pr)
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), pr.Branch) || len(repo.pulls) != 0 {
+		t.Fatalf("refused draft: %v, pulls %v", err, repo.pulls)
+	}
+	if _, err := svc.OpenAgentPullRequest(t.Context(), agentTarget(), pr); err != nil || repo.pulls[0]["draft"] != true {
+		t.Fatalf("%v, pulls %v", err, repo.pulls)
+	}
+}

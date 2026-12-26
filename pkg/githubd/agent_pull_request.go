@@ -99,7 +99,12 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 	}
 	var written gitHubPullRequest
 	err = g.call(ctx, http.MethodPost, "/pulls", "opening the pull request", map[string]any{"title": pr.Title, "body": pr.Body,
-		"head": pr.Branch, "base": base, "maintainer_can_modify": true}, &written)
+		"head": pr.Branch, "base": base, "maintainer_can_modify": true, "draft": pr.Draft}, &written)
+	if pr.Draft && refusedWith(err, http.StatusUnprocessableEntity) {
+		// Never fall back to one that is ready for review.
+		return githubdgrpc.AgentResult{}, status.Errorf(codes.FailedPrecondition, "githubd: GitHub refused the draft pull request; "+
+			"a private repository on GitHub's free plan cannot have drafts. The changes are on the branch %s", pr.Branch)
+	}
 	if err == nil && written.Number <= 0 {
 		err = status.Error(codes.Unknown, "githubd: GitHub's answer to the pull request was unreadable")
 	}
