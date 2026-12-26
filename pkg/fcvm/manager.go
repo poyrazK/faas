@@ -389,6 +389,15 @@ func (w *wakePhases) mark(name string) {
 	w.last = now
 }
 
+// overlapped records a step that ran beside the phases above, so its time is
+// not part of their sum.
+func (w *wakePhases) overlapped(name string, d time.Duration) {
+	if w == nil {
+		return
+	}
+	w.phases = append(w.phases, wakePhase{name: name, ms: d.Milliseconds()})
+}
+
 // prepareTimings projects the phases that run before bringUp into the typed
 // shape the restore breakdown event carries (ADR-192). Unknown or later
 // phases (bring_up) are ignored; a repeated mark accumulates.
@@ -5741,15 +5750,33 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if err := m.prepareStaticEgressWake(ctx, req, qualificationOnly); err != nil {
 		return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 	}
-	undoAgentEgress, agentErr := m.prepareAgentEgressWake(ctx, req, lease)
-	if agentErr != nil {
-		return nil, fmt.Errorf("wake %s: %w", req.Instance, agentErr)
+	// Native recovery serializes host helpers and image staging under one
+	// owner. Starting network helpers alongside jail provisioning can leave a
+	// helper in flight when image staging checks the owner's retired effects.
+	// Complete the network before provisioning on native-owned VMs.
+	_, overlapNetwork := m.vmm.(wakeNetworkJoiner)
+	overlapNetwork = overlapNetwork && !req.networkless() && m.nativeVMM() == nil
+	// The agent tunnel's checks, registration and host rules are part of the
+	// VM's network: an overlapped wake runs them beside the namespace build
+	// (wake_network.go), and the VMM joins both before it starts.
+	undoAgentEgress := func() {}
+	prepareAgentEgress := func() error {
+		undo, err := m.prepareAgentEgressWake(ctx, req, lease)
+		if err == nil {
+			undoAgentEgress = undo
+		}
+		return err
 	}
 	defer func() {
 		if err != nil {
 			undoAgentEgress()
 		}
 	}()
+	if !overlapNetwork {
+		if err := prepareAgentEgress(); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
+		}
+	}
 	// Issue #679 / PR-A: cache the per-app slice BEFORE the
 	// operator-bundle merge so SetEgressOperatorBundle can read
 	// the authoritative per-app set on a subsequent bundle
@@ -5831,29 +5858,32 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if nc.IPv6 && req.Snapshot == nil {
 		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns)
 	}
-	// Native recovery serializes host helpers and image staging under one
-	// owner. Starting network helpers alongside jail provisioning can leave a
-	// helper in flight when image staging checks the owner's retired effects.
-	// Complete the network before provisioning on native-owned VMs.
-	if _, joins := m.vmm.(wakeNetworkJoiner); joins && !req.networkless() && m.nativeVMM() == nil {
+	if overlapNetwork {
 		// See wake_network.go: build the namespace while bringUp stages the
 		// jail; the VMM joins it before startJailer.
 		network := m.startWakeNetwork(ctx, nc, preparedNetwork, func() error {
 			// Circuit policy must be installed before the guest can boot.
 			return m.registerEgressCircuitNetwork(ctx, req.AppID, nc)
-		}, func() {
+		}, prepareAgentEgress, func() {
 			m.registerBootingEgressOwner(lease, nc, req, qualificationOnly)
 			if networkReady != nil {
 				networkReady(WakeNetworkReady{Instance: req.Instance, Netns: nc.Netns, JailUID: lease.UID})
 			}
 		})
-		// Registered after the cleanup defer, so it runs first: cleanup
-		// never races a namespace that is still being built.
+		// Registered after the cleanup and agent egress defers, so it runs
+		// first: neither races a network that is still being built.
 		defer func() { _ = network.join() }()
 		phases.mark("setup_network")
 		timings.prepare = phases.prepareTimings()
 		method, err = m.bringUp(withWakeNetwork(ctx, network), lease, nc, req, &timings)
-		if netErr := network.join(); netErr != nil {
+		netErr := network.join()
+		if agentEgressVM(req) && m.agentEgressOn() {
+			phases.overlapped("agent_egress", network.agentDuration)
+		}
+		if network.agentErr != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, network.agentErr)
+		}
+		if netErr != nil {
 			if m.wakeFailureMetrics != nil {
 				m.wakeFailureMetrics.WakeFailure("", req.AppID, WakeReasonNetnsFail).Inc()
 			}

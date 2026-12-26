@@ -43,6 +43,7 @@ func queueWorkloadProfileScalingPolicy(app state.App, targetDepth float64) *api.
 	policy.WakeMaxQueueDepth = current.WakeMaxQueueDepth
 	policy.WakeMaxQueueWaitSeconds = current.WakeMaxQueueWaitSeconds
 	policy.PerInstanceConcurrency = current.PerInstanceConcurrency
+	policy.SpareInstances = current.SpareInstances
 	if current.ScaleOutCooldownS > 0 {
 		policy.ScaleOutCooldownS = current.ScaleOutCooldownS
 	}
@@ -65,7 +66,8 @@ func queueWorkloadProfilePolicyEqual(app state.App, desired *api.ScalingPolicy) 
 		current.MaxQueueDepth != desired.MaxQueueDepth ||
 		current.WakeMaxQueueDepth != desired.WakeMaxQueueDepth ||
 		current.WakeMaxQueueWaitSeconds != desired.WakeMaxQueueWaitSeconds ||
-		current.PerInstanceConcurrency != desired.PerInstanceConcurrency {
+		current.PerInstanceConcurrency != desired.PerInstanceConcurrency ||
+		current.SpareInstances != desired.SpareInstances {
 		return false
 	}
 	if current.Target == nil || desired.Target == nil {
