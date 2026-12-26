@@ -559,7 +559,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
 	{"agent conversation list", "agents conversations list"},
 	{"agent conversation get", "agents conversations get"},
-	{"agent conversation messages", "agents conversations messages"},
+	{"agent conversation message list", "agents conversations messages"},
 	{"agent conversation send", "agents conversations send"},
 	{"agent conversation watch", "agents conversations watch"},
 	{"agent conversation stop", "agents conversations stop"},

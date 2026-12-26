@@ -13,7 +13,7 @@ gregale agent conversation send <conversation-id> "It is the api app."
 ```
 
 Both wait for the reply and show it while the agent writes it. `watch` follows a
-conversation, `messages` shows all of it, and `stop` and `delete` end it.
+conversation, `message list` shows all of it, and `stop` and `delete` end it.
 
 ## Start one and send messages
 

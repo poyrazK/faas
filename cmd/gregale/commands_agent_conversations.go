@@ -20,7 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | messages <id> | send <id> <MESSAGE|-> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
+const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
 
 // agentConversationFlags is every flag of the group; each command takes its own.
 type agentConversationFlags struct {
@@ -227,7 +227,7 @@ func awaitAgentReply(ctx context.Context, client *Client, id string, seq int64) 
 		w.print.endLine()
 	}
 	if ctx.Err() != nil {
-		PrintWarn(osStderr, "The agent goes on. See its reply with `gregale agent conversation messages %s`, or stop it with `gregale agent conversation stop %s`.",
+		PrintWarn(osStderr, "The agent goes on. See its reply with `gregale agent conversation message list %s`, or stop it with `gregale agent conversation stop %s`.",
 			terminalSafe(id), terminalSafe(id))
 		return nil, 130
 	}
@@ -562,7 +562,7 @@ func listAgentConversationMessages(ctx context.Context, client *Client, f *agent
 		}
 	}
 	if out.NextAfter != 0 {
-		_, _ = fmt.Fprintf(osStdout, "More: gregale agent conversation messages %s --after %d\n", terminalSafe(id), out.NextAfter)
+		_, _ = fmt.Fprintf(osStdout, "More: gregale agent conversation message list %s --after %d\n", terminalSafe(id), out.NextAfter)
 	}
 	return 0
 }
