@@ -1,7 +1,7 @@
 # ADR-20261226200000: Agents written in TypeScript, hosted by Gregale
 
 Date: 2026-12-26
-Status: Proposed (direction from the owner, 2026-12-26; see "Owner decisions")
+Status: Accepted for build (owner decisions D1–D5 below, 2026-12-26)
 Amends (when accepted):
 
 - [ADR-20261027090010](20261027090010-agent-runs-and-agent-step.md) and
@@ -45,6 +45,10 @@ Two facts in the code shape the answer:
 - **D2.** Tools run on Gregale, in the agent's own microVM, not in the
   customer's app.
 - **D3.** Node first, then Python with the same shape.
+- **D4.** A secret may be put into the agent's VM when the definition says
+  `exposed: true`, so that database drivers work (§6). It is the first exception
+  to "no credential enters a VM" (ADR-20261027090016).
+- **D5.** This comes before test results on pull requests.
 
 ## Decision
 
@@ -211,14 +215,23 @@ have:
   The run's VM then gets the network path of a `web` sandbox session: the agent
   egress gateway, its own addresses, the platform's deny ranges, connection
   caps and the connection log. There is no "allow everything".
-- **A secret never enters the VM.** `secrets` names a value in a secret group and
+- **A secret does not enter the VM unless it is exposed.** `secrets` names a value in a secret group and
   the hosts it may go to. The tool sees a placeholder in its environment, and
   the egress proxy puts the value into requests to those hosts. The hosts join
   the allow list. secretd opens the value when the run starts, so a rotation
   applies to the next run.
 - A brokered secret works in a header or a query field over HTTPS. It does not
   work for a signature that the tool computes, or for a protocol that is not
-  HTTPS. Those need open question 1.
+  HTTPS. Those need an exposed secret.
+- **Exposed secrets (D4).** `DATABASE_URL: { from: 'payments/DATABASE_URL',
+  exposed: true }` puts the value itself in the environment of the agent's
+  process. `hosts` cannot be set next to it. A database's address is opened with
+  `network: { allow: [{ host: 'db.example.com', port: 5432 }] }`, under the
+  rules sandbox sessions have for other TCP ports. The deploy prints which
+  secrets are exposed. The value never goes to the second machine (§4), the
+  timeline, recorded content or a kept workspace, and Gregale replaces it in
+  results and logs. A tool can still leak it, for example in what it returns to
+  the model, and the guide says so.
 - **Previews, `agent dev`, test cases and replays never get the live value.** A
   secret group holds one value per key, so the definition names a second one:
   `testFrom: 'payments-test/STRIPE_KEY'`. Without it, such a run has no value
@@ -242,7 +255,7 @@ scripted model, as `runWorkflowLocally` does.
 
 Callers use the existing doors: the API, conversations, triggers, workflows and
 other agents. A client with types from the definition,
-`agentClient<typeof support>('support').run({ question })`, comes with slice 4.
+`agentClient<typeof support>('support').run({ question })`, comes with slice 5.
 
 ### 8. Gating
 
@@ -279,8 +292,9 @@ release or run needs, and refuse only when there is none.
 2. **Admission of tool calls** (§5). Before the network, so that no tool can act
    outside without approvals, taint and the test policy.
 3. **Network and secrets** (§6), with metal tests and `leakcheck`.
-4. **Launch parts:** typed client, starter, guide and a production journey.
-5. **Python.**
+4. **Exposed secrets and TCP ports** (D4), with metal tests.
+5. **Launch parts:** typed client, starter, guide and a production journey.
+6. **Python.**
 
 Slices 1 to 3 are the smallest useful product. Nothing is offered to customers
 before slice 3.
@@ -296,7 +310,7 @@ before slice 3.
   test run, or while an approval is open.
 - A run in which such a tool was admitted is not started again.
 - Metal: a run reaches a listed host and no other; its memory, environment and
-  disk never hold a secret's value; a run without `network` has no device.
+  disk never hold the value of a secret that is not exposed; a run without `network` has no device.
 - The sandbox of a run holds none of the run's placeholders.
 - A preview, dev, test or replay run never gets a live secret.
 - `runAgent` in workflows behaves as before, on its existing tests.
@@ -327,13 +341,3 @@ before slice 3.
 - **An HTTP proxy over the relay instead of a network device.** It would keep
   pausing, but clients that ignore proxy settings would fail, and it would be a
   second egress path to secure. Look at it again if the measurement in §6 is bad.
-
-## Open questions for the owner
-
-1. **Databases that need a password.** Postgres over TCP cannot use a brokered
-   secret. Recommended: start without it, and use the Data API or a provider's
-   HTTPS driver. Later, `exposed: true` on a secret could put the value in the
-   agent's VM. That would be the first exception to "no credential enters a
-   VM", so it is not part of these slices.
-2. **Order.** This design comes before test results on pull requests, which was
-   the earlier plan.
