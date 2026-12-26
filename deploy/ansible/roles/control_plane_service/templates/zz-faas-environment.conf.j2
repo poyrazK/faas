@@ -90,6 +90,8 @@ Environment=FAAS_SANDBOX_BROWSER_RECORDING={{ '1' if (faas_sandbox_browser_recor
 # ADR-20261210083758 the extract action (outboundd runs its worker).
 Environment=FAAS_SANDBOX_BROWSER_FORM_ACTIONS={{ '1' if (faas_sandbox_browser_form_actions | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_BROWSER_REQUEST_RULES={{ '1' if (faas_sandbox_browser_request_rules | default(false) | bool) else '0' }}
+# ADR-20261226130000: signed browser requests.
+Environment=FAAS_SANDBOX_BROWSER_SIGNING={{ '1' if (faas_sandbox_browser_signing | default(false) | bool) else '0' }}
 # ADR-20261202083459 amendment 1: a browser agent's request_help (needs the
 # live view).
 Environment=FAAS_SANDBOX_BROWSER_HELP={{ '1' if (faas_sandbox_browser_help | default(false) | bool) else '0' }}
