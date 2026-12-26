@@ -9248,9 +9248,9 @@ WITH picked AS (
     SELECT v.run_id,v.type,v.data FROM agent_run_events v WHERE v.run_id=p.id AND v.type IN ('model_call','tool_finished')
      ORDER BY v.seq LIMIT sqlc.arg(max_events)::integer) e
 ), called AS (
-  SELECT ev.run_id,c.value->>'id' AS id,c.value->>'name' AS name FROM ev, jsonb_array_elements(ev.data->'tool_calls') AS c(value) WHERE ev.type='model_call'
+  SELECT ev.run_id,c.value->>'id' AS id,c.value->>'name' AS name FROM ev, jsonb_path_query(ev.data,'$.tool_calls[*]') AS c(value) WHERE ev.type='model_call'
 ), failed AS (
-  SELECT DISTINCT ev.run_id,c.value->>'id' AS id FROM ev, jsonb_array_elements(ev.data->'tool_results') AS c(value)
+  SELECT DISTINCT ev.run_id,c.value->>'id' AS id FROM ev, jsonb_path_query(ev.data,'$.tool_results[*]') AS c(value)
    WHERE ev.type='model_call' AND c.value->>'error'='true'
 )
 SELECT t.name::text AS name,t.harness::boolean AS harness,t.calls::integer AS calls,t.failed::integer AS failed FROM (
