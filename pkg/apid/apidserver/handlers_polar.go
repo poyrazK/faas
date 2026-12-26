@@ -64,6 +64,15 @@ func (s *server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 			level = slog.LevelWarn
 		}
 		s.log.Log(r.Context(), level, "polar_webhook.unknown_customer", "customer_id", ev.CustomerID, "event_type", ev.Type.Name())
+		// A paid AI credit pack goes to the account its order names, or is
+		// recorded for an operator to refund.
+		if ev.AICreditPackCents > 0 {
+			if _, err := s.gregaleModels.ApplyBillingEvent(r.Context(), string(webhookdedupe.ProviderPolar), "", ev); err != nil {
+				s.log.Error("polar webhook AI credit failed", "event_id", logsanitize.Field(ev.EventID), "err", err)
+				api.WriteProblem(w, api.ErrCapacity("billing webhook temporarily unavailable"))
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
