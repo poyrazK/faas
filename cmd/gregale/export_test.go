@@ -803,6 +803,7 @@ var (
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
 	ReadWebAgentSite   = &readWebAgentSite
+	WebAgentPlaces     = &webAgentPlaces
 	PrintOneDocument   = printOneDocument
 )
 var CmdAddBucket = cmdAddBucket

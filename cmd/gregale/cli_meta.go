@@ -7220,6 +7220,30 @@ var cliCommands = []cliCommand{
 					},
 					Examples: []string{"gregale agent knowledge import https://www.example.com", "gregale agent knowledge import", "gregale agent knowledge import https://www.example.com/docs --max-pages 300"}},
 			}},
+			{Name: "connect", Short: "Use the agent in Slack, Discord and other AI apps", Subcommands: []cliSub{
+				{Name: "slack", Short: "Answer in a Slack workspace, when mentioned or written to directly",
+					Notes: []string{
+						"Prints a link that creates the Slack app with everything filled in, asks for its signing secret and bot token without showing them, and stores both as secrets of the app.",
+						"Without a terminal, set SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN. Without them it prints the link and what is needed.",
+						"Each thread is one conversation. The spending caps and limits per person apply as on your site.",
+					},
+					Flags:    []cliFlag{{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"}},
+					Examples: []string{"gregale agent connect slack", "gregale agent connect slack --path ./support"}},
+				{Name: "discord", Short: "Answer /ask in a Discord server",
+					Notes: []string{
+						"Asks for the Discord app's bot token without showing it, or reads DISCORD_BOT_TOKEN. The token adds the command and the address, and is not stored.",
+						"Discord sends commands to one address. An app that already has another one is refused.",
+					},
+					Flags:    []cliFlag{{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"}},
+					Examples: []string{"gregale agent connect discord"}},
+				{Name: "mcp", Short: "Give Claude, ChatGPT, Cursor and others the agent's knowledge over MCP",
+					Notes: []string{
+						"Sets \"mcp\" in agent.json and deploys the directory.",
+						"Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.",
+					},
+					Flags:    []cliFlag{{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"}},
+					Examples: []string{"gregale agent connect mcp"}},
+			}},
 		},
 	},
 	{

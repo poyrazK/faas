@@ -89,7 +89,7 @@ export function createSearch(pages) {
       }
     }
     return [...scores].sort((a, b) => b[1] - a[1]).slice(0, resultPassages)
-      .map(([{ passage }]) => ({ title: passage.page.title, url: passage.page.url, heading: passage.heading, text: passage.text }));
+      .map(([{ passage }]) => ({ ...(passage.page.id && { id: passage.page.id }), title: passage.page.title, url: passage.page.url, heading: passage.heading, text: passage.text }));
   };
 }
 
