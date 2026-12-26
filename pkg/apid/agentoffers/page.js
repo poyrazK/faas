@@ -947,6 +947,7 @@
       $("chat-title").textContent = chat.title;
       $("chat-state").textContent = working ? "Answering" : "Your turn";
       const full = chat.messages_left === 0;
+      $("chat-price").textContent = typeof chat.messages_left === "number" ? "" : "Each message is one run. ";
       $("chat-delete").hidden = !may("run");
       $("composer").hidden = !may("run") || full;
       $("chat-stop").hidden = !working;
