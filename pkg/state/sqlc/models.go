@@ -2083,6 +2083,22 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// ADR-20261225110748: whether each agent's schedules work, and the email about the last change; meterd is the only writer.
+type AgentScheduleHealth struct {
+	AgentID         pgtype.UUID
+	AccountID       pgtype.UUID
+	State           string
+	WorkflowNames   []string
+	ChangedAt       pgtype.Timestamptz
+	StoppedNoticeAt pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
+}
+
 type AgentTaskCharge struct {
 	HandoffID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -2510,6 +2526,7 @@ type AlertRule struct {
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
+	AgentName                       pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -22218,6 +22235,8 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	// ADR-20261201081510 amendment 1: the stored archive is encrypted to its session's record_recipient (object storage_key.age); bytes and sha256 stay the archive's own.
+	Sealed bool
 }
 
 type SandboxCachePolicy struct {
@@ -22845,6 +22864,10 @@ type SandboxSession struct {
 	IdentityName             pgtype.Text
 	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
 	PauseDiskOnly bool
+	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
+	RecordRecipient pgtype.Text
+	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
+	RecordKeySealed []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -25147,6 +25170,7 @@ type WorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	UpdatedAt       pgtype.Timestamptz
 	LastAdmittedAt  pgtype.Timestamptz
+	ScheduleSince   pgtype.Timestamptz
 }
 
 type WorkflowScheduleOccurrence struct {

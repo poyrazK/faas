@@ -138,7 +138,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261226005632100_sandbox_recording_keys.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
 		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -316,7 +316,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
-	"20261226005600100_agent_run_memories.sql", "20261226005600200_agent_run_memory_jobs.sql", "20261226005600300_agent_run_failure_explanations.sql"}
+	"20261226091000100_agent_run_memories.sql", "20261226091000200_agent_run_memory_jobs.sql", "20261226091000300_agent_run_failure_explanations.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
