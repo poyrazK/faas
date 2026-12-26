@@ -268,12 +268,20 @@ func (f *releaseStartMetal) runs(t *testing.T, d state.Deployment) {
 
 func (f *releaseStartMetal) park(t *testing.T, slug string) {
 	t.Helper()
-	if raw, status := doReq(t, f.h, f.owner.Token(), http.MethodPost, "/v1/apps/"+slug+"/park", nil); status/100 != 2 {
-		t.Errorf("park %s = %d %s", slug, status, raw)
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Minute)
 	defer cancel()
+	for {
+		raw, status := doReq(t, f.h, f.owner.Token(), http.MethodPost, "/v1/apps/"+slug+"/park", nil)
+		if status/100 == 2 {
+			break
+		}
+		// A snapshot being captured outlasts one park request.
+		if status != http.StatusServiceUnavailable || ctx.Err() != nil {
+			t.Errorf("park %s = %d %s", slug, status, raw)
+			return
+		}
+		time.Sleep(time.Second)
+	}
 	for ctx.Err() == nil {
 		instances, err := f.store.ListInstancesForApp(ctx, f.apps[slug].ID)
 		live := err != nil

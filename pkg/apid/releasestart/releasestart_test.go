@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -131,6 +132,7 @@ type startStore struct {
 	discardedKeys                 []state.ProjectReleaseStartBucketKey
 	copies, publishes             int
 	publish                       func() error
+	stuck                         string // a deployment that cannot be retired
 }
 
 func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
@@ -167,7 +169,12 @@ func (s *startStore) DeploymentByID(_ context.Context, id string) (state.Deploym
 	return state.Deployment{ID: id}, nil
 }
 
-func (s *startStore) MarkDeploymentSuperseded(context.Context, string) error { return nil }
+func (s *startStore) MarkDeploymentSuperseded(_ context.Context, id string) error {
+	if id == s.stuck {
+		return errors.New("app is busy")
+	}
+	return nil
+}
 
 func bindingStart(ctx context.Context, t *testing.T, store *startStore, bind func(context.Context, string) (string, *api.Problem)) (preview Preview, unbound []string, problem *api.Problem) {
 	t.Helper()
@@ -242,6 +249,38 @@ func TestFailedStartBindings(t *testing.T) {
 			}
 		})
 	})
+}
+
+// The scheduler is told of every copy a failed start ended, so its instances
+// free their slots for the next start; a busy app does not stop the others.
+func TestFailedStartRetiresCopies(t *testing.T) {
+	store := &startStore{stuck: "copy-b", start: state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{
+		{AppID: "a", SourceDeploymentID: "a"}, {AppID: "b", SourceDeploymentID: "b"}, {AppID: "c", SourceDeploymentID: "c"}}}}
+	var mu sync.Mutex
+	var retired []string
+	service := Service{Store: store, Starts: store, Active: store, Steps: Steps{
+		Admit:         func(context.Context, state.App) *api.Problem { return nil },
+		NeedsApproval: func(context.Context, state.App) (bool, error) { return false, nil },
+		Copy: func(_ context.Context, source state.Deployment) (state.Deployment, error) {
+			return state.Deployment{ID: "copy-" + source.ID}, nil
+		},
+		Guard: func(context.Context, []state.ProjectReleaseMember) *api.Problem { return api.ErrCapacity("refused") },
+		Retired: func(_ context.Context, member state.ProjectReleaseMember) {
+			mu.Lock()
+			defer mu.Unlock()
+			retired = append(retired, member.AppID+" "+member.DeploymentID)
+		},
+		Warn: func(string, ...any) {},
+	}}
+	preview, err := service.Preview(t.Context(), state.Project{}, api.Limits{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, problem := service.Apply(t.Context(), state.Project{}, preview)
+	slices.Sort(retired)
+	if problem == nil || problem.Detail != "refused" || !slices.Equal(retired, []string{"a copy-a", "c copy-c"}) {
+		t.Fatalf("problem %+v, retired %v", problem, retired)
+	}
 }
 
 // A running secret sync stops a start before it changes anything; one that

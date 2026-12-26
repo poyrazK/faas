@@ -36,6 +36,10 @@ func (s *PgStore) beginDeploymentTrafficMutation(ctx context.Context, id string)
 }
 
 func (s *PgStore) updateTrafficDeploymentStatus(ctx context.Context, id string, status DeploymentStatus, errMsg string) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error { return s.updateTrafficDeploymentStatusOnce(ctx, id, status, errMsg) })
+}
+
+func (s *PgStore) updateTrafficDeploymentStatusOnce(ctx context.Context, id string, status DeploymentStatus, errMsg string) error {
 	tx, err := s.beginDeploymentTrafficMutation(ctx, id)
 	if err != nil {
 		return err
