@@ -48,6 +48,10 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-packages/{name}/git", h.GetGitSource)
 	route("DELETE /v1/agent-context-packages/{name}/git", h.DeleteGitSource)
 	route("POST /v1/agent-context-packages/{name}/git/sync", h.SyncGitSource)
+	route("PUT /v1/agent-context-packages/{name}/git/checks", h.PutChecks)
+	route("GET /v1/agent-context-packages/{name}/git/checks", h.GetChecks)
+	route("DELETE /v1/agent-context-packages/{name}/git/checks", h.DeleteChecks)
+	route("GET /v1/agent-context-packages/{name}/git/checks/{id}", h.GetCheck)
 	route("PUT /v1/agent-context-packages/{name}/semantic-search", h.PutSemanticSearch)
 	route("GET /v1/agent-context-packages/{name}/semantic-search", h.GetSemanticSearch)
 	route("DELETE /v1/agent-context-packages/{name}/semantic-search", h.DeleteSemanticSearch)
@@ -120,7 +124,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
-		"20261224200337200_agent_context_agent_bindings.sql", "20261226020000100_agent_context_proposal_pull_requests.sql",
+		"20261224200337200_agent_context_agent_bindings.sql", "20261226010000100_agent_context_checks.sql",
+		"20261226020000100_agent_context_proposal_pull_requests.sql",
 		"20261226020000200_agent_context_proposal_pull_requests_validate.sql",
 		"20261226030000100_agent_context_semantic_search.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

@@ -30,7 +30,7 @@ var (
 func gitSourceOut(s sqlc.AgentContextGitSource, y sqlc.AgentContextGitSync) api.AgentContextGitSource {
 	out := api.AgentContextGitSource{Package: s.Name, Repository: s.Repository, Branch: s.Branch, Path: s.Path,
 		InstallationID: s.InstallationID, Live: s.Live, State: y.State, ErrorCode: y.ErrorCode, Error: y.Error,
-		SyncedCommit: s.SyncedCommit, SyncedVersion: intPtr(s.SyncedVersion), CreatedAt: s.CreatedAt.Time}
+		SyncedCommit: s.SyncedCommit, SyncedVersion: intPtr(s.SyncedVersion), Checks: len(s.Checks) > 0, CreatedAt: s.CreatedAt.Time}
 	if s.SyncedAt.Valid {
 		out.SyncedAt = &s.SyncedAt.Time
 	}
@@ -64,6 +64,11 @@ func (s *Store) PutGitSource(ctx context.Context, accountID string, plan api.Pla
 		// Declared again as it was, a source keeps what it synced: forgetting
 		// it would push the branch's version again and undo a rollback.
 		reset := before.Moved || before.NowLive
+		if before.Moved {
+			if err := s.cancelChecks(ctx, tx, acct, name, 0, "The package follows another branch now."); err != nil {
+				return err
+			}
+		}
 		if err := s.q.UpsertGitSource(ctx, tx, sqlc.UpsertGitSourceParams{AccountID: acct, Name: name, InstallationID: inst,
 			Repository: req.Repository, Branch: req.Branch, Path: req.Path, Live: req.Live, Reset: reset}); err != nil {
 			return err
@@ -99,10 +104,13 @@ func (s *Store) GitSource(ctx context.Context, accountID, name string) (api.Agen
 func (s *Store) DeleteGitSource(ctx context.Context, accountID, name string) error {
 	return s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		n, err := s.q.DeleteGitSource(ctx, tx, sqlc.DeleteGitSourceParams{AccountID: acct, Name: name})
-		if err == nil && n == 0 {
+		if err != nil {
+			return err
+		}
+		if n == 0 {
 			return ErrNotFound
 		}
-		return err
+		return s.cancelChecks(ctx, tx, acct, name, 0, "The package no longer follows the branch.")
 	})
 }
 
@@ -130,6 +138,9 @@ type GitChange struct {
 	Branch         string
 	PullRequest    int
 	Commit         string
+	// Closed means the pull request was closed. It is only looked at for a
+	// check that still runs.
+	Closed bool
 }
 
 // RequestGitSyncs requests a sync of every package that follows the branch
@@ -145,7 +156,7 @@ func (s *Store) RequestGitSyncs(ctx context.Context, c GitChange) (int64, error)
 			return err
 		}
 		n, err = s.q.RequestGitSyncs(ctx, tx, sqlc.RequestGitSyncsParams{PrNumber: int32(c.PullRequest), CommitSha: c.Commit,
-			InstallationID: c.InstallationID, Repository: c.Repository, Branch: c.Branch})
+			InstallationID: c.InstallationID, Repository: c.Repository, Branch: c.Branch, Closed: c.Closed})
 		return err
 	})
 	if err != nil {
