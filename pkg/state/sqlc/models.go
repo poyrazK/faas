@@ -22218,6 +22218,48 @@ type SandboxBrowserRecordingSegment struct {
 	Sealed bool
 }
 
+// ADR-20261226110000 browser runs started from a list of inputs or by a schedule; apid owns every column.
+type SandboxBrowserRunBatch struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	Schedule     string
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	CancelledAt  pgtype.Timestamptz
+}
+
+// ADR-20261226110000 one browser run of a batch; its result is on the run.
+type SandboxBrowserRunBatchItem struct {
+	BatchID     pgtype.UUID
+	N           int32
+	Inputs      []byte
+	State       string
+	SessionID   pgtype.UUID
+	RunID       pgtype.UUID
+	ErrorCode   string
+	ErrorDetail string
+}
+
+// ADR-20261226110000 browser runs started by cron; apid owns every column.
+type SandboxBrowserRunSchedule struct {
+	AccountID    pgtype.UUID
+	Name         string
+	Cron         string
+	Timezone     string
+	Paused       bool
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	TryAt        pgtype.Timestamptz
+	LastError    string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SandboxCachePolicy struct {
 	AccountID   pgtype.UUID
 	Policy      []byte

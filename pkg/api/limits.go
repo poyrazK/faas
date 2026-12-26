@@ -13847,21 +13847,6 @@ var (
 	SandboxBrowserRecipeInputMaxChars = 2_000
 	SandboxBrowserRecipeStepsMaxBytes = 512 << 10
 	SandboxBrowserRecipeStepsMax      = 60
-	// ADR-20261226110000 §5: how often a schedule may start a run, how late a
-	// due one still starts, and the wait before it is tried again; how long a
-	// batch's items wait for a place, how often its worker looks, and how long
-	// a finished batch is kept.
-	SandboxBrowserRunScheduleRunsPerHourMax = 12
-	SandboxBrowserRunScheduleLateSec        = 3600
-	SandboxBrowserRunScheduleRetrySec       = 60
-	SandboxBrowserRunBatchMaxBytes          = 2 << 20
-	SandboxBrowserRunBatchWaitMaxSec        = 24 * 3600
-	SandboxBrowserRunBatchPollSec           = 10
-	SandboxBrowserRunBatchClaimSec          = 120
-	SandboxBrowserRunBatchStartsPerClaim    = 20
-	SandboxBrowserRunBatchKeepDays          = 30
-	SandboxBrowserRunBatchListMax           = 100
-	SandboxBrowserRunBatchItemsPageMax      = 100
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed
@@ -14534,6 +14519,21 @@ const (
 	SandboxJobScheduleLateSeconds    = 3600
 	SandboxJobScheduleRetrySeconds   = 60
 	SandboxJobScheduleCronMaxBytes   = 128
+	// ADR-20261226110000 §5: how often a schedule may start a run, how late a
+	// due one still starts, and the wait before it is tried again; how long a
+	// batch's items wait for a place, how often its worker looks, and how long
+	// a finished batch is kept.
+	SandboxBrowserRunScheduleRunsPerHourMax = 12
+	SandboxBrowserRunScheduleLateSec        = 3600
+	SandboxBrowserRunScheduleRetrySec       = 60
+	SandboxBrowserRunBatchMaxBytes          = 2 << 20
+	SandboxBrowserRunBatchWaitMaxSec        = 24 * 3600
+	SandboxBrowserRunBatchPollSec           = 10
+	SandboxBrowserRunBatchClaimSec          = 120
+	SandboxBrowserRunBatchStartsPerClaim    = 20
+	SandboxBrowserRunBatchKeepDays          = 30
+	SandboxBrowserRunBatchListMax           = 100
+	SandboxBrowserRunBatchItemsPageMax      = 100
 	// Matrix runs: the variables, the combinations that each start a job, and
 	// the length of one combination, which is part of its Check's name.
 	SandboxJobMatrixVariablesMax  = 3

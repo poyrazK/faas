@@ -80110,6 +80110,96 @@ COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browse
 
 
 --
+-- Name: sandbox_browser_run_batch_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_run_batch_items (
+    batch_id uuid NOT NULL,
+    n integer NOT NULL,
+    inputs jsonb DEFAULT '{}'::jsonb NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    session_id uuid,
+    run_id uuid,
+    error_code text DEFAULT ''::text NOT NULL,
+    error_detail text DEFAULT ''::text NOT NULL,
+    CONSTRAINT sandbox_browser_run_batch_items_error_detail_check CHECK ((char_length(error_detail) <= 2000)),
+    CONSTRAINT sandbox_browser_run_batch_items_inputs_check CHECK ((jsonb_typeof(inputs) = 'object'::text)),
+    CONSTRAINT sandbox_browser_run_batch_items_n_check CHECK ((n > 0)),
+    CONSTRAINT sandbox_browser_run_batch_items_run_check CHECK ((((state = 'started'::text) = (run_id IS NOT NULL)) AND ((state = 'started'::text) = (session_id IS NOT NULL)))),
+    CONSTRAINT sandbox_browser_run_batch_items_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'started'::text, 'failed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_run_batch_items; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_run_batch_items IS 'ADR-20261226110000 one browser run of a batch; its result is on the run.';
+
+
+--
+-- Name: sandbox_browser_run_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_run_batches (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    schedule text DEFAULT ''::text NOT NULL,
+    request jsonb NOT NULL,
+    key_account_id uuid,
+    key_id uuid,
+    next_at timestamp with time zone DEFAULT now(),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cancelled_at timestamp with time zone,
+    CONSTRAINT sandbox_browser_run_batches_key_check CHECK (((key_id IS NULL) = (key_account_id IS NULL))),
+    CONSTRAINT sandbox_browser_run_batches_request_check CHECK (((jsonb_typeof(request) = 'object'::text) AND (octet_length((request)::text) <= 262144))),
+    CONSTRAINT sandbox_browser_run_batches_schedule_check CHECK ((char_length(schedule) <= 63))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_run_batches; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_run_batches IS 'ADR-20261226110000 browser runs started from a list of inputs or by a schedule; apid owns every column.';
+
+
+--
+-- Name: sandbox_browser_run_schedules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_browser_run_schedules (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    cron text NOT NULL,
+    timezone text NOT NULL,
+    paused boolean DEFAULT false NOT NULL,
+    request jsonb NOT NULL,
+    key_account_id uuid,
+    key_id uuid,
+    next_at timestamp with time zone,
+    try_at timestamp with time zone,
+    last_error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_browser_run_schedules_cron_check CHECK (((char_length(cron) >= 1) AND (char_length(cron) <= 128))),
+    CONSTRAINT sandbox_browser_run_schedules_key_check CHECK (((key_id IS NULL) = (key_account_id IS NULL))),
+    CONSTRAINT sandbox_browser_run_schedules_last_error_check CHECK ((char_length(last_error) <= 200)),
+    CONSTRAINT sandbox_browser_run_schedules_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_browser_run_schedules_next_check CHECK ((((next_at IS NULL) = paused) AND ((try_at IS NULL) = paused))),
+    CONSTRAINT sandbox_browser_run_schedules_request_check CHECK (((jsonb_typeof(request) = 'object'::text) AND (octet_length((request)::text) <= 262144))),
+    CONSTRAINT sandbox_browser_run_schedules_timezone_check CHECK (((char_length(timezone) >= 1) AND (char_length(timezone) <= 100)))
+);
+
+
+--
+-- Name: TABLE sandbox_browser_run_schedules; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_browser_run_schedules IS 'ADR-20261226110000 browser runs started by cron; apid owns every column.';
+
+
+--
 -- Name: sandbox_cache_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -103687,6 +103777,30 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_browser_run_batch_items sandbox_browser_run_batch_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_batch_items
+    ADD CONSTRAINT sandbox_browser_run_batch_items_pkey PRIMARY KEY (batch_id, n);
+
+
+--
+-- Name: sandbox_browser_run_batches sandbox_browser_run_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_batches
+    ADD CONSTRAINT sandbox_browser_run_batches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_browser_run_schedules sandbox_browser_run_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_schedules
+    ADD CONSTRAINT sandbox_browser_run_schedules_pkey PRIMARY KEY (account_id, name);
+
+
+--
 -- Name: sandbox_cache_policies sandbox_cache_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120862,6 +120976,41 @@ CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_rec
 --
 
 CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_run_batch_items_waiting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_run_batch_items_waiting_idx ON public.sandbox_browser_run_batch_items USING btree (batch_id, n) WHERE (state = 'waiting'::text);
+
+
+--
+-- Name: sandbox_browser_run_batches_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_run_batches_account_idx ON public.sandbox_browser_run_batches USING btree (account_id, created_at DESC);
+
+
+--
+-- Name: sandbox_browser_run_batches_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_run_batches_created_idx ON public.sandbox_browser_run_batches USING btree (created_at);
+
+
+--
+-- Name: sandbox_browser_run_batches_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_run_batches_due_idx ON public.sandbox_browser_run_batches USING btree (next_at) WHERE (next_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_browser_run_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_browser_run_schedules_due_idx ON public.sandbox_browser_run_schedules USING btree (try_at) WHERE (try_at IS NOT NULL);
 
 
 --
@@ -153455,6 +153604,30 @@ ALTER TABLE ONLY public.sandbox_browser_recording_segments
 
 ALTER TABLE ONLY public.sandbox_browser_recordings
     ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_run_batch_items sandbox_browser_run_batch_items_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_batch_items
+    ADD CONSTRAINT sandbox_browser_run_batch_items_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.sandbox_browser_run_batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_run_batches sandbox_browser_run_batches_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_batches
+    ADD CONSTRAINT sandbox_browser_run_batches_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_browser_run_schedules sandbox_browser_run_schedules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_browser_run_schedules
+    ADD CONSTRAINT sandbox_browser_run_schedules_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
