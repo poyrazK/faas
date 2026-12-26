@@ -25067,6 +25067,9 @@ const (
 	// many files. The CLI's own transfers have the archive's limits.
 	SandboxTransferEntriesMax = 50_000
 	SandboxTransferBytesMax   = 256 << 20
+	// SandboxCompareForksMax is how many forks one comparison takes
+	// (amendment 19).
+	SandboxCompareForksMax = 16
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

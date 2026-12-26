@@ -6579,7 +6579,7 @@ gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 
 Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
 
-`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--merge] [--dry-run] <from-id> <to-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6588,6 +6588,7 @@ Bring one session&#39;s file changes into another, such as a fork&#39;s into its
 | `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
 | `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
 | `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--merge` | merge a text file edited in both sessions when the edits are on different lines (default true) |  |
 | `--dry-run` | print what would change without changing anything |  |
 
 Examples:
@@ -6597,7 +6598,7 @@ gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
 ```
 
-Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible.
 
 #### sandbox session watch
 

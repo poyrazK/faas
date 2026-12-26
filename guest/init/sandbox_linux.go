@@ -72,6 +72,7 @@ func runSandboxGuest(log *slog.Logger) error {
 	if os.Getpid() == 1 {
 		runner.reap = startSandboxReaper().wait
 	}
+	recordsForkPoints.Store(true)
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
