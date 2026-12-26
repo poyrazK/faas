@@ -66,7 +66,7 @@ func TestHandlerNeedsAndProposals(t *testing.T) {
 		t.Fatalf("draft_with of no integration: %d %s", resp.StatusCode, body)
 	}
 	var list api.AgentContextProposalList
-	if resp, body := do(t, "GET", base+"/support/proposals", nil, &list); resp.StatusCode != http.StatusOK || len(list.Proposals) != 1 {
+	if resp, body := do(t, "GET", base+"/support/proposals", nil, &list); resp.StatusCode != http.StatusOK || len(list.Proposals) != 2 {
 		t.Fatalf("list: %d %s", resp.StatusCode, body)
 	}
 	var got api.AgentContextProposal
