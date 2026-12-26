@@ -210,7 +210,7 @@ func desktopAll() Tool {
 		DisplayScript: `if args.action == "open" { "Opening a desktop" } else { "Desktop: " + args.action }`,
 		Class:         ClassCall,
 		Sensitive:     true,
-		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
+		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunMemoryMBPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
 			"SandboxDesktopActionStepsMax", "SandboxTaskTimeoutSec", "AgentCapabilityResultMaxBytes", "AgentCapabilityImageMaxBytes",
 			"AgentCapabilitySessionStartSec"},
 	}
