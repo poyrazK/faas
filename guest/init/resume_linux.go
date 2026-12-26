@@ -110,8 +110,7 @@ func runResumeHookTimed(hostTimeUnixNano int64, hostEntropy []byte, t *resumetim
 		t = &resumetimingproto.Timings{}
 	}
 	// First, so that little runs before it.
-	busy := recordsForkPoints.Load() && otherProcesses("/proc")
-	noteRestoreClock(time.Now(), hostTimeUnixNano, busy)
+	noteRestoreClock(time.Now(), hostTimeUnixNano)
 	step := time.Now()
 	lap := func(dst *int64) {
 		now := time.Now()

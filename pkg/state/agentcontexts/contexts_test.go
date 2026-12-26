@@ -226,3 +226,154 @@ func TestSuiteContextNamesAreReserved(t *testing.T) {
 		t.Fatalf("suite context name = %q", got)
 	}
 }
+
+// adr: 20261027090019 amendment 6 — a push builds the contexts that read the
+// branch again.
+func TestPushBuilds(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 7), ($1, 8), ($2, 9)`, acct, other)
+	create := func(account, name string, change func(*api.CreateAgentContextRequest)) {
+		t.Helper()
+		req := shopRequest(t)
+		req.Name = name
+		if change != nil {
+			change(&req)
+		}
+		if _, err := s.CreateContext(ctx, account, api.PlanScale, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create(acct, "shop", nil)
+	create(acct, "named", func(r *api.CreateAgentContextRequest) { r.Sources[0].InstallationID = 7 })
+	create(acct, "by-hand", func(r *api.CreateAgentContextRequest) { r.Refresh = api.AgentContextRefreshManual })
+	create(acct, "develop", func(r *api.CreateAgentContextRequest) { r.Sources[0].Ref = "develop" })
+	create(acct, "pinned", func(r *api.CreateAgentContextRequest) { r.Sources[0].Ref = ctxCommit })
+	create(acct, "elsewhere", func(r *api.CreateAgentContextRequest) { r.Sources[0].Repository = "acme/other" })
+	create(acct, "other-install", func(r *api.CreateAgentContextRequest) { r.Sources[0].InstallationID = 8 })
+	create(acct, "deleted", nil)
+	create(other, "shop", nil)
+	if err := s.DeleteContext(ctx, acct, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE agent_context_builds SET state = 'resolved', finished_at = now() WHERE state = 'pending'`)
+
+	push := agentcontexts.GitChange{InstallationID: 7, Repository: "Acme/Shop", Branch: "main"}
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 2 {
+		t.Fatalf("push: %d contexts, %v; want shop and named", n, err)
+	}
+	for _, name := range []string{"shop", "named"} {
+		if c, err := s.Context(ctx, acct, name); err != nil || c.LastBuild.State != api.AgentContextBuildPending || c.LastBuild.Reason != api.AgentContextBuildPush {
+			t.Fatalf("%s = %+v, %v", name, c.LastBuild, err)
+		}
+	}
+	exec(`UPDATE agent_context_builds SET state = 'resolved', finished_at = now() WHERE state = 'pending'`)
+	if n, err := s.RequestPushBuilds(ctx, push, func(string, api.Plan) bool { return false }); err != nil || n != 0 {
+		t.Fatalf("account without the capability: %d, %v", n, err)
+	}
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 2 {
+		t.Fatalf("push again: %d, %v", n, err)
+	}
+	exec(`UPDATE accounts SET status = 'suspended' WHERE id = $1`, acct)
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 0 {
+		t.Fatalf("suspended account: %d, %v", n, err)
+	}
+	exec(`UPDATE accounts SET status = 'active' WHERE id = $1`, acct)
+	if err := s.DeleteContext(ctx, acct, "named"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A push while a replica resolves the build takes it from the replica,
+	// which may have read the old head.
+	old, ok, err := s.ClaimBuild(ctx, "replica-a")
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 1 {
+		t.Fatalf("push while resolving: %d, %v", n, err)
+	}
+	if _, _, err := s.ResolveBuild(ctx, old, "replica-a", revisions(ctxCommit), "base@sha256:1"); !errors.Is(err, agentcontexts.ErrBuildLost) {
+		t.Fatalf("the replica that read the old head resolved the build: %v", err)
+	}
+	if v, err := s.ContextVersions(ctx, acct, "shop"); err != nil || len(v) != 0 {
+		t.Fatalf("a lost build left versions %+v, %v", v, err)
+	}
+}
+
+func TestPushVersionReplacesWaitingOnes(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 7)`, acct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateContext(ctx, acct, api.PlanPro, shopRequest(t)); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(version int) {
+		t.Helper()
+		claim, ok, err := s.ClaimBuild(ctx, "a")
+		if err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		if v, _, err := s.ResolveBuild(ctx, claim, "a", revisions(fmt.Sprintf("%040d", version)), "base@sha256:1"); err != nil || v.Version != version {
+			t.Fatalf("resolve = %+v, %v; want version %d", v, err, version)
+		}
+	}
+	push := func(version int) {
+		t.Helper()
+		if n, err := s.RequestPushBuilds(ctx, agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main"}, everyone); err != nil || n != 1 {
+			t.Fatalf("push: %d, %v", n, err)
+		}
+		resolve(version)
+	}
+	resolve(1) // made with the context, which is not a push
+	push(2)
+	// A builder works on version 2.
+	if _, err := pool.Exec(ctx, `UPDATE agent_context_versions SET build_attempts = 1, build_owner = 'b', build_lease_until = now() + interval '5 minutes' WHERE version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	push(3)
+	push(4)
+	versions, err := s.ContextVersions(ctx, acct, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int]string{}
+	for _, v := range versions {
+		got[v.Version] = v.Status
+	}
+	building, retired := api.AgentContextVersionBuilding, api.AgentContextVersionRetired
+	want := map[int]string{1: building, 2: building, 3: retired, 4: building}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("versions = %v, want %v", got, want)
+	}
+	// Someone who asks for version 4 keeps it through later pushes.
+	if _, err := s.RequestBuild(ctx, acct, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	resolve(4)
+	push(5)
+	if v, err := s.ContextVersions(ctx, acct, "shop"); err != nil || v[1].Version != 4 || v[1].Status != building {
+		t.Fatalf("versions = %+v, %v", v, err)
+	}
+	// So does someone whose request joins the open build of a push.
+	if _, err := s.RequestPushBuilds(ctx, agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main"}, everyone); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.RequestBuild(ctx, acct, "shop"); err != nil || b.Reason != api.AgentContextBuildManual {
+		t.Fatalf("joined build = %+v, %v", b, err)
+	}
+	resolve(6)
+	push(7)
+	if v, err := s.ContextVersions(ctx, acct, "shop"); err != nil || v[1].Version != 6 || v[1].Status != building || v[2].Status != retired {
+		t.Fatalf("versions = %+v, %v", v, err)
+	}
+}
+
+func everyone(string, api.Plan) bool { return true }
