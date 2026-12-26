@@ -49,13 +49,16 @@ func (w *Worker) DetectFailedRollbacks(ctx context.Context) error {
 
 // rollbackNeedsNotice leaves out the outcomes where not rolling back is right:
 // the release already changed, its own requests were healthy, the alert fired
-// after the rule's window, or there was no release to undo.
+// after the rule's window, there was no release to undo, or the release it
+// would undo was already rolled back (the post-release watch usually acts on
+// 5xx first, and the alert's window still holds the bad release's errors).
 func rollbackNeedsNotice(r api.AlertRollback, now time.Time) bool {
 	if r.AppID == "" || r.Status == "blocked" && now.Sub(r.FiredAt) < api.AlertRollbackBlockedNoticeAfter {
 		return false
 	}
 	switch r.Code {
-	case "alert_rollback_deployment_changed", "alert_rollback_deployment_healthy", "alert_rollback_window_expired":
+	case "alert_rollback_deployment_changed", "alert_rollback_deployment_healthy", "alert_rollback_window_expired",
+		"alert_rollback_chain_prevented":
 		return false
 	case "alert_rollback_target_unavailable":
 		return r.CandidateDeploymentID != ""
@@ -70,8 +73,6 @@ func rollbackFailure(code string) string {
 		return "More than one release could be the one to undo, so Gregale did not guess."
 	case "alert_rollback_target_unavailable", "alert_rollback_lineage_missing":
 		return "The release it replaced is no longer available to roll back to."
-	case "alert_rollback_chain_prevented":
-		return "The current release is already the result of a rollback, and Gregale does not roll back twice in a row."
 	case "alert_rollback_evidence_expired", "alert_rollback_evidence_insufficient", "alert_rollback_evidence_missing", "alert_rollback_evidence_stale":
 		return fmt.Sprintf("There was not enough recent evidence from the release itself to show it caused the problem (request alerts need at least %d requests).", api.AlertRollbackEvidenceMinRequests)
 	case "alert_rollback_metric_unsupported", "alert_rollback_rule_invalid":

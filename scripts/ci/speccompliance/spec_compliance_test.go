@@ -692,6 +692,18 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
 	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
+	"POST /v1/browser-recipes":                                            true, // ADR-20261226090000, dark behind FAAS_SANDBOX_BROWSER_RECIPES
+	"GET /v1/browser-recipes":                                             true,
+	"GET /v1/browser-recipes/{name}":                                      true,
+	"DELETE /v1/browser-recipes/{name}":                                   true,
+	"POST /v1/browser-run-batches":                                        true, // ADR-20261226110000, dark behind FAAS_SANDBOX_BROWSER_BATCHES
+	"GET /v1/browser-run-batches":                                         true,
+	"GET /v1/browser-run-batches/{id}":                                    true,
+	"POST /v1/browser-run-batches/{id}/cancel":                            true,
+	"PUT /v1/browser-run-schedules/{name}":                                true,
+	"GET /v1/browser-run-schedules":                                       true,
+	"GET /v1/browser-run-schedules/{name}":                                true,
+	"DELETE /v1/browser-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -835,6 +847,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/proposals/{id}":                     true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/promote":            true,
 	"POST /v1/agent-context-packages/{name}/proposals/{id}/discard":            true,
+	"POST /v1/agent-context-packages/{name}/proposals/{id}/pull-request":       true,
 	"POST /v1/agent-context-packages/{name}/evaluations":                       true,
 	"GET /v1/agent-context-packages/{name}/evaluations":                        true,
 	"GET /v1/agent-context-packages/{name}/evaluations/{id}":                   true,
@@ -2939,6 +2952,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseGatesFile),
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
+		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_change_timeline.go"),

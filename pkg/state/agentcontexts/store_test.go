@@ -30,7 +30,7 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', status text NOT NULL DEFAULT 'active');
 		INSERT INTO accounts (id) VALUES ('`+acct+`'), ('`+other+`'), ('`+free+`');
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
@@ -42,7 +42,8 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"20261222214633100_agent_context_packages.sql", "20261224200337100_agent_context_git_sync.sql",
-		"20261224200337200_agent_context_agent_bindings.sql"} {
+		"20261224200337200_agent_context_agent_bindings.sql", "20261226020000100_agent_context_proposal_pull_requests.sql",
+		"20261226020000200_agent_context_proposal_pull_requests_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

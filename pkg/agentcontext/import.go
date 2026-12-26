@@ -55,7 +55,10 @@ type Import struct {
 	Skipped []ImportSkip
 	// Reads are the @path imports that were looked up, found or not. With
 	// the files ImportCandidate names, they decide the package.
-	Reads        []string
+	Reads []string
+	// Copies are the files left out because one taken before has the same
+	// content, by the path of that one.
+	Copies       map[string][]string
 	PinnedTokens int
 	PinnedBytes  int
 }
@@ -573,6 +576,10 @@ func (im *importer) add(src, dst string, data []byte, always bool) error {
 	if first, ok := im.bySum[sum]; ok {
 		if first != src {
 			im.skip(src, "same content as "+first)
+			if im.out.Copies == nil {
+				im.out.Copies = map[string][]string{}
+			}
+			im.out.Copies[first] = append(im.out.Copies[first], src)
 		}
 		return nil
 	}

@@ -990,6 +990,10 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, p)
 		return
 	}
+	if p := s.deployIngressProblem(r.Context(), app, &req); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	sched.park(&req)
 	dep, sErr := buildDeploymentForInsert(app, &req, overrides, limits, acct.Plan)
 	if sErr != nil {
