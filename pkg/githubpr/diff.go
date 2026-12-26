@@ -112,7 +112,7 @@ func (c Client) Read(ctx context.Context, q Query) (Diff, error) {
 	head := pr.Head.SHA
 	if q.HeadSHA != "" && q.HeadSHA != head {
 		// Another commit's diff would be presented as the pull request's.
-		ours, err := c.hasCommit(ctx, q)
+		ours, err := c.HasCommit(ctx, q)
 		if err != nil {
 			return Diff{}, err
 		}
@@ -150,8 +150,8 @@ const (
 	pullRequestCommitsPageBytes = 4 << 20
 )
 
-// hasCommit reports whether q.HeadSHA is one of the pull request's commits.
-func (c Client) hasCommit(ctx context.Context, q Query) (bool, error) {
+// HasCommit reports whether q.HeadSHA is one of the pull request's commits.
+func (c Client) HasCommit(ctx context.Context, q Query) (bool, error) {
 	for page := 1; page <= pullRequestCommitPages; page++ {
 		raw, _, err := c.get(ctx, fmt.Sprintf("/repos/%s/pulls/%d/commits?per_page=%d&page=%d",
 			q.Repository, q.Number, pullRequestCommitsPerPage, page), "", pullRequestCommitsPageBytes)

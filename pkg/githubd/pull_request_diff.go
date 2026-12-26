@@ -57,13 +57,17 @@ func (s *RealService) GetPullRequestDiff(ctx context.Context, q githubdgrpc.Pull
 	return s.PullRequestDiffs.PullRequestDiff(ctx, q)
 }
 
+// pullRequestReader reads pull requests with an installation's token.
+func pullRequestReader(client HTTPClient, token string) githubpr.Client {
+	return githubpr.Client{HTTP: client, API: GitHubAPI, Header: func(r *http.Request) { setGitHubHeaders(r, token) }}
+}
+
 func (c *httpPullRequestDiffs) PullRequestDiff(ctx context.Context, q githubdgrpc.PullRequestDiffQuery) (githubdgrpc.PullRequestDiff, error) {
 	token, err := c.tokens.Token(ctx, q.InstallationID)
 	if err != nil {
 		return githubdgrpc.PullRequestDiff{}, fmt.Errorf("githubd: pull request diff: mint token: %w", err)
 	}
-	client := githubpr.Client{HTTP: c.client, API: GitHubAPI, Header: func(r *http.Request) { setGitHubHeaders(r, token) }}
-	out, err := client.Read(ctx, githubpr.Query{Repository: q.Repository, Number: q.Number, HeadSHA: q.HeadSHA, MaxDiffBytes: q.MaxDiffBytes})
+	out, err := pullRequestReader(c.client, token).Read(ctx, githubpr.Query{Repository: q.Repository, Number: q.Number, HeadSHA: q.HeadSHA, MaxDiffBytes: q.MaxDiffBytes})
 	if errors.Is(err, githubpr.ErrNotFound) {
 		return out, status.Error(codes.NotFound, "githubd: "+err.Error())
 	}
