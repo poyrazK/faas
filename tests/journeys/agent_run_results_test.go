@@ -48,8 +48,8 @@ func TestAgentRunResults(t *testing.T) {
 	j := &agentResultsJourney{agentToolsJourney: agentToolsJourney{tg: tg, name: tg.slug("run-results")}, secret: "ghp_" + randomHex(t, 36)}
 	j.available(t)
 	t.Cleanup(func() { j.deleteAgent(t) })
-	_, base := tg.sharedProbe(t)
-	j.page = base + "/?call="
+	// Any public page will do; the API's own needs no app slot.
+	j.page = tg.api + "/healthz?call="
 	s := newStory(t)
 	s.check("timeline_live_and_redacted", j.timelineLiveAndRedacted)
 	s.check("missing_result_fails", j.missingResultFails)
@@ -70,7 +70,9 @@ func (j *agentResultsJourney) timelineLiveAndRedacted(t *testing.T) {
 	if strings.Contains(got.Calls[0].Text, "switched off") {
 		t.Skip(got.Calls[0].Text)
 	}
-	got.wantPage(t, 0)
+	if got.Calls[0].Error {
+		t.Fatalf("the page did not open: %s", tail(got.Calls[0].Text, 600))
+	}
 
 	stored := j.timeline(t, run)
 	if !slices.EqualFunc(live, stored, func(a, b agentRunEvent) bool { return a.Seq == b.Seq && a.Type == b.Type }) {
