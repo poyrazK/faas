@@ -645,8 +645,10 @@ to pass.
 `TestSandboxJobPullRequests` (full tier, ADR-20261223224611) opens a pull
 request in the fixture repository with two saved definitions triggered on it
 and reads their GitHub Checks: one ends `success`, one `failure`, and a second
-push gets its own two Checks. It skips while the feature is switched off
-(`FAAS_SANDBOX_JOB_PULL_REQUESTS`), so it is not a GA row yet.
+push gets its own two Checks. It passed on production on 2026-12-26 (rc.423). It
+skips while the feature is switched off (`FAAS_SANDBOX_JOB_PULL_REQUESTS`).
+Pushes, schedules, a matrix, a pipeline, Re-run and a fork were checked by hand
+the same day and have no journey yet.
 
 `TestSandboxFreePlan` (full tier, Free account only, ADR-20261222150000) checks
 what Free gets of sandboxes: `plain_session` (an ephemeral session starts, runs

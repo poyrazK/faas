@@ -1072,6 +1072,9 @@ func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) 
 	if n == 0 {
 		return errNoTransition
 	}
+	if err := s.q.NotifyAgentRunCancelRequested(ctx, tx, id); err != nil {
+		return fmt.Errorf("announce run cancel: %w", err)
+	}
 	return nil
 }
 
