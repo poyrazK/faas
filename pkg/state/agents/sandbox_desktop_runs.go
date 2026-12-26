@@ -261,6 +261,9 @@ func (s *Store) CreateSandboxWithRun(ctx context.Context, a SandboxAdmission, re
 			return fmt.Errorf("create the session's run: %w", err)
 		}
 		runID = row.ID
+		if err := s.startBrowserRunItem(ctx, tx, a.BrowserRunItem, id, runID); err != nil {
+			return err
+		}
 		out, err = s.sandboxIn(ctx, tx, a.AccountID, id)
 		return err
 	})

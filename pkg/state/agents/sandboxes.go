@@ -166,6 +166,9 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// BrowserRunItem is the batch item a one-call browser run is for
+	// (ADR-20261226110000); CreateSandboxWithRun ties it to the run.
+	BrowserRunItem *BrowserRunItem
 	// Identity names the OIDC identity the session may mint tokens for.
 	Identity string
 	// Caps bounds the creating agent connection's and keyless run's open

@@ -403,6 +403,38 @@ func (q *Queries) ActiveAgentLocks(ctx context.Context, db DBTX, arg ActiveAgent
 	return items, nil
 }
 
+const activeBrowserRunItems = `-- name: ActiveBrowserRunItems :many
+SELECT i.session_id::text AS session_id, i.run_id::text AS run_id FROM sandbox_browser_run_batch_items i
+ JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = $1::text::uuid AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ ORDER BY i.n
+`
+
+type ActiveBrowserRunItemsRow struct {
+	SessionID string
+	RunID     string
+}
+
+func (q *Queries) ActiveBrowserRunItems(ctx context.Context, db DBTX, batchID string) ([]ActiveBrowserRunItemsRow, error) {
+	rows, err := db.Query(ctx, activeBrowserRunItems, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ActiveBrowserRunItemsRow{}
+	for rows.Next() {
+		var i ActiveBrowserRunItemsRow
+		if err := rows.Scan(&i.SessionID, &i.RunID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const activeIssueRun = `-- name: ActiveIssueRun :one
 SELECT r.id::text AS id FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id
  WHERE l.account_id=$1::text::uuid AND l.issue_id=$2::text::uuid AND r.finished_at IS NULL
@@ -695,6 +727,36 @@ func (q *Queries) AdoptedAgentVersion(ctx context.Context, db DBTX, arg AdoptedA
 	var version int32
 	err := row.Scan(&version)
 	return version, err
+}
+
+const advanceBrowserRunSchedule = `-- name: AdvanceBrowserRunSchedule :execrows
+UPDATE sandbox_browser_run_schedules
+   SET next_at = $1::timestamptz, try_at = $1::timestamptz, last_error = $2::text
+ WHERE account_id = $3::text::uuid AND name = $4::text AND next_at = $5::timestamptz
+`
+
+type AdvanceBrowserRunScheduleParams struct {
+	NextAt    pgtype.Timestamptz
+	Error     string
+	AccountID string
+	Name      string
+	DueAt     pgtype.Timestamptz
+}
+
+// Matching the slot keeps a second worker, or one that read the schedule
+// before it was replaced, from starting it again.
+func (q *Queries) AdvanceBrowserRunSchedule(ctx context.Context, db DBTX, arg AdvanceBrowserRunScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, advanceBrowserRunSchedule,
+		arg.NextAt,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.DueAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const advanceSandboxJobSchedule = `-- name: AdvanceSandboxJobSchedule :execrows
@@ -4032,6 +4094,27 @@ func (q *Queries) BindSandboxToolGrant(ctx context.Context, db DBTX, arg BindSan
 	return result.RowsAffected(), nil
 }
 
+const browserRunScheduleBusy = `-- name: BrowserRunScheduleBusy :one
+SELECT EXISTS (SELECT 1 FROM sandbox_browser_run_batches b
+  JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+  LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+  WHERE b.account_id = $1::text::uuid AND b.schedule = $2::text
+    AND (i.state = 'waiting' OR r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')))::boolean AS busy
+`
+
+type BrowserRunScheduleBusyParams struct {
+	AccountID string
+	Schedule  string
+}
+
+// Whether a run the schedule started is still waiting or active.
+func (q *Queries) BrowserRunScheduleBusy(ctx context.Context, db DBTX, arg BrowserRunScheduleBusyParams) (bool, error) {
+	row := db.QueryRow(ctx, browserRunScheduleBusy, arg.AccountID, arg.Schedule)
+	var busy bool
+	err := row.Scan(&busy)
+	return busy, err
+}
+
 const bumpAgentVersion = `-- name: BumpAgentVersion :one
 UPDATE agents SET latest_version=latest_version+1, updated_at=now()
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND state IN ('active','dev')
@@ -4246,6 +4329,24 @@ func (q *Queries) CancelAgentMissionHandoffs(ctx context.Context, db DBTX, arg C
 		return nil, err
 	}
 	return items, nil
+}
+
+const cancelBrowserRunBatch = `-- name: CancelBrowserRunBatch :execrows
+UPDATE sandbox_browser_run_batches SET next_at = NULL, cancelled_at = COALESCE(cancelled_at, now())
+ WHERE account_id = $1::text::uuid AND id = $2::text::uuid
+`
+
+type CancelBrowserRunBatchParams struct {
+	AccountID string
+	BatchID   string
+}
+
+func (q *Queries) CancelBrowserRunBatch(ctx context.Context, db DBTX, arg CancelBrowserRunBatchParams) (int64, error) {
+	result, err := db.Exec(ctx, cancelBrowserRunBatch, arg.AccountID, arg.BatchID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const cancelPendingPostgresExport = `-- name: CancelPendingPostgresExport :exec
@@ -4471,6 +4572,15 @@ UPDATE agent_conversation_messages SET error_code='cancelled'
 
 func (q *Queries) CancelWaitingAgentConversationMessages(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, cancelWaitingAgentConversationMessages, conversationID)
+	return err
+}
+
+const cancelWaitingBrowserRunItems = `-- name: CancelWaitingBrowserRunItems :exec
+UPDATE sandbox_browser_run_batch_items SET state = 'cancelled' WHERE batch_id = $1::text::uuid AND state = 'waiting'
+`
+
+func (q *Queries) CancelWaitingBrowserRunItems(ctx context.Context, db DBTX, batchID string) error {
+	_, err := db.Exec(ctx, cancelWaitingBrowserRunItems, batchID)
 	return err
 }
 
@@ -5340,6 +5450,84 @@ func (q *Queries) ClaimAgentPlatformReceipts(ctx context.Context, db DBTX, arg C
 		return nil, err
 	}
 	return items, nil
+}
+
+const claimBrowserRunBatch = `-- name: ClaimBrowserRunBatch :one
+WITH due AS (
+ SELECT id FROM sandbox_browser_run_batches
+ WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => $1::integer)
+ FROM due WHERE b.id = due.id
+RETURNING b.id::text AS id, b.account_id::text AS account_id, b.request, COALESCE(b.key_account_id::text, '')::text AS key_account_id,
+  COALESCE(b.key_id::text, '')::text AS key_id, EXTRACT(EPOCH FROM now() - b.created_at)::bigint AS age_seconds
+`
+
+type ClaimBrowserRunBatchRow struct {
+	ID           string
+	AccountID    string
+	Request      []byte
+	KeyAccountID string
+	KeyID        string
+	AgeSeconds   int64
+}
+
+// Leases the batch with items waiting that was looked at longest ago.
+func (q *Queries) ClaimBrowserRunBatch(ctx context.Context, db DBTX, claimSeconds int32) (ClaimBrowserRunBatchRow, error) {
+	row := db.QueryRow(ctx, claimBrowserRunBatch, claimSeconds)
+	var i ClaimBrowserRunBatchRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Request,
+		&i.KeyAccountID,
+		&i.KeyID,
+		&i.AgeSeconds,
+	)
+	return i, err
+}
+
+const claimBrowserRunSchedule = `-- name: ClaimBrowserRunSchedule :one
+WITH due AS (
+ SELECT account_id, name FROM sandbox_browser_run_schedules
+ WHERE try_at <= now() ORDER BY try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => $1::integer)
+ FROM due WHERE s.account_id = due.account_id AND s.name = due.name
+RETURNING s.account_id::text AS account_id, s.name, s.cron, s.timezone, s.last_error, s.next_at,
+  COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
+  EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds
+`
+
+type ClaimBrowserRunScheduleRow struct {
+	AccountID    string
+	Name         string
+	Cron         string
+	Timezone     string
+	LastError    string
+	NextAt       pgtype.Timestamptz
+	KeyAccountID string
+	KeyID        string
+	LateSeconds  int64
+}
+
+// Leases the slot that has waited longest. The slot moves only when its batch
+// is recorded or it is skipped, so a worker that dies loses nothing.
+func (q *Queries) ClaimBrowserRunSchedule(ctx context.Context, db DBTX, claimSeconds int32) (ClaimBrowserRunScheduleRow, error) {
+	row := db.QueryRow(ctx, claimBrowserRunSchedule, claimSeconds)
+	var i ClaimBrowserRunScheduleRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Name,
+		&i.Cron,
+		&i.Timezone,
+		&i.LastError,
+		&i.NextAt,
+		&i.KeyAccountID,
+		&i.KeyID,
+		&i.LateSeconds,
+	)
+	return i, err
 }
 
 const claimDetachedSandboxSession = `-- name: ClaimDetachedSandboxSession :one
@@ -7073,6 +7261,17 @@ func (q *Queries) CountAgentWebhookReceipts(ctx context.Context, db DBTX, arg Co
 	return column_1, err
 }
 
+const countBrowserRunSchedules = `-- name: CountBrowserRunSchedules :one
+SELECT count(*)::integer FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid
+`
+
+func (q *Queries) CountBrowserRunSchedules(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countBrowserRunSchedules, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countHumanInputs = `-- name: CountHumanInputs :one
 SELECT count(*)::integer AS total,
  (count(*) FILTER (WHERE state='pending' AND expires_at > $1::timestamptz))::integer AS pending
@@ -7609,6 +7808,18 @@ func (q *Queries) CountSandboxTools(ctx context.Context, db DBTX, accountID stri
 	return column_1, err
 }
 
+const countWaitingBrowserRunItems = `-- name: CountWaitingBrowserRunItems :one
+SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+ WHERE b.account_id = $1::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting'
+`
+
+func (q *Queries) CountWaitingBrowserRunItems(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countWaitingBrowserRunItems, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countWaitingSandboxJobPullRequestRuns = `-- name: CountWaitingSandboxJobPullRequestRuns :one
 SELECT count(*)::int AS waiting FROM sandbox_job_pull_request_runs
 WHERE account_id=$1::text::uuid AND state='waiting'
@@ -7840,6 +8051,31 @@ func (q *Queries) CustomerStartSpend(ctx context.Context, db DBTX, tenantID stri
 	return i, err
 }
 
+const delayBrowserRunSchedule = `-- name: DelayBrowserRunSchedule :exec
+UPDATE sandbox_browser_run_schedules
+   SET try_at = now() + make_interval(secs => $1::integer), last_error = $2::text
+ WHERE account_id = $3::text::uuid AND name = $4::text AND next_at = $5::timestamptz
+`
+
+type DelayBrowserRunScheduleParams struct {
+	DelaySeconds int32
+	Error        string
+	AccountID    string
+	Name         string
+	DueAt        pgtype.Timestamptz
+}
+
+func (q *Queries) DelayBrowserRunSchedule(ctx context.Context, db DBTX, arg DelayBrowserRunScheduleParams) error {
+	_, err := db.Exec(ctx, delayBrowserRunSchedule,
+		arg.DelaySeconds,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.DueAt,
+	)
+	return err
+}
+
 const delaySandboxJobPullRequestCheck = `-- name: DelaySandboxJobPullRequestCheck :execrows
 UPDATE sandbox_job_pull_request_checks
 SET attempts=attempts+1, claim=NULL, next_at=now()+make_interval(secs=>$1::int)
@@ -8060,6 +8296,23 @@ DELETE FROM agent_run_workspaces WHERE run_id=$1::text::uuid
 func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, deleteAgentRunWorkspace, runID)
 	return err
+}
+
+const deleteBrowserRunSchedule = `-- name: DeleteBrowserRunSchedule :execrows
+DELETE FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid AND name = $2::text
+`
+
+type DeleteBrowserRunScheduleParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteBrowserRunSchedule(ctx context.Context, db DBTX, arg DeleteBrowserRunScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteBrowserRunSchedule, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
@@ -9670,6 +9923,30 @@ type FailAgentConversationMessageParams struct {
 
 func (q *Queries) FailAgentConversationMessage(ctx context.Context, db DBTX, arg FailAgentConversationMessageParams) error {
 	_, err := db.Exec(ctx, failAgentConversationMessage, arg.ErrorCode, arg.ConversationID, arg.Seq)
+	return err
+}
+
+const failBrowserRunItems = `-- name: FailBrowserRunItems :exec
+UPDATE sandbox_browser_run_batch_items SET state = 'failed', error_code = $1::text,
+  error_detail = left($2::text, 2000)
+ WHERE batch_id = $3::text::uuid AND state = 'waiting' AND ($4::integer = 0 OR n = $4::integer)
+`
+
+type FailBrowserRunItemsParams struct {
+	ErrorCode   string
+	ErrorDetail string
+	BatchID     string
+	N           int32
+}
+
+// Fails one waiting item, or with n 0 all of them.
+func (q *Queries) FailBrowserRunItems(ctx context.Context, db DBTX, arg FailBrowserRunItemsParams) error {
+	_, err := db.Exec(ctx, failBrowserRunItems,
+		arg.ErrorCode,
+		arg.ErrorDetail,
+		arg.BatchID,
+		arg.N,
+	)
 	return err
 }
 
@@ -15968,6 +16245,67 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 	return err
 }
 
+const insertBrowserRunBatch = `-- name: InsertBrowserRunBatch :one
+INSERT INTO sandbox_browser_run_batches (account_id, request, key_account_id, key_id)
+VALUES ($1::text::uuid, $2::jsonb, NULLIF($3::text, '')::uuid,
+  NULLIF($4::text, '')::uuid)
+RETURNING id::text AS id
+`
+
+type InsertBrowserRunBatchParams struct {
+	AccountID    string
+	Request      []byte
+	KeyAccountID string
+	KeyID        string
+}
+
+func (q *Queries) InsertBrowserRunBatch(ctx context.Context, db DBTX, arg InsertBrowserRunBatchParams) (string, error) {
+	row := db.QueryRow(ctx, insertBrowserRunBatch,
+		arg.AccountID,
+		arg.Request,
+		arg.KeyAccountID,
+		arg.KeyID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertBrowserRunBatchItems = `-- name: InsertBrowserRunBatchItems :exec
+INSERT INTO sandbox_browser_run_batch_items (batch_id, n, inputs)
+SELECT $1::text::uuid, item.n::integer, item.inputs
+ FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS item(inputs, n)
+`
+
+type InsertBrowserRunBatchItemsParams struct {
+	BatchID string
+	Inputs  []byte
+}
+
+func (q *Queries) InsertBrowserRunBatchItems(ctx context.Context, db DBTX, arg InsertBrowserRunBatchItemsParams) error {
+	_, err := db.Exec(ctx, insertBrowserRunBatchItems, arg.BatchID, arg.Inputs)
+	return err
+}
+
+const insertBrowserRunBatchOfSchedule = `-- name: InsertBrowserRunBatchOfSchedule :one
+INSERT INTO sandbox_browser_run_batches (account_id, schedule, request, key_account_id, key_id)
+SELECT s.account_id, s.name, s.request, s.key_account_id, s.key_id FROM sandbox_browser_run_schedules s
+ WHERE s.account_id = $1::text::uuid AND s.name = $2::text
+RETURNING id::text AS id
+`
+
+type InsertBrowserRunBatchOfScheduleParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) InsertBrowserRunBatchOfSchedule(ctx context.Context, db DBTX, arg InsertBrowserRunBatchOfScheduleParams) (string, error) {
+	row := db.QueryRow(ctx, insertBrowserRunBatchOfSchedule, arg.AccountID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertObjectImportBatch = `-- name: InsertObjectImportBatch :exec
 INSERT INTO agent_object_import_batches
  (id,account_id,inbox_app_id,org_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,
@@ -18814,6 +19152,193 @@ func (q *Queries) ListBlockedAccountsWithRunningSandboxSessions(ctx context.Cont
 	for rows.Next() {
 		var i ListBlockedAccountsWithRunningSandboxSessionsRow
 		if err := rows.Scan(&i.AccountID, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBrowserRunBatches = `-- name: ListBrowserRunBatches :many
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+ FROM (SELECT id, account_id, schedule, request, key_account_id, key_id, next_at, created_at, cancelled_at FROM sandbox_browser_run_batches l WHERE l.account_id = $1::text::uuid
+   AND ($2::text = '' OR l.id = NULLIF($2::text, '')::uuid)
+   AND ($3::text = '' OR l.schedule = $3::text)
+   ORDER BY l.created_at DESC, l.id LIMIT $4::integer) b
+ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE i.state = 'waiting')::integer AS waiting,
+   count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
+   count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
+   count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
+ ORDER BY b.created_at DESC, b.id
+`
+
+type ListBrowserRunBatchesParams struct {
+	AccountID string
+	BatchID   string
+	Schedule  string
+	RowLimit  int32
+}
+
+type ListBrowserRunBatchesRow struct {
+	ID          string
+	Schedule    string
+	Request     []byte
+	CreatedAt   pgtype.Timestamptz
+	CancelledAt pgtype.Timestamptz
+	Waiting     int32
+	Active      int32
+	Succeeded   int32
+	Failed      int32
+	Cancelled   int32
+}
+
+// The account's batches, newest first, each with its items counted; with an
+// ID, that one; with a schedule, that schedule's.
+func (q *Queries) ListBrowserRunBatches(ctx context.Context, db DBTX, arg ListBrowserRunBatchesParams) ([]ListBrowserRunBatchesRow, error) {
+	rows, err := db.Query(ctx, listBrowserRunBatches,
+		arg.AccountID,
+		arg.BatchID,
+		arg.Schedule,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBrowserRunBatchesRow{}
+	for rows.Next() {
+		var i ListBrowserRunBatchesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Schedule,
+			&i.Request,
+			&i.CreatedAt,
+			&i.CancelledAt,
+			&i.Waiting,
+			&i.Active,
+			&i.Succeeded,
+			&i.Failed,
+			&i.Cancelled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBrowserRunItems = `-- name: ListBrowserRunItems :many
+SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
+  COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+ FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = $1::text::uuid AND i.n > $2::integer
+ ORDER BY i.n LIMIT $3::integer
+`
+
+type ListBrowserRunItemsParams struct {
+	BatchID  string
+	After    int32
+	RowLimit int32
+}
+
+type ListBrowserRunItemsRow struct {
+	N           int32
+	Inputs      []byte
+	State       string
+	SessionID   string
+	RunID       string
+	Answer      pgtype.Text
+	Data        []byte
+	ErrorCode   string
+	ErrorDetail string
+	FinishedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) ListBrowserRunItems(ctx context.Context, db DBTX, arg ListBrowserRunItemsParams) ([]ListBrowserRunItemsRow, error) {
+	rows, err := db.Query(ctx, listBrowserRunItems, arg.BatchID, arg.After, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBrowserRunItemsRow{}
+	for rows.Next() {
+		var i ListBrowserRunItemsRow
+		if err := rows.Scan(
+			&i.N,
+			&i.Inputs,
+			&i.State,
+			&i.SessionID,
+			&i.RunID,
+			&i.Answer,
+			&i.Data,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBrowserRunSchedules = `-- name: ListBrowserRunSchedules :many
+SELECT name, cron, timezone, paused, request, next_at, last_error, created_at, updated_at FROM sandbox_browser_run_schedules
+ WHERE account_id = $1::text::uuid AND ($2::text = '' OR name = $2::text)
+ ORDER BY name LIMIT $3::integer
+`
+
+type ListBrowserRunSchedulesParams struct {
+	AccountID string
+	Name      string
+	RowLimit  int32
+}
+
+type ListBrowserRunSchedulesRow struct {
+	Name      string
+	Cron      string
+	Timezone  string
+	Paused    bool
+	Request   []byte
+	NextAt    pgtype.Timestamptz
+	LastError string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+// The account's schedules by name; with a name, that one.
+func (q *Queries) ListBrowserRunSchedules(ctx context.Context, db DBTX, arg ListBrowserRunSchedulesParams) ([]ListBrowserRunSchedulesRow, error) {
+	rows, err := db.Query(ctx, listBrowserRunSchedules, arg.AccountID, arg.Name, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBrowserRunSchedulesRow{}
+	for rows.Next() {
+		var i ListBrowserRunSchedulesRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Cron,
+			&i.Timezone,
+			&i.Paused,
+			&i.Request,
+			&i.NextAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -24745,6 +25270,29 @@ func (q *Queries) ParkAgentMissionCall(ctx context.Context, db DBTX, arg ParkAge
 	return id, err
 }
 
+const pauseBrowserRunSchedule = `-- name: PauseBrowserRunSchedule :exec
+UPDATE sandbox_browser_run_schedules SET paused = true, next_at = NULL, try_at = NULL, last_error = $1::text, updated_at = now()
+ WHERE account_id = $2::text::uuid AND name = $3::text AND next_at = $4::timestamptz
+`
+
+type PauseBrowserRunScheduleParams struct {
+	Error     string
+	AccountID string
+	Name      string
+	DueAt     pgtype.Timestamptz
+}
+
+// Stops a schedule whose key no longer works; saving it again starts it.
+func (q *Queries) PauseBrowserRunSchedule(ctx context.Context, db DBTX, arg PauseBrowserRunScheduleParams) error {
+	_, err := db.Exec(ctx, pauseBrowserRunSchedule,
+		arg.Error,
+		arg.AccountID,
+		arg.Name,
+		arg.DueAt,
+	)
+	return err
+}
+
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
@@ -25087,6 +25635,18 @@ func (q *Queries) PruneAgentRunTimelines(ctx context.Context, db DBTX, arg Prune
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pruneBrowserRunBatches = `-- name: PruneBrowserRunBatches :exec
+DELETE FROM sandbox_browser_run_batches WHERE id IN (
+ SELECT id FROM sandbox_browser_run_batches WHERE next_at IS NULL AND created_at < now() - make_interval(days => $1::integer)
+ ORDER BY created_at LIMIT 500)
+`
+
+// Deletes old batches with nothing waiting. Their runs stay.
+func (q *Queries) PruneBrowserRunBatches(ctx context.Context, db DBTX, keepDays int32) error {
+	_, err := db.Exec(ctx, pruneBrowserRunBatches, keepDays)
+	return err
 }
 
 const pruneObjectImportBatches = `-- name: PruneObjectImportBatches :exec
@@ -27264,6 +27824,23 @@ UPDATE agent_run_approvals p SET released_at=now()
 // Closes the approvals a lost attempt still waited for.
 func (q *Queries) ReleaseAgentRunApprovals(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, releaseAgentRunApprovals, runID)
+	return err
+}
+
+const releaseBrowserRunBatch = `-- name: ReleaseBrowserRunBatch :exec
+UPDATE sandbox_browser_run_batches b SET next_at = CASE WHEN EXISTS (SELECT 1 FROM sandbox_browser_run_batch_items i
+    WHERE i.batch_id = b.id AND i.state = 'waiting') THEN now() + make_interval(secs => $1::integer) END
+ WHERE b.id = $2::text::uuid
+`
+
+type ReleaseBrowserRunBatchParams struct {
+	DelaySeconds int32
+	BatchID      string
+}
+
+// Looks at the batch again after a delay while it has items waiting.
+func (q *Queries) ReleaseBrowserRunBatch(ctx context.Context, db DBTX, arg ReleaseBrowserRunBatchParams) error {
+	_, err := db.Exec(ctx, releaseBrowserRunBatch, arg.DelaySeconds, arg.BatchID)
 	return err
 }
 
@@ -32637,6 +33214,33 @@ func (q *Queries) StartAgentTest(ctx context.Context, db DBTX, arg StartAgentTes
 	return err
 }
 
+const startBrowserRunItem = `-- name: StartBrowserRunItem :execrows
+UPDATE sandbox_browser_run_batch_items SET state = 'started', session_id = $1::text::uuid, run_id = $2::text::uuid
+ WHERE batch_id = $3::text::uuid AND n = $4::integer AND state = 'waiting'
+`
+
+type StartBrowserRunItemParams struct {
+	SessionID string
+	RunID     string
+	BatchID   string
+	N         int32
+}
+
+// Ties an item to its run in the transaction that creates the run, so an item
+// starts once and a cancelled one never.
+func (q *Queries) StartBrowserRunItem(ctx context.Context, db DBTX, arg StartBrowserRunItemParams) (int64, error) {
+	result, err := db.Exec(ctx, startBrowserRunItem,
+		arg.SessionID,
+		arg.RunID,
+		arg.BatchID,
+		arg.N,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const startSandboxAction = `-- name: StartSandboxAction :execrows
 UPDATE sandbox_actions a SET state='running', started_at=now()
  FROM sandbox_sessions sb
@@ -33819,6 +34423,45 @@ func (q *Queries) UpsertAgentOffer(ctx context.Context, db DBTX, arg UpsertAgent
 	return latest_revision, err
 }
 
+const upsertBrowserRunSchedule = `-- name: UpsertBrowserRunSchedule :exec
+INSERT INTO sandbox_browser_run_schedules (account_id, name, cron, timezone, paused, request, key_account_id, key_id, next_at, try_at)
+VALUES ($1::text::uuid, $2::text, $3::text, $4::text, $5::boolean,
+  $6::jsonb, NULLIF($7::text, '')::uuid, NULLIF($8::text, '')::uuid,
+  $9::timestamptz, $9::timestamptz)
+ON CONFLICT (account_id, name) DO UPDATE SET cron = EXCLUDED.cron, timezone = EXCLUDED.timezone, paused = EXCLUDED.paused,
+  request = EXCLUDED.request, key_account_id = EXCLUDED.key_account_id, key_id = EXCLUDED.key_id, next_at = EXCLUDED.next_at,
+  try_at = EXCLUDED.try_at, last_error = '', updated_at = now()
+`
+
+type UpsertBrowserRunScheduleParams struct {
+	AccountID    string
+	Name         string
+	Cron         string
+	Timezone     string
+	Paused       bool
+	Request      []byte
+	KeyAccountID string
+	KeyID        string
+	NextAt       pgtype.Timestamptz
+}
+
+// ADR-20261226110000 §2: apid saves a schedule under the account's lock. A
+// paused one has no next run.
+func (q *Queries) UpsertBrowserRunSchedule(ctx context.Context, db DBTX, arg UpsertBrowserRunScheduleParams) error {
+	_, err := db.Exec(ctx, upsertBrowserRunSchedule,
+		arg.AccountID,
+		arg.Name,
+		arg.Cron,
+		arg.Timezone,
+		arg.Paused,
+		arg.Request,
+		arg.KeyAccountID,
+		arg.KeyID,
+		arg.NextAt,
+	)
+	return err
+}
+
 const upsertDevAgent = `-- name: UpsertDevAgent :one
 INSERT INTO agents (account_id,name,state) VALUES ($1::text::uuid,$2::text,'dev')
  ON CONFLICT (account_id,name) WHERE state='dev' DO UPDATE SET updated_at=now()
@@ -34121,6 +34764,41 @@ func (q *Queries) WaitSandboxDesktopRun(ctx context.Context, db DBTX, arg WaitSa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const waitingBrowserRunItems = `-- name: WaitingBrowserRunItems :many
+SELECT n, inputs FROM sandbox_browser_run_batch_items
+ WHERE batch_id = $1::text::uuid AND state = 'waiting' ORDER BY n LIMIT $2::integer
+`
+
+type WaitingBrowserRunItemsParams struct {
+	BatchID  string
+	RowLimit int32
+}
+
+type WaitingBrowserRunItemsRow struct {
+	N      int32
+	Inputs []byte
+}
+
+func (q *Queries) WaitingBrowserRunItems(ctx context.Context, db DBTX, arg WaitingBrowserRunItemsParams) ([]WaitingBrowserRunItemsRow, error) {
+	rows, err := db.Query(ctx, waitingBrowserRunItems, arg.BatchID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WaitingBrowserRunItemsRow{}
+	for rows.Next() {
+		var i WaitingBrowserRunItemsRow
+		if err := rows.Scan(&i.N, &i.Inputs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const warnIdleSandboxBrowserProfiles = `-- name: WarnIdleSandboxBrowserProfiles :execrows

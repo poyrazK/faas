@@ -1572,6 +1572,45 @@ type SandboxBrowserRecordingSegment struct {
 	Sealed        bool
 }
 
+type SandboxBrowserRunBatch struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	Schedule     string
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	CancelledAt  pgtype.Timestamptz
+}
+
+type SandboxBrowserRunBatchItem struct {
+	BatchID     pgtype.UUID
+	N           int32
+	Inputs      []byte
+	State       string
+	SessionID   pgtype.UUID
+	RunID       pgtype.UUID
+	ErrorCode   string
+	ErrorDetail string
+}
+
+type SandboxBrowserRunSchedule struct {
+	AccountID    pgtype.UUID
+	Name         string
+	Cron         string
+	Timezone     string
+	Paused       bool
+	Request      []byte
+	KeyAccountID pgtype.UUID
+	KeyID        pgtype.UUID
+	NextAt       pgtype.Timestamptz
+	TryAt        pgtype.Timestamptz
+	LastError    string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SandboxCachePolicy struct {
 	AccountID   pgtype.UUID
 	Policy      []byte

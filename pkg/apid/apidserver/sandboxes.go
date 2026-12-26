@@ -124,6 +124,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
 		// ADR-20261226090000 §6: recipes are on once outboundd plays them.
 		BrowserRecipes: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECIPES")) == "1",
+		// ADR-20261226110000 §6: batches and schedules, once every apid runs
+		// a release that starts them.
+		BrowserBatches: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_BATCHES")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
@@ -278,6 +281,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.TriggerRepository = s.resolveTriggerRepository
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
+	h.BrowserRunsAllowed = s.browserRunsAllowed
+	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout

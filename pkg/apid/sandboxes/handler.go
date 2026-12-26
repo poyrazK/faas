@@ -179,6 +179,15 @@ type Handler struct {
 	// BrowserRecipes is FAAS_SANDBOX_BROWSER_RECIPES: browser runs saved and
 	// repeated (ADR-20261226090000 §6). It needs BrowserRuns.
 	BrowserRecipes bool
+	// BrowserBatches is FAAS_SANDBOX_BROWSER_BATCHES: batches and schedules of
+	// one-call browser runs (ADR-20261226110000 §6). It needs BrowserRuns.
+	BrowserBatches bool
+	// BrowserRunsAllowed reports whether the account may still use browser
+	// runs when one of a batch or schedule is due. Nil allows every account.
+	BrowserRunsAllowed func(state.Account) bool
+	// BrowserRunCaller is ctx for a request by the stored API key keyID of
+	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
+	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent

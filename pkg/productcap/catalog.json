@@ -2079,6 +2079,8 @@
       "parent": "agents",
       "routes": [
         "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
         "=/v1/browser-runs",
         "=/v1/sandboxes/{}/runs"
       ],

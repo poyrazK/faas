@@ -83,6 +83,11 @@ faas_sandbox_browser_runs: false
 # faas_sandbox_browser_runs. Off until every outboundd runs a release that
 # plays recipes: an older one gives the whole run to the model.
 faas_sandbox_browser_recipes: false
+
+# ADR-20261226110000: browser runs from a list of inputs or by cron
+# (FAAS_SANDBOX_BROWSER_BATCHES on apid). Renders on only with
+# faas_sandbox_browser_runs.
+faas_sandbox_browser_batches: false
 # Amendment 2: type_secret, a browser agent typing a session credential it
 # knows only by name. Off until agentd, vmmd and the agent-base image on every
 # node run a release that carries it; renders on only with

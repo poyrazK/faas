@@ -782,3 +782,14 @@ converge. Runs already started go on.
 
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
 `faas_sandbox_browser_run_workers: false`.
+
+#### Batches and schedules
+
+`faas_sandbox_browser_batches: true` (ADR-20261226110000) serves
+`/v1/browser-run-batches` and `/v1/browser-run-schedules`, and has apid start
+their runs. It renders on only with `faas_sandbox_browser_runs`. To check, post
+a batch of two inputs and read it until its `state` is `finished`; then save a
+schedule a few minutes ahead and read
+`/v1/browser-run-batches?schedule=<name>`. Turning it off starts nothing more;
+runs that started go on.
+

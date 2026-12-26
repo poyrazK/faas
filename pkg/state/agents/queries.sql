@@ -6513,6 +6513,164 @@ SELECT id::text AS id, name, revision, goal, start_url, integration_id::text AS 
 -- name: DeleteSandboxBrowserRecipe :execrows
 DELETE FROM sandbox_browser_recipes WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
 
+-- name: UpsertBrowserRunSchedule :exec
+-- ADR-20261226110000 §2: apid saves a schedule under the account's lock. A
+-- paused one has no next run.
+INSERT INTO sandbox_browser_run_schedules (account_id, name, cron, timezone, paused, request, key_account_id, key_id, next_at, try_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(cron)::text, sqlc.arg(timezone)::text, sqlc.arg(paused)::boolean,
+  sqlc.arg(request)::jsonb, NULLIF(sqlc.arg(key_account_id)::text, '')::uuid, NULLIF(sqlc.arg(key_id)::text, '')::uuid,
+  sqlc.narg(next_at)::timestamptz, sqlc.narg(next_at)::timestamptz)
+ON CONFLICT (account_id, name) DO UPDATE SET cron = EXCLUDED.cron, timezone = EXCLUDED.timezone, paused = EXCLUDED.paused,
+  request = EXCLUDED.request, key_account_id = EXCLUDED.key_account_id, key_id = EXCLUDED.key_id, next_at = EXCLUDED.next_at,
+  try_at = EXCLUDED.try_at, last_error = '', updated_at = now();
+
+-- name: CountBrowserRunSchedules :one
+SELECT count(*)::integer FROM sandbox_browser_run_schedules WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: ListBrowserRunSchedules :many
+-- The account's schedules by name; with a name, that one.
+SELECT name, cron, timezone, paused, request, next_at, last_error, created_at, updated_at FROM sandbox_browser_run_schedules
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND (sqlc.arg(name)::text = '' OR name = sqlc.arg(name)::text)
+ ORDER BY name LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: DeleteBrowserRunSchedule :execrows
+DELETE FROM sandbox_browser_run_schedules WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
+
+-- name: ClaimBrowserRunSchedule :one
+-- Leases the slot that has waited longest. The slot moves only when its batch
+-- is recorded or it is skipped, so a worker that dies loses nothing.
+WITH due AS (
+ SELECT account_id, name FROM sandbox_browser_run_schedules
+ WHERE try_at <= now() ORDER BY try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
+ FROM due WHERE s.account_id = due.account_id AND s.name = due.name
+RETURNING s.account_id::text AS account_id, s.name, s.cron, s.timezone, s.last_error, s.next_at,
+  COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
+  EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds;
+
+-- name: AdvanceBrowserRunSchedule :execrows
+-- Matching the slot keeps a second worker, or one that read the schedule
+-- before it was replaced, from starting it again.
+UPDATE sandbox_browser_run_schedules
+   SET next_at = sqlc.arg(next_at)::timestamptz, try_at = sqlc.arg(next_at)::timestamptz, last_error = sqlc.arg(error)::text
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: DelayBrowserRunSchedule :exec
+UPDATE sandbox_browser_run_schedules
+   SET try_at = now() + make_interval(secs => sqlc.arg(delay_seconds)::integer), last_error = sqlc.arg(error)::text
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: PauseBrowserRunSchedule :exec
+-- Stops a schedule whose key no longer works; saving it again starts it.
+UPDATE sandbox_browser_run_schedules SET paused = true, next_at = NULL, try_at = NULL, last_error = sqlc.arg(error)::text, updated_at = now()
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: BrowserRunScheduleBusy :one
+-- Whether a run the schedule started is still waiting or active.
+SELECT EXISTS (SELECT 1 FROM sandbox_browser_run_batches b
+  JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+  LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+  WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.schedule = sqlc.arg(schedule)::text
+    AND (i.state = 'waiting' OR r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')))::boolean AS busy;
+
+-- name: InsertBrowserRunBatchOfSchedule :one
+INSERT INTO sandbox_browser_run_batches (account_id, schedule, request, key_account_id, key_id)
+SELECT s.account_id, s.name, s.request, s.key_account_id, s.key_id FROM sandbox_browser_run_schedules s
+ WHERE s.account_id = sqlc.arg(account_id)::text::uuid AND s.name = sqlc.arg(name)::text
+RETURNING id::text AS id;
+
+-- name: InsertBrowserRunBatch :one
+INSERT INTO sandbox_browser_run_batches (account_id, request, key_account_id, key_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(request)::jsonb, NULLIF(sqlc.arg(key_account_id)::text, '')::uuid,
+  NULLIF(sqlc.arg(key_id)::text, '')::uuid)
+RETURNING id::text AS id;
+
+-- name: InsertBrowserRunBatchItems :exec
+INSERT INTO sandbox_browser_run_batch_items (batch_id, n, inputs)
+SELECT sqlc.arg(batch_id)::text::uuid, item.n::integer, item.inputs
+ FROM jsonb_array_elements(sqlc.arg(inputs)::jsonb) WITH ORDINALITY AS item(inputs, n);
+
+-- name: CountWaitingBrowserRunItems :one
+SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+ WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting';
+
+-- name: ClaimBrowserRunBatch :one
+-- Leases the batch with items waiting that was looked at longest ago.
+WITH due AS (
+ SELECT id FROM sandbox_browser_run_batches
+ WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
+ FROM due WHERE b.id = due.id
+RETURNING b.id::text AS id, b.account_id::text AS account_id, b.request, COALESCE(b.key_account_id::text, '')::text AS key_account_id,
+  COALESCE(b.key_id::text, '')::text AS key_id, EXTRACT(EPOCH FROM now() - b.created_at)::bigint AS age_seconds;
+
+-- name: WaitingBrowserRunItems :many
+SELECT n, inputs FROM sandbox_browser_run_batch_items
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting' ORDER BY n LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: ReleaseBrowserRunBatch :exec
+-- Looks at the batch again after a delay while it has items waiting.
+UPDATE sandbox_browser_run_batches b SET next_at = CASE WHEN EXISTS (SELECT 1 FROM sandbox_browser_run_batch_items i
+    WHERE i.batch_id = b.id AND i.state = 'waiting') THEN now() + make_interval(secs => sqlc.arg(delay_seconds)::integer) END
+ WHERE b.id = sqlc.arg(batch_id)::text::uuid;
+
+-- name: StartBrowserRunItem :execrows
+-- Ties an item to its run in the transaction that creates the run, so an item
+-- starts once and a cancelled one never.
+UPDATE sandbox_browser_run_batch_items SET state = 'started', session_id = sqlc.arg(session_id)::text::uuid, run_id = sqlc.arg(run_id)::text::uuid
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND n = sqlc.arg(n)::integer AND state = 'waiting';
+
+-- name: FailBrowserRunItems :exec
+-- Fails one waiting item, or with n 0 all of them.
+UPDATE sandbox_browser_run_batch_items SET state = 'failed', error_code = sqlc.arg(error_code)::text,
+  error_detail = left(sqlc.arg(error_detail)::text, 2000)
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting' AND (sqlc.arg(n)::integer = 0 OR n = sqlc.arg(n)::integer);
+
+-- name: CancelBrowserRunBatch :execrows
+UPDATE sandbox_browser_run_batches SET next_at = NULL, cancelled_at = COALESCE(cancelled_at, now())
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND id = sqlc.arg(batch_id)::text::uuid;
+
+-- name: CancelWaitingBrowserRunItems :exec
+UPDATE sandbox_browser_run_batch_items SET state = 'cancelled' WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting';
+
+-- name: ActiveBrowserRunItems :many
+SELECT i.session_id::text AS session_id, i.run_id::text AS run_id FROM sandbox_browser_run_batch_items i
+ JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ ORDER BY i.n;
+
+-- name: ListBrowserRunBatches :many
+-- The account's batches, newest first, each with its items counted; with an
+-- ID, that one; with a schedule, that schedule's.
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+ FROM (SELECT * FROM sandbox_browser_run_batches l WHERE l.account_id = sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(batch_id)::text = '' OR l.id = NULLIF(sqlc.arg(batch_id)::text, '')::uuid)
+   AND (sqlc.arg(schedule)::text = '' OR l.schedule = sqlc.arg(schedule)::text)
+   ORDER BY l.created_at DESC, l.id LIMIT sqlc.arg(row_limit)::integer) b
+ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE i.state = 'waiting')::integer AS waiting,
+   count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
+   count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
+   count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
+ ORDER BY b.created_at DESC, b.id;
+
+-- name: ListBrowserRunItems :many
+SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
+  COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+ FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND i.n > sqlc.arg(after)::integer
+ ORDER BY i.n LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: PruneBrowserRunBatches :exec
+-- Deletes old batches with nothing waiting. Their runs stay.
+DELETE FROM sandbox_browser_run_batches WHERE id IN (
+ SELECT id FROM sandbox_browser_run_batches WHERE next_at IS NULL AND created_at < now() - make_interval(days => sqlc.arg(keep_days)::integer)
+ ORDER BY created_at LIMIT 500);
+
 -- name: InsertSandboxDesktopRunStep :execrows
 -- outboundd stores a claimed run's model turn as its next step (§3).
 INSERT INTO sandbox_desktop_run_steps (run_id, n, content, note, ai_request_id, input_tokens, output_tokens)

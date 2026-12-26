@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -481,4 +482,15 @@ func controlName(s string) string {
 		s = string(utf16.Decode(u[:controlNameMax]))
 	}
 	return s
+}
+
+var placeholder = regexp.MustCompile(`\{\{([a-z][a-z0-9_]{0,39})(?::query|:path)?\}\}`)
+
+// Placeholders is the sorted names of r's goal and first page's placeholders.
+func (r Recipe) Placeholders() []string {
+	names := map[string]bool{}
+	for _, m := range placeholder.FindAllStringSubmatch(r.Goal+"\n"+r.StartURL, -1) {
+		names[m[1]] = true
+	}
+	return slices.Sorted(maps.Keys(names))
 }
