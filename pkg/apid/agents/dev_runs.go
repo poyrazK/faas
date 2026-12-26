@@ -31,6 +31,7 @@ type DevRunStore interface {
 	AdmitDevRun(ctx context.Context, a agentstore.Admission, target agentstore.DeployTarget, declared agentstore.DeployedAgent) (agentstore.Run, error)
 	ReserveDevSource(ctx context.Context, accountID string, source agentstore.RunSource, quota int64) (bool, error)
 	CompleteDevSource(ctx context.Context, accountID, sha256 string) error
+	RunInputUntrusted(ctx context.Context, accountID, runID string) (bool, error)
 	SweepDevSources(ctx context.Context, accountID string, cutoff time.Time, limit int, remove agentstore.DevSourceRemover) (int, error)
 }
 
@@ -45,12 +46,19 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentDevRunRequestMaxBytes) {
 		return
 	}
+	if prob := replayRequest(&body); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission, prob := devAdmission(body)
+	if prob == nil && body.ReplayOf != "" {
+		prob = h.replayAdmission(r.Context(), store, acct, declared.Name, body.ReplayOf, &admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -77,7 +85,8 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 
 // devAgent reads one agent of the request's manifest with the checks of a
 // deploy. Triggers are dropped: only a release starts runs. Deliveries are
-// dropped too unless the caller asks for them.
+// dropped too unless the caller asks for them, and so is keep_workspace:
+// nothing can continue a run of the hidden agent.
 func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
 	invalid := func(err error) (agentstore.DeployedAgent, *api.Problem) {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
@@ -107,7 +116,7 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 			return agentstore.DeployedAgent{}, prob
 		}
-		declared.Spec.Triggers = nil
+		declared.Spec.Triggers, declared.Spec.Rollout, declared.Spec.KeepWorkspace = nil, nil, false
 		if body.Test != nil {
 			if body.Deliver {
 				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")

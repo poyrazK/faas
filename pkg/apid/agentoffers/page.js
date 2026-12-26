@@ -8,11 +8,13 @@
   const base = "/v1/customer-agents";
   const pollMs = 4000;
   const chargeWaitMs = 15 * 60 * 1000;
+  const names = { github: "GitHub", gmail: "Gmail", google_drive: "Google Drive", linear: "Linear", notion: "Notion", slack: "Slack" };
   const providers = { openai: "OpenAI", anthropic: "Anthropic" };
   const states = { queued: "Waiting", running: "Running", succeeded: "Done", failed: "Failed", timed_out: "Timed out", cancelled: "Cancelled" };
   const $ = (id) => document.getElementById(id);
   let session = null;
-  let link = "";
+  let gateAct = null; // what the gate's button does
+  let homeURL = ""; // the seller's page where new links come from
   let timer = 0;
   let shown = 0; // counts views, so a late answer cannot draw over a newer one
 
@@ -34,14 +36,44 @@
     for (const view of ["gate", "home", "run"]) $(view).hidden = view !== id;
   }
 
-  function gate(title, text, canOpen) {
+  // gate shows a message instead of the page, with a button when there is
+  // something to press.
+  function gate(title, text, label, act) {
     clearTimeout(timer);
     shown++;
     $("gate-title").textContent = title;
     $("gate-text").textContent = text;
-    $("open").hidden = !canOpen;
+    $("open").textContent = label || "";
+    $("open").hidden = !act;
+    gateAct = act || null;
+    const back = act ? null : outside(homeURL, "Get a new link");
+    $("gate-home").replaceChildren(...(back ? [back] : []));
+    $("gate-home").hidden = !back;
     $("sign-out").hidden = true;
     show("gate");
+  }
+
+  // outside is a link to the seller's https page, null for anything else.
+  function outside(raw, label, tab) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol === "https:") return el("a", { href: url.href, rel: "noreferrer", target: tab ? "_blank" : "", textContent: label });
+    } catch (e) {
+      // Not a link: the message stands alone.
+    }
+    return null;
+  }
+
+  // alertLine is a hidden line that say() fills when something went wrong.
+  function alertLine() {
+    const node = el("p", { className: "error", hidden: true });
+    node.setAttribute("role", "alert");
+    return node;
+  }
+
+  function say(node, message) {
+    node.textContent = message;
+    node.hidden = !message;
   }
 
   function facts(list, rows) {
@@ -69,7 +101,7 @@
     }
     if (res.status === 401 && session) {
       session = null;
-      gate("Your session has ended", "Ask for a new link where you got the last one.", false);
+      gate("Your session has ended", "Ask for a new link where you got the last one.");
     }
     return { ok: res.ok, status: res.status, data: data, error: res.ok ? "" : data.detail || "Something went wrong. Try again." };
   }
@@ -157,7 +189,8 @@
     const problem = el("p", { className: "error", hidden: true });
     problem.setAttribute("role", "alert");
     const button = el("button", { type: "submit", textContent: "Start run" });
-    const form = el("form", {}, ...(whole ? [whole.node] : fields.map(([, f]) => f.node)), problem, button);
+    const plan = planFields("agent-" + index, (now) => (button.textContent = now ? "Start run" : "Save schedule"));
+    const form = el("form", {}, ...(whole ? [whole.node] : fields.map(([, f]) => f.node)), plan.node, problem, button);
     // The same key goes with every retry of one submission, so a lost
     // answer cannot start, and charge for, a second run.
     let key = "";
@@ -173,6 +206,18 @@
         problem.hidden = false;
         return;
       }
+      const schedule = plan.read();
+      if (schedule) {
+        button.disabled = true;
+        const res = await self("POST", "/agents/" + encodeURIComponent(agent.agent) + "/schedules", { schedule: schedule, timezone: timezone(), inputs: inputs });
+        button.disabled = false;
+        if (res.ok) {
+          details.open = false;
+          await loadSchedules();
+          $("schedules-section").scrollIntoView({ block: "nearest" });
+        } else say(problem, res.error);
+        return;
+      }
       const body = JSON.stringify(inputs);
       if (!key || body !== sent) key = crypto.randomUUID();
       sent = body;
@@ -185,21 +230,207 @@
         return;
       }
       problem.textContent = res.error;
-      const upgrade = upgradeLink(res.data.upgrade_url);
+      const upgrade = outside(res.data.upgrade_url, "See other plans", true);
       if (upgrade) problem.append(" ", upgrade);
       problem.hidden = false;
     });
-    return el("details", {}, el("summary", { textContent: "Start a run" }), form);
+    const details = el("details", {}, el("summary", { textContent: "Start or schedule a run" }), form);
+    return details;
   }
 
-  function upgradeLink(raw) {
-    try {
-      const url = new URL(raw);
-      if (url.protocol === "https:") return el("a", { href: url.href, rel: "noreferrer", target: "_blank", textContent: "See other plans" });
-    } catch (e) {
-      // Not a link: the message stands alone.
+  // --- schedules --------------------------------------------------------
+
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+  // planFields asks when to run. read returns a cron expression, empty for
+  // a run now.
+  function planFields(id, changed) {
+    const often = el("select", { id: id + "-when" }, ...[["now", "Now"], ["hour", "Every hour"], ["day", "Every day"], ["week", "Every week"], ["month", "Every month"]]
+      .map(([value, label]) => el("option", { value: value, textContent: label })));
+    const day = el("select", { id: id + "-day" }, ...weekdays.map((name, i) => el("option", { value: String(i), textContent: name, selected: i === 1 })));
+    const date = el("input", { id: id + "-date", type: "number", min: "1", max: "28", step: "1", value: "1", required: true });
+    const time = el("input", { id: id + "-time", type: "time", value: "09:00", required: true });
+    const part = (input, label) => el("div", {}, el("label", { htmlFor: input.id, textContent: label }), input);
+    const parts = { day: part(day, "Day"), date: part(date, "Day of the month"), time: part(time, "Time (" + timezone() + ")") };
+    const update = () => {
+      parts.day.hidden = often.value !== "week";
+      parts.date.hidden = often.value !== "month";
+      parts.time.hidden = often.value === "now" || often.value === "hour";
+      // A hidden field must not stop the form.
+      date.disabled = parts.date.hidden;
+      time.disabled = parts.time.hidden;
+      changed(often.value === "now");
+    };
+    often.addEventListener("change", update);
+    update();
+    return {
+      node: el("fieldset", {}, part(often, "When"), parts.day, parts.date, parts.time),
+      read: () => {
+        const [hour, minute] = time.value.split(":").map(Number);
+        const at = minute + " " + hour;
+        return { now: "", hour: new Date().getMinutes() + " * * * *", day: at + " * * *", week: at + " * * " + day.value, month: at + " " + Number(date.value) + " * *" }[often.value];
+      },
+    };
+  }
+
+  // planText reads the expressions planFields writes; others show as they are.
+  function planText(schedule) {
+    const [minute, hour, date, month, day] = schedule.schedule.split(" ");
+    const number = (value) => /^\d+$/.test(value);
+    const zone = schedule.timezone === timezone() ? "" : " (" + schedule.timezone + ")";
+    if (!number(minute) || month !== "*") return schedule.schedule + zone;
+    if (hour === "*" && date === "*" && day === "*") return "Every hour at minute " + minute + zone;
+    if (!number(hour)) return schedule.schedule + zone;
+    const at = " at " + hour.padStart(2, "0") + ":" + minute.padStart(2, "0") + zone;
+    if (date === "*" && day === "*") return "Every day" + at;
+    if (date === "*" && number(day)) return "Every " + weekdays[Number(day) % 7] + at;
+    if (number(date) && day === "*") return "Every month on day " + date + at;
+    return schedule.schedule + zone;
+  }
+
+  const refusals = {
+    agent_connection_required: "an account must be connected first",
+    agent_customer_key_required: "your model key is missing",
+    agent_customer_limit: "you reached one of your limits",
+    agent_starts_busy: "the agent was busy",
+    agent_schedule_run_unfinished: "the run before it had not finished",
+    agent_spend_held: "your spending is on hold",
+    agent_starts_paused: "new runs were paused",
+    agent_not_in_plan: "your plan does not include the agent",
+    agent_inputs_invalid: "what you entered no longer fits the agent",
+  };
+
+  function scheduleStatus(schedule) {
+    const missed = schedule.last_refusal ? "Last time did not run: " + (refusals[schedule.last_refusal] || "the agent could not start") : "";
+    if (schedule.state === "active") return ["Next: " + when(schedule.next_run_at), missed];
+    const why = { failing: "Paused because its last runs failed", refused: "Paused because it could not start" }[schedule.paused_reason] || "Paused";
+    return [why, missed];
+  }
+
+  function scheduleRow(schedule) {
+    const problem = alertLine();
+    const act = async (button, method, body) => {
+      button.disabled = true;
+      const res = await self(method, "/agent-schedules/" + encodeURIComponent(schedule.id), body);
+      button.disabled = false;
+      if (res.ok) loadSchedules();
+      else say(problem, res.error);
+    };
+    const paused = schedule.state === "paused";
+    const toggle = el("button", { type: "button", className: "quiet", textContent: paused ? "Resume" : "Pause" });
+    const remove = el("button", { type: "button", className: "quiet", textContent: "Delete" });
+    toggle.onclick = () => act(toggle, "PUT", { paused: !paused });
+    remove.onclick = () => act(remove, "DELETE");
+    return el("li", {}, el("h3", { textContent: schedule.title }), el("p", { className: "muted", textContent: [planText(schedule), ...scheduleStatus(schedule)].filter(Boolean).join(" · ") }),
+      problem, may("run") ? el("div", { className: "buttons" }, toggle, remove) : null);
+  }
+
+  async function loadSchedules() {
+    const view = shown;
+    const res = await self("GET", "/agent-schedules");
+    if (view !== shown) return;
+    if (!res.ok) {
+      fail(res.error);
+      return;
     }
-    return null;
+    $("schedules").replaceChildren(...res.data.items.map(scheduleRow));
+    $("schedules-section").hidden = res.data.items.length === 0;
+  }
+
+  // --- accounts at providers --------------------------------------------
+
+  const connectionStates = { connected: "Connected", not_connected: "Not connected", reconnect: "Connect again", more_access: "Needs more access" };
+
+  function connectionCard(connection) {
+    const problem = alertLine();
+    const badge = el("span", { className: "state", textContent: connectionStates[connection.state] || connection.state });
+    const lines = [];
+    if (connection.agents.length) lines.push("For " + connection.agents.join(", "));
+    if (connection.connected_at && connection.state === "connected") lines.push("connected " + when(connection.connected_at));
+    const buttons = [];
+    if (may("connect")) {
+      const path = "/agent-connections/" + encodeURIComponent(connection.provider);
+      if (connection.can_connect && connection.state !== "connected") {
+        const connect = el("button", { type: "button", textContent: "Connect " + connection.name });
+        connect.onclick = async () => {
+          connect.disabled = true;
+          const res = await self("POST", path);
+          if (res.ok) {
+            location.assign(res.data.url);
+            return;
+          }
+          connect.disabled = false;
+          say(problem, res.error);
+        };
+        buttons.push(connect);
+      }
+      if (connection.state !== "not_connected") {
+        const end = el("button", { type: "button", className: "quiet", textContent: "Disconnect" });
+        end.onclick = async () => {
+          end.disabled = true;
+          const res = await self("DELETE", path);
+          end.disabled = false;
+          if (res.ok) home();
+          else say(problem, res.error);
+        };
+        buttons.push(end);
+      }
+    }
+    const missing = !connection.can_connect && connection.agents.length && connection.state !== "connected";
+    return el("div", { className: "item" }, el("div", { className: "row" }, el("h3", { textContent: connection.name }), badge),
+      lines.length ? el("p", { className: "muted", textContent: lines.join(" · ") }) : null,
+      connection.allows.length ? el("ul", {}, ...connection.allows.map((line) => el("li", { textContent: line }))) : null,
+      missing ? el("p", { className: "muted", textContent: "The seller has not set this up yet." }) : null,
+      problem, el("div", { className: "buttons" }, ...buttons));
+  }
+
+  async function loadConnections() {
+    const view = shown;
+    const res = await self("GET", "/agent-connections");
+    if (view !== shown) return;
+    if (!res.ok) {
+      fail(res.error);
+      return;
+    }
+    $("connections").replaceChildren(...res.data.items.map(connectionCard));
+    $("connections-section").hidden = res.data.items.length === 0;
+  }
+
+  // --- emails -----------------------------------------------------------
+
+  async function loadEmail() {
+    const view = shown;
+    const res = await self("GET", "/agent-email");
+    if (view !== shown) return;
+    if (!res.ok && res.status !== 404) {
+      fail(res.error);
+      return;
+    }
+    $("email").replaceChildren(emailForm(res.ok ? res.data : null));
+    $("email-section").hidden = false;
+  }
+
+  function emailForm(stored) {
+    const input = el("input", { id: "email-address", type: "email", autocomplete: "email", required: true, value: stored ? stored.email : "" });
+    const runs = el("select", { id: "email-runs" }, el("option", { value: "scheduled", textContent: "Scheduled runs" }),
+      el("option", { value: "all", textContent: "Every run you start", selected: Boolean(stored) && stored.runs === "all" }));
+    const problem = alertLine();
+    const status = !stored ? "" : stored.confirmed ? "Emails go to " + stored.email + "." : "Open the link sent to " + stored.email + " to confirm it. Save again to send another.";
+    const act = async (method, body) => {
+      const res = await self(method, "/agent-email", body);
+      if (res.ok) loadEmail();
+      else say(problem, res.error);
+    };
+    const remove = stored ? el("button", { type: "button", className: "quiet", textContent: "Remove", onclick: () => act("DELETE") }) : null;
+    const form = el("form", {}, status ? el("p", { textContent: status }) : null, el("label", { htmlFor: input.id, textContent: "Email address" }), input,
+      el("label", { htmlFor: runs.id, textContent: "Tell me about" }), runs, problem,
+      el("div", { className: "buttons" }, el("button", { type: "submit", textContent: "Save" }), remove));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      act("PUT", { email: input.value.trim(), runs: runs.value });
+    });
+    return form;
   }
 
   // --- home -------------------------------------------------------------
@@ -212,6 +443,7 @@
 
   function agentCard(agent, index) {
     const lines = priceLines(agent.pricing);
+    if (agent.trial_runs_left) lines.unshift(agent.trial_runs_left === 1 ? "Your next run is free" : "Your next " + agent.trial_runs_left + " runs are free");
     if (agent.included_runs_per_month) lines.push(agent.included_runs_used + " of " + agent.included_runs_per_month + " included runs used this month");
     if (typeof agent.max_runs_per_day === "number") lines.push("Up to " + agent.max_runs_per_day + " runs a day");
     if (typeof agent.max_concurrent === "number") lines.push("Up to " + agent.max_concurrent + " at once");
@@ -219,14 +451,15 @@
     return el("section", { className: "card" }, el("h3", { textContent: agent.title }),
       agent.description ? el("p", { className: "text", textContent: agent.description }) : null,
       el("p", { className: "muted", textContent: lines.join(" · ") }),
-      agent.can_start && may("run") ? startForm(agent, index) : null);
+      (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account above to use this agent." })
+        : agent.can_start && may("run") ? startForm(agent, index) : null);
   }
 
   function runRow(run) {
     const badge = el("span");
     stateBadge(badge, run);
     return el("li", {}, el("div", { className: "row" }, el("a", { href: "#run=" + run.id, textContent: run.title || run.agent }), badge),
-      el("span", { className: "muted", textContent: [when(run.queued_at), cost(run)].filter(Boolean).join(" · ") }));
+      el("span", { className: "muted", textContent: [when(run.queued_at), run.scheduled ? "Scheduled" : "", cost(run)].filter(Boolean).join(" · ") }));
   }
 
   async function loadRuns(before) {
@@ -304,6 +537,9 @@
     $("agents").replaceChildren(...(cards.length ? cards : [el("p", { className: "card muted", textContent: "Your plan has no agents." })]));
     show("home");
     loadRuns("");
+    loadConnections();
+    loadSchedules();
+    if (may("run")) loadEmail();
     if (may("keys")) loadKeys();
   }
 
@@ -462,12 +698,23 @@
     if (takeLink()) return;
     if (!session) return;
     const run = new URLSearchParams(location.hash.slice(1)).get("run");
+    if (run) say($("notice"), "");
     if (run) showRun(run);
     else home();
   }
 
   function signedIn(data) {
     session = data;
+    homeURL = data.home_url || "";
+    accent(data.accent_color);
+    // Another seller's link can open in the same tab.
+    $("logo").hidden = true;
+    $("logo").onload = null;
+    $("logo").removeAttribute("src");
+    if (data.has_logo) {
+      $("logo").onload = () => ($("logo").hidden = false);
+      $("logo").src = base + "/self/logo";
+    }
     $("seller").textContent = data.seller_name ? "Agents from " + data.seller_name : "Agents";
     $("customer").textContent = data.customer_name;
     document.title = "Agents for " + data.customer_name;
@@ -475,29 +722,63 @@
     route();
   }
 
-  // takeLink moves a link's secret out of the address bar and history.
+  // accent colors the buttons, with text that stays readable on it.
+  function accent(color) {
+    document.documentElement.style.removeProperty("--accent");
+    document.documentElement.style.removeProperty("--on-accent");
+    if (!/^#[0-9a-f]{6}$/.test(color || "")) return;
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(color.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    document.documentElement.style.setProperty("--accent", color);
+    document.documentElement.style.setProperty("--on-accent", light > 0.179 ? "#000" : "#fff");
+  }
+
+  // takeLink moves a link's secret out of the address bar and history. What
+  // the link does waits for the button: mail scanners open links too.
   function takeLink() {
-    const found = new URLSearchParams(location.hash.slice(1)).get("link");
-    if (!found) return false;
-    link = found;
+    const found = new URLSearchParams(location.hash.slice(1));
+    const link = found.get("link");
+    const confirm = found.get("confirm");
+    const stop = found.get("stop");
+    if (!link && !confirm && !stop) return false;
     history.replaceState(null, "", location.pathname);
-    session = null;
     fail("");
-    gate("Open your agents", "This link works once. Continue only if you got it from the business that sells you these agents.", true);
+    if (link) {
+      session = null;
+      gate("Open your agents", "This link works once. Continue only if you got it from the business that sells you these agents.", "Open your agents", () => open(link));
+    } else if (confirm) {
+      gate("Confirm your email", "You will get an email here when a run finishes. Every email has a link to stop them.", "Confirm", () => emailLink({ confirm: confirm }, "Your email is confirmed"));
+    } else {
+      gate("Stop the emails", "You will get no more emails when runs finish. The runs themselves go on.", "Stop the emails", () => emailLink({ stop: stop }, "The emails are stopped"));
+    }
     return true;
   }
 
-  async function open() {
-    $("open").disabled = true;
+  async function open(link) {
     const res = await call("POST", "/session", { link: link });
-    $("open").disabled = false;
-    if (res.ok) {
-      link = "";
-      signedIn(res.data);
-      return;
-    }
-    if (res.status === 401) gate("This link is no longer valid", res.error, false);
+    if (res.ok) signedIn(res.data);
+    else if (res.status === 401) gate("This link is no longer valid", res.error);
     else fail(res.error);
+  }
+
+  async function emailLink(body, title) {
+    const res = await call("POST", "/email", body);
+    if (res.ok) gate(title, "You can close this page.");
+    else if (res.status === 409) gate("This link is no longer valid", res.error);
+    else fail(res.error);
+  }
+
+  // takeConnection reads how a sign-in at a provider ended, which the
+  // address says when the browser comes back.
+  function takeConnection() {
+    const state = new URLSearchParams(location.search).get("connection_state");
+    if (!state) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+    say($("notice"), state === "active" || state === "refreshing" ? "Your account is connected."
+      : state === "pending" ? "Your account is being connected. Reload the page in a moment." : "Your account was not connected. You can try again below.");
   }
 
   async function signOut() {
@@ -508,18 +789,23 @@
     }
     session = null;
     history.replaceState(null, "", location.pathname);
-    gate("You are signed out", "Ask for a new link to come back.", false);
+    gate("You are signed out", "Ask for a new link to come back.");
   }
 
   async function start() {
-    $("open").addEventListener("click", open);
+    $("open").addEventListener("click", async () => {
+      $("open").disabled = true;
+      await gateAct();
+      $("open").disabled = false;
+    });
     $("sign-out").addEventListener("click", signOut);
     window.addEventListener("hashchange", route);
+    takeConnection();
     if (takeLink()) return;
     const res = await call("GET", "/session");
     if (res.ok) signedIn(res.data);
-    else if (res.status === 401) gate("Open the link you were sent", "This page opens from a link. Ask for a new one if yours has expired.", false);
-    else gate("This page could not be loaded", res.error, false);
+    else if (res.status === 401) gate("Open the link you were sent", "This page opens from a link. Ask for a new one if yours has expired.");
+    else gate("This page could not be loaded", res.error);
   }
 
   start();

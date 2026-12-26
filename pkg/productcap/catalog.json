@@ -132,6 +132,9 @@
         "/v1/platform-tenant-self/agents",
         "/v1/platform-tenant-self/agent-usage",
         "/v1/platform-tenant-self/agent-runs",
+        "/v1/platform-tenant-self/agent-schedules",
+        "/v1/account/platform-tenants/{}/agent-schedules",
+        "/v1/account/agent-page",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
         "=/v1/customer-agents.js",
@@ -232,15 +235,22 @@
         "manifest.agents_only"
       ],
       "routes": [
+        "/v1/agent-runs/{}/inputs",
         "/v1/agent-tests",
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
-        "/v1/agents/{}/dev-sources"
+        "/v1/agents/{}/dev-sources",
+        "/v1/agents/{}/rollout"
       ],
       "cli": [
         "agents adopt",
         "agents dev",
         "agents pull",
+        "agents replay",
+        "agents capture",
+        "agents rollout get",
+        "agents rollout promote",
+        "agents rollout rollback",
         "agents test",
         "agents tests",
         "agents validate"

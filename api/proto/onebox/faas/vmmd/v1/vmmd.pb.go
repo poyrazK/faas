@@ -12771,7 +12771,7 @@ type RestoreExecutionRequest struct {
 	OutboundIntegrationIds []string `protobuf:"bytes,13,rep,name=outbound_integration_ids,json=outboundIntegrationIds,proto3" json:"outbound_integration_ids,omitempty"`
 	// egress_allow holds the domain names an allowlist Run may reach
 	// (ADR-20261224160000); empty boots the guest without a network. A request
-	// with names carries no snapshot.
+	// with names restores only a snapshot that is not networkless.
 	EgressAllow   []string `protobuf:"bytes,14,rep,name=egress_allow,json=egressAllow,proto3" json:"egress_allow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -27877,8 +27877,12 @@ type CaptureExecutionTemplateRequest struct {
 	EphemeralDiskMb int32                  `protobuf:"varint,6,opt,name=ephemeral_disk_mb,json=ephemeralDiskMb,proto3" json:"ephemeral_disk_mb,omitempty"`
 	KernelDigest    string                 `protobuf:"bytes,7,opt,name=kernel_digest,json=kernelDigest,proto3" json:"kernel_digest,omitempty"`
 	BaseDigest      string                 `protobuf:"bytes,8,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// networked captures a guest with a network device, for Runs that name the
+	// hosts they may reach (ADR-20261224160000). Its snapshot answers
+	// networkless = false; a vmmd from before the field answers true.
+	Networked     bool `protobuf:"varint,9,opt,name=networked,proto3" json:"networked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CaptureExecutionTemplateRequest) Reset() {
@@ -27965,6 +27969,13 @@ func (x *CaptureExecutionTemplateRequest) GetBaseDigest() string {
 		return x.BaseDigest
 	}
 	return ""
+}
+
+func (x *CaptureExecutionTemplateRequest) GetNetworked() bool {
+	if x != nil {
+		return x.Networked
+	}
+	return false
 }
 
 type CaptureExecutionTemplateResponse struct {
@@ -31096,7 +31107,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"generation\x18\x02 \x01(\tR\n" +
 	"generation\x12\x1c\n" +
 	"\tadoptable\x18\x03 \x01(\bR\tadoptable\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xa1\x02\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xbf\x02\n" +
 	"\x1fCaptureExecutionTemplateRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x18\n" +
@@ -31107,7 +31118,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x11ephemeral_disk_mb\x18\x06 \x01(\x05R\x0fephemeralDiskMb\x12#\n" +
 	"\rkernel_digest\x18\a \x01(\tR\fkernelDigest\x12\x1f\n" +
 	"\vbase_digest\x18\b \x01(\tR\n" +
-	"baseDigest\"\x85\x01\n" +
+	"baseDigest\x12\x1c\n" +
+	"\tnetworked\x18\t \x01(\bR\tnetworked\"\x85\x01\n" +
 	" CaptureExecutionTemplateResponse\x12<\n" +
 	"\bsnapshot\x18\x01 \x01(\v2 .onebox.faas.vmmd.v1.SnapshotRefR\bsnapshot\x12#\n" +
 	"\rvmstate_bytes\x18\x02 \x01(\x03R\fvmstateBytes\"9\n" +

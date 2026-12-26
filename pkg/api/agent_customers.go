@@ -49,6 +49,10 @@ type CustomerAgent struct {
 	IncludedRunsUsed     int64           `json:"included_runs_used"`
 	MaxRunsPerDay        *int            `json:"max_runs_per_day,omitempty"`
 	MaxConcurrent        *int            `json:"max_concurrent,omitempty"`
+	// TrialRunsLeft is how many more runs are free.
+	TrialRunsLeft int `json:"trial_runs_left"`
+	// NeedsConnections are the providers the customer must connect first.
+	NeedsConnections []string `json:"needs_connections,omitempty"`
 }
 
 // CustomerAgentPricing is what a run costs the customer, in USD millicents.
@@ -96,11 +100,13 @@ type CreateCustomerAgentRunRequest struct {
 // CustomerAgentRun is a run as its customer sees it. Inputs and DedupeKey
 // are set only on runs the customer started.
 type CustomerAgentRun struct {
-	ID                string                  `json:"id"`
-	Agent             string                  `json:"agent"`
-	Title             string                  `json:"title"`
-	State             string                  `json:"state"`
-	StartedByCustomer bool                    `json:"started_by_customer"`
+	ID                string `json:"id"`
+	Agent             string `json:"agent"`
+	Title             string `json:"title"`
+	State             string `json:"state"`
+	StartedByCustomer bool   `json:"started_by_customer"`
+	// Scheduled: one of the customer's schedules started it.
+	Scheduled         bool                    `json:"scheduled,omitempty"`
 	Inputs            json.RawMessage         `json:"inputs,omitempty"`
 	DedupeKey         string                  `json:"dedupe_key,omitempty"`
 	CancelRequestedAt *time.Time              `json:"cancel_requested_at,omitempty"`
@@ -192,7 +198,11 @@ type OpenAgentPageRequest struct {
 // AgentPageSession is what the page knows about its session. Every write
 // carries CSRFToken in the X-Gregale-CSRF header.
 type AgentPageSession struct {
-	SellerName   string    `json:"seller_name,omitempty"`
+	SellerName string `json:"seller_name,omitempty"`
+	// AccentColor, HomeURL and HasLogo are the seller's agent page's.
+	AccentColor  string    `json:"accent_color,omitempty"`
+	HomeURL      string    `json:"home_url,omitempty"`
+	HasLogo      bool      `json:"has_logo,omitempty"`
 	CustomerName string    `json:"customer_name"`
 	Scopes       []string  `json:"scopes"`
 	CSRFToken    string    `json:"csrf_token"`

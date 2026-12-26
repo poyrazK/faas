@@ -1244,6 +1244,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		startSandboxProfileNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 		startSandboxTelemetry(ctx, agentstore.New(pool), evaluator.UnsealIdentities, log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startAgentRolloutNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
