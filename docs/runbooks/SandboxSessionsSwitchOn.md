@@ -644,6 +644,25 @@ tokens (ADR-20261223213000). Before turning it on:
 Turning the switch off stops new tokens at once. Tokens already minted last up
 to five minutes.
 
+## 14. Sandbox jobs started by GitHub
+
+`faas_sandbox_job_pull_requests` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_JOB_PULL_REQUESTS` for apid and githubd
+(ADR-20261223224611). It turns on triggers, Checks, Re-run, pushes, schedules,
+matrix runs and pipelines. Pull request runs also need
+`faas_githubd_automation_events` (`FAAS_GITHUBD_AUTOMATION_EVENTS` on githubd),
+which feeds agent automations and Postgres rehearsals too.
+
+Before turning it on: apid runs rc.423 or later, and is restarted before githubd.
+
+Verify: `scripts/e2e-journeys.sh --tier full --run '^TestSandboxJobPullRequests$'
+--github-repo poyrazK/gregale-e2e-fixture` passes. The account's GitHub App must
+see that repository. Re-run needs GitHub's own button: its API refuses a user's
+token.
+
+Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
+finish, and open Checks still get their result.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
