@@ -194,6 +194,7 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts builds` | `gregale agent context build list` |
 | `gregale agent-contexts needs answer` | `gregale agent context needs respond` |
 | `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
+| `gregale agent-contexts package proposals open-pr` | `gregale agent package proposals submit` |
 | `gregale agent-contexts package propose` | `gregale agent package proposals create` |
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
