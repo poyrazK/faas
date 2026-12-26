@@ -597,6 +597,12 @@ browser run` on a public page, and `cancel_closes_the_session` a cancel. It
 skips where browser runs are not offered. It does not cover the screenshots
 view, a person's help or a real model, which `TestMetalBrowserRun` does.
 
+`TestSandboxBrowserRunSites` (full tier) measures how often a real model
+finishes ten known errands on public practice sites (search, tables, forms,
+dialogs, sign-in, a checkout up to the order) and logs the steps and tokens of
+each. It runs only with `GREGALE_E2E_BROWSER_RUN_INTEGRATION`, and fails below
+8 of 10. A run that asks for a person counts as a miss.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
