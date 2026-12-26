@@ -157,7 +157,7 @@ func (f *fixture) batch(handle func(*sandboxes.Handler, http.ResponseWriter, *ht
 	return w
 }
 
-const batchRun = `"goal":"Find the price of {{product}}","start_url":"https://shop.test/?q={{product:query}}","integration_id":"` + recipeIntegration + `","model":"claude-sonnet-5-6"`
+const batchRun = `"goal":"Find the price of {{product}}","start_url":"https://shop.example.com/?q={{product:query}}","integration_id":"` + recipeIntegration + `","model":"claude-sonnet-5-6"`
 
 func TestCreateBrowserRunBatch(t *testing.T) {
 	f, store := batchesFixture(t)
@@ -215,7 +215,7 @@ func TestProcessBrowserRunBatch(t *testing.T) {
 	if err := f.h.ProcessBrowserRunBatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.created) != 2 || store.created[1].Goal != "Find the price of red cup" || store.startURL != "https://shop.test/?q=red+cup" ||
+	if len(store.created) != 2 || store.created[1].Goal != "Find the price of red cup" || store.startURL != "https://shop.example.com/?q=red+cup" ||
 		*store.admitted[1].BrowserRunItem != (agentstore.BrowserRunItem{BatchID: "b-1", N: 2}) || store.admitted[1].CreatedByKeyID != batchKeyID {
 		t.Fatalf("started %+v at %s, admitted %+v", store.created, store.startURL, store.admitted)
 	}
@@ -265,7 +265,7 @@ func TestProcessBrowserRunBatch(t *testing.T) {
 func TestBrowserRunSchedule(t *testing.T) {
 	f, store := batchesFixture(t)
 	put := (*sandboxes.Handler).PutBrowserRunSchedule
-	run := `"run":{"goal":"Read the price","start_url":"https://shop.test/","integration_id":"` + recipeIntegration + `","model":"m"}`
+	run := `"run":{"goal":"Read the price","start_url":"https://shop.example.com/","integration_id":"` + recipeIntegration + `","model":"m"}`
 	w := f.batch(put, "", "daily", `{"cron":"0 9 * * 1-5","timezone":"Europe/Istanbul",`+run+`}`, nil)
 	if w.Code != http.StatusOK || store.schedule.Timezone != "Europe/Istanbul" || store.schedule.NextAt == nil || !strings.Contains(w.Body.String(), `"next_run_at"`) {
 		t.Fatalf("put = %d %s", w.Code, w.Body)

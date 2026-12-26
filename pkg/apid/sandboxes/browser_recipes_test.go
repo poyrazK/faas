@@ -83,15 +83,15 @@ const recipeIntegration = "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11"
 
 func recipesFixture(t *testing.T) (*fixture, *recipeFakeStore) {
 	f, runs := runsFixture(t)
-	page := "URL: https://shop.test/\nTitle: Shop\nControls:\n  {\"ref\":1,\"role\":\"searchbox\",\"name\":\"Search\"}\nText:\nShop"
+	page := "URL: https://shop.example.com/\nTitle: Shop\nControls:\n  {\"ref\":1,\"role\":\"searchbox\",\"name\":\"Search\"}\nText:\nShop"
 	step := func(id, tool, input string) agentstore.SandboxDesktopRunStep {
 		return agentstore.SandboxDesktopRunStep{Content: json.RawMessage(`[{"type":"tool_use","id":"` + id + `","name":"` + tool + `","input":` + input + `}]`),
 			Results: []agentstore.SandboxDesktopRunResult{{ToolUseID: id, Member: tool, Text: page}}}
 	}
 	store := &recipeFakeStore{runFakeStore: runs, recipes: map[string]agentstore.BrowserRecipe{},
 		run: agentstore.SandboxDesktopRun{ID: "run-done", SessionID: "sbx-web", State: api.SandboxDesktopRunSucceeded, Goal: "Find a blue mug",
-			View: "text", Confirm: "ask", StartURL: "https://shop.test/", IntegrationID: recipeIntegration, Model: "claude-sonnet-5-6"},
-		steps: []agentstore.SandboxDesktopRunStep{step("t1", "navigate", `{"url":"https://shop.test/"}`),
+			View: "text", Confirm: "ask", StartURL: "https://shop.example.com/", IntegrationID: recipeIntegration, Model: "claude-sonnet-5-6"},
+		steps: []agentstore.SandboxDesktopRunStep{step("t1", "navigate", `{"url":"https://shop.example.com/"}`),
 			step("t2", "type", `{"ref":1,"text":"blue mug","submit":true}`)}}
 	f.h.Store, f.h.BrowserRecipes = store, true
 	return f, store
@@ -191,7 +191,7 @@ func TestRunABrowserRecipe(t *testing.T) {
 			t.Errorf("request = %+v", req)
 		}
 	}
-	if store.startURL != "https://shop.test/" {
+	if store.startURL != "https://shop.example.com/" {
 		t.Errorf("start_url = %q", store.startURL)
 	}
 	if w := start("", run+`,"model":"claude-opus-5-6"}`); w.Code != http.StatusAccepted || store.created[2].Model != "claude-opus-5-6" {
@@ -199,7 +199,7 @@ func TestRunABrowserRecipe(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ id, body, code string }{
 		"a goal beside it":        {"", run + `,"goal":"x"}`, api.CodeValidation},
-		"a start URL beside it":   {"", run + `,"start_url":"https://shop.test/x"}`, api.CodeValidation},
+		"a start URL beside it":   {"", run + `,"start_url":"https://shop.example.com/x"}`, api.CodeValidation},
 		"a missing input":         {"", `{"recipe":"mug"}`, api.CodeValidation},
 		"an unknown input":        {"", `{"recipe":"mug","inputs":{"product":"x","size":"m"}}`, api.CodeValidation},
 		"too few steps":           {"", run + `,"max_steps":2}`, api.CodeValidation},
