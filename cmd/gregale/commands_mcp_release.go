@@ -360,7 +360,7 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 	if err != nil {
 		return printErr("MCP endpoint", err)
 	}
-	if cfg.Auth.Mode == "external-oauth" {
+	if cfg.Auth.Mode != "open" {
 		probe.ExpectedAuth = &cfg.Auth
 	}
 	report := mcpReleaseDoctor(ctx, probe, cfg.Legacy)

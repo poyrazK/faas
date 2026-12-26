@@ -770,7 +770,7 @@ func mcpNativeVerifyEndpoint(ctx context.Context, c *Client, p mcpNativeReleaseP
 	if err != nil {
 		return err
 	}
-	if cfg.Auth.Mode == "external-oauth" {
+	if cfg.Auth.Mode != "open" {
 		probe.ExpectedAuth = &cfg.Auth
 	}
 	report := mcpReleaseDoctor(ctx, probe, cfg.Legacy)

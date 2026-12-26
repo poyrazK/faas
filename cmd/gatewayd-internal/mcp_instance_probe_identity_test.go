@@ -65,6 +65,11 @@ func TestMCPInstanceProbesForwardTheTargetInstance(t *testing.T) {
 			if got := forwarded.Get("x-faas-instance"); got != target.InstanceID {
 				t.Fatalf("forwarded x-faas-instance = %q, want %q: vmmd refuses a forward without the instance", got, target.InstanceID)
 			}
+			// api-key and oauth-proxy servers answer 401 without the mark, so
+			// no version of one could ever pass qualification (2026-12-26).
+			if got := forwarded.Get(api.MCPGatewayAuthorizedHeader); tt.name == "protocol" && got == "" {
+				t.Errorf("protocol probe carries no %s", api.MCPGatewayAuthorizedHeader)
+			}
 			if got := forwarded.Get("x-faas-wake-id"); got != target.WakeID {
 				t.Errorf("forwarded x-faas-wake-id = %q, want %q", got, target.WakeID)
 			}

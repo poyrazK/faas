@@ -109,6 +109,10 @@ func internalMCPInstanceProtocolProbeHandler(
 		if token != "" {
 			guestRequest.Header.Set("Authorization", "Bearer "+token)
 		}
+		// api-key and oauth-proxy servers refuse a request the gateway's MCP
+		// policy did not admit. This probe skips the policy: apid authorized
+		// its caller on the app, and it carries only read-only methods.
+		guestRequest.Header.Set(api.MCPGatewayAuthorizedHeader, "platform-probe")
 		// The forwarder sends vmmd the instance named by x-faas-instance, not
 		// target.InstanceID. Without the platform identity headers vmmd
 		// refused every probe ("instance is required"), the probe answered
