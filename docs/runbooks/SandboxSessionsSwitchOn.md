@@ -752,6 +752,8 @@ route, table and outboundd worker (section 7). Before turning them on:
   nodes. On an older image `request_help` answers the model an error and the
   run goes on without a person.
 - `faas_sandbox_browser_help` and the live view are on.
+- `faas_sandbox_browser_type_secret` lets runs sign in with the session's
+  typed credentials. It is separate: runs work without it, and ask a person.
 - The `desktop_runs` platform flag owns `POST /v1/browser-runs`, and `POST`
   and `GET /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
   rules must include Hobby before Hobby accounts can start one.

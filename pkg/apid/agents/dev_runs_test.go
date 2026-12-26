@@ -26,6 +26,12 @@ type fakeDevStore struct {
 	stored   string
 	sweeps   []string
 	admitted int
+	// untrusted is where the replayed run's input came from.
+	untrusted bool
+}
+
+func (f *fakeDevStore) RunInputUntrusted(context.Context, string, string) (bool, error) {
+	return f.untrusted, nil
 }
 
 func (f *fakeDevStore) AdmitDevRun(_ context.Context, a agentstore.Admission, target agentstore.DeployTarget, d agentstore.DeployedAgent) (agentstore.Run, error) {

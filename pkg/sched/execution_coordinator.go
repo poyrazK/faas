@@ -533,7 +533,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
-	startPath := executionStartPath(request)
+	startPath := executionStartPath(request, session)
 	c.observeExecutionRestore(claim.Runtime, startPath, restoreStarted)
 
 	markAt := c.now().UTC()
@@ -803,14 +803,21 @@ func (c *ExecutionCoordinator) observeExecutionPhase(runtime api.ExecutionRuntim
 	c.metrics.ObserveExecutionPhase(string(runtime), phase, c.now().Sub(started))
 }
 
-// executionStartPath is the start path a restore request takes: the claim
-// resolver attaches a template snapshot, or none for a cold boot. The Run
-// records it (ADR-171 amendment 6) and the restore histogram is labelled by it.
-func executionStartPath(request ExecutionRestoreRequest) api.ExecutionStartPath {
-	if request.Snapshot.StorageKey != "" {
-		return api.ExecutionStartPathTemplate
+// coldBootReporter is a session that knows its guest cold booted.
+type coldBootReporter interface{ coldBooted() bool }
+
+// executionStartPath is the start path a Run took: a template only when the
+// claim resolver attached one and the session does not report a cold boot
+// instead. The Run records it (ADR-171 amendment 6) and the restore histogram
+// is labelled by it.
+func executionStartPath(request ExecutionRestoreRequest, session ExecutionSession) api.ExecutionStartPath {
+	if request.Snapshot.StorageKey == "" {
+		return api.ExecutionStartPathColdBoot
 	}
-	return api.ExecutionStartPathColdBoot
+	if reporter, ok := session.(coldBootReporter); ok && reporter.coldBooted() {
+		return api.ExecutionStartPathColdBoot
+	}
+	return api.ExecutionStartPathTemplate
 }
 
 // observeExecutionRestore records which start path a successful restore took.
