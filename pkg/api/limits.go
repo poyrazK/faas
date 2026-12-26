@@ -25328,6 +25328,11 @@ const (
 	AIModelCreditGrantMaxMillicents int64 = 1_000_000_000
 	AIModelCreditEntriesListed            = 50
 	AIModelRequestMaxBytes                = 16 << 10
+	// The owner is emailed when this share of the allowance and credit is
+	// left. "Out" is above zero: a call whose longest answer no longer fits
+	// is refused before the balance reaches it.
+	AIModelBalanceLowPercent = 20
+	AIModelBalanceOutPercent = 1
 )
 
 // Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
