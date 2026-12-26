@@ -46,9 +46,27 @@ func (m *MemStore) OldTabReleases(_ context.Context, appID, scope string) ([]str
 	defer m.mu.Unlock()
 	now := time.Now()
 	rolledBack := map[string]bool{}
+	left := func(from, target string) {
+		if m.deployments[target].CreatedAt.Before(m.deployments[from].CreatedAt) {
+			rolledBack[from] = true
+		}
+	}
 	for _, r := range m.rollbackRecords {
 		if r.AppID == appID && r.Status != RollbackStatusFailed {
-			rolledBack[r.FromDeploymentID] = true
+			left(r.FromDeploymentID, r.TargetDeploymentID)
+		}
+	}
+	for _, r := range m.checkedRollbacks {
+		if r.AppID == appID && r.Status == "complete" {
+			left(r.CurrentDeploymentID, r.TargetDeploymentID)
+		}
+	}
+	for target, receipts := range m.projectReleaseActivations {
+		for _, r := range receipts {
+			a := r.baseline.ProjectActivation
+			if m.projectReleaseSets[a.ReleaseID].RollbackSourceReleaseID != "" {
+				left(a.PreviousDeploymentID, target)
+			}
 		}
 	}
 	var releases []Deployment

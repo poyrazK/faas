@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +35,7 @@ type oldTabFixture struct {
 	newCalls, oldCalls  atomic.Int64
 	newMissing          func(http.ResponseWriter)
 	listed              []string
+	oldBusy             atomic.Bool
 }
 
 // newOldTabFixture serves one app from a new release that takes all traffic
@@ -47,6 +49,8 @@ func newOldTabFixture(t *testing.T) *oldTabFixture {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
 			switch {
+			case name == "old" && f.oldBusy.Load():
+				http.Error(w, "busy", http.StatusServiceUnavailable)
 			case r.URL.Path == "/"+name+".js" || !strings.HasSuffix(r.URL.Path, ".js"):
 				w.Header().Set("X-From", name)
 				_, _ = io.WriteString(w, "from "+name)
@@ -174,6 +178,86 @@ func TestNextRequestsReachTheReleaseTheirTabLoaded(t *testing.T) {
 	} {
 		if rec := f.get(tc.path, "", tc.headers...); rec.Code != http.StatusOK || rec.Body.String() != tc.want {
 			t.Errorf("%s = %d %q, want %q", name, rec.Code, rec.Body, tc.want)
+		}
+	}
+}
+
+// A release that could not answer may still have the file: only an answer
+// that it does not keeps the path from being looked up for a minute.
+//
+// adr: 20261225160000
+func TestOldTabLooksAgainAfterAReleaseCouldNotAnswer(t *testing.T) {
+	f := newOldTabFixture(t)
+	f.oldBusy.Store(true)
+	if rec := f.get("/old.js", "script"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "new: no such file") {
+		t.Fatalf("with the old release busy = %d %q", rec.Code, rec.Body)
+	}
+	key := "app-1"
+	for _, k := range f.h.oldTabs.misses.Keys() {
+		key = k
+	}
+	until, ok := f.h.oldTabs.misses.Get(key)
+	if !ok || time.Until(until) > oldTabRetryTTL {
+		t.Fatalf("a busy release hides the file for %v (remembered=%t)", time.Until(until), ok)
+	}
+	f.h.oldTabs.misses.Put(key, time.Now().Add(-time.Second))
+	f.oldBusy.Store(false)
+	if rec := f.get("/old.js", "script"); rec.Body.String() != "from old" {
+		t.Fatalf("once it answers = %d %q", rec.Code, rec.Body)
+	}
+
+	// A visitor who leaves teaches nothing.
+	gone, cancel := context.WithCancel(context.Background())
+	f.newMissing = func(w http.ResponseWriter) {
+		http.Error(w, "new: no such file", http.StatusNotFound)
+		cancel()
+	}
+	r := httptest.NewRequest(http.MethodGet, "http://jane-api.apps.dom/left.js", nil).WithContext(gone)
+	r.Header.Set("Sec-Fetch-Dest", "script")
+	func() {
+		defer func() { _ = recover() }() // The proxy may abort the handler.
+		f.h.ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	for _, k := range f.h.oldTabs.misses.Keys() {
+		if strings.HasSuffix(k, "/left.js") {
+			t.Fatal("a visitor who left hid the file for everyone")
+		}
+	}
+}
+
+// adr: 20261225160000
+func TestOldTabsCostUnprotectedHostsNothing(t *testing.T) {
+	f := newOldTabFixture(t)
+	const host = "jane-api.apps.dom"
+	if !f.h.oldTabs.follows(host) {
+		t.Fatal("an unknown host is not followed")
+	}
+	f.backend.app.OldTabProtection = false
+	f.get("/new.js", "script")
+	if f.h.oldTabs.follows(host) {
+		t.Fatal("a host without protection is still followed")
+	}
+	f.backend.app.OldTabProtection = true
+	f.get("/page", "document") // Any request shows that protection is on.
+	if rec := f.get("/old.js", "script"); rec.Body.String() != "from old" {
+		t.Fatalf("after turning protection on = %d %q", rec.Code, rec.Body)
+	}
+	f.h.oldTabs.remember(host, false)
+	if !f.h.oldTabs.follows(host) {
+		t.Fatal("another app of the host switched protection off")
+	}
+}
+
+// adr: 20261225160000
+func TestOldTabsNeedRoomForTwoReleases(t *testing.T) {
+	for name, change := range map[string]func(*oldTabFixture){
+		"one instance":  func(f *oldTabFixture) { f.backend.app.MaxConcurrency = 1 },
+		"the Free plan": func(f *oldTabFixture) { f.backend.app.Plan = api.PlanFree },
+	} {
+		f := newOldTabFixture(t)
+		change(f)
+		if rec := f.get("/old.js", "script"); rec.Code != http.StatusNotFound || f.oldCalls.Load() != 0 {
+			t.Errorf("%s: answer = %d, %d calls to the old release", name, rec.Code, f.oldCalls.Load())
 		}
 	}
 }

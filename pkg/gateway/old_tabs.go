@@ -21,6 +21,15 @@ const (
 	oldTabMissTTL        = time.Minute
 	oldTabMissEntries    = 16384
 	oldTabListTimeout    = time.Second
+	// A lookup that a release could not answer is repeated soon, but not by
+	// every tab at once.
+	oldTabRetryTTL = 5 * time.Second
+	// A host's file requests are copied for a second try only while one of its
+	// apps has protection. A host without it is looked at again after
+	// oldTabHostOffTTL, so turning protection on takes at most that long here.
+	oldTabHostOnTTL   = 10 * time.Minute
+	oldTabHostOffTTL  = 30 * time.Second
+	oldTabHostEntries = 16384
 
 	// nextDeploymentHeader and nextDeploymentQuery name the release of the
 	// tab on a Next.js client's own requests.
@@ -42,6 +51,32 @@ type oldTabs struct {
 	list     OldTabReleaseLister
 	releases *lruutil.LRU[string, oldTabReleases]
 	misses   *lruutil.LRU[string, time.Time]
+	hosts    *lruutil.LRU[string, oldTabHost]
+}
+
+type oldTabHost struct {
+	on      bool
+	expires time.Time
+}
+
+// follows reports whether a file request to host may need a second try.
+func (t *oldTabs) follows(host string) bool {
+	seen, ok := t.hosts.Get(host)
+	return !ok || seen.on || !time.Now().Before(seen.expires)
+}
+
+// remember notes whether host's app has protection. Paths of one host can
+// reach several apps, so one without it does not switch off another.
+func (t *oldTabs) remember(host string, on bool) {
+	now := time.Now()
+	seen, ok := t.hosts.Get(host)
+	fresh := ok && now.Before(seen.expires)
+	switch {
+	case on && (!fresh || !seen.on || seen.expires.Sub(now) < oldTabHostOnTTL/2):
+		t.hosts.Put(host, oldTabHost{on: true, expires: now.Add(oldTabHostOnTTL)})
+	case !on && !fresh:
+		t.hosts.Put(host, oldTabHost{expires: now.Add(oldTabHostOffTTL)})
+	}
 }
 
 // WithOldTabReleases turns old tab protection on for the apps that ask for it.
@@ -49,7 +84,7 @@ func (h *Handler) WithOldTabReleases(list OldTabReleaseLister) *Handler {
 	h.oldTabs = nil
 	if list != nil {
 		h.oldTabs = &oldTabs{list: list, releases: lruutil.New[string, oldTabReleases](oldTabReleaseEntries),
-			misses: lruutil.New[string, time.Time](oldTabMissEntries)}
+			misses: lruutil.New[string, time.Time](oldTabMissEntries), hosts: lruutil.New[string, oldTabHost](oldTabHostEntries)}
 	}
 	return h
 }
@@ -101,14 +136,33 @@ func oldTabPinned(r *http.Request) bool {
 	return r.Header.Get(api.RevisionHeader) != "" || r.Header.Get(api.ReleaseHeader) != ""
 }
 
+// oldTabsProtected reports whether app has protection and room to run an old
+// release beside the serving one, which a plan change can take away.
+func oldTabsProtected(app App) bool {
+	if !app.OldTabProtection || app.RevisionPinTTLSeconds <= 0 || app.IsPreview || app.PinnedDeploymentID != "" ||
+		app.MaxConcurrency > 0 && app.MaxConcurrency < api.OldTabMinConcurrency {
+		return false
+	}
+	limits, ok := api.LimitsFor(app.Plan)
+	return ok && limits.MaxConcurrency >= api.OldTabMinConcurrency
+}
+
 // selectOldTabRelease sends a Next.js client's request to the release its
 // tab loaded, when that is still reachable; otherwise the request routes as
 // usual. It also tells a file request's follow-up which app answered.
 func (h *Handler) selectOldTabRelease(r *http.Request, app App, scope string) {
-	if h.oldTabs == nil || !app.OldTabProtection || app.RevisionPinTTLSeconds <= 0 || app.IsPreview || app.PinnedDeploymentID != "" {
+	if h.oldTabs == nil {
 		return
 	}
-	if tab, ok := r.Context().Value(oldTabRequestKey{}).(*oldTabRequest); ok {
+	tab, _ := r.Context().Value(oldTabRequestKey{}).(*oldTabRequest)
+	on := oldTabsProtected(app)
+	if on || tab != nil {
+		h.oldTabs.remember(r.Host, on)
+	}
+	if !on {
+		return
+	}
+	if tab != nil {
 		tab.appID, tab.scope = app.ID, scope
 	}
 	if oldTabPinned(r) {
@@ -144,25 +198,39 @@ func (h *Handler) serveOldTabFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notFound := w.Header().Clone()
-	deadline := time.Now().Add(api.OldTabLookupTimeout)
+	deadline, answered := time.Now().Add(api.OldTabLookupTimeout), 0
 	for _, release := range first.others {
 		if !time.Now().Before(deadline) || original.Context().Err() != nil {
 			break
 		}
 		resetHeader(w.Header(), headers)
-		if h.serveOldTabRelease(w, original, release, time.Until(deadline)) {
+		served, missing := h.serveOldTabRelease(w, original, release, time.Until(deadline))
+		if served {
 			return
 		}
+		if missing {
+			answered++
+		}
 	}
-	h.oldTabs.misses.Put(first.missKey(), time.Now().Add(oldTabMissTTL))
+	// Only releases that said so lack the file. A busy or slow one may have
+	// it, and a visitor who left says nothing about it.
+	if original.Context().Err() == nil {
+		ttl := oldTabMissTTL
+		if answered < len(first.others) {
+			ttl = oldTabRetryTTL
+		}
+		h.oldTabs.misses.Put(first.missKey(), time.Now().Add(ttl))
+	}
 	resetHeader(w.Header(), notFound)
 	w.WriteHeader(first.status)
 	_, _ = w.Write(first.body.Bytes())
 }
 
-// serveOldTabRelease asks one release and reports whether it had the file.
+// serveOldTabRelease asks one release. It reports whether the release had the
+// file and was served, or answered that it has no such file; neither means it
+// could not answer.
 // The time limit ends when the answer starts: a large file may take longer.
-func (h *Handler) serveOldTabRelease(w http.ResponseWriter, original *http.Request, release string, limit time.Duration) bool {
+func (h *Handler) serveOldTabRelease(w http.ResponseWriter, original *http.Request, release string, limit time.Duration) (served, missing bool) {
 	tab := &oldTabRequest{fallback: true}
 	ctx, cancel := context.WithCancel(context.WithValue(original.Context(), oldTabRequestKey{}, tab))
 	defer cancel()
@@ -172,7 +240,10 @@ func (h *Handler) serveOldTabRelease(w http.ResponseWriter, original *http.Reque
 	attempt.Header.Set(api.RevisionHeader, release)
 	out := &oldTabWriter{ResponseWriter: w, handler: h, request: attempt, tab: tab, started: func() { timer.Stop() }}
 	h.serveRequest(out, attempt)
-	return !out.held
+	if !out.held {
+		return out.decided, false
+	}
+	return false, out.status == http.StatusOK || out.status == http.StatusNotFound || out.status == http.StatusGone
 }
 
 func resetHeader(dst, src http.Header) {

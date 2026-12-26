@@ -38,6 +38,9 @@ func TestOldTabProtectionSetting(t *testing.T) {
 	if code, p, app := patch(api.UpdateAppRequest{OldTabProtection: &on, MaxConcurrency: &two}); code != http.StatusOK || !app.OldTabProtection || app.RevisionPinTTLSeconds != api.OldTabProtectionTTLSeconds {
 		t.Fatalf("turned on = %d %+v, protection %v window %d", code, p, app.OldTabProtection, app.RevisionPinTTLSeconds)
 	}
+	if code, p, _ := patch(api.UpdateAppRequest{MaxConcurrency: &one}); code != http.StatusUnprocessableEntity || !strings.Contains(p.Detail, "max_concurrency") {
+		t.Fatalf("lowered to one instance while on = %d %+v", code, p)
+	}
 	if code, _, _ := patch(api.UpdateAppRequest{RevisionPinTTLSeconds: &zero}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("no window while on = %d", code)
 	}

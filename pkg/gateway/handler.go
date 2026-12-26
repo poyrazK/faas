@@ -6425,7 +6425,7 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.oldTabs != nil && browserFileRequest(r) {
+	if h.oldTabs != nil && browserFileRequest(r) && h.oldTabs.follows(r.Host) {
 		h.serveOldTabFile(w, r)
 		return
 	}

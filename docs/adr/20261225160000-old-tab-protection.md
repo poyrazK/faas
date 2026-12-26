@@ -28,8 +28,9 @@ header itself. Browsers do not send headers for scripts, styles or images.
    browser's script, style, image, font or worker request with 404, or with an
    HTML page, the gateway asks up to 3 other releases of the same scope,
    newest first, and sends the first answer that has the file. When none has
-   it, the visitor gets the original answer. A path no release has is
-   remembered for a minute. `Sec-Fetch-Dest` identifies these requests: page
+   it, the visitor gets the original answer. A path every release answered it
+   lacks is remembered for a minute; one that a release could not answer for
+   (busy, or out of time) for 5 seconds. `Sec-Fetch-Dest` identifies these requests: page
    code cannot set it, so an API call never matches.
 3. **Next.js page data and server actions follow the tab.** The build sets
    `NEXT_DEPLOYMENT_ID` to the deployment ID, at build and at run time, for
@@ -40,9 +41,11 @@ header itself. Browsers do not send headers for scripts, styles or images.
    serving release.** Old page code calling a new API is the app's contract
    to keep.
 5. **A bad release is never kept for its tabs.** Releases that were aborted
-   or rolled back are not asked, whatever their pin window.
+   or rolled back, by any kind of rollback, are not asked, whatever their pin
+   window.
 6. **The app needs `max_concurrency` 2 or more.** The old release runs beside
-   the new one. That leaves out Free, which runs one instance.
+   the new one. That leaves out Free, which runs one instance. An app that
+   loses the room with its plan keeps the setting, and the gateway ignores it.
 
 ## Rejected
 

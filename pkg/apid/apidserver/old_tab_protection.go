@@ -8,21 +8,24 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// oldTabProtectionProblem refuses turning old tab protection on
-// (ADR-20261225160000) for an app that can run only one instance: an old
-// release answers beside the new one. The capability gate checks the preview.
+// oldTabProtectionProblem refuses an update that would leave old tab
+// protection on without room for the old release beside the new one. An
+// unrelated update of an app that lost the room with its plan goes through.
 func oldTabProtectionProblem(app state.App, req *api.UpdateAppRequest) *api.Problem {
-	if req.OldTabProtection == nil || !*req.OldTabProtection {
-		return nil
+	on, concurrency := app.Manifest.OldTabProtection, app.MaxConcurrency
+	if req.OldTabProtection != nil {
+		on = *req.OldTabProtection
 	}
-	concurrency := app.MaxConcurrency
 	if req.MaxConcurrency != nil {
 		concurrency = *req.MaxConcurrency
 	}
-	if concurrency < api.OldTabMinConcurrency {
-		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Old tab protection needs a second instance",
-			fmt.Sprintf("the old release runs beside the new one, so the app needs max_concurrency %d or more; it is %d", api.OldTabMinConcurrency, concurrency)).
-			WithHint(fmt.Sprintf("Run `gregale app %s --max-concurrency %d --old-tab-protection`. Free apps run one instance at a time.", app.Slug, api.OldTabMinConcurrency))
+	if !on || req.OldTabProtection == nil && req.MaxConcurrency == nil {
+		return nil
 	}
-	return nil
+	if concurrency >= api.OldTabMinConcurrency {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Old tab protection needs a second instance",
+		fmt.Sprintf("the old release runs beside the new one, so the app needs max_concurrency %d or more; it is %d", api.OldTabMinConcurrency, concurrency)).
+		WithHint(fmt.Sprintf("Use `gregale app update %s --max-concurrency %d`, or turn old tab protection off. Free apps run one instance at a time.", app.Slug, api.OldTabMinConcurrency))
 }

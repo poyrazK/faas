@@ -32,6 +32,9 @@ func TestOldTabReleases(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if err := s.SetDeploymentRootfs(ctx, dep.ID, "/test/"+dep.ID, "test/"+dep.ID, 4096); err != nil {
+					t.Fatal(err)
+				}
 				if err := s.MarkDeploymentLive(ctx, dep.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -57,6 +60,25 @@ func TestOldTabReleases(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("after a rollback of the second", third, first)
+			// A verified rollback has a receipt of its own.
+			fourth := deploy("tab-4")
+			checked := s.(state.CheckedRollbackStore)
+			op, err := checked.CreateCheckedRollback(ctx, account.ID, app.ID, third, fourth, "bad release")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op.Status == "preparing" {
+				if err := s.MarkDeploymentLive(ctx, third); err != nil {
+					t.Fatal(err)
+				}
+				if op, err = checked.GetCheckedRollback(ctx, account.ID, app.ID, op.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if op, err = checked.CommitCheckedRollback(ctx, op); err != nil || op.Status != "complete" {
+				t.Fatalf("checked rollback = %+v, %v", op, err)
+			}
+			check("after a verified rollback of the fourth", third, first)
 		})
 	}
 }
