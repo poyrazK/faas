@@ -77,10 +77,7 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 			// A runtime is ready when one of its shapes holds a ready
 			// template after this tick; unresolved or failed shapes and an
 			// unavailable account leave it at 0 (FaasExecutionTemplate*).
-			ready := map[string]bool{}
-			for _, shape := range shapes {
-				ready[string(shape.Runtime)] = false
-			}
+			ready := unreadyTemplateRuntimes(shapes)
 			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
@@ -121,6 +118,19 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 		}
 	}()
 	return nil
+}
+
+// unreadyTemplateRuntimes starts a tick's readiness at false for each runtime
+// with a plain shape. Networked templates never make a runtime ready, so a
+// runtime with only those is not reported.
+func unreadyTemplateRuntimes(shapes []api.ExecutionSnapshotShape) map[string]bool {
+	ready := map[string]bool{}
+	for _, shape := range shapes {
+		if !shape.Networked {
+			ready[string(shape.Runtime)] = false
+		}
+	}
+	return ready
 }
 
 func executionTemplateShapes(raw string) ([]api.ExecutionSnapshotShape, error) {

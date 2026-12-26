@@ -110,7 +110,8 @@ networkless one.
    shape field it does not know. Each shape costs one memory file per node.
 6. **Fallback.** A missing, retired or failed template cold boots (ADR-005). A
    vmmd from before this amendment refuses names with a snapshot before it
-   starts anything; schedd then asks again without one.
+   starts anything; schedd then asks again without one. The Run's `start_path`
+   is what vmmd did, so each of these reads `cold_boot`.
 7. **Not under native process recovery.** Its durable flight and capture records
    describe a networkless guest and their readers are pinned. vmmd refuses the
    capture there and those runs cold boot. Production does not use that profile.

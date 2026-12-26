@@ -39,3 +39,16 @@ func TestNetworkedExecutionTemplateShapes(t *testing.T) {
 		t.Fatal("the plain setting accepted a networked shape")
 	}
 }
+
+// adr: 20261224160000 — amendment 1: a runtime with only networked shapes would
+// otherwise report not ready forever and fire FaasExecutionTemplateNotReady.
+func TestTemplateReadinessCoversPlainShapesOnly(t *testing.T) {
+	got := unreadyTemplateRuntimes([]api.ExecutionSnapshotShape{
+		{Runtime: api.ExecutionRuntimeNode24},
+		{Runtime: api.ExecutionRuntimeNode24, Networked: true},
+		{Runtime: api.ExecutionRuntimePython313, Networked: true},
+	})
+	if ready, reported := got[string(api.ExecutionRuntimeNode24)]; len(got) != 1 || !reported || ready {
+		t.Fatalf("readiness = %v, want only node24, not ready", got)
+	}
+}

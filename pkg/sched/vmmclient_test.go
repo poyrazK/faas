@@ -412,12 +412,19 @@ func TestVMMClient_RestoreExecutionNetworkedTemplate(t *testing.T) {
 			if old && r.Snapshot != nil {
 				return nil, api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid execution restore request", "an allowlist execution cannot restore a networkless snapshot")
 			}
-			inst := &fcvm.Instance{Lease: fcvm.Lease{Instance: r.Instance}}
+			inst := &fcvm.Instance{Lease: fcvm.Lease{Instance: r.Instance}, Method: fcvm.WakeColdBoot}
+			if r.Snapshot != nil {
+				inst.Method = fcvm.WakeRestore
+			}
 			inst.Net.SandboxWeb = true
 			return inst, nil
 		}}
-		if _, err := newClient(t, fake).RestoreExecution(t.Context(), req); err != nil {
+		out, err := newClient(t, fake).RestoreExecution(t.Context(), req)
+		if err != nil {
 			t.Fatalf("old vmmd %t: %v", old, err)
+		}
+		if coldBooted := out.Method == fcvm.WakeColdBoot; coldBooted != old {
+			t.Fatalf("old vmmd %t: method = %v", old, out.Method)
 		}
 		want := []bool{true}
 		if old {
