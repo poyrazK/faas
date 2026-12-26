@@ -15249,6 +15249,12 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+	// Release report (ADR-20261225200000): the days one report covers, the
+	// releases it reads over twice that time, and the query's time limit.
+	ReleaseReportDaysDefault      = 30
+	ReleaseReportDaysMax          = 90
+	ReleaseReportMaxReleases      = 10_000
+	ReleaseReportQueryTimeoutSecs = 10
 	// Replay evaluations (ADR-20261218233807 §7.1): turns replayed per
 	// evaluation, evaluations an account may start per day, and how long
 	// finished ones are kept. Calls follow the route evaluation's timeout

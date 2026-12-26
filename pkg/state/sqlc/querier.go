@@ -5925,6 +5925,18 @@ type Querier interface {
 	ListReleaseEventRoutingRetryBatchItems(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchItemsParams) ([]ListReleaseEventRoutingRetryBatchItemsRow, error)
 	ListReleaseEventRoutingRetryBatches(ctx context.Context, db DBTX, arg ListReleaseEventRoutingRetryBatchesParams) ([]ListReleaseEventRoutingRetryBatchesRow, error)
 	ListReleaseFullTrafficSeeds(ctx context.Context, db DBTX, arg ListReleaseFullTrafficSeedsParams) ([]ListReleaseFullTrafficSeedsRow, error)
+	// One row per production release that first took traffic in the window.
+	// deployment_first_traffic misses three kinds of traffic:
+	//   * an app in an active project release: the project's activation receipt
+	//     says when its deployment began to serve;
+	//   * a project canary, which serves before its release is activated and may
+	//     never be: its policy keeps when it shared traffic;
+	//   * a canary's customer stage, which serves at 0%: it starts with the rollout.
+	// A release failed when traffic went back from it to an older one, or when it
+	// was aborted after its first traffic. Going back to a newer release undoes a
+	// rollback, so the older one did not fail. Nor did a canary that a newer
+	// release replaced.
+	ListReleaseOutcomes(ctx context.Context, db DBTX, arg ListReleaseOutcomesParams) ([]ListReleaseOutcomesRow, error)
 	ListReleasePerformanceRolloutHistory(ctx context.Context, db DBTX, arg ListReleasePerformanceRolloutHistoryParams) ([]ListReleasePerformanceRolloutHistoryRow, error)
 	ListReleasePerformanceSnapshots(ctx context.Context, db DBTX, arg ListReleasePerformanceSnapshotsParams) ([]ListReleasePerformanceSnapshotsRow, error)
 	ListReleasesUndoneByDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleasesUndoneByDatabaseSwitchesParams) ([]string, error)

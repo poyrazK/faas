@@ -606,6 +606,7 @@ sql:
       - "pkg/state/release_database_switch_queries.sql"
       - "pkg/state/release_freeze_queries.sql"
       - "pkg/state/release_gate_queries.sql"
+      - "pkg/state/release_report_queries.sql"
       - "pkg/state/release_review_queries.sql"
       - "pkg/state/request_analytics_rollup_queries.sql"
       - "pkg/state/canary_impact_queries.sql"

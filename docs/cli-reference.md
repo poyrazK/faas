@@ -1768,6 +1768,26 @@ Covers code, config keys, packages, runtime settings and the release command.
 
 With --rollback-impact, the positional release is expected to serve all traffic and the comparison baseline is the rollback target. The check is read-only.
 
+### release report
+
+Show how often releases go out, how many failed and how fast they were taken back
+
+`gregale release report [--app <SLUG>] [--days <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | report on one app (default: every app of the account) |  |
+| `--days <N>` | days to report, 1 to 90 (default 30) |  |
+
+Examples:
+
+```sh
+gregale release report
+gregale release report --app my-api --days 14
+```
+
+A failed release was rolled back, or aborted after it took traffic.
+
 ### release timeline
 
 Show a release&#39;s rollout, gates, approvals and history
