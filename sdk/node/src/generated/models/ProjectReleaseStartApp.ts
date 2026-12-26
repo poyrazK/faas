@@ -28,6 +28,10 @@ export type ProjectReleaseStartApp = {
    */
   bucket_bindings?: Array<string>;
   /**
+   * Sources of the secret syncs that write the production secrets after the start.
+   */
+  secret_syncs?: Array<string>;
+  /**
    * Names of the unused production variables the start replaces or removes.
    */
   replaced_variables?: Array<string>;
