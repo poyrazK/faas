@@ -3270,6 +3270,11 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
 
+// RestartSecretSyncTargetForTest restarts what reads a shared sync target.
+func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
+	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
+}
+
 // ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
 var ValidateSpareInstancesForTest = validateSpareInstances
 
