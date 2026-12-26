@@ -237,9 +237,10 @@ func (d *sandboxDev) run(ctx context.Context) int {
 		s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
 		if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
 			// A platform may not offer the Ubuntu image: nobody asked for it
-			// by name, so the platform's own default does.
+			// by name, so the standard one does. The API has no default of
+			// its own and refuses a request that names no preset.
 			_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
-			d.o.create.Preset = ""
+			d.o.create.Preset = api.AgentPresetCodex
 			s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
 		}
 		if err != nil {

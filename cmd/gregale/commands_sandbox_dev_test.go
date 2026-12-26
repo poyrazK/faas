@@ -47,6 +47,11 @@ func (d *devSandbox) handle(w http.ResponseWriter, r *http.Request) {
 			api.WriteProblem(w, api.ErrSandboxUnsupported("preset", "the Ubuntu sandbox is not available on this platform yet"))
 			return
 		}
+		// The API names no preset for the caller.
+		if d.create.Preset == "" && d.create.Template == "" {
+			api.WriteProblem(w, api.ErrValidation("preset must be one of codex, opencode, claude-code, or name an image"))
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, State: "requested"})
 	case r.Method == http.MethodDelete && r.URL.Path == commandSandbox:
@@ -178,7 +183,7 @@ func TestSandboxDevCommandExits(t *testing.T) {
 // TestSandboxDevInterrupted: Ctrl-C stops the command before the last
 // sync, which carries what the command wrote while stopping.
 // TestSandboxDevWithoutUbuntu: where the platform has no Ubuntu image, the
-// default gives way to the platform's own, and one asked for does not.
+// default gives way to the standard preset, and one asked for does not.
 func TestSandboxDevWithoutUbuntu(t *testing.T) {
 	d, _, _, run, _, _, stderr := devFixture(t, map[string]string{"a.txt": "a"})
 	d.noUbuntu = true
@@ -186,7 +191,7 @@ func TestSandboxDevWithoutUbuntu(t *testing.T) {
 	if code := devExit(t, run("--preset", "ubuntu", "--", "true"), stderr); code == 0 || !strings.Contains(stderr.String(), "not available") {
 		t.Fatalf("an ubuntu session asked for: %d %s", code, stderr)
 	}
-	if code := devExit(t, run("--", "true"), stderr); code != 0 || d.create.Preset != "" || !d.closed {
+	if code := devExit(t, run("--", "true"), stderr); code != 0 || d.create.Preset != api.AgentPresetCodex || !d.closed {
 		t.Fatalf("%d, preset %q, closed %t: %s", code, d.create.Preset, d.closed, stderr)
 	}
 }
