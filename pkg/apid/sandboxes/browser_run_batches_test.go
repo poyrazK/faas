@@ -318,7 +318,8 @@ func TestProcessBrowserRunSchedule(t *testing.T) {
 	f.h.BrowserRunCaller = func(context.Context, string, string) (context.Context, error) {
 		return nil, errors.New("database down")
 	}
-	store.outcome = ""
+	// The cases above run in any order: the last may leave a late slot or a refusal.
+	store.outcome, store.fireErr, store.due.Late, f.h.BrowserRunsAllowed = "", nil, 0, nil
 	if err := f.h.ProcessBrowserRunSchedule(context.Background()); err == nil || store.outcome != "" {
 		t.Errorf("an unreadable key = %v, outcome %q; the slot must stay for the next try", err, store.outcome)
 	}
