@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,12 @@ const (
 	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
 	// workspaces on this platform yet.
 	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentMemoryUnavailable: agents cannot remember on this platform
+	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
+	// CodeAgentMemoryExists: it already has that fact for the tenant.
+	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
+	CodeAgentMemoryNotFound    = "agent_memory_not_found"
+	CodeAgentMemoryExists      = "agent_memory_exists"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -99,6 +106,11 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
+	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
+	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
+	// explanation of failed runs.
+	CodeAgentFailureIntegration = "agent_failure_integration_required"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -221,10 +233,71 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// Memory has the version's runs remember facts for later runs
+	// (ADR-20261224201500). It needs record_content. Off by default.
+	Memory *AgentMemory `json:"memory,omitempty"`
 	// ResultSchema is a JSON Schema (Draft 2020-12) that result.json must
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+}
+
+// AgentCapabilitySearchMemory is the gateway's tool over what an agent
+// remembers. No policy names it: a version with memory has it.
+const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentMemory names the model that reads a succeeded run's recorded content
+// for facts to keep. Provider is a key of the version's integrations and may
+// be left out when there is one; the call runs on, and is billed to, that
+// integration.
+type AgentMemory struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model"`
+}
+
+// The states of a remembered fact. A pending one came from a run that read
+// content an outsider may have written; no run sees it until a person
+// accepts it.
+const (
+	AgentMemoryActive  = "active"
+	AgentMemoryPending = "pending"
+	// AgentMemoryOwnRuns names the account's own runs where a tenant ID is
+	// expected.
+	AgentMemoryOwnRuns = "none"
+)
+
+// AgentRunMemory is one fact an agent remembers between runs.
+type AgentRunMemory struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+	RunID    string `json:"run_id"`
+	// Replaces is the fact this pending one takes the place of when
+	// accepted.
+	Replaces    string    `json:"replaces,omitempty"`
+	DecidedBy   string    `json:"decided_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// AgentRunMemoryList is a page of facts, newest first.
+type AgentRunMemoryList struct {
+	Items     []AgentRunMemory `json:"items"`
+	NextAfter string           `json:"next_after,omitempty"`
+}
+
+// ChangeAgentRunMemoryRequest edits a fact, accepts a pending one with
+// state "active", or both.
+type ChangeAgentRunMemoryRequest struct {
+	Text  string `json:"text,omitempty"`
+	State string `json:"state,omitempty"`
+}
+
+// DeletedAgentRunMemories is how many facts were forgotten.
+type DeletedAgentRunMemories struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -241,6 +314,11 @@ const AgentCapabilityWebFetch = "web_fetch"
 
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
+
+// AgentCapabilityReadResult is the capability gateway's own tool that reads
+// a large result it returned only in part (ADR-20261027090016 amendment 6).
+// No policy names it: a run has it with any tool whose results are kept.
+const AgentCapabilityReadResult = "gregale_read_result"
 
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
@@ -554,6 +632,15 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// FailureExplainerAgentPrefix names those that explain failed agent runs.
+const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
+
+// PlatformAgent reports whether the platform made the agent, not the
+// customer.
+func PlatformAgent(name string) bool {
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+}
+
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {
 	Items     []Agent `json:"items"`
@@ -726,6 +813,46 @@ type AgentRunEvent struct {
 	HasContent bool `json:"has_content,omitempty"`
 }
 
+// Whether a failure group still happens.
+const (
+	AgentFailureOpen     = "open"
+	AgentFailureResolved = "resolved"
+)
+
+// AgentRunFailures are an agent's failed runs of the last Days, grouped by
+// how they failed (ADR-20261224201600). GroupedRuns is below FailedRuns when
+// there are more failures or groups than one view holds.
+type AgentRunFailures struct {
+	Agent        string                 `json:"agent"`
+	Days         int                    `json:"days"`
+	FinishedRuns int64                  `json:"finished_runs"`
+	FailedRuns   int64                  `json:"failed_runs"`
+	GroupedRuns  int64                  `json:"grouped_runs"`
+	Groups       []AgentRunFailureGroup `json:"groups"`
+}
+
+// AgentRunFailureGroup is runs that ended the same way, after the same tool
+// call went wrong if any did. Message is the newest run's, and RunIDs are
+// the newest runs. Resolved means enough runs of newer versions finished
+// since without this failure.
+type AgentRunFailureGroup struct {
+	ID           string    `json:"id"`
+	Status       string    `json:"status"`
+	State        string    `json:"state"`
+	OutcomeCode  string    `json:"outcome_code,omitempty"`
+	Message      string    `json:"message,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+	Tool         string    `json:"tool,omitempty"`
+	ToolStatus   string    `json:"tool_status,omitempty"`
+	Runs         int64     `json:"runs"`
+	Tenants      int64     `json:"tenants"`
+	FirstSeenAt  time.Time `json:"first_seen_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+	FirstVersion int       `json:"first_version"`
+	LastVersion  int       `json:"last_version"`
+	RunIDs       []string  `json:"run_ids"`
+}
+
 // AgentRunEventContent is what one event of a run read and wrote, redacted:
 // a tool's arguments (Input, on tool_started) or result (Output, on
 // tool_finished), a model call's new messages and answer, or the text the
@@ -772,7 +899,8 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
 	return NewProblem(status, CodeAgentLimit, "Agent limit reached",

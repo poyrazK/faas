@@ -116,13 +116,17 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	memory, prob := validMemory(in.Memory, in.RecordContent, integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
 	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
 		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, ResultSchema: schema}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Memory: memory, ResultSchema: schema}, nil
 }
 
 // validDeliveries allows each known destination once. Every destination but a

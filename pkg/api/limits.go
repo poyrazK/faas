@@ -13577,6 +13577,11 @@ var (
 	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
 	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
 
+	// AgentInsightExplanationsPerDay bounds the failure explanations an
+	// account starts per UTC day (ADR-20261224201600). Each also counts as an
+	// agent run.
+	AgentInsightExplanationsPerDay = [4]int{0, 5, 25, 100}
+
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
 	AgentRunTimeoutMaxSec = [4]int{0, 300, 1800, 3600}
@@ -14407,6 +14412,12 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentMemoryFactsMax is how many facts an agent keeps for one tenant,
+	// and for the account's own runs (ADR-20261224201500); past it the fact
+	// confirmed longest ago goes. AgentMemoryAccountFactsMax bounds the
+	// account; past it nothing new is kept.
+	AgentMemoryFactsMax        = [4]int{0, 100, 500, 1_000}
+	AgentMemoryAccountFactsMax = [4]int{0, 1_000, 25_000, 250_000}
 	// AgentConversationsPerAccount is how many conversations with hosted
 	// agents an account may have open (ADR-20261224213000), and
 	// AgentConversationWorkspacesKept how many of them keep their files: past
@@ -14490,6 +14501,30 @@ var (
 	// the largest screenshot an action keeps; a larger picture is left
 	// out and the result says so.
 	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
+
+	// Large tool results (ADR-20261027090016 amendment 6). A capability
+	// gateway result over AgentToolResultInlineMaxBytes is kept, and the run
+	// is shown its first AgentToolResultHeadBytes and last
+	// AgentToolResultTailBytes. gregale_read_result returns at most
+	// AgentToolResultReadMaxBytes, or AgentToolResultMatchesMax matches of a
+	// query with AgentToolResultMatchContextBytes on each side, and reads one
+	// result at most AgentToolResultReadsMax times.
+	AgentToolResultInlineMaxBytes    = 16 << 10
+	AgentToolResultHeadBytes         = 4 << 10
+	AgentToolResultTailBytes         = 1 << 10
+	AgentToolResultReadMaxBytes      = 16 << 10
+	AgentToolResultQueryMaxBytes     = 256
+	AgentToolResultMatchesMax        = 20
+	AgentToolResultMatchContextBytes = 200
+	AgentToolResultReadsMax          = 128
+	// outboundd holds kept results in memory: at most AgentToolResultsMaxBytes
+	// of its 512 MB unit, AgentToolResultsAccountMaxBytes for one account, and
+	// for AgentToolResultKeepSec, the longest run
+	// (AgentRunTimeoutMaxSec) plus its longest approval credit
+	// (AgentRunApprovalCreditMaxSec).
+	AgentToolResultsMaxBytes        = 64 << 20
+	AgentToolResultsAccountMaxBytes = 16 << 20
+	AgentToolResultKeepSec          = 3600 + 3600
 
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
@@ -14699,6 +14734,55 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// Failure insights (ADR-20261224201600): the days a view covers, the
+	// latest failed runs it groups, and the groups and sample runs of each
+	// it returns. A group is resolved after AgentInsightResolveRuns finished
+	// runs of newer versions without it.
+	AgentInsightDaysDefault = 7
+	AgentInsightDaysMax     = 30
+	AgentInsightRunsMax     = 2_000
+	AgentInsightGroupsMax   = 100
+	AgentInsightSamplesMax  = 5
+	AgentInsightResolveRuns = 20
+	// An explanation of a group is one capped agent run. Each sample gives it
+	// its last AgentInsightSampleEventsMax events and at most
+	// AgentInsightSampleMaxBytes of recorded content, one side of an event at
+	// most AgentInsightPartMaxBytes. The model spend is billed by the
+	// customer's own provider. A suggested prompt has to fit every paid
+	// plan's AgentResultMaxBytes with the rest of the answer.
+	AgentInsightSampleEventsMax     = 40
+	AgentInsightSampleMaxBytes      = 24 << 10
+	AgentInsightPartMaxBytes        = 6 << 10
+	AgentInsightPromptMaxBytes      = 32 << 10
+	AgentInsightAIBudgetMillicents  = 50_000
+	AgentInsightTimeoutSec          = 300
+	AgentInsightExplanationsListMax = 10
+	// Agent memory (ADR-20261224201500). A fact is at most
+	// AgentMemoryFactMaxBytes, and one run adds at most
+	// AgentMemoryFactsPerRunMax, read from its newest
+	// AgentMemoryInputMaxBytes of recorded content. A starting run is told
+	// up to AgentMemorySummaryMaxFacts facts in AgentMemorySummaryMaxBytes.
+	// An undecided fact is deleted after AgentMemoryPendingDays, an active
+	// one that nothing confirms again after AgentMemoryUnconfirmedDays.
+	AgentMemoryFactMaxBytes    = 500
+	AgentMemoryFactsPerRunMax  = 5
+	AgentMemoryInputMaxBytes   = 64 << 10
+	AgentMemorySummaryMaxBytes = 2 << 10
+	AgentMemorySummaryMaxFacts = 40
+	AgentMemoryPendingDays     = 30
+	AgentMemoryUnconfirmedDays = 180
+	AgentMemoryModelMaxBytes   = 128
+	// The extraction call: its lease and attempts, the prompt text and known
+	// facts it is shown, and its bounds. The search tool's bounds.
+	AgentMemoryLeaseSeconds       = 180
+	AgentMemoryAttemptsMax        = 3
+	AgentMemoryPromptMaxChars     = 8_000
+	AgentMemoryKnownFactsMax      = 100
+	AgentMemoryOutputMaxTokens    = 1_500
+	AgentMemoryReasoningMaxTokens = 8_000 // a reasoning model's thinking counts as output
+	AgentMemoryCallTimeoutSeconds = 90
+	AgentMemoryQueryMaxBytes      = 256
+	AgentMemoryMatchesMax         = 20
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running

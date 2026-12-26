@@ -146,7 +146,11 @@ func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
 			return err
 		}
 		timelines, err := s.q.PruneAgentRunTimelines(ctx, tx, sqlc.PruneAgentRunTimelinesParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
-		total = contents + events + timelines
+		if err != nil {
+			return err
+		}
+		copies, err := s.q.ClearFailureExplanationInputs(ctx, tx, api.AgentRunContentPruneBatch)
+		total = contents + events + timelines + copies
 		return err
 	})
 	if err != nil {

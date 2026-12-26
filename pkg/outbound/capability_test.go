@@ -94,6 +94,12 @@ func allow(tools ...string) *api.AgentCapabilityPolicy {
 // serveCapabilities serves the gateway as an agent run's relay would.
 func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) *httptest.Server {
 	t.Helper()
+	srv, _ := serveCapabilityGateway(t, store, tools...)
+	return srv
+}
+
+func serveCapabilityGateway(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) (*httptest.Server, *CapabilityGateway) {
+	t.Helper()
 	metrics, err := NewCapabilityMetrics(prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +114,7 @@ func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...Capabi
 		h.ServeHTTP(w, r.WithContext(withRelayPrincipal(r.Context(), relayPrincipal{agentRun: &run})))
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, g
 }
 
 func connect(t *testing.T, srv *httptest.Server) *mcp.ClientSession {

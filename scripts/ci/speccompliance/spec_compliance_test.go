@@ -768,6 +768,13 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/outbound/ai-routes/{route}/evaluation-schedules/{target}": true, // ADR-20261223220000
 	"GET /v1/sandbox-usage":                                               true, // ADR-20261223210000 §3
 	"POST /v1/sandboxes/{id}/ports/{port}/tokens":                         true,
+	"GET /v1/agents/{agent}/failures":                                     true,
+	"GET /v1/agents/{agent}/failures/{group}/explanations":                true,
+	"POST /v1/agents/{agent}/failures/{group}/explanations":               true,
+	"GET /v1/agents/{agent}/memories":                                     true,
+	"DELETE /v1/agents/{agent}/memories":                                  true,
+	"PATCH /v1/agents/{agent}/memories/{memory}":                          true,
+	"DELETE /v1/agents/{agent}/memories/{memory}":                         true,
 	"POST /v1/agents/{agent}/conversations":                               true,
 	"GET /v1/agent-conversations":                                         true,
 	"GET /v1/agent-conversations/{id}":                                    true,

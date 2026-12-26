@@ -82,6 +82,10 @@ type Claim struct {
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	Continue       *Continuation
+	// Memory says the version remembers (ADR-20261224201500), and Memories
+	// are its most recent facts for the run's tenant.
+	Memory   bool
+	Memories []string
 	// ResultSchema is the JSON Schema the run's result must match, and
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
@@ -151,6 +155,11 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				}
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Memory {
+					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
@@ -470,6 +479,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
 	}
+	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's memory: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
 		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode}
@@ -682,7 +694,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: row.HasMemory, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

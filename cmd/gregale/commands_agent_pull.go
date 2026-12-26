@@ -131,7 +131,7 @@ func agentsToPull(ctx context.Context, client *Client, name string) ([]api.Agent
 			return nil, err
 		}
 		for _, listed := range page.Items {
-			if listed.AppID != "" || strings.HasPrefix(listed.Name, api.IssueExplainerAgentPrefix) {
+			if listed.AppID != "" || api.PlatformAgent(listed.Name) {
 				continue
 			}
 			agent, err := client.GetAgent(ctx, listed.Name)
@@ -193,6 +193,9 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	}
 	if v.Harness.Image != "" {
 		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
+	}
+	if v.Memory != nil {
+		return gregalemanifest.AgentConfig{}, errors.New("memory cannot be written to gregale.yaml")
 	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},

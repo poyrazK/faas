@@ -133,19 +133,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema,rollout)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,spec_digest,triggers,tests,result_schema,rollout)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.narg(memory)::jsonb,
   sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,result_schema;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,memory,result_schema FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: AgentVersionByDigest :one
@@ -620,7 +620,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
@@ -8938,6 +8938,90 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
 
+-- Failure groups (ADR-20261224201600).
+
+-- name: AgentRunFailureGroups :many
+-- The window's latest failed runs, grouped by how they ended and the last
+-- tool call that went wrong. Dev and test runs are not the agent's failures.
+WITH failed AS (
+  SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
+    r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
+   FROM (SELECT * FROM agent_runs x WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.agent_id=sqlc.arg(agent_id)::text::uuid
+     AND x.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
+     ORDER BY x.queued_at DESC, x.id DESC LIMIT sqlc.arg(max_runs)::integer) r
+   LEFT JOIN LATERAL (
+     SELECT e.data->>'tool' AS tool, CASE e.type WHEN 'tool_refused' THEN 'refused' ELSE e.data->>'status' END AS tool_status
+      FROM agent_run_events e WHERE e.run_id=r.id AND (e.type='tool_refused' OR (e.type='tool_finished' AND e.data->>'status' <> 'ok'))
+      ORDER BY e.seq DESC LIMIT 1) t ON true
+), grouped AS (
+  SELECT f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code, count(*) AS runs, count(DISTINCT f.tenant_id) AS tenants,
+    min(f.finished_at) AS first_seen, max(f.finished_at) AS last_seen, min(f.agent_version) AS first_version, max(f.agent_version) AS last_version,
+    (array_agg(f.outcome_message ORDER BY f.finished_at DESC, f.id))[1] AS message,
+    (array_agg(f.id::text ORDER BY f.finished_at DESC, f.id))[1:sqlc.arg(max_samples)::integer] AS run_ids
+   FROM failed f GROUP BY f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code
+)
+SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.tool_status::text AS tool_status, g.exit_code, g.runs, g.tenants,
+  g.first_seen::timestamptz AS first_seen, g.last_seen::timestamptz AS last_seen, g.first_version::integer AS first_version, g.last_version::integer AS last_version,
+  g.message::text AS message, g.run_ids::text[] AS run_ids,
+  (SELECT count(*) FROM agent_runs n WHERE n.account_id=sqlc.arg(account_id)::text::uuid AND n.agent_id=sqlc.arg(agent_id)::text::uuid
+    AND n.queued_at > g.last_seen AND n.agent_version > g.last_version AND n.finished_at IS NOT NULL AND n.state <> 'cancelled'
+    AND n.trigger NOT IN ('dev','test')) AS runs_since
+ FROM grouped g ORDER BY g.runs DESC, g.last_seen DESC, g.state, g.outcome_code, g.tool, g.tool_status, g.exit_code LIMIT sqlc.arg(max_groups)::integer;
+
+-- name: AgentRunFailureCounts :one
+SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+  AND queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test');
+
+-- name: ListFailureSamples :many
+-- The runs an explanation reads, newest first, with what made each untrusted.
+SELECT r.id::text AS id, r.agent_version, r.trigger, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.finished_at,
+  (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+ FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.id::text=ANY(sqlc.arg(run_ids)::text[])
+ ORDER BY r.finished_at DESC, r.id;
+
+-- name: ListFailureSampleEvents :many
+-- A sample's last events, newest first, with the content still kept.
+SELECT e.seq, e.type, e.data, e.created_at, coalesce(c.input, '')::text AS input, coalesce(c.output, '')::text AS output
+ FROM agent_run_events e LEFT JOIN agent_run_event_contents c ON c.run_id=e.run_id AND c.seq=e.seq
+   AND c.created_at > now() - make_interval(days=>sqlc.arg(retention_days)::integer)
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid ORDER BY e.seq DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ActiveFailureExplanation :one
+SELECT r.id::text AS id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+  AND r.finished_at IS NULL ORDER BY l.created_at DESC LIMIT 1;
+
+-- name: CountFailureExplanationsToday :one
+SELECT count(*)::integer FROM agent_run_failure_explanations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: InsertFailureExplanation :exec
+INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, version, untrusted, had_content)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(group_id)::text,
+  sqlc.arg(version)::integer, sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
+
+-- name: ListFailureExplanations :many
+SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
+ FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearFailureExplanationInputs :execrows
+-- The samples' content was copied for the run only, so it goes with the run's
+-- end and not with the run.
+WITH done AS (
+  UPDATE agent_run_failure_explanations SET inputs_cleared=true WHERE run_id IN (
+    SELECT l.run_id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+     WHERE NOT l.inputs_cleared AND r.finished_at IS NOT NULL ORDER BY l.created_at LIMIT sqlc.arg(max_rows)::integer)
+  RETURNING run_id)
+UPDATE agent_runs r SET inputs='{}' FROM done WHERE r.id=done.run_id;
+
 -- name: InsertPageLink :one
 INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)
  VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(tenant_id)::text::uuid,sqlc.arg(seller_name)::text,sqlc.arg(scopes)::text[],
@@ -9092,6 +9176,63 @@ UPDATE agent_customer_emails SET notices_sent=CASE WHEN count_day=(now() AT TIME
 
 -- name: DeleteRunNotice :exec
 DELETE FROM agent_run_notices WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- Memory of agent runs (ADR-20261224201500).
+
+-- name: InsertAgentRunMemoryJob :exec
+-- Dev and test runs work with made-up input, so they teach the agent nothing.
+INSERT INTO agent_run_memory_jobs (run_id, account_id)
+SELECT r.id, r.account_id FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+   AND v.memory IS NOT NULL AND v.record_content
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: ListAgentRunMemories :many
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid AND m.expires_at > now()
+  AND (sqlc.arg(state)::text='' OR m.state=sqlc.arg(state)::text)
+  AND (NOT sqlc.arg(by_tenant)::boolean OR m.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid)
+  AND (sqlc.narg(before_created_at)::timestamptz IS NULL
+      OR (m.created_at,m.id) < (sqlc.narg(before_created_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
+ ORDER BY m.created_at DESC, m.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockAgentRunMemory :one
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.id=sqlc.arg(id)::text::uuid AND m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid
+  AND m.expires_at > now() FOR UPDATE;
+
+-- name: DecideAgentRunMemory :one
+-- A person's word keeps a fact as long as a run confirming it does.
+UPDATE agent_run_memories m SET body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
+  confirmed_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
+  expires_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp()+make_interval(days=>sqlc.arg(keep_days)::integer) ELSE m.expires_at END
+ WHERE m.id=sqlc.arg(id)::text::uuid
+RETURNING m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at;
+
+-- name: DeleteAgentRunMemory :execrows
+DELETE FROM agent_run_memories WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: DropAgentRunMemoryJobs :exec
+-- Runs whose facts are being forgotten and that no one has read yet.
+DELETE FROM agent_run_memory_jobs j USING agent_runs r WHERE r.id=j.run_id
+ AND r.account_id=sqlc.arg(account_id)::text::uuid AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
+
+-- name: DeleteAgentRunMemories :execrows
+DELETE FROM agent_run_memories WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
+
+-- name: RecentAgentRunMemories :many
+-- The facts a starting run is told. Only active ones of the run's own tenant.
+SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_id AND m.account_id=r.account_id
+  AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND m.state='active' AND m.expires_at > now()
+ ORDER BY m.confirmed_at DESC, m.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- Conversations with hosted agents (ADR-20261224213000). Locks are taken in
 -- one order: the account, workspaces, a run, the conversation. Ending a run
@@ -9333,6 +9474,18 @@ SELECT c.id::text AS id, c.account_id::text AS account_id FROM agent_conversatio
 -- name: AgentConversationOutputFiles :many
 SELECT o.files FROM agent_conversation_messages m JOIN agent_run_outputs o ON o.run_id=m.run_id
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND o.files <> '[]'::jsonb;
+
+-- name: DropAgentConversationMemoryJobs :exec
+-- Only a deleted conversation takes what was learned from it along. After an
+-- expired one, facts live as long as any other (ADR-20261224201500 §8).
+DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND j.run_id=m.run_id;
+
+-- name: EraseAgentConversationMemories :exec
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
 
 -- name: EraseAgentConversationRuns :exec
 -- The runs stay, without what was said in them: bills refer to them.

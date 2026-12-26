@@ -26223,6 +26223,7 @@
       "harness_preset",
       "harness_run",
       "keep_workspace",
+      "memory",
       "model_integrations",
       "pause_during_model_calls",
       "prompt_template",
@@ -27129,6 +27130,21 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_failure_explanations",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "created_at",
+      "group_id",
+      "had_content",
+      "inputs_cleared",
+      "run_id",
+      "untrusted",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_issues",
     "columns": [
       "account_id",
@@ -27403,6 +27419,36 @@
       "run_id",
       "seq",
       "type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_memories",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "body",
+      "confirmed_at",
+      "created_at",
+      "decided_by",
+      "expires_at",
+      "id",
+      "replaces",
+      "search",
+      "source_run_id",
+      "state",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_memory_jobs",
+    "columns": [
+      "account_id",
+      "attempts",
+      "claimed_until",
+      "created_at",
+      "run_id"
     ],
     "kind": "operational"
   },

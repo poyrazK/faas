@@ -68,6 +68,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql", "20261225193535100_agent_run_restarts.sql",
+		"20261226091000100_agent_run_memories.sql", "20261226091000200_agent_run_memory_jobs.sql",
 		// ADR-20261223120000: agents released with an app.
 		// §11: gradual rollouts. Not at the end, where every branch adds its own.
 		"20261226012107100_agent_rollouts.sql", "20261226012107300_agent_runs_version_fixed.sql",

@@ -60,6 +60,10 @@ const (
 	// runs continue one (ADR-20261223080000). Off until every agentd, schedd,
 	// vmmd and agent guest runs a release that saves and restores them.
 	AgentRunWorkspaces = "agent_run_workspaces"
+	// AgentMemory lets agent versions remember facts between runs
+	// (ADR-20261224201500). Off until every agentd and outboundd runs a
+	// release that recalls and extracts them.
+	AgentMemory = "agent_memory"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -349,6 +353,15 @@ var catalog = []Spec{
 			"and agent guest runs a release with run workspaces, and agentd has FAAS_AGENTD_RUN_WORKSPACES=1: otherwise nothing is kept.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261223080000",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentMemory,
+		Label: "Agent memory",
+		Description: "Let agent versions remember facts between runs, and show the owner what they remember. Turn it on only after every agentd " +
+			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224201500",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

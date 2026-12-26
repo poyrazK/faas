@@ -112,6 +112,24 @@
       ]
     },
     {
+      "id": "agent-insights",
+      "name": "Agent failure explanations",
+      "category": "runtime",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
+      "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/agents/{}/failures/{}/explanations"
+      ],
+      "cli": [
+        "agents failures-explain",
+        "agents failures-explanations"
+      ]
+    },
+    {
       "id": "agent-offers",
       "name": "Agent offers",
       "category": "runtime",

@@ -262,6 +262,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if largeResultsEnabled(os.Getenv) {
+			if capabilities.Results, err = outbound.NewAgentToolResults(ops.Registry()); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			log.Info("capability gateway: large results are kept and shortened")
+		}
+		if agentMemoryEnabled() {
+			capabilities.Memory = agentRuns
+			log.Info("capability gateway: agent memory is on")
+		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
 				return fmt.Errorf("outboundd: %w", err)
@@ -379,6 +389,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
 	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
 	go draftWorker.Run(ctx)
+	// ADR-20261224201500: facts finished agent runs teach their agent.
+	if agentMemoryEnabled() {
+		memoryRuns, err := outbound.NewAgentMemoryRuns(ops.Registry())
+		if err != nil {
+			return fmt.Errorf("outboundd: %w", err)
+		}
+		memoryWorker := &outbound.AgentMemoryWorker{Store: backend, Handler: handler, Log: log, Runs: memoryRuns}
+		go memoryWorker.Run(ctx)
+	}
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)

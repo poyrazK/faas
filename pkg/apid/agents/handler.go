@@ -45,8 +45,13 @@ type Store interface {
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
+	RunMemories(ctx context.Context, accountID, agent string, f agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error)
+	ChangeRunMemory(ctx context.Context, accountID, agent, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error)
+	DeleteRunMemory(ctx context.Context, accountID, agent, id string) error
+	DeleteRunMemories(ctx context.Context, accountID, agent string, tenant agentstore.MemoryTenant) (int64, error)
 }
 
 // Handler serves the agent routes.
@@ -122,7 +127,10 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
-	Now                  func() time.Time
+	// MemoryEnabled reports whether the account's versions may remember
+	// facts between runs (the agent_memory platform flag).
+	MemoryEnabled func(acct state.Account) bool
+	Now           func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -290,7 +298,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace), h.memoryProblem(acct, spec.Memory != nil))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -365,7 +373,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace), h.memoryProblem(acct, spec.Memory != nil))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -662,6 +670,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
 			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
 				api.AgentRunContentRetentionDays))
+	case errors.Is(err, agentstore.ErrMemoryExists):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentMemoryExists, "Fact already remembered",
+			"the agent already has a fact with this text for the same tenant; delete one of them")
 	case errors.Is(err, agentstore.ErrNotFinished):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
 			"the run in continue_from has not finished; wait for it to end, or cancel it")
@@ -718,6 +729,9 @@ func notFound(operation string) *api.Problem {
 	switch operation {
 	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
+	case "agent.memory":
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentMemoryNotFound, "Fact not found",
+			"the account has no such agent, or the agent remembers no such fact")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
 			"the account has no such agent run, or the run has no such approval")

@@ -153,6 +153,7 @@ CREATE TABLE agent_versions (
  capability_policy jsonb,
  record_content boolean NOT NULL DEFAULT false,
  keep_workspace boolean NOT NULL DEFAULT false,
+ memory jsonb,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -2515,6 +2516,18 @@ CREATE TABLE agent_images (
  last_used_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (account_id, digest)
 );
+CREATE TABLE agent_run_failure_explanations (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ group_id text NOT NULL,
+ version integer NOT NULL,
+ untrusted boolean NOT NULL,
+ had_content boolean NOT NULL,
+ inputs_cleared boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE agent_rollouts (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
@@ -2600,4 +2613,26 @@ CREATE TABLE tenant_connections (
  provider text NOT NULL,
  scopes text[] NOT NULL,
  state text NOT NULL
+);
+-- ADR-20261224201500 (search and its index are read by outboundd only).
+CREATE TABLE agent_run_memories (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ tenant_id uuid,
+ body text NOT NULL,
+ state text NOT NULL,
+ source_run_id uuid NOT NULL,
+ replaces uuid,
+ decided_by text,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE agent_run_memory_jobs (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ attempts integer NOT NULL DEFAULT 0,
+ claimed_until timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now()
 );
