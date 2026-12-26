@@ -1,14 +1,16 @@
 package journeys
 
 import (
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// explainFiles are added to the fixture's probe. The stack names invoice.js;
+// explainFiles are deployed with the probe app. The stack names invoice.js;
 // why it fails is only visible in rates.js, which has no "partner" entry.
 var explainFiles = map[string]string{
 	"lib/invoice.js": `import { DISCOUNT_RATES } from "./rates.js";
@@ -56,7 +58,22 @@ func TestIssueExplain(t *testing.T) {
 	var commit, deployment, issueID string
 	var explanation map[string]any
 	s.step("deploy_from_repository", func(t *testing.T) {
-		commit = ghBranchWithFiles(t, repo, "main", branch, explainFiles, "e2e journeys explain "+tg.runID)
+		// The branch holds only these files, so it needs the whole probe.
+		files := map[string]string{"version.txt": "explain\n"}
+		maps.Copy(files, explainFiles)
+		src := filepath.Join("testdata", "probe-node")
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			t.Fatalf("read probe source: %v", err)
+		}
+		for _, e := range entries {
+			b, err := os.ReadFile(filepath.Join(src, e.Name()))
+			if err != nil {
+				t.Fatalf("read probe source: %v", err)
+			}
+			files[e.Name()] = string(b)
+		}
+		commit = ghBranchWithFiles(t, repo, "main", branch, files, "e2e journeys explain "+tg.runID)
 		if deployment = str(tg.deploy(t, slug, "--repo", repo, "--ref", branch), "id"); deployment == "" {
 			t.Fatalf("the deploy receipt of %s names no deployment", slug)
 		}

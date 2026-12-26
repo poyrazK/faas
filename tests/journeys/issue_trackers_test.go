@@ -112,7 +112,7 @@ func issueTrackersGitHub(t *testing.T, tg *target, slug, issueID string) {
 		// fixing deployment resolves a Gregale issue.
 		tg.run(t, 2*time.Minute, "debug", "issue", "tickets", "sync", "--app", slug, "--issue", issueID,
 			"--link", linkID, "--direction", "pull", "--native", "--apply")
-		if state := str(issueDetail(t, tg, slug, issueID), "state"); state != "open" {
+		if state := str(issueDetail(t, tg, slug, issueID), "issue.state"); state != "open" {
 			t.Fatalf("closing the GitHub ticket moved the issue to %q without a fixing deployment", state)
 		}
 		if err := exec.Command("gh", "issue", "reopen", ticketURL).Run(); err != nil {
