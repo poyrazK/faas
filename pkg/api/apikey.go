@@ -442,6 +442,9 @@ const (
 	// triggers work. Existing deploy:write keys remain valid (2026-11-29
 	// async review).
 	ScopeAppsInvoke = "apps:invoke"
+	// ScopeMarketCall calls the marketplace services the key's organization
+	// enabled, and grants nothing else (ADR-20261224104108).
+	ScopeMarketCall = "market:call"
 	// Consumer keys can lease, ack, nack and extend pull-queue messages
 	// (ADR-1140) without deployment authority.
 	ScopeQueuesConsume = "queues:consume"
@@ -560,6 +563,7 @@ var validScopes = map[string]struct{}{
 	ScopeEventsPublish:              {},
 	ScopeQueuesSend:                 {},
 	ScopeAppsInvoke:                 {},
+	ScopeMarketCall:                 {},
 	ScopeQueuesConsume:              {},
 	ScopeStorageManage:              {},
 	ScopeStorageRead:                {},
@@ -755,7 +759,9 @@ var (
 	ScopesQueuesSendSurface        = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesSend}
 	// ScopesAppsInvokeSurface: POST /v1/apps/{slug}/invoke and
 	// /invoke/async. Polling an async result stays on the read surface.
-	ScopesAppsInvokeSurface    = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	ScopesAppsInvokeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	// ScopesMarketCallSurface: calls through the market host.
+	ScopesMarketCallSurface    = []string{ScopeAdmin, ScopeMarketCall}
 	ScopesQueuesConsumeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
 
 	// ScopesRegistryCredentialsReadSurface: GET on

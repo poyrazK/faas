@@ -286,6 +286,17 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
 
+The service marketplace is internal. `TestServiceMarketplace` (full tier) skips
+without `GREGALE_E2E_OTHER_TOKEN`, the `service-marketplace` capability on both
+accounts, or $1 of test money for the buyer. It covers: our document summary
+deployed and published with a real example call (`service_published`), the sold
+route refused on the app's own URL (`direct_calls_refused`), a second account
+finding, enabling and calling it (`buyer_finds_service`,
+`buyer_enables_service`), a price per page (`call_charged_by_page`), free
+failures (`failed_call_is_free`), the monthly limit (`limit_stops_calls`), a
+refund (`seller_refunds`) and unpublishing (`unpublished_takes_no_calls`). Not
+covered on production: background calls, MCP tools and agents.
+
 Selling for money (API monetization) is not a GA row. `TestPaidAPISeller`
 (full tier) skips without `GREGALE_E2E_STRIPE_TEST_KEY` or the
 `api_monetization` flag, and refuses a live key. In that Stripe test account it

@@ -420,6 +420,8 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Service marketplace (ADR-20261224104108).
+    (r"^/v1/market/|^service-marketplace$|^market([-_]|$)|market-subscriptions", "Service marketplace"),
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
     (r"^customer-360$|^customer-health$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.

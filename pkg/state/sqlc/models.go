@@ -13668,6 +13668,118 @@ type ManagedValkeyCacheSample struct {
 	Reset            bool
 }
 
+type MarketBalance struct {
+	AccountID          pgtype.UUID
+	BalanceMillicents  int64
+	ReservedMillicents int64
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type MarketCall struct {
+	ID                 pgtype.UUID
+	SubscriptionID     pgtype.UUID
+	ListingID          pgtype.UUID
+	BuyerAccountID     pgtype.UUID
+	PublisherAccountID pgtype.UUID
+	ListingRevision    int32
+	PriceRevision      int32
+	FeeBasisPoints     int32
+	Tool               string
+	Month              pgtype.Date
+	State              string
+	Outcome            string
+	ReservedMillicents int64
+	ChargedMillicents  int64
+	Units              int64
+	Metered            bool
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	SettledAt          pgtype.Timestamptz
+}
+
+type MarketCallJob struct {
+	CallID       pgtype.UUID
+	InvocationID pgtype.UUID
+	Meters       []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
+type MarketLedgerEntry struct {
+	ID                  pgtype.UUID
+	Kind                string
+	CallID              pgtype.UUID
+	ListingID           pgtype.UUID
+	BuyerAccountID      pgtype.UUID
+	PublisherAccountID  pgtype.UUID
+	BuyerMillicents     int64
+	PublisherMillicents int64
+	FeeMillicents       int64
+	CreditMillicents    int64
+	Livemode            bool
+	Reason              string
+	CreatedBy           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+}
+
+type MarketListing struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Name          string
+	Kind          string
+	State         string
+	StateReason   string
+	Revision      int32
+	PriceRevision int32
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type MarketListingRevision struct {
+	ListingID pgtype.UUID
+	Revision  int32
+	Content   []byte
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type MarketPriceRevision struct {
+	ListingID      pgtype.UUID
+	Revision       int32
+	Price          []byte
+	FeeBasisPoints int32
+	ExistingFrom   pgtype.Timestamptz
+	CreatedBy      pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
+type MarketPublisher struct {
+	AccountID   pgtype.UUID
+	Handle      string
+	DisplayName string
+	CreatedAt   pgtype.Timestamptz
+}
+
+type MarketSubscription struct {
+	ID                     pgtype.UUID
+	ListingID              pgtype.UUID
+	BuyerAccountID         pgtype.UUID
+	BuyerOrgID             pgtype.UUID
+	JoinedPriceRevision    int32
+	MonthlyLimitMillicents int64
+	CreatedBy              pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	EndedAt                pgtype.Timestamptz
+	AllowanceID            pgtype.UUID
+}
+
+type MarketSubscriptionMonth struct {
+	SubscriptionID     pgtype.UUID
+	Month              pgtype.Date
+	ReservedMillicents int64
+	ChargedMillicents  int64
+}
+
 type McpBridgeLease struct {
 	Bridge    string
 	Holder    string
