@@ -1,4 +1,4 @@
--- filename: 20261225232100100_agent_run_memories.sql
+-- filename: 20261226005600100_agent_run_memories.sql
 -- migration-compat: expand
 
 -- +goose Up
