@@ -1,4 +1,4 @@
--- filename: 20261226083000100_agent_outcome_checks.sql
+-- filename: 20261226122130100_agent_outcome_checks.sql
 -- migration-compat: expand
 -- ADR-20261225110748 step 2: outcome checks. A version may declare checks, a
 -- run waits in verifying while its required checks run, and each check is one

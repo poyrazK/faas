@@ -244,7 +244,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
 		// ADR-20261225110748: outcome checks.
-		"20261226083000100_agent_outcome_checks.sql", "20261226083000200_agent_runs_live_v2_idx.sql",
+		"20261226122130100_agent_outcome_checks.sql", "20261226122130200_agent_runs_live_v2_idx.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
