@@ -17966,7 +17966,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $49::text::uuid,$50::text,
   $51::text,$52::integer,
   $53::bytea,$54::text::uuid,$55::jsonb,
-  $56::text::uuid,$57::text::uuid,$58::integer,$59::text)
+  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text)
 RETURNING id::text AS id
 `
 
