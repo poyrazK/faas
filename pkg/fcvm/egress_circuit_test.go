@@ -169,14 +169,63 @@ func TestEgressCircuitDurableSeedOnReplacementNode(t *testing.T) {
 	}
 }
 
-func TestEgressCircuitDurableReadFailureRefusesBoot(t *testing.T) {
-	vmm := &fakeVMM{}
-	m := newTestManager(&fakeInputRunner{}, vmm).WithEgressCircuitBreaker(true).
+func TestEgressCircuitDurableReadFailureStillBootsWithRememberedSet(t *testing.T) {
+	run, vmm := &fakeInputRunner{}, &fakeVMM{}
+	m := newTestManager(run, vmm).WithEgressCircuitBreaker(true).
 		WithEgressCircuitSource(func(context.Context, string) (netns.EgressCircuitSnapshot, error) {
 			return netns.EgressCircuitSnapshot{}, errors.New("store unavailable")
 		})
-	if _, err := m.Wake(t.Context(), circuitWakeRequest("circuit-no-store", "app")); err == nil || len(vmm.restored) != 0 || m.LeasedCount() != 0 {
-		t.Fatalf("durable policy failure did not safely refuse boot: error=%v", err)
+	if _, err := m.UpdateEgressCircuitRevision(t.Context(), "app", netns.EgressCircuitSnapshot{Revision: 3, Targets: []netns.EgressCircuitTarget{circuitTarget("203.0.113.9", 5432)}}); err != nil {
+		t.Fatal(err)
+	}
+	id := "circuit-no-store"
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), id) })
+	if _, err := m.Wake(t.Context(), circuitWakeRequest(id, "app")); err != nil {
+		t.Fatalf("an unreadable circuit policy stopped the app: %v", err)
+	}
+	if !strings.Contains(string(run.input), "203.0.113.9 . 5432") {
+		t.Fatal("the remembered set was not applied")
+	}
+	if m.egressCircuitNetworks[id].inSync {
+		t.Fatal("a set that could not be confirmed is reported in sync")
+	}
+}
+
+func TestAdoptedGuestGetsTheCurrentEgressCircuits(t *testing.T) {
+	for name, tt := range map[string]struct {
+		enabled bool
+		targets []netns.EgressCircuitTarget
+	}{
+		"open circuit":            {enabled: true, targets: []netns.EgressCircuitTarget{circuitTarget("203.0.113.9", 5432)}},
+		"closed while restarting": {enabled: true},
+		"breaker switched off":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			block := f.block()
+			block.Network.EgressCircuits = true
+			m, vmm := adoptionManager(t, f, block)
+			run := &fakeInputRunner{}
+			m.run = run
+			if tt.enabled {
+				m.WithEgressCircuitBreaker(true).WithEgressCircuitSource(func(context.Context, string) (netns.EgressCircuitSnapshot, error) {
+					return netns.EgressCircuitSnapshot{Revision: 7, Targets: tt.targets}, nil
+				})
+			}
+			rep, err := m.adoptClassified(t.Context(), vmm, f.classifier())
+			if err != nil || rep.Adopted != 1 {
+				t.Fatalf("adoption = %+v, %v", rep, err)
+			}
+			if _, ok := m.egressCircuitNetworks[idLive]; !ok {
+				t.Fatal("adopted guest is not registered for circuit updates")
+			}
+			if !strings.Contains(string(run.input), "flush set") {
+				t.Fatalf("the surviving set was not replaced: %q", run.input)
+			}
+			if got := strings.Contains(string(run.input), "203.0.113.9 . 5432"); got != (len(tt.targets) > 0) {
+				t.Fatalf("applied = %q", run.input)
+			}
+		})
 	}
 }
 

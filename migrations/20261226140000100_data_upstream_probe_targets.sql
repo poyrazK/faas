@@ -1,0 +1,32 @@
+-- filename: 20261226140000100_data_upstream_probe_targets.sql
+-- migration-compat: expand
+-- ADR-20261226140000: a probe sample names the port it dialled, so one dead
+-- port no longer fails every upstream on the same host. Rows written before
+-- this have no port and match no upstream. Every reader looks samples up by
+-- target and time, and the hourly purge by time. The probe loop now stamps
+-- its last success on data_upstreams, so the change notification fires only
+-- for the columns that describe the upstream.
+
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE data_upstream_probes ADD COLUMN IF NOT EXISTS port integer
+    CONSTRAINT data_upstream_probes_port_check CHECK (port BETWEEN 1 AND 65535);
+CREATE INDEX IF NOT EXISTS data_upstream_probes_target_idx
+    ON data_upstream_probes (host_redacted_hash, port, sampled_at DESC);
+CREATE INDEX IF NOT EXISTS data_upstream_probes_sampled_idx
+    ON data_upstream_probes (sampled_at);
+
+DROP TRIGGER IF EXISTS data_upstreams_notify_trg ON data_upstreams;
+CREATE TRIGGER data_upstreams_notify_trg
+    AFTER INSERT OR DELETE OR UPDATE OF scope, deployment_scope, kind, host, port, declared_region ON data_upstreams
+    FOR EACH ROW EXECUTE FUNCTION data_upstreams_notify();
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+DROP TRIGGER IF EXISTS data_upstreams_notify_trg ON data_upstreams;
+CREATE TRIGGER data_upstreams_notify_trg
+    AFTER INSERT OR UPDATE OR DELETE ON data_upstreams
+    FOR EACH ROW EXECUTE FUNCTION data_upstreams_notify();
+DROP INDEX IF EXISTS data_upstream_probes_sampled_idx;
+DROP INDEX IF EXISTS data_upstream_probes_target_idx;
+ALTER TABLE data_upstream_probes DROP COLUMN IF EXISTS port;
