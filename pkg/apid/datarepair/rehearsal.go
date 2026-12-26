@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -49,6 +51,12 @@ func (h *Handler) snapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	input, err := h.Exporter.ExportWithChecks(ctx, plan, h.Engine.CheckSQL, h.Engine.Checks)
 	if err != nil {
+		// The coordinator only learns that no snapshot came. The stage is fixed
+		// text, so the executor's operator can see it here.
+		var stage *core.RehearsalError
+		if errors.As(err, &stage) {
+			slog.Warn("data repair snapshot refused", "plan_id", plan.ID, "stage", stage.Stage)
+		}
 		problem(w, err)
 		return
 	}
