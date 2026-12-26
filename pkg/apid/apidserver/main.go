@@ -116,6 +116,7 @@ import (
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
