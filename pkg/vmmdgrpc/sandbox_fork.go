@@ -106,6 +106,10 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 		spec.Volumes, spec.VolumeBackupID = s.sandboxVolumes, uuid.NewString()
 	}
 	started := time.Now()
+	// A start that cannot restore the capture's memory, or asks for its disk
+	// only, cold boots on the drive alone. A guest that cannot sync is
+	// captured anyway: the memory still holds the writes.
+	s.syncSandboxGuest(ctx, instance, act)
 	forked, err := forker.ForkSandbox(ctx, spec)
 	s.ops.Observe("SandboxFork", time.Since(started), err)
 	if err != nil {
