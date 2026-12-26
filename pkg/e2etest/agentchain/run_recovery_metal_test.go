@@ -58,9 +58,12 @@ func TestMetalAgentRunRecovery(t *testing.T) {
 	storageRoot := moveStorage(t)
 	admitAgentBase(t, ctx, base)
 	pool := pgtest.OpenMigrated(t)
+	// With restart adoption on, as on production's compute nodes, a new vmmd
+	// ends the run VM of the one it replaced; without it the VM stays.
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd|e2etest.Outboundd,
 		"FAAS_STORAGE_ROOT="+storageRoot, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
-		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_RESTARTS=1", "FAAS_AGENTD_RUN_HANDOVER=1", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
+		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_RESTARTS=1", "FAAS_AGENTD_RUN_HANDOVER=1",
+		"FAAS_VMMD_ADOPTION_RECORD=true", "FAAS_VMMD_ADOPT_RUNNING_VMS=true", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
 		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))
 	defer func() {
 		if t.Failed() {
@@ -283,43 +286,34 @@ func (r recoveryTest) requireNoVMs() {
 	}
 }
 
-// requireBilledOnce meters every run twice and checks each is billed for at
-// most the one attempt that ended it.
+// requireBilledOnce checks that each run with recorded use is metered once,
+// for no more than the one attempt that ended it. apid meters in the
+// background too, so this pass only takes what is left.
 func (r recoveryTest) requireBilledOnce() {
 	r.t.Helper()
-	store := agentstore.New(r.pool)
-	var total int64
-	for range 2 {
-		metered, err := store.MeterAgentRunUse(r.ctx, api.SandboxRunningBillingLive, 100)
-		r.must(err)
-		total += metered.Sessions
-	}
-	rows, err := r.pool.Query(r.ctx, `SELECT r.id::text, r.state, r.attempt, coalesce(u.measured_ms, 0), coalesce(b.billed_mb_ms, 0),
+	_, err := agentstore.New(r.pool).MeterAgentRunUse(r.ctx, api.SandboxRunningBillingLive, 100)
+	r.must(err)
+	rows, err := r.pool.Query(r.ctx, `SELECT r.id::text, r.state, r.attempt, coalesce(u.measured_ms, 0), coalesce(u.billable_mb_ms, 0),
+		(SELECT count(*) FROM agent_run_billing b WHERE b.run_id=r.id),
+		(SELECT coalesce(sum(b.metered_mb_ms), 0)::bigint FROM agent_run_billing b WHERE b.run_id=r.id),
 		(extract(epoch FROM r.finished_at - r.running_at) * 1000)::bigint
-		FROM agent_runs r LEFT JOIN agent_run_usage u ON u.run_id=r.id LEFT JOIN agent_run_billing b ON b.run_id=r.id ORDER BY r.queued_at`)
+		FROM agent_runs r LEFT JOIN agent_run_usage u ON u.run_id=r.id ORDER BY r.queued_at`)
 	r.must(err)
 	defer rows.Close()
-	var recorded int64
 	for rows.Next() {
 		var id, state string
-		var attempt int
-		var measured, billed, lasted int64
-		r.must(rows.Scan(&id, &state, &attempt, &measured, &billed, &lasted))
-		r.t.Logf("%s %s attempt %d: measured %d ms of %d ms, billed %d MB-ms", id, state, attempt, measured, lasted, billed)
-		if measured > 0 {
-			recorded++
-		}
-		if state == "succeeded" && billed == 0 {
-			r.t.Errorf("run %s was not billed", id)
+		var attempt, times int
+		var measured, billable, metered, lasted int64
+		r.must(rows.Scan(&id, &state, &attempt, &measured, &billable, &times, &metered, &lasted))
+		r.t.Logf("%s %s attempt %d: measured %d of %d ms, metered %d MB-ms", id, state, attempt, measured, lasted, metered)
+		if state == "succeeded" && (times != 1 || metered == 0) || metered != billable/1000*1000 {
+			r.t.Errorf("run %s used %d MB-ms and was metered %d times for %d", id, billable, times, metered)
 		}
 		if measured > lasted+5000 {
-			r.t.Errorf("run %s is billed for %d ms, more than the %d ms of its last attempt", id, measured, lasted)
+			r.t.Errorf("run %s is metered for %d ms, more than the %d ms of its last attempt", id, measured, lasted)
 		}
 	}
 	r.must(rows.Err())
-	if total != recorded {
-		r.t.Errorf("metered %d runs of %d with recorded use", total, recorded)
-	}
 }
 
 // firecrackers are the host's live Firecracker processes. The run script
