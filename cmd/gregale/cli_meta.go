@@ -7171,14 +7171,18 @@ var cliCommands = []cliCommand{
 			{Name: subCreate, Short: "Create and deploy an agent with a chat page and spending caps", Positionals: []string{"<name>"},
 				Notes: []string{
 					"Writes the agent to ./<name>, creates its app and an AI integration of its own, caps what it may spend, and deploys it.",
+					"It reads up to 100 public pages of the first --site from this machine, so the agent can answer from them, and takes the site's name and color. --no-learn skips this.",
 					"The app is public: visitors have no Gregale key. The caps and the starter's limits protect it.",
 					"The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.",
+					"With a --model that Gregale supplies there is no key: calls are paid from your plan's allowance and your credit.",
 					"If it stops halfway, run the same command again.",
 				},
 				Flags: []cliFlag{
 					{Name: "path", Short: "project directory (default ./<name>)", Value: "DIR"},
 					{Name: "prompt", Short: "the agent's instructions, written to agent.md", Value: "TEXT"},
 					{Name: "site", Short: "site that may show the chat, such as https://www.example.com (repeat)", Value: "ORIGIN"},
+					{Name: "model", Short: "a Claude model, or one Gregale supplies (gregale ai model list), which needs no key", Value: "NAME"},
+					{Name: "no-learn", Short: "do not read the site's pages into the agent", Bool: true},
 					{Name: "daily-cost", Short: "what the agent may spend per UTC day, in USD (default 5)", Value: "USD"},
 					{Name: "visitor-daily-tokens", Short: "tokens one visitor may use per UTC day (default 200000)", Value: "N"},
 					{Name: "key-env", Short: "environment variable holding the Anthropic key", Value: "NAME"},
@@ -7202,6 +7206,20 @@ var cliCommands = []cliCommand{
 					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
 				},
 				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
+			{Name: "knowledge", Short: "What the agent knows about your site", Subcommands: []cliSub{
+				{Name: "import", Short: "Read a website's public pages into the agent, or refresh the ones it has", Positionals: []string{"[<url>]"},
+					Notes: []string{
+						"Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.",
+						"Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.",
+						"It follows links and the sitemap on that site only, obeys robots.txt, and does not run JavaScript. A URL with a path reads that section.",
+						"Deploy the agent afterwards.",
+					},
+					Flags: []cliFlag{
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+						{Name: "max-pages", Short: "how many pages to read from a site, up to 1000 (default 100)", Value: "N"},
+					},
+					Examples: []string{"gregale agent knowledge import https://www.example.com", "gregale agent knowledge import", "gregale agent knowledge import https://www.example.com/docs --max-pages 300"}},
+			}},
 		},
 	},
 	{
