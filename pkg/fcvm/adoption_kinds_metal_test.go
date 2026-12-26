@@ -161,6 +161,19 @@ func TestMetalAdoptionKinds(t *testing.T) {
 			t.Fatalf("the gateway saw %q, want one connection from the adopted session's %s", got, ip)
 		}
 	})
+	// adr: 20261224110000 — nothing reaches a lost session again, and one with
+	// a volume must not go on writing to it.
+	for _, kind := range []string{"lost-sandbox", "lost-sandbox-registries"} {
+		t.Run(kind+" is ended without adoption", func(t *testing.T) {
+			if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+				t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+			}
+			res := runAdoptionKind(t, kind)
+			if res["ended"] != true || res["left"] != nil || res["next_restart_retired"] != true {
+				t.Fatalf("lost sandbox session: %v", res)
+			}
+		})
+	}
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
 		res := runAdoptionJobUnit(t)
 		if res["adopted"] != true || res["listener_stored"] != true || res["exit_code"] != float64(adoptionJobExitCode) ||
@@ -176,6 +189,9 @@ func runAdoptionKind(t *testing.T, kind string) map[string]any {
 	t.Helper()
 	dir := adoptionKindDir(t)
 	instance, node := uuid.NewString(), uuid.NewString()
+	if strings.HasPrefix(kind, "lost-") {
+		instance = "sandbox-" + instance // sched.SandboxInstanceID
+	}
 	bootUnit, _ := runAdoptionExperimentUnit(t, dir, "boot-kind", instance, false, adoptionKindEnv+"="+kind, adoptionNodeEnv+"="+node)
 	guest := waitAdoptionKindGuest(t, dir, bootUnit)
 	pidfd := watchAdoptionKindGuest(t, guest)
@@ -285,7 +301,7 @@ func adoptionKindManager(t *testing.T, ctx context.Context, dir string, fresh bo
 		t.Fatal(err)
 	}
 	m.vmm.(*JailerVMM).WithFileConsole().WithJobExitSink(m.RecordJobExit)
-	if fresh {
+	if fresh && !strings.HasPrefix(os.Getenv(adoptionKindEnv), "lost-") {
 		if err := m.EnableAdoptionRecords(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -314,6 +330,10 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
 	case "sandbox-registries":
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
+	case "lost-sandbox":
+		inst, err = bootSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
+	case "lost-sandbox-registries":
+		inst, err = bootSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
 	case "sandbox-agent-tunnel":
 		adoptionKindAgentEgress(t, m, dir)
 		if inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkWeb); err == nil {
@@ -343,9 +363,7 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 // file and marks it adoptable, as its owner does once no task runs in it.
 func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
 	m.WithSandboxAdoption(true)
-	inst, err := m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
-		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
-		CPUMillicores: 1000, Network: network})
+	inst, err := bootSandbox(t, ctx, m, instance, network)
 	if err != nil {
 		return nil, err
 	}
@@ -356,6 +374,12 @@ func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instanc
 		return nil, fmt.Errorf("mark adoptable: %v %v", ok, err)
 	}
 	return inst, nil
+}
+
+func bootSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
+	return m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
+		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
+		CPUMillicores: 1000, Network: network})
 }
 
 // bootWarmSpare primes a snapshot from a cold boot, parks it and restores
@@ -390,6 +414,10 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	m, journal := adoptionKindManager(t, ctx, dir, false)
 	m.WithRuntimeAdmissionNodeID(os.Getenv(adoptionNodeEnv)).WithAdoptAdmittedRuntimes(true)
 	kind := os.Getenv(adoptionKindEnv)
+	if strings.HasPrefix(kind, "lost-") {
+		endLostSandbox(ctx, m, journal, dir, g, res)
+		return
+	}
 	if strings.HasPrefix(kind, "sandbox") {
 		m.WithSandboxAdoption(true)
 	}
@@ -449,6 +477,56 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 		}
 	default:
 		res["error"] = "unknown kind " + kind
+	}
+}
+
+// endLostSandbox is the successor without adoption: it ends the session, and
+// the restart after it, a second journal reader, retires the record.
+func endLostSandbox(ctx context.Context, m *Manager, journal *ResourceJournal, dir string, g adoptionExperimentGuest, res map[string]any) {
+	jails := m.vmm.(*JailerVMM).JailRoot()
+	if _, err := m.RecoverRestartQuarantine(ctx, jails); err != nil {
+		res["error"] = "inventory: " + err.Error()
+		return
+	}
+	record, ok, err := journal.lookup(g.Instance)
+	if err != nil || !ok {
+		res["error"] = fmt.Sprintf("record: %v %v", ok, err)
+		return
+	}
+	ended, err := m.EndLostGuests(ctx)
+	if err != nil {
+		res["error"] = "end: " + err.Error()
+	}
+	res["ended"] = len(ended) == 1 && ended[0] == g.Instance
+	paths := []string{g.Scope, filepath.Dir(g.JailRoot)}
+	for _, a := range record.Assets {
+		if a.Kind != "bind" { // Its path is in the jail.
+			paths = append(paths, a.Path)
+		}
+	}
+	for _, path := range paths {
+		if present, err := restartPathPresent(path); err != nil || present {
+			res["left"] = fmt.Sprintf("%v %s: %v", res["left"], path, err)
+		}
+	}
+	if err := journal.Close(); err != nil {
+		res["error"] = "close journal: " + err.Error()
+		return
+	}
+	next, err := OpenResourceJournal(filepath.Join(dir, "journal"))
+	if err != nil {
+		res["error"] = "reopen journal: " + err.Error()
+		return
+	}
+	inv, err := scanRestartInventory(ctx, restartInventoryOptions{procRoot: "/proc", netRoot: "/sys/class/net", netnsRoot: "/run/netns", jailRoot: jails})
+	if err != nil {
+		res["error"] = "next inventory: " + err.Error()
+		return
+	}
+	retired, skipped, err := inv.reclaimRestartDead(ctx, next, restartInventoryOptions{procRoot: "/proc", netRoot: "/sys/class/net", netnsRoot: "/run/netns", jailRoot: jails})
+	res["next_restart_retired"] = retired == 1
+	if err != nil || skipped != nil {
+		res["error"] = fmt.Sprintf("next restart: %v, skipped: %v", err, skipped)
 	}
 }
 
