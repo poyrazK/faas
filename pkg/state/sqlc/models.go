@@ -2044,6 +2044,22 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// ADR-20261225110748: whether each agent's schedules work, and the email about the last change; meterd is the only writer.
+type AgentScheduleHealth struct {
+	AgentID         pgtype.UUID
+	AccountID       pgtype.UUID
+	State           string
+	WorkflowNames   []string
+	ChangedAt       pgtype.Timestamptz
+	StoppedNoticeAt pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
+}
+
 type AgentTaskCharge struct {
 	HandoffID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -2470,6 +2486,7 @@ type AlertRule struct {
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
+	AgentName                       pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -25113,6 +25130,7 @@ type WorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	UpdatedAt       pgtype.Timestamptz
 	LastAdmittedAt  pgtype.Timestamptz
+	ScheduleSince   pgtype.Timestamptz
 }
 
 type WorkflowScheduleOccurrence struct {
