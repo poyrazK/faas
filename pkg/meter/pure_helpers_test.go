@@ -7,7 +7,9 @@
 //   - CPUHours (the usec → hour arithmetic)
 //   - Loop.WithEgress / WithProbe (setters)
 //
-// Whitebox `package meter`.
+// Whitebox `// adr: 098 — meterd wires the upstream probe retention tick and its interval.
+
+package meter`.
 package meter
 
 import (
