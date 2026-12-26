@@ -123,7 +123,7 @@ func TestSnapshotPassesSourceFactsAndReportsItsSizeLimit(t *testing.T) {
 	if dump, _, err := r.snapshot(t.Context()); err != nil || !bytes.Equal(dump, []byte("roles\ndump")) {
 		t.Fatalf("snapshot = %q, %v", dump, err)
 	}
-	write("head -c " + strconv.Itoa(api.DataRepairMaxSnapshotBytes>>20+1) + "m /dev/zero")
+	write("head -c " + strconv.Itoa(api.DataRepairMaxSnapshotBytes+1) + " /dev/zero")
 	if _, _, err := r.snapshot(t.Context()); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "larger than 64 MiB") {
 		t.Fatalf("oversized snapshot: %v", err)
 	}
