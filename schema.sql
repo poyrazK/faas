@@ -52503,7 +52503,6 @@ CREATE TABLE public.data_upstream_probes (
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
-    CONSTRAINT data_upstream_probes_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT data_upstream_probes_region_check CHECK ((region ~ '^[a-z0-9_-]{1,32}$'::text)),
     CONSTRAINT data_upstream_probes_rtt_ms_check CHECK (((rtt_ms IS NULL) OR ((rtt_ms >= 0) AND (rtt_ms <= 600000))))
 )
@@ -52528,7 +52527,6 @@ CREATE TABLE public.data_upstream_probes_default (
     CONSTRAINT data_upstream_probes_error_class_check CHECK (((error_class IS NULL) OR (error_class = ANY (ARRAY['timeout'::text, 'refused'::text, 'tls_handshake'::text, 'dns'::text, 'unreachable'::text])))),
     CONSTRAINT data_upstream_probes_kind_check CHECK ((kind = ANY (ARRAY['postgres'::text, 'redis'::text, 'mongo'::text, 'cassandra'::text, 'clickhouse'::text, 'elasticsearch'::text, 'opensearch'::text, 'rabbitmq'::text, 'kafka'::text, 'nats'::text, 'minio'::text, 'memcached'::text, 'etcd'::text, 's3'::text, 'https_api'::text]))),
     CONSTRAINT data_upstream_probes_ok_pair_chk CHECK ((((ok = true) AND (rtt_ms IS NOT NULL) AND (error_class IS NULL)) OR ((ok = false) AND (error_class IS NOT NULL)))),
-    CONSTRAINT data_upstream_probes_port_check CHECK (((port >= 1) AND (port <= 65535))),
     CONSTRAINT data_upstream_probes_region_check CHECK ((region ~ '^[a-z0-9_-]{1,32}$'::text)),
     CONSTRAINT data_upstream_probes_rtt_ms_check CHECK (((rtt_ms IS NULL) OR ((rtt_ms >= 0) AND (rtt_ms <= 600000))))
 );
@@ -111356,6 +111354,34 @@ CREATE INDEX data_repair_rehearsals_recovery ON public.data_repair_rehearsals US
 
 
 --
+-- Name: data_upstream_probes_target_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_target_idx ON ONLY public.data_upstream_probes USING btree (host_redacted_hash, port, sampled_at DESC);
+
+
+--
+-- Name: data_upstream_probes_default_host_redacted_hash_port_sample_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_default_host_redacted_hash_port_sample_idx ON public.data_upstream_probes_default USING btree (host_redacted_hash, port, sampled_at DESC);
+
+
+--
+-- Name: data_upstream_probes_sampled_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_sampled_idx ON ONLY public.data_upstream_probes USING btree (sampled_at);
+
+
+--
+-- Name: data_upstream_probes_default_sampled_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_upstream_probes_default_sampled_at_idx ON public.data_upstream_probes_default USING btree (sampled_at);
+
+
+--
 -- Name: data_upstreams_app_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123260,10 +123286,24 @@ CREATE INDEX workflow_webhook_receipts_outbox_idx ON public.workflow_webhook_rec
 
 
 --
+-- Name: data_upstream_probes_default_host_redacted_hash_port_sample_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.data_upstream_probes_target_idx ATTACH PARTITION public.data_upstream_probes_default_host_redacted_hash_port_sample_idx;
+
+
+--
 -- Name: data_upstream_probes_default_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
 ALTER INDEX public.data_upstream_probes_pkey ATTACH PARTITION public.data_upstream_probes_default_pkey;
+
+
+--
+-- Name: data_upstream_probes_default_sampled_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.data_upstream_probes_sampled_idx ATTACH PARTITION public.data_upstream_probes_default_sampled_at_idx;
 
 
 --

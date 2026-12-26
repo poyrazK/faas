@@ -11,7 +11,6 @@
 package meter
 
 import (
-	"context"
 	"testing"
 )
 

@@ -16,7 +16,6 @@
 package meter
 
 import (
-	"context"
 	"log/slog"
 	"testing"
 	"time"
