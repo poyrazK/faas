@@ -25,9 +25,14 @@ gregale alert slo delete --app shop checkout
 The API equivalent is `POST /v1/apps/{slug}/slos`; `GET`, `GET .../{id}` and
 `DELETE .../{id}` read and remove definitions.
 
-An SLO cannot be edited. To change one, create a new SLO, point its alert
-rules and release gates at it, then delete the old one. The new SLO starts
-with an empty window.
+An SLO cannot be edited, and an alert rule or release gate cannot be moved to
+another SLO. To change one:
+
+1. Create a new SLO under a new name. It starts with an empty window.
+2. Create new alert rules for it.
+3. Delete each release gate that uses the old SLO and create it again with the
+   new one. The old SLO cannot be deleted while a gate uses it (`409`).
+4. Delete the old SLO. **This also deletes its alert rules.**
 
 | Field | Values |
 |---|---|

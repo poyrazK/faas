@@ -5506,7 +5506,7 @@
       "id": "production-debugger",
       "name": "Production debugger",
       "category": "observability",
-      "description": "Capture request evidence in production and replay it safely.",
+      "description": "Inspect single production requests: their timing, errors, traces and logs, and how a route changed between releases.",
       "maturity": "beta",
       "plans": [
         "hobby",

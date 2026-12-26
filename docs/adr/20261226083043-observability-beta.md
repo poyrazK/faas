@@ -43,11 +43,13 @@ Dockerfile. #9349 and #9350 fixed them; both are in v0.1.18-rc.423.
 
 ## Known limits, documented for customers
 
-- An SLO cannot be edited; it is replaced.
+- An SLO cannot be edited, and alert rules and release gates cannot be moved
+  to another one. It is replaced, and deleting the old SLO deletes its rules.
 - A check sends no credentials and uses the Gregale hostname, so it cannot
   test an app behind Gregale's own authentication or a custom domain.
 - `gregale debug requests replay` needs a mirror target, and
-  `traffic-mirroring` is still in preview. The other debugger commands do not.
+  `traffic-mirroring` is still in preview and starts at Pro, so the catalog
+  no longer advertises replay. The other debugger commands do not.
 - Python apps built from a Dockerfile or deployed as an image add
   OpenTelemetry themselves.
 
