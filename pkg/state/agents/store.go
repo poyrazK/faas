@@ -234,6 +234,8 @@ type Run struct {
 	// continues from the end (ADR-20261224211500).
 	ContinuedFromStep *int
 	Workspace         *Workspace
+	// NoResult: it succeeded without a result.json or an output file.
+	NoResult          bool
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -1178,7 +1180,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
-	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
 	if row.ContinuedFromStep.Valid {
 		step := int(row.ContinuedFromStep.Int32)
 		run.ContinuedFromStep = &step

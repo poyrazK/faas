@@ -62,7 +62,7 @@ func runJSON(r agentstore.Run) api.AgentRun {
 		ID: r.ID, Agent: r.AgentName, AgentID: r.AgentID, AgentVersion: r.AgentVersion, Tenant: r.TenantID,
 		Trigger: r.Trigger, DedupeKey: r.DedupeKey, State: r.State, RAMMB: r.RAMMB, TimeoutSec: r.TimeoutSec,
 		Attempt: r.Attempt, CancelRequestedAt: r.CancelRequestedAt, QueuedAt: r.QueuedAt,
-		StartedAt: r.StartedAt, RunningAt: r.RunningAt, FinishedAt: r.FinishedAt,
+		StartedAt: r.StartedAt, RunningAt: r.RunningAt, FinishedAt: r.FinishedAt, NoResult: r.NoResult,
 	}
 	if r.OutcomeCode != "" {
 		out.Outcome = &api.AgentRunOutcome{Code: r.OutcomeCode, Message: r.OutcomeMessage}

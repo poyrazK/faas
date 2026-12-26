@@ -411,6 +411,9 @@ func printAgentDevResult(client *Client, id string) int {
 	for _, f := range outputs.Files {
 		_, _ = fmt.Fprintf(osStdout, "file %s (%d bytes)\n", terminalSafe(f.Name), f.Size)
 	}
+	if run.NoResult {
+		PrintWarn(osStdout, "The run succeeded but wrote no result.json and no files")
+	}
 	if run.Usage != nil {
 		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n",
 			financialMoney(run.Usage.ModelSpendMillicents), run.Usage.ModelCalls, run.Usage.ToolCalls)

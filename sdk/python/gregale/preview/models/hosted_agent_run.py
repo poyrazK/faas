@@ -49,6 +49,9 @@ class HostedAgentRun:
     finished_at: datetime.datetime | Unset = UNSET
     outcome: HostedAgentOutcome | Unset = UNSET
     """How a finished hosted run ended."""
+    no_result: bool | Unset = UNSET
+    """The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's
+    runs, which answer with a reply."""
     usage: HostedAgentRunUsage | Unset = UNSET
     """What a hosted run has used so far. Only reading one run returns it."""
     continued_from: UUID | Unset = UNSET
@@ -122,6 +125,8 @@ class HostedAgentRun:
         if not isinstance(self.outcome, Unset):
             outcome = self.outcome.to_dict()
 
+        no_result = self.no_result
+
         usage: dict[str, Any] | Unset = UNSET
         if not isinstance(self.usage, Unset):
             usage = self.usage.to_dict()
@@ -179,6 +184,8 @@ class HostedAgentRun:
             field_dict["finished_at"] = finished_at
         if outcome is not UNSET:
             field_dict["outcome"] = outcome
+        if no_result is not UNSET:
+            field_dict["no_result"] = no_result
         if usage is not UNSET:
             field_dict["usage"] = usage
         if continued_from is not UNSET:
@@ -284,6 +291,8 @@ class HostedAgentRun:
         else:
             outcome = HostedAgentOutcome.from_dict(_outcome)
 
+        no_result = d.pop("no_result", UNSET)
+
         _usage = d.pop("usage", UNSET)
         usage: HostedAgentRunUsage | Unset
         if isinstance(_usage, Unset):
@@ -337,6 +346,7 @@ class HostedAgentRun:
             cancel_requested_at=cancel_requested_at,
             finished_at=finished_at,
             outcome=outcome,
+            no_result=no_result,
             usage=usage,
             continued_from=continued_from,
             workspace=workspace,
