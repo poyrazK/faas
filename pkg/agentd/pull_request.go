@@ -2,7 +2,6 @@ package agentd
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -33,23 +32,6 @@ func (a *Agentd) WithPullRequests(p PullRequests) *Agentd {
 	return a
 }
 
-// pullRequestFile is /input/pull_request.json.
-type pullRequestFile struct {
-	Repository  string `json:"repository"`
-	Number      int64  `json:"number"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	BaseRef     string `json:"base_ref"`
-	BaseSHA     string `json:"base_sha"`
-	HeadSHA     string `json:"head_sha"`
-	// Diff is "complete", "truncated" or "too_large"; the last has no
-	// pull_request.diff.
-	Diff string `json:"diff"`
-	// CheckoutMatches: the run's repository is at HeadSHA, the commit the
-	// diff leads to.
-	CheckoutMatches bool `json:"checkout_matches"`
-}
-
 // addPullRequest gives req the pull request's files. The run goes on without
 // them when GitHub does not answer: its checkout is still there, and its
 // prompt says the files may be missing.
@@ -73,16 +55,7 @@ func (a *Agentd) addPullRequest(ctx context.Context, claim agentstore.Claim, req
 		a.log.Warn("agentd: read pull request", "run_id", claim.RunID, "err", err)
 		return
 	}
-	file := pullRequestFile{Repository: target.Repository, Number: target.Number, Title: pr.Title, Description: pr.Body,
-		BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA, Diff: "complete",
-		CheckoutMatches: q.HeadSHA != "" && q.HeadSHA == pr.HeadSHA}
-	switch {
-	case pr.TooLarge:
-		file.Diff = "too_large"
-	case pr.Truncated:
-		file.Diff = "truncated"
-	}
-	body, err := json.Marshal(file)
+	body, err := pr.InputFile(target.Repository, target.Number, q.HeadSHA)
 	if err != nil {
 		a.log.Warn("agentd: encode pull request", "run_id", claim.RunID, "err", err)
 		return

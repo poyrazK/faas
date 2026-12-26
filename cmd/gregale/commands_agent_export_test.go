@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,9 +104,10 @@ func TestAgentExport(t *testing.T) {
 	}
 }
 
-// §12 — the task has the whole repository at the case's commit, also when the
-// project is a folder of it.
-func TestAgentExportCheckout(t *testing.T) {
+// exportRepo is a repository with one commit that has the old main.go, and the
+// project in svc, whose case starts from that commit.
+func exportRepo(t *testing.T, more string) (project, commit string) {
+	t.Helper()
 	repo := t.TempDir()
 	git := func(args ...string) string {
 		b, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -118,12 +121,20 @@ func TestAgentExportCheckout(t *testing.T) {
 	exportWrite(t, repo, "main.go", "old\n")
 	git("add", ".")
 	git("commit", "--quiet", "-m", "one")
-	commit := git("rev-parse", "HEAD")
+	commit = git("rev-parse", "HEAD")
 	exportWrite(t, repo, "main.go", "new\n")
 	exportWrite(t, repo, "svc/agents/triage.md", "Triage.\n")
-	exportWrite(t, repo, "svc/gregale.yaml", strings.Replace(exportManifest, "        expect:", "        checkout: acme/shop@"+commit+"\n        expect:", 1))
+	exportWrite(t, repo, "svc/gregale.yaml", strings.Replace(exportManifest, "        expect:",
+		"        checkout: acme/shop@"+commit+"\n"+more+"        expect:", 1))
+	return filepath.Join(repo, "svc"), commit
+}
+
+// §12 — the task has the whole repository at the case's commit, also when the
+// project is a folder of it.
+func TestAgentExportCheckout(t *testing.T) {
+	project, _ := exportRepo(t, "")
 	out := t.TempDir()
-	if code := main.Run([]string{"agent", "export", "triage", "--path", filepath.Join(repo, "svc"), "--output", out}); code != 0 {
+	if code := main.Run([]string{"agent", "export", "triage", "--path", project, "--output", out}); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	task := filepath.Join(out, "triage-plain")
@@ -150,6 +161,56 @@ func TestAgentExportCheckout(t *testing.T) {
 	}
 	if len(files) != 1 || files["main.go"] != "old\n" {
 		t.Fatalf("repository %v", files)
+	}
+}
+
+// §12 — a case about a pull request has the two files its run gets, and the
+// caller's own token reads them.
+func TestAgentExportPullRequest(t *testing.T) {
+	project, commit := exportRepo(t, "        pull_request: 12\n")
+	base, status := strings.Repeat("a", 40), http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mine" {
+			t.Errorf("Authorization %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(status)
+		switch r.URL.Path {
+		case "/repos/acme/shop/pulls/12":
+			_, _ = io.WriteString(w, `{"title":"Fix","body":"Why","base":{"ref":"main","sha":"`+base+`"},"head":{"sha":"`+commit+`"}}`)
+		case "/repos/acme/shop/compare/" + base + "..." + commit:
+			_, _ = io.WriteString(w, "+one\n")
+		default:
+			t.Errorf("path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	old := *main.GithubAPIBase
+	*main.GithubAPIBase = srv.URL
+	t.Cleanup(func() { *main.GithubAPIBase = old })
+	t.Setenv("GH_TOKEN", "mine")
+	out := t.TempDir()
+	args := []string{"agent", "export", "triage", "--path", project, "--output", out}
+	if code := main.Run(args); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	task := filepath.Join(out, "triage-plain")
+	var pr map[string]any
+	if err := json.Unmarshal([]byte(exportRead(t, task, "environment/input/pull_request.json")), &pr); err != nil {
+		t.Fatal(err)
+	}
+	if pr["title"] != "Fix" || pr["description"] != "Why" || pr["head_sha"] != commit || pr["checkout_matches"] != true || pr["diff"] != "complete" {
+		t.Fatalf("pull request %v", pr)
+	}
+	if got := exportRead(t, task, "environment/input/pull_request.diff"); got != "+one\n" {
+		t.Fatalf("diff %q", got)
+	}
+	if got := exportRead(t, task, "instruction.md"); !strings.Contains(got, "/input/pull_request.diff") {
+		t.Fatalf("instruction %q", got)
+	}
+	status = http.StatusBadGateway
+	args[len(args)-1] = t.TempDir()
+	if code := main.Run(args); code == 0 {
+		t.Fatal("exported a pull request task without the pull request")
 	}
 }
 

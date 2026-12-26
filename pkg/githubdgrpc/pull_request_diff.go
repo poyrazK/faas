@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
+	"github.com/onebox-faas/faas/pkg/githubpr"
 )
 
 // PullRequestDiffQuery names a pull request and the commit to compare with
@@ -22,14 +23,8 @@ type PullRequestDiffQuery struct {
 	MaxDiffBytes   int64
 }
 
-// PullRequestDiff is a pull request's text and its diff at HeadSHA. TooLarge
-// means GitHub refused to build the diff.
-type PullRequestDiff struct {
-	Title, Body               string
-	BaseRef, BaseSHA, HeadSHA string
-	Diff                      []byte
-	Truncated, TooLarge       bool
-}
+// PullRequestDiff is a pull request's text and its diff at HeadSHA.
+type PullRequestDiff = githubpr.Diff
 
 // PullRequestDiffService is optional, as PublicSourceRefService is.
 type PullRequestDiffService interface {

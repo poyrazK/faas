@@ -155,6 +155,7 @@ func TestAgentCapture(t *testing.T) {
 	f, out := replayFixture(t)
 	run := f.runs["a"]
 	run.Checkout = &api.AgentCheckout{Repository: "acme/shop", Commit: savedCommit}
+	run.GitHub = &api.AgentGitHubTarget{Repository: "Acme/shop", Number: 12}
 	f.runs["a"], f.inputs = run, api.AgentRunInputs{Inputs: json.RawMessage(`{"pr":12345678901234567}`)}
 	dir := t.TempDir()
 	writeFile(t, dir, "agents/triage.md", "Triage it.\n")
@@ -180,7 +181,7 @@ func TestAgentCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases, err := m.Agents[0].AgentTests()
-	if err != nil || len(cases) != 2 || string(cases[0].Inputs) != `{"pr":12345678901234567}` || cases[0].Checkout == nil || cases[0].Checkout.Commit != savedCommit {
+	if err != nil || len(cases) != 2 || string(cases[0].Inputs) != `{"pr":12345678901234567}` || cases[0].Checkout == nil || cases[0].Checkout.Commit != savedCommit || cases[0].PullRequest != 12 {
 		t.Fatalf("cases %+v, %v", cases, err)
 	}
 	var equals []string
@@ -201,9 +202,15 @@ func TestAgentCaptureRefusals(t *testing.T) {
 		args   []string
 		file   bool // the inputs file exists
 	}{
-		"continued":     {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.ContinuedFrom = "c" }},
-		"context":       {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Context = "docs" }},
-		"pull request":  {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.GitHub = &api.AgentGitHubTarget{} }},
+		"continued": {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.ContinuedFrom = "c" }},
+		"context":   {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Context = "docs" }},
+		"issue": {change: func(_ *fakeReplayAPI, r *api.AgentRun) {
+			r.GitHub = &api.AgentGitHubTarget{Repository: "acme/shop", Number: 3}
+		}},
+		"other repository": {change: func(_ *fakeReplayAPI, r *api.AgentRun) {
+			r.GitHub = &api.AgentGitHubTarget{Repository: "acme/shop", Number: 3}
+			r.Checkout = &api.AgentCheckout{Repository: "acme/docs", Commit: savedCommit}
+		}},
 		"dev run":       {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Trigger, r.Checkout = api.AgentRunTriggerDev, nil }},
 		"other agent":   {change: func(_ *fakeReplayAPI, r *api.AgentRun) { r.Agent = "other" }},
 		"own prompt":    {change: func(f *fakeReplayAPI, _ *api.AgentRun) { f.inputs.Prompt = &prompt }},

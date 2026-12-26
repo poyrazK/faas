@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,12 +21,14 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/githubpr"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
@@ -56,6 +59,8 @@ type agentExportedTask struct {
 	Case     string `json:"case"`
 	Path     string `json:"path"`
 	Checkout string `json:"checkout,omitempty"`
+	// PullRequest is the pull request the task is about.
+	PullRequest int64 `json:"pull_request,omitempty"`
 }
 
 // agentHarborCase is what a task's check.py reads.
@@ -137,7 +142,7 @@ func exportAgentTests(ctx context.Context, o agentExportOptions) (agentExportRep
 			return report, fmt.Errorf("case %s: %w", c.Name, err)
 		}
 		if c.Checkout != nil {
-			task.Checkout = c.Checkout.Repository + "@" + c.Checkout.Commit
+			task.Checkout, task.PullRequest = c.Checkout.Repository+"@"+c.Checkout.Commit, c.PullRequest
 		}
 		report.Tasks, report.Warnings = append(report.Tasks, task), append(report.Warnings, warnings...)
 	}
@@ -194,6 +199,12 @@ func writeHarborTask(ctx context.Context, task, source string, agent *gregaleman
 		}
 		if err := archiveAgentCheckout(ctx, source, archive, *c.Checkout); err != nil {
 			return nil, err
+		}
+		if c.PullRequest > 0 {
+			notes = append(notes, agentharness.PullRequestNote)
+			if err := addHarborPullRequest(ctx, files, c); err != nil {
+				return nil, err
+			}
 		}
 		warnings = append(warnings, fmt.Sprintf("%s holds the code of %s; share the task only with people who may read it", c.Name, c.Checkout.Repository))
 		file, err := archivedAgentCase(archive, c.Name)
@@ -264,6 +275,9 @@ func harborTaskConfig(agent *gregalemanifest.AgentConfig, c api.AgentTest) ([]by
 	if c.Checkout != nil {
 		metadata["checkout"] = c.Checkout.Repository + "@" + c.Checkout.Commit
 	}
+	if c.PullRequest > 0 {
+		metadata["pull_request"] = c.PullRequest
+	}
 	environment := map[string]any{"build_timeout_sec": float64(agentHarborBuildSec)}
 	if ram > 0 {
 		environment["memory_mb"] = ram
@@ -304,6 +318,56 @@ func archiveAgentCheckout(ctx context.Context, source, archive string, c api.Age
 		return err
 	}
 	return runGit(ctx, source, "archive", "--format=tar.gz", "--output="+archive, c.Commit)
+}
+
+// githubAPIBase is GitHub's API; tests replace it.
+var githubAPIBase = "https://api.github.com"
+
+const agentExportGitHubTimeout = 30 * time.Second
+
+// addHarborPullRequest gives the task the files a run about a pull request
+// gets. The run goes on without them when GitHub fails; a task that lacked
+// them for good would ask for a review of nothing.
+func addHarborPullRequest(ctx context.Context, files map[string][]byte, c api.AgentTest) error {
+	ctx, cancel := context.WithTimeout(ctx, agentExportGitHubTimeout)
+	defer cancel()
+	token := githubUserToken(ctx)
+	client := githubpr.Client{HTTP: http.DefaultClient, API: githubAPIBase, Header: func(r *http.Request) {
+		r.Header.Set("Accept", "application/vnd.github+json")
+		r.Header.Set("User-Agent", "gregale-cli")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+	}}
+	pr, err := client.Read(ctx, githubpr.Query{Repository: c.Checkout.Repository, Number: c.PullRequest, HeadSHA: c.Checkout.Commit,
+		MaxDiffBytes: api.AgentPullRequestDiffMaxBytes})
+	if errors.Is(err, githubpr.ErrNotFound) && token == "" {
+		err = fmt.Errorf("%w; for a private repository, set GH_TOKEN or sign in with gh auth login", err)
+	}
+	if err != nil {
+		return fmt.Errorf("read pull request %s#%d: %w", c.Checkout.Repository, c.PullRequest, err)
+	}
+	if files["environment/input/"+agentharness.PullRequestFile], err = pr.InputFile(c.Checkout.Repository, c.PullRequest, c.Checkout.Commit); err != nil {
+		return err
+	}
+	if !pr.TooLarge {
+		files["environment/input/"+agentharness.PullRequestDiffFile] = pr.Diff
+	}
+	return nil
+}
+
+// githubUserToken is the caller's own GitHub token, or "" for public access.
+func githubUserToken(ctx context.Context) string {
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+		if token := os.Getenv(name); token != "" {
+			return token
+		}
+	}
+	out, err := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", "github.com").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // gitTopLevel is the root of the repository: git archive below it would
