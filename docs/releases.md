@@ -135,9 +135,8 @@ gregale release gate list
 gregale release-gates rm orders
 ```
 
-Release gates need the Hobby plan or higher. Two more gate kinds are in
-preview, because the SLOs and synthetic checks they judge are; they work once
-Gregale turns those on for your account:
+Release gates need the Hobby plan or higher. Two more gate kinds judge the
+app's own [SLOs](slos.md) and [synthetic checks](synthetic-checks.md):
 
 ```bash
 # ...when the release burns the checkout SLO 10x too fast.

@@ -524,7 +524,7 @@
       "name": "Alert-triggered rollbacks",
       "category": "delivery",
       "description": "Roll back automatically when an alert fires after a deploy.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1546,7 +1546,7 @@
       "name": "SLOs and error budgets",
       "category": "observability",
       "description": "Define availability and latency objectives per app and track how much of each error budget is left over a 7- or 30-day window, with live burn rates.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5506,8 +5506,8 @@
       "id": "production-debugger",
       "name": "Production debugger",
       "category": "observability",
-      "description": "Capture request evidence in production and replay it safely.",
-      "maturity": "preview",
+      "description": "Inspect single production requests: their timing, errors, traces and logs, and how a route changed between releases.",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -7192,7 +7192,7 @@
       "name": "Synthetic checks",
       "category": "observability",
       "description": "Request a path on your app every 5, 15 or 60 minutes through the public edge and track uptime, latency and failures, even when no users are calling it.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -7259,7 +7259,7 @@
       "name": "Tracing",
       "category": "observability",
       "description": "Trace requests in the guest and ingest your own OTLP traces.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
