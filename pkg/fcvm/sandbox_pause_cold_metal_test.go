@@ -1,8 +1,10 @@
 //go:build metal
 
 // adr: 20261209094558 §1.4 — a pause capture whose memory cannot restore cold
-// boots on its drive, and the guest's sync before the pause makes that drive
+// boots on its drive, and a guest sync before the pause makes that drive
 // whole: its grown filesystem mounts and the last files written are there.
+// It syncs and pauses through the manager; that vmmd syncs before it pauses
+// is TestPauseSyncsTheGuest's.
 package fcvm
 
 import (
@@ -55,7 +57,7 @@ func TestMetalSandboxPauseColdBootsOnItsDrive(t *testing.T) {
 		t.Fatalf("boot: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), req.Instance) })
-	// The guest does not sync: the pause's own SyncSandbox has to.
+	// The guest does not sync, so only SyncSandbox below writes this out.
 	if out, code := userExec(t, m, req.Instance, id, `echo last-write > /workspace/last.txt`); code != 0 {
 		t.Fatalf("prepare: %q exit %d", out, code)
 	}
