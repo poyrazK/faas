@@ -874,7 +874,7 @@ jobs:
     # The images this bundle pins come from images.yml, a separate workflow.
     # Behind a busy runner queue its builds can finish over an hour after this
     # job starts (rc.423, 2026-12-26), so leave room for that wait
-    # (scripts/ci/wait_image_jobs.sh, 100 minutes) plus about 25 minutes of
+    # (scripts/ci/wait_image_jobs.sh, 100 minutes for all images) plus about 25 minutes of
     # bundle creation and signing.
     timeout-minutes: 150
     steps:

@@ -16,6 +16,9 @@
 #
 # Environment: GH_TOKEN, GITHUB_REPOSITORY, and optionally
 #   IMAGE_WAIT_MINUTES      longest wait for the jobs (default 100)
+#   IMAGE_WAIT_UNTIL        when that wait ends (Unix time). The first call in
+#                           a workflow job sets it for the later ones, so
+#                           several waits together stay within the limit
 #   IMAGE_RUN_WAIT_MINUTES  longest wait for the run to exist (default 15)
 #   IMAGE_WAIT_SECONDS      pause between checks (default 30)
 set -euo pipefail
@@ -34,7 +37,11 @@ for value in "$wait_minutes" "$run_wait_minutes" "$interval"; do
 done
 
 names="$(printf '%s\n' "$@" | jq -Rnc '[inputs]')"
-deadline=$(( SECONDS + wait_minutes * 60 ))
+if [[ -z "${IMAGE_WAIT_UNTIL:-}" ]]; then
+  IMAGE_WAIT_UNTIL=$(( $(date +%s) + wait_minutes * 60 ))
+  [[ -z "${GITHUB_ENV:-}" ]] || echo "IMAGE_WAIT_UNTIL=$IMAGE_WAIT_UNTIL" >> "$GITHUB_ENV"
+fi
+[[ "$IMAGE_WAIT_UNTIL" =~ ^[0-9]+$ ]] || { echo "IMAGE_WAIT_UNTIL must be a Unix time, got '$IMAGE_WAIT_UNTIL'" >&2; exit 2; }
 run_deadline=$(( SECONDS + run_wait_minutes * 60 ))
 # A long wait makes hundreds of API calls; one failed call is not a verdict.
 api_failures=0
@@ -98,8 +105,8 @@ while true; do
     fi
     echo "waiting for $pending ($run_url)"
   fi
-  if (( SECONDS >= deadline )); then
-    echo "::error::timed out after $wait_minutes minutes waiting for images.yml to publish ${pending:-the images} for $source_sha ${run_url}" >&2
+  if (( $(date +%s) >= IMAGE_WAIT_UNTIL )); then
+    echo "::error::timed out after $wait_minutes minutes in all waiting for images.yml to publish ${pending:-the images} for $source_sha ${run_url}" >&2
     exit 1
   fi
   sleep "$interval"

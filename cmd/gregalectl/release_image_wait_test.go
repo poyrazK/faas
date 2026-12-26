@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +59,13 @@ func TestWaitImageJobs(t *testing.T) {
 			wantExit: 1, wantText: "images.yml has no push run on main for " + waitSourceSHA},
 		{name: "the wait ends", runs: []string{run("in_progress")}, env: []string{"IMAGE_WAIT_MINUTES=0"},
 			jobs:     []string{jobs(builderDone, agentRunning)},
-			wantExit: 1, wantText: "timed out after 0 minutes waiting for images.yml to publish agent-base (linux/amd64)"},
+			wantExit: 1, wantText: "timed out after 0 minutes in all waiting for images.yml to publish agent-base (linux/amd64)"},
+		{name: "a later wait keeps the first one's deadline", runs: []string{run("in_progress")}, env: []string{"IMAGE_WAIT_UNTIL=1"},
+			jobs:     []string{jobs(builderDone, agentRunning)},
+			wantExit: 1, wantText: "timed out"},
+		{name: "a finished image passes after the deadline", runs: []string{run("in_progress")}, env: []string{"IMAGE_WAIT_UNTIL=1"},
+			jobs:     []string{jobs(builderDone, agentDone)},
+			wantText: "images.yml published"},
 		{name: "one failed API call is retried", runs: []string{"ERROR", run("in_progress")},
 			jobs:     []string{"ERROR", jobs(builderDone, agentDone)},
 			wantText: "images.yml published"},
@@ -89,7 +96,7 @@ cat "$FAKE_DIR/$kind.$n"
 			command := exec.Command("bash", filepath.Join("..", "..", "scripts", "ci", "wait_image_jobs.sh"),
 				waitSourceSHA, "builder-base (linux/amd64)", "agent-base (linux/amd64)")
 			command.Env = append(os.Environ(), "PATH="+temp+":"+os.Getenv("PATH"), "FAKE_DIR="+temp,
-				"GITHUB_REPOSITORY=o/r", "IMAGE_WAIT_SECONDS=0")
+				"GITHUB_REPOSITORY=o/r", "IMAGE_WAIT_SECONDS=0", "IMAGE_WAIT_UNTIL=", "GITHUB_ENV="+filepath.Join(temp, "env"))
 			command.Env = append(command.Env, tc.env...)
 			output, _ := command.CombinedOutput()
 			if got := command.ProcessState.ExitCode(); got != tc.wantExit {
@@ -97,6 +104,11 @@ cat "$FAKE_DIR/$kind.$n"
 			}
 			if !strings.Contains(string(output), tc.wantText) {
 				t.Fatalf("output missing %q:\n%s", tc.wantText, output)
+			}
+			shared, _ := os.ReadFile(filepath.Join(temp, "env"))
+			given := slices.Contains(tc.env, "IMAGE_WAIT_UNTIL=1")
+			if got := strings.HasPrefix(string(shared), "IMAGE_WAIT_UNTIL="); got == given {
+				t.Fatalf("deadline shared with later steps = %v, want %v", got, !given)
 			}
 		})
 	}
