@@ -35,7 +35,7 @@ func TestPublishMarketListingOutlastsTheExampleCall(t *testing.T) {
 	c.http.Transport = agentReasonTransport{
 		next: transportFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("sent with the 30 s header wait") }),
 		longAnswer: transportFunc(func(r *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"address":"acme/x"}`)), Request: r}, nil
+			return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"address":"acme/x"}`)), Request: r}, nil
 		}),
 	}
 	if out, err := c.PublishMarketListing(t.Context(), "x", PublishMarketListingRequest{}); err != nil || out.Address != "acme/x" {

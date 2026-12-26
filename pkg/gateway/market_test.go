@@ -422,6 +422,7 @@ func TestPaidRouteServedByAnotherApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := App{ID: "app-target", AccountID: b.app.AccountID, Slug: "target", Plan: api.PlanPro, RouteOfAppID: b.app.ID, RequireAuthn: true}
+	target.PublicAuth.Mode = publicAuthModeOpen
 	h.WithEdgeRules(routeRuleMatcher{route: &EdgeRuleResolved{ID: "rule-route", AccountID: b.app.AccountID, TargetAppSlug: "target"}},
 		func(context.Context, string) (App, bool) { return target, true }, &captureAuditor{})
 	gw := httptest.NewServer(h)
