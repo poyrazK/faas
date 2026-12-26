@@ -24,16 +24,15 @@ import (
 const (
 	sandboxConnectorUsage       = "usage: gregale sandbox connector <list|create|rm|run> [args]"
 	sandboxConnectorCreateUsage = "usage: gregale sandbox connector create <name>"
-	sandboxConnectorRmUsage     = "usage: gregale sandbox connector rm <name>"
+	sandboxConnectorRmUsage     = "usage: gregale sandbox connector delete <name>"
 	sandboxConnectorRunUsage    = "usage: GREGALE_CONNECTOR_TOKEN=... gregale sandbox connector run --service NAME=HOST:PORT..."
 
-	sandboxConnectorDoc      = "sandbox-connector"
 	sandboxConnectorTokenEnv = "GREGALE_CONNECTOR_TOKEN"
 )
 
 func cmdSandboxConnector(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, sandboxConnectorUsage, sandboxConnectorDoc)
+		PrintUsage(os.Stderr, sandboxConnectorUsage, "sandbox-connector")
 		return 1
 	}
 	switch args[0] {
@@ -46,13 +45,13 @@ func cmdSandboxConnector(args []string) int {
 	case "run":
 		return cmdSandboxConnectorRun(args[1:])
 	}
-	PrintUsage(os.Stderr, sandboxConnectorUsage, sandboxConnectorDoc)
+	PrintUsage(os.Stderr, sandboxConnectorUsage, "sandbox-connector")
 	return 1
 }
 
 func cmdSandboxConnectorList(args []string) int {
 	if len(args) != 0 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox connector list", sandboxConnectorDoc)
+		PrintUsage(os.Stderr, "usage: gregale sandbox connector list", "sandbox-connector")
 		return 1
 	}
 	client, err := authedClient()
@@ -82,7 +81,7 @@ func cmdSandboxConnectorList(args []string) int {
 
 func cmdSandboxConnectorCreate(args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		PrintUsage(os.Stderr, sandboxConnectorCreateUsage, sandboxConnectorDoc)
+		PrintUsage(os.Stderr, sandboxConnectorCreateUsage, "sandbox-connector")
 		return 1
 	}
 	client, err := authedClient()
@@ -104,7 +103,7 @@ func cmdSandboxConnectorCreate(args []string) int {
 
 func cmdSandboxConnectorRm(args []string) int {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		PrintUsage(os.Stderr, sandboxConnectorRmUsage, sandboxConnectorDoc)
+		PrintUsage(os.Stderr, sandboxConnectorRmUsage, "sandbox-connector")
 		return 1
 	}
 	client, err := authedClient()
@@ -130,7 +129,7 @@ func cmdSandboxConnectorRun(args []string) int {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
-		PrintUsage(os.Stderr, sandboxConnectorRunUsage, sandboxConnectorDoc)
+		PrintUsage(os.Stderr, sandboxConnectorRunUsage, "sandbox-connector")
 		return 1
 	}
 	list, err := sandboxconnector.ParseServices(services)
@@ -152,7 +151,7 @@ func cmdSandboxConnectorRun(args []string) int {
 	log := &connectorLog{quiet: *quiet}
 	err = (&sandboxconnector.Runner{API: base, Token: token, Services: list, State: log.state, Event: log.event}).Run(ctx)
 	if errors.Is(err, sandboxconnector.ErrUnauthorized) {
-		return printErr("Connector refused", errors.New("the token is not valid; it may have been deleted with `gregale sandbox connector rm`"))
+		return printErr("Connector refused", errors.New("the token is not valid; it may have been deleted with `gregale sandbox connector delete`"))
 	}
 	if err != nil && ctx.Err() == nil {
 		return printErr("Connector stopped", err)

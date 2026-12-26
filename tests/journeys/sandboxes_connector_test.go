@@ -26,7 +26,7 @@ func (j *sandboxJourney) connector(t *testing.T) {
 	if problemCode(created.body) == "sandbox_connectors_disabled" {
 		t.Skipf("sandbox connectors are off on this installation: %s", tail(string(created.body), 300))
 	}
-	token, _ := object(t, string(created.body))["token"].(string)
+	token, _ := object(t, created.body)["token"].(string)
 	if token == "" {
 		t.Fatalf("create connector answered %d without a token", created.status)
 	}

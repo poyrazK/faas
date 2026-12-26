@@ -125,7 +125,7 @@ sandbox can use everything the service lets that user do.
   the client, for example `curl --connect-to wiki.corp:443:wiki.office.connector.internal:443 https://wiki.corp/`.
 - Traffic passes through Gregale's servers. Use TLS to the service to keep it
   unreadable on the way.
-- `gregale sandbox connector rm office` stops the token and closes open
+- `gregale sandbox connector delete office` stops the token and closes open
   connections within seconds.
 
 Your API key must be able to read apps (`apps:read`). A session created for a
