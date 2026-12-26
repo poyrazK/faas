@@ -9,7 +9,8 @@ delete it or let it expire.
 
 Environment branches are in beta. Every plan includes them; the Free plan has
 one branch at a time, which lives at most 24 hours and carries no database or
-bucket data. See [Plans and limits](#plans-and-limits).
+bucket data. See [Plans and limits](#plans-and-limits). For a lasting environment such as
+staging, see [project environments](project-environments.md).
 
 ## Create a branch
 

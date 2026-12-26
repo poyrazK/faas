@@ -120,6 +120,7 @@ type SandboxDesktopRun struct {
 	Model         string                  `json:"model"`
 	View          string                  `json:"view,omitempty"`
 	Confirm       string                  `json:"confirm,omitempty"`
+	StartURL      string                  `json:"start_url,omitempty"`
 	Schema        json.RawMessage         `json:"schema,omitempty"`
 	MaxSteps      int                     `json:"max_steps"`
 	Steps         int                     `json:"steps"`

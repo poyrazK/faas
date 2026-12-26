@@ -113,7 +113,9 @@ earliest event carrying the flag, now across all of its resolved events.
 Experiments do **not** resolve links. Their units are the exposure subjects
 recorded at evaluation, and a browser link must never move a unit between
 variants (ADR-20261205221000 already keeps browser events out of
-experiments).
+experiments). Subject experiments read raw events by subject, so those reads
+leave out browser events (slice 3): otherwise anyone holding a page's
+publishable key could add conversions for a subject.
 
 Archived days (Scale, ADR-20261208165344) answer only per-day counts and
 downloads. A day's subject count resolves links as they stand when the day is
@@ -134,7 +136,32 @@ This is an expand change, but a release N-1 apid reading a row with a null
 customer would mis-handle it. Events without a customer are accepted only
 behind the `analytics_anonymous_visitors` platform flag, which is turned on
 after every apid runs a release that reads them (docs/release-compatibility.md).
-The owner confirmed this approach on 2026-12-21.
+The owner confirmed this approach on 2026-12-21. meterd's exports read such
+rows too, so it needs the release as well. While the flag is off the event is
+counted `invalid`, as before; turning it off again keeps stored events
+readable.
+
+A CHECK keeps the rule in the table: a row without a customer has a subject
+and came from a browser key. An event that names an unknown customer is still
+dropped as `unknown_customer`, not stored as anonymous. An archived day's
+event count and value cover events with a customer, and its subject columns
+events with a subject, so archived and raw series agree. Exports leave
+`customer_id` out of an anonymous visitor's event.
+
+Such an event needs nothing but the browser key, which any page visitor can
+copy, so it can take only part of what the environment shares (amended
+2026-12-25):
+
+- **Quota.** Anonymous visitors' events count against the monthly event quota
+  and take at most `AnalyticsAnonymousEventsQuotaPercent` (50) of it.
+  `flag_event_usage.accepted_anonymous` counts them; the ones over it are
+  dropped as `quota`. The rest stays available for events that name a customer.
+- **Names and property keys.** They register neither, because both are bounded
+  per environment and never freed. An event whose name no other event has
+  registered is dropped as `name_limit`; an unregistered property key is left
+  off the event. The customer guide must say so when the flag is turned on:
+  send each event name and property once from the server or for a signed-in
+  visitor first.
 
 ### 4. Profiles
 
@@ -262,7 +289,8 @@ storage)
 
 and constants `AnalyticsAnonymousIDsPerSubject` (100),
 `AnalyticsProfilesPerBatch` (100), `AnalyticsProfilePropertiesMax` (10),
-`AnalyticsProfileKeysPerEnvironment` (50). Free refuses identify and set with the existing 402 plan problem, as it
+`AnalyticsProfileKeysPerEnvironment` (50), and
+`AnalyticsAnonymousEventsQuotaPercent` (50, §3). Free refuses identify and set with the existing 402 plan problem, as it
 refuses other analytics writes.
 
 ## Consequences
