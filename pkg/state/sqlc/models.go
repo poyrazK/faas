@@ -9752,10 +9752,11 @@ type FlagEventName struct {
 }
 
 type FlagEventUsage struct {
-	AccountID pgtype.UUID
-	Month     pgtype.Date
-	Accepted  int64
-	Dropped   int64
+	AccountID         pgtype.UUID
+	Month             pgtype.Date
+	Accepted          int64
+	Dropped           int64
+	AcceptedAnonymous int64
 }
 
 type FlagExperiment struct {
