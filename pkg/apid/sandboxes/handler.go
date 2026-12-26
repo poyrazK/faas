@@ -46,6 +46,7 @@ type Store interface {
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	OpenSandboxNamed(ctx context.Context, accountID, name string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	PauseSandboxFilesystem(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandboxAccepting(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	GrowPausedSandboxVolume(ctx context.Context, accountID, id string, volumeGB int) (bool, error)
@@ -234,6 +235,10 @@ type Handler struct {
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// FilesystemPause is FAAS_SANDBOX_FILESYSTEM_PAUSE: a pause may keep the
+	// disk alone (ADR-20261224185300). Off, mode filesystem is
+	// sandbox_unsupported.
+	FilesystemPause bool
 	// StorageBilling reports whether paused storage is billed now; nil is
 	// not billed (ADR-20261122132055 §8 amendment 2).
 	StorageBilling interface{ Billable() bool }
@@ -833,6 +838,7 @@ func (h *Handler) Close(w http.ResponseWriter, r *http.Request, acct state.Accou
 // Pause handles POST /v1/sandboxes/{id}/pause: agentd captures the
 // persistent session's memory and stops its VM (ADR-20261122132055 §1). It
 // answers 202 with the session, whose state moves to pausing, then paused.
+// Mode filesystem keeps the disk alone (ADR-20261224185300).
 func (h *Handler) Pause(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.pauseOrResume(w, r, acct, true)
 }
@@ -855,9 +861,13 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	call, action, op := h.Store.ResumeSandbox, "sandbox.resume_requested", "sandbox.resume"
 	if pause {
-		call, action, op = h.Store.PauseSandbox, "sandbox.pause_requested", "sandbox.pause"
+		var ok bool
+		if call, ok = h.pauseCall(w, r); !ok {
+			return
+		}
+		action, op = "sandbox.pause_requested", "sandbox.pause"
 	} else {
-		body, ok := decodeResumeBody(w, r)
+		body, ok := decodeOptionalBody[api.ResumeSandboxRequest](w, r)
 		if !ok {
 			return
 		}
@@ -881,6 +891,26 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.audit(r.Context(), action, sb)
 	httpkit.WriteJSON(w, http.StatusAccepted, h.view(acct, sb, false))
+}
+
+// pauseCall is the store call of a pause request's mode; it answers the
+// refusal itself.
+func (h *Handler) pauseCall(w http.ResponseWriter, r *http.Request) (func(context.Context, string, string) (agentstore.Sandbox, error), bool) {
+	body, ok := decodeOptionalBody[api.PauseSandboxRequest](w, r)
+	if !ok {
+		return nil, false
+	}
+	switch {
+	case body.Mode == "" || body.Mode == api.SandboxPauseFull:
+		return h.Store.PauseSandbox, true
+	case body.Mode != api.SandboxPauseFilesystem:
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("mode must be %q or %q", api.SandboxPauseFull, api.SandboxPauseFilesystem)))
+		return nil, false
+	case !h.FilesystemPause:
+		api.WriteProblem(w, api.ErrSandboxUnsupported("mode", "filesystem pauses are not available on this platform yet; omit mode to keep the memory too"))
+		return nil, false
+	}
+	return h.Store.PauseSandboxFilesystem, true
 }
 
 func (h *Handler) configured(w http.ResponseWriter) bool {
@@ -940,7 +970,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
+		PausedAt: sb.PausedAt, Durability: sb.Durability, PauseMode: sb.PauseMode, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
 		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID, Identity: sb.Identity}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
@@ -1067,10 +1097,10 @@ func (h *Handler) now() time.Time {
 	return time.Now()
 }
 
-// decodeResumeBody reads a resume's optional body: none, or an empty one,
-// is the plain resume every client sent before amendment 1.
-func decodeResumeBody(w http.ResponseWriter, r *http.Request) (api.ResumeSandboxRequest, bool) {
-	var body api.ResumeSandboxRequest
+// decodeOptionalBody reads a pause's or resume's optional body: none, or an
+// empty one, is the plain request every client sent before it took options.
+func decodeOptionalBody[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var body T
 	if r.Body == nil || r.ContentLength == 0 {
 		return body, true
 	}

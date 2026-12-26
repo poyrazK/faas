@@ -230,6 +230,16 @@ func (f *fakeStore) PauseSandbox(_ context.Context, accountID, id string) (agent
 	return f.pauseOrResume(accountID, id, true)
 }
 
+// PauseSandboxFilesystem marks the session as the store's capture does
+// (ADR-20261224185300), so a test reads the mode back.
+func (f *fakeStore) PauseSandboxFilesystem(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	sb, err := f.pauseOrResume(accountID, id, true)
+	if err == nil {
+		sb.PauseMode = api.SandboxPauseFilesystem
+	}
+	return sb, err
+}
+
 func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id string, gb int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

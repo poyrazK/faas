@@ -154,6 +154,17 @@ def _resume_if_paused(conn: Connection, accept_older_volume_versions: bool = Fal
         conn.control("POST", "/resume", json_body={"accept_older_volume_versions": True} if accept_older_volume_versions else {})
 
 
+def _pause_body(mode: Optional[str], keep_memory: Optional[bool]) -> Dict[str, Any]:
+    """The pause request of E2B's mode, or of its older keep_memory."""
+    if mode is not None and keep_memory is not None:
+        raise InvalidArgumentException("pass mode or keep_memory, not both")
+    if mode is None and keep_memory is not None:
+        mode = "full" if keep_memory else "filesystem"
+    if mode not in (None, "full", "filesystem"):
+        raise InvalidArgumentException(f'mode must be "full" or "filesystem"; got {mode!r}')
+    return {"mode": mode} if mode else {}
+
+
 def _check_id(sandbox_id: str) -> None:
     if not _SANDBOX_ID.match(sandbox_id):
         raise InvalidArgumentException(f'"{sandbox_id}" is not a Gregale sandbox ID')
@@ -656,12 +667,17 @@ class Sandbox:
         except NotFoundException:
             return False
 
-    def _pause(self) -> bool:
+    def _pause(self, mode: Optional[str] = None, keep_memory: Optional[bool] = None) -> bool:
         """Pauses a persistent session: its memory and /workspace are kept and
         Sandbox.connect resumes it (ADR-20261122132055). Returns once it is
         paused; False when it already was. An ephemeral session cannot pause:
         it freezes on its own when idle.
+
+        mode="filesystem" keeps the files alone: it pauses faster, whatever
+        the session's memory, and its processes start again on resume.
+        keep_memory=False is E2B's older spelling of it.
         """
+        body = _pause_body(mode, keep_memory)
         view = self._conn.read()
         if view.get("kind") != "persistent":
             raise UnsupportedException(
@@ -670,7 +686,7 @@ class Sandbox:
             )
         if view.get("state") == "paused":
             return False
-        self._conn.control("POST", "/pause")
+        self._conn.control("POST", "/pause", json_body=body)
         deadline = time.monotonic() + self._conn.ready_timeout
         delay = 0.25
         while True:
@@ -688,9 +704,11 @@ class Sandbox:
             delay = min(delay * 2, 2.0)
 
     @staticmethod
-    def _pause_by_id(cls: Any, sandbox_id: str, **opts: Any) -> bool:
+    def _pause_by_id(
+        cls: Any, sandbox_id: str, mode: Optional[str] = None, keep_memory: Optional[bool] = None, **opts: Any
+    ) -> bool:
         _check_id(sandbox_id)
-        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause()
+        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause(mode, keep_memory)
 
     pause = _ClassOrInstance(_pause, _pause_by_id)
     beta_pause = _ClassOrInstance(_pause, _pause_by_id)

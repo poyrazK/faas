@@ -193,6 +193,20 @@ export type SandboxOpts = ConnectionOpts & {
   storageState?: Record<string, unknown> | string | Uint8Array;
 };
 
+/**
+ * How a pause keeps the session. mode 'full' (the default) keeps memory and
+ * files; 'filesystem' keeps the files alone, so processes start again on
+ * resume. keepMemory is E2B's older spelling; passing both is an error.
+ */
+export type PauseOpts = { mode?: 'full' | 'filesystem'; /** @deprecated Use mode. */ keepMemory?: boolean; signal?: AbortSignal };
+
+function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
+  if (opts.mode !== undefined && opts.keepMemory !== undefined) throw new InvalidArgumentError('pass mode or keepMemory, not both');
+  const mode = opts.mode ?? (opts.keepMemory === undefined ? undefined : opts.keepMemory ? 'full' : 'filesystem');
+  if (mode !== undefined && mode !== 'full' && mode !== 'filesystem') throw new InvalidArgumentError('mode must be "full" or "filesystem"');
+  return mode;
+}
+
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
@@ -485,11 +499,11 @@ export class Sandbox {
   }
 
   /** Pauses a persistent session by ID; false when it was already paused. */
-  static async betaPause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
-    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).betaPause();
+  static async betaPause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
+    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).pause(opts);
   }
 
-  static async pause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
+  static async pause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
     return await Sandbox.betaPause(sandboxId, opts);
   }
 
@@ -608,8 +622,12 @@ export class Sandbox {
    * Sandbox.connect resumes it (ADR-20261122132055). Resolves once it is
    * paused; false when it already was. An ephemeral session cannot pause:
    * it freezes on its own when idle.
+   *
+   * mode: 'filesystem' keeps the files alone: it pauses faster, whatever the
+   * session's memory, and its processes start again on resume.
    */
-  async pause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async pause(opts: PauseOpts = {}): Promise<boolean> {
+    const mode = pauseMode(opts);
     const view = await this.#conn.read({ signal: opts.signal });
     if (view.kind !== 'persistent') {
       throw new UnsupportedError(
@@ -618,7 +636,7 @@ export class Sandbox {
       );
     }
     if (view.state === 'paused') return false;
-    await this.#conn.control('POST', '/pause', { signal: opts.signal });
+    await this.#conn.control('POST', '/pause', { json: mode ? { mode } : {}, signal: opts.signal });
     const deadline = Date.now() + this.#conn.readyTimeoutMs;
     for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
       const now = await this.#conn.read({ signal: opts.signal });
@@ -631,7 +649,7 @@ export class Sandbox {
     }
   }
 
-  async betaPause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async betaPause(opts: PauseOpts = {}): Promise<boolean> {
     return await this.pause(opts);
   }
 

@@ -2044,6 +2044,22 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// ADR-20261225110748: whether each agent's schedules work, and the email about the last change; meterd is the only writer.
+type AgentScheduleHealth struct {
+	AgentID         pgtype.UUID
+	AccountID       pgtype.UUID
+	State           string
+	WorkflowNames   []string
+	ChangedAt       pgtype.Timestamptz
+	StoppedNoticeAt pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
+}
+
 type AgentTaskCharge struct {
 	HandoffID       pgtype.UUID
 	AccountID       pgtype.UUID
@@ -2470,6 +2486,7 @@ type AlertRule struct {
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
+	AgentName                       pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -9752,10 +9769,11 @@ type FlagEventName struct {
 }
 
 type FlagEventUsage struct {
-	AccountID pgtype.UUID
-	Month     pgtype.Date
-	Accepted  int64
-	Dropped   int64
+	AccountID         pgtype.UUID
+	Month             pgtype.Date
+	Accepted          int64
+	Dropped           int64
+	AcceptedAnonymous int64
 }
 
 type FlagExperiment struct {
@@ -22291,6 +22309,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -22800,9 +22820,11 @@ type SandboxSession struct {
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
 	IdentityName             pgtype.Text
-	Name                     pgtype.Text
-	ExpiringAt               pgtype.Timestamptz
-	ExpiringReason           pgtype.Text
+	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
+	PauseDiskOnly  bool
+	Name           pgtype.Text
+	ExpiringAt     pgtype.Timestamptz
+	ExpiringReason pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -22843,6 +22865,8 @@ type SandboxSessionCapture struct {
 	UploadedAt        pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
+	DiskOnly bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.
@@ -25103,6 +25127,7 @@ type WorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	UpdatedAt       pgtype.Timestamptz
 	LastAdmittedAt  pgtype.Timestamptz
+	ScheduleSince   pgtype.Timestamptz
 }
 
 type WorkflowScheduleOccurrence struct {

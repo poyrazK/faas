@@ -1249,8 +1249,12 @@ type Sandbox struct {
 	ResumeRequestedAt *time.Time `json:"resume_requested_at,omitempty"`
 	PausedAt          *time.Time `json:"paused_at,omitempty"`
 	Durability        string     `json:"durability,omitempty"`
-	ResumedCold       bool       `json:"resumed_cold,omitempty"`
-	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// PauseMode is what a paused session kept: "full" or "filesystem"
+	// (ADR-20261224185300). A filesystem pause whose guest could not sync
+	// keeps the memory too and says full.
+	PauseMode   string `json:"pause_mode,omitempty"`
+	ResumedCold bool   `json:"resumed_cold,omitempty"`
+	ForkedFrom  string `json:"forked_from,omitempty"`
 	// CheckpointID is the checkpoint the session started from
 	// (ADR-20261209094558 §1.4).
 	CheckpointID string `json:"checkpoint_id,omitempty"`

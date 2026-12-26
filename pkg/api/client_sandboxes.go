@@ -125,8 +125,13 @@ func (c *Client) PutSandboxPreviewPolicy(ctx context.Context, p SandboxPreviewPo
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
+	return c.PauseSandboxWith(ctx, id, PauseSandboxRequest{})
+}
+
+// PauseSandboxWith is PauseSandbox with a mode (ADR-20261224185300).
+func (c *Client) PauseSandboxWith(ctx context.Context, id string, req PauseSandboxRequest) (Sandbox, error) {
 	var out Sandbox
-	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/pause", struct{}{}, &out)
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/pause", req, &out)
 }
 
 // ResumeSandbox asks for a paused persistent session's resume.

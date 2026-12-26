@@ -60,7 +60,8 @@ type UpdateAnalyticsSettingsRequest struct {
 
 // IngestEvent is one event sent to POST /v1/events: a FlagEvent whose
 // customer is named by CustomerID or, instead, by the tenant's external
-// reference.
+// reference. A browser key may leave both out when Subject is set: an
+// anonymous visitor (ADR-20261220100138 §3).
 type IngestEvent struct {
 	FlagEvent
 	CustomerRef string `json:"customer_ref,omitempty"`
@@ -131,10 +132,11 @@ type AnalyticsIdentitiesResult struct {
 
 // AnalyticsExportEvent is one exported event (NDJSON line).
 type AnalyticsExportEvent struct {
-	ID          int64             `json:"id"`
-	Name        string            `json:"name"`
-	At          time.Time         `json:"at"`
-	CustomerID  string            `json:"customer_id"`
+	ID   int64     `json:"id"`
+	Name string    `json:"name"`
+	At   time.Time `json:"at"`
+	// CustomerID is left out for an anonymous visitor's event.
+	CustomerID  string            `json:"customer_id,omitempty"`
 	SubjectHash string            `json:"subject_hash,omitempty"`
 	Value       int64             `json:"value"`
 	Properties  map[string]string `json:"properties"`
