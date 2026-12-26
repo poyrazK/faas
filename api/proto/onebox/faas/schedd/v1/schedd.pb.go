@@ -7606,7 +7606,10 @@ type SandboxRunPersistGrant struct {
 	MaxBytes        int64                  `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	ExpiresAtUnixMs int64                  `protobuf:"varint,5,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
 	// refusal is an RFC 7807 problem as JSON.
-	Refusal       []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// seal_recipient is the public age key a recording segment is encrypted
+	// to (ADR-20261201081510 amendment 1); empty stores it as it is.
+	SealRecipient string `protobuf:"bytes,7,opt,name=seal_recipient,json=sealRecipient,proto3" json:"seal_recipient,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7683,6 +7686,13 @@ func (x *SandboxRunPersistGrant) GetRefusal() []byte {
 	return nil
 }
 
+func (x *SandboxRunPersistGrant) GetSealRecipient() string {
+	if x != nil {
+		return x.SealRecipient
+	}
+	return ""
+}
+
 type SandboxRunPersistDone struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	RequestId  string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -7694,6 +7704,8 @@ type SandboxRunPersistDone struct {
 	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
 	// Present for workspace captures that measured the unpacked size.
 	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
+	// sealed says the segment was encrypted to the grant's seal_recipient.
+	Sealed        bool `protobuf:"varint,8,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7775,6 +7787,13 @@ func (x *SandboxRunPersistDone) GetUnpackedBytes() int64 {
 		return *x.UnpackedBytes
 	}
 	return 0
+}
+
+func (x *SandboxRunPersistDone) GetSealed() bool {
+	if x != nil {
+		return x.Sealed
+	}
+	return false
 }
 
 type SandboxRunPersistRecorded struct {
@@ -14078,7 +14097,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06end_ms\x18\x03 \x01(\x03R\x05endMs\x12\x16\n" +
 	"\x06frames\x18\x04 \x01(\x05R\x06frames\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\x12\x1c\n" +
-	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\xdd\x01\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\x84\x02\n" +
 	"\x16SandboxRunPersistGrant\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -14088,7 +14107,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\x12%\n" +
+	"\x0eseal_recipient\x18\a \x01(\tR\rsealRecipient\"\x93\x02\n" +
 	"\x15SandboxRunPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -14099,7 +14119,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
 	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
-	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01\x12\x16\n" +
+	"\x06sealed\x18\b \x01(\bR\x06sealedB\x11\n" +
 	"\x0f_unpacked_bytes\"V\n" +
 	"\x19SandboxRunPersistRecorded\x12\x1d\n" +
 	"\n" +
