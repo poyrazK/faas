@@ -192,7 +192,9 @@ func TestDebugger(t *testing.T) {
 			rows, _ := field(doc, "regressions").([]any)
 			for _, r := range rows {
 				if str(r, "deployment_id") == slow && str(r, "route") == "GET /" && str(r, "kind") == "latency" {
-					return str(r, "state") == "active" && num(r, "factor") >= 1.2, compact(r)
+					// The factor is a decimal string, e.g. "41.00".
+					factor, _ := strconv.ParseFloat(str(r, "regression_factor"), 64)
+					return str(r, "state") == "active" && factor >= 1.2, compact(r)
 				}
 			}
 			return false, compact(rows)

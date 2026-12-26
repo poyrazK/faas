@@ -422,6 +422,7 @@ jobs:
           python3 scripts/ci/trim_go_cache_test.py
           python3 scripts/ci/draft_pr_ci_test.py
           python3 scripts/ci/boot_contract_needed_test.py
+          python3 scripts/ci/release_runtime_inputs_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
