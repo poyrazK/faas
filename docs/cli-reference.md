@@ -7844,6 +7844,67 @@ Remove the account&#39;s sandbox IP allowlist
 
 `gregale sandbox preview policy clear`
 
+### sandbox telemetry
+
+Send sandbox metrics and events to your OpenTelemetry endpoint
+
+#### sandbox telemetry list
+
+List destinations, their last delivery and error
+
+`gregale sandbox telemetry list`
+
+#### sandbox telemetry create
+
+Add an OTLP/HTTP endpoint
+
+`gregale sandbox telemetry create [--endpoint <URL>] [--headers-file <FILE>] [--signal <SIGNAL>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | the https base URL of an OTLP/HTTP receiver; /v1/metrics and /v1/logs are appended |  |
+| `--headers-file <FILE>` | a file of request headers, one &#34;Name: value&#34; per line, or - for stdin |  |
+| `--signal <SIGNAL>` | what to send: metrics or logs (repeatable; default both) |  |
+
+Examples:
+
+```sh
+gregale sandbox telemetry add grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt
+gregale sandbox telemetry add collector --endpoint https://otel.example.com --signal metrics
+```
+
+Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.
+
+Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted.
+
+#### sandbox telemetry update
+
+Change, pause or resume a destination
+
+`gregale sandbox telemetry update [--endpoint <URL>] [--headers-file <FILE>] [--no-headers] [--signal <SIGNAL>] [--enable] [--disable] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | the new https base URL; give the headers again with it |  |
+| `--headers-file <FILE>` | replace every header from a file of &#34;Name: value&#34; lines, or - for stdin |  |
+| `--no-headers` | remove every header |  |
+| `--signal <SIGNAL>` | replace what is sent: metrics or logs (repeatable) |  |
+| `--enable` | send again |  |
+| `--disable` | stop sending and drop what is waiting |  |
+
+Examples:
+
+```sh
+gregale sandbox telemetry update grafana --headers-file - < headers.txt
+gregale sandbox telemetry update grafana --disable
+```
+
+#### sandbox telemetry delete
+
+Delete a destination and what is waiting for it
+
+`gregale sandbox telemetry delete <name>`
+
 ### sandbox sdk
 
 List or download the sandbox SDK packages (E2B clients, adapters)
