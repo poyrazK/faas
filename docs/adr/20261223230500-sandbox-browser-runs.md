@@ -76,9 +76,16 @@ call the turn's later calls are not run, as on a desktop.
 
 ### 3. Signing in, and risky steps
 
-- A run uses the session's own profile (`profile` at create). It has no typed
-  credentials.
-- At a sign-in, a code, a CAPTCHA or card details the model calls
+- A run uses the session's own profile (`browser_profile` at create), and the
+  typed credentials the caller put on the session (`use: "type"`,
+  ADR-20261202083459 amendment 2). `POST /v1/browser-runs` takes them as
+  `credentials` and no other kind. The model gets each one's name and sites
+  and `type_secret`, never a value: by ref in `text`, and into the focused
+  field (the selector `:focus`) in `screenshots`, where it clicks the field
+  first. vmmd and the guest apply every rule of the action, so a credential
+  goes only into pages of its own sites. Without `FAAS_SANDBOX_BROWSER_TYPE_SECRET`
+  a run gets none.
+- At any other sign-in, a code, a CAPTCHA or card details the model calls
   `request_help`; the run goes to `waiting_for_person` and the account holder
   is notified as ADR-20261202083459 amendment 1 does. Its reasons add
   `payment`. A run waits for each request to be answered, so every request
@@ -118,7 +125,8 @@ with `sandbox_desktop_run_active`. Reads of the capture stay open.
 `POST /v1/browser-runs` takes a run's body, a required `start_url` and the
 session fields a run needs, named as on `POST /v1/sandboxes`:
 `browser_profile`, `network` (mode `web`), `device`, `locale`, `timezone`,
-`request_rules`, `block_resource_types`, `record`, `lifetime_s` and `labels`.
+`request_rules`, `block_resource_types`, `record`, `lifetime_s`, `labels` and
+`credentials` (§3).
 apid creates the session and the run in one transaction, so a run past the
 plan's cap leaves no session. The model is told to start at `start_url`.
 
