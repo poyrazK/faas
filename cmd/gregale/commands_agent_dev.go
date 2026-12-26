@@ -327,6 +327,16 @@ type agentRunEventData struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	Cached         bool   `json:"cached"`
+	Thread         string `json:"thread"`
+	ToolCalls      []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"tool_calls"`
+	ToolResults []struct {
+		ID    string `json:"id"`
+		Error bool   `json:"error"`
+	} `json:"tool_results"`
 }
 
 func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
@@ -357,6 +367,12 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 		line = "read untrusted content through " + d.Tool
 	case api.AgentRunEventModelCall:
 		line = fmt.Sprintf("model %s %s: %d in, %d out, %s", d.Model, d.Outcome, d.InputTokens, d.OutputTokens, financialMoney(d.CostMillicents))
+		if d.DurationMS > 0 {
+			line += fmt.Sprintf(" (%d ms)", d.DurationMS)
+		}
+		if d.Cached {
+			line += ", from the response cache"
+		}
 	default:
 		line = strings.ReplaceAll(e.Type, "_", " ")
 	}

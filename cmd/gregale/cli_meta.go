@@ -7556,7 +7556,7 @@ var cliCommands = []cliCommand{
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent run get run_0123"}},
 				{Name: "trace", Short: "Show each step of a run: model calls, tool calls, approvals and state changes", Positionals: []string{"<run-id>"},
-					Notes: []string{"It lists tool calls that go through Gregale. What the agent's harness ran inside its own machine is only in the recorded content.",
+					Notes: []string{"A harness tool is one the agent ran inside its own machine, such as a shell command. Its time is an upper bound, and what it did is only in the recorded content.",
 						"--content needs an agent version with record_content; content is deleted after 7 days. It can hold your users' data."},
 					Flags: []cliFlag{
 						{Name: "follow", Short: "keep printing until the run ends", Bool: true},

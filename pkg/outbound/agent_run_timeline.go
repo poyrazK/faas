@@ -44,6 +44,19 @@ type modelCallEvent struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	// The rest is ADR-20261222121500 amendment 2. The event is written when
+	// the call ends, so it started DurationMillis earlier.
+	DurationMillis    int64 `json:"duration_ms,omitempty"`
+	FirstByteMillis   int64 `json:"first_byte_ms,omitempty"`
+	CachedInputTokens int64 `json:"cached_input_tokens,omitempty"`
+	// Cached: Gregale's response cache answered, and no provider was called.
+	Cached bool `json:"cached,omitempty"`
+	// Thread tells the conversations of one run apart, such as a subagent's.
+	Thread string `json:"thread,omitempty"`
+	// ToolCalls are the tools the answer called, and ToolResults the results
+	// this call sent back, by the same IDs.
+	ToolCalls   []runToolCall   `json:"tool_calls,omitempty"`
+	ToolResults []runToolResult `json:"tool_results,omitempty"`
 }
 
 // How a tool call ended, as tool_finished reports it.
@@ -106,18 +119,25 @@ func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, 
 }
 
 // noteModelCall records a run's settled model call at the cost its spend cap
-// was charged. capture is nil unless the run's version records content.
-func (h *Handler) noteModelCall(ctx context.Context, integration Integration, usage AIUsage, outcome AIUsageOutcome, cost int64,
-	capture *runModelCapture) {
+// was charged. The call's content is kept only when the run's version records
+// it. cached: the response cache answered.
+func (h *Handler) noteModelCall(ctx context.Context, integration Integration, started time.Time, settled settledAIUsage, cost int64, cached bool) {
 	run, ok := relayAgentRunFromContext(ctx)
 	if !ok {
 		return
 	}
+	usage := settled.usage
 	// The provider names the model, so the name is bounded and made storable.
 	model := strings.ReplaceAll(strings.ToValidUTF8(usage.Model, ""), "\x00", "")
-	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, modelCallEvent{Provider: string(integration.AIProvider),
-		Model: safetext.Truncate(model, runEventModelMax), Outcome: string(outcome),
-		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0)}, capture.content())
+	event := modelCallEvent{Provider: string(integration.AIProvider), Model: safetext.Truncate(model, runEventModelMax),
+		Outcome: string(settled.outcome), InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0),
+		FirstByteMillis: settled.timeToFirstByte.Milliseconds(), CachedInputTokens: usage.CachedInputTokens, Cached: cached,
+		ToolCalls: settled.runToolCalls}
+	if !started.IsZero() {
+		event.DurationMillis = max(time.Since(started).Milliseconds(), 0)
+	}
+	event.Thread, event.ToolResults = runRequestSteps(run.RunID, settled.runRequest)
+	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, event, settled.runCapture.content())
 }
 
 // AppendRunEvent adds one event to the run's timeline; a full timeline counts

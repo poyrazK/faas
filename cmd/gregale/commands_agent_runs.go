@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -210,7 +211,7 @@ func cmdAgentRunTrace(args []string) int {
 // readAgentRunTrace reads the timeline into trace, printing each event as it
 // arrives unless the output is JSON. With follow it goes on until the run ends.
 func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, content bool, trace *agentRunTrace) error {
-	after := int64(0)
+	after, steps := int64(0), agentRunSteps{}
 	for {
 		page, err := client.ListAgentRunEvents(ctx, id, after)
 		if err != nil {
@@ -219,6 +220,7 @@ func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, c
 		for _, e := range page.Items {
 			trace.Events = append(trace.Events, e)
 			if !jsonOutput {
+				steps.print(osStdout, e)
 				printAgentRunEvent(osStdout, id, e)
 			}
 			if content && e.HasContent {
@@ -242,6 +244,44 @@ func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, c
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(agentRunTracePoll):
+		}
+	}
+}
+
+// agentRunSteps finds the tools a harness ran inside its own machine: a model
+// call names them, and a later one returns their results by the same IDs.
+type agentRunSteps map[string]agentRunStep
+
+type agentRunStep struct {
+	name     string
+	calledAt time.Time
+}
+
+// print shows the tools whose results a model call sends back. Each ran
+// between the answer that called it and this call, so its time is an upper
+// bound: tools of one answer can run one after another.
+func (s agentRunSteps) print(w io.Writer, e api.AgentRunEvent) {
+	var d agentRunEventData
+	if e.Type != api.AgentRunEventModelCall || json.Unmarshal(e.Data, &d) != nil {
+		return
+	}
+	sentAt := e.At.Add(-time.Duration(d.DurationMS) * time.Millisecond)
+	for _, result := range d.ToolResults {
+		step, found := s[result.ID]
+		if !found {
+			continue // called before the timeline's first page, or already shown
+		}
+		delete(s, result.ID)
+		status := "ran"
+		if result.Error {
+			status = "failed"
+		}
+		line := fmt.Sprintf("harness tool %s %s (at most %d ms)", step.name, status, max(sentAt.Sub(step.calledAt).Milliseconds(), 0))
+		_, _ = fmt.Fprintf(w, "%s  %s\n", sentAt.Local().Format("15:04:05"), terminalSafe(terminalSafeLine(line, 200)))
+	}
+	for _, call := range d.ToolCalls {
+		if call.ID != "" {
+			s[call.ID] = agentRunStep{name: call.Name, calledAt: e.At}
 		}
 	}
 }

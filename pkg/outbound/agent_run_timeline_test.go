@@ -136,8 +136,8 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	// Every type the gateway writes passes the table's CHECK.
 	h := &Handler{AgentRunSpend: a}
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
-	h.noteModelCall(withRelayPrincipal(ctx, relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
-		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12, nil)
+	h.noteModelCall(withRelayPrincipal(ctx, relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"}, time.Now(),
+		settledAIUsage{usage: AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, outcome: AIUsageOutcomeKnown}, 12, false)
 	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
 		api.AgentRunEventApprovalRequested, api.AgentRunEventApprovalClosed, api.AgentRunEventTainted}
 	for _, eventType := range types {

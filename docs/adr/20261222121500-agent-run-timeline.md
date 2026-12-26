@@ -126,3 +126,37 @@ before it is recorded, so a secret is seen whole.
 
 Rejected: recording on every run with an opt-out (content can hold a customer's
 personal data), and content inside the event (a follower would receive it all).
+
+## Amendment 2 (2026-12-26): a model call names the tools around it
+
+The timeline showed the tool calls that go through Gregale. A harness runs most
+of its tools, such as shell commands and file edits, inside the run's own
+machine, so the trace of a coding agent was mostly gaps.
+
+1. **The gateway reads the harness's tools from the model calls.** An answer
+   names each tool call with an ID, and the harness's next request returns the
+   result under that ID. `model_call` events carry both: `tool_calls` (`id`,
+   `name`) and `tool_results` (`id`, `error`). A reader links them, so the
+   timeline is a tree without a parent column, any outboundd replica can write
+   any event, and the guest does not change.
+2. **More about the call itself:** `duration_ms`, `first_byte_ms`,
+   `cached_input_tokens`, and `thread`, which tells a run's conversations apart.
+   It is a digest of the conversation's first user message, salted with the run.
+3. **An answer from Gregale's response cache is a `model_call` too**, with
+   `cached` and no tokens or cost. This replaces the consequence noted in
+   amendment 1. The run's `usage` still counts provider calls only.
+4. **Still metadata.** Arguments and results stay in recorded content. A tool's
+   name is kept, as the AI request log already does.
+
+Limits: 16 calls and 16 results per event (`OutboundAIToolCallsPerResponseMax`),
+IDs of 48 bytes, so an event stays under 4 KiB. A tool's time is an upper bound,
+because the gateway sees only the model calls around it. The Chat, Responses and
+Gemini formats do not mark a failed tool. A request too large to buffer has no
+results or thread.
+
+No migration: `data` has no fixed fields, and readers ignore those they do not
+know. outboundd alone writes them.
+
+Rejected: events from guest-init (it sees processes, not the harness's tools,
+and would need a release of every node), and hooks inside each harness (they
+differ, and an image of the customer's own has none).

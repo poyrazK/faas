@@ -36,11 +36,13 @@ func serveAgentRuns(t *testing.T) map[string]int {
 				out = api.AgentRunEventList{NextAfter: 2, Items: []api.AgentRunEvent{
 					{Seq: 1, Type: api.AgentRunEventState, At: at, Data: json.RawMessage(`{"state":"queued"}`)},
 					{Seq: 2, Type: api.AgentRunEventModelCall, At: at, HasContent: true,
-						Data: json.RawMessage(`{"model":"claude","outcome":"ok","input_tokens":10,"output_tokens":5,"cost_millicents":150000}`)}}}
+						Data: json.RawMessage(`{"model":"claude","outcome":"ok","input_tokens":10,"output_tokens":5,"cost_millicents":150000,"duration_ms":900,"tool_calls":[{"id":"t1","name":"Bash"},{"id":"t2","name":"Edit"}]}`)}}}
 			} else {
-				out = api.AgentRunEventList{NextAfter: 4, Finished: true, Dropped: 7, Items: []api.AgentRunEvent{
+				out = api.AgentRunEventList{NextAfter: 6, Finished: true, Dropped: 7, Items: []api.AgentRunEvent{
 					{Seq: 3, Type: api.AgentRunEventToolFinished, At: at, HasContent: true, Data: json.RawMessage(`{"tool":"web_fetch","status":"ok","duration_ms":12}`)},
-					{Seq: 4, Type: api.AgentRunEventState, At: finished, Data: json.RawMessage(`{"state":"failed"}`)}}}
+					{Seq: 5, Type: api.AgentRunEventModelCall, At: at.Add(5 * time.Second),
+						Data: json.RawMessage(`{"model":"claude","outcome":"ok","cached":true,"duration_ms":1000,"tool_results":[{"id":"t1"},{"id":"t2","error":true},{"id":"unknown"}]}`)},
+					{Seq: 6, Type: api.AgentRunEventState, At: finished, Data: json.RawMessage(`{"state":"failed"}`)}}}
 			}
 		case "/v1/agent-runs/run-1/events/2/content":
 			out = api.AgentRunEventContent{Seq: 2, Type: api.AgentRunEventModelCall, Output: &answer, OutputTruncated: true}
@@ -84,7 +86,7 @@ func TestAgentRunReads(t *testing.T) {
 		{name: "get", args: []string{"agent", "run", "get", "run-1"},
 			want: []string{"triage version 3", "harness_failed exit 1", "USD 1.50 of USD 10.00", "agent run trace run-1"}, not: []string{"\x1b"}},
 		{name: "trace reads every page", args: []string{"agent", "run", "trace", "run-1"},
-			want:     []string{"queued", "model claude ok: 10 in, 5 out, USD 1.50", "tool web_fetch ok (12 ms)", "7 event(s) are missing", "harness_failed"},
+			want:     []string{"queued", "model claude ok: 10 in, 5 out, USD 1.50 (900 ms)", "harness tool Bash ran (at most 4000 ms)", "harness tool Edit failed", "from the response cache", "tool web_fetch ok (12 ms)", "7 event(s) are missing", "harness_failed"},
 			not:      []string{"I will search", "has not ended"},
 			requests: []string{"/v1/agent-runs/run-1/events?limit=100&after=0", "/v1/agent-runs/run-1/events?limit=100&after=2"}},
 		{name: "trace with content", args: []string{"agent", "run", "trace", "run-1", "--content"},
@@ -130,7 +132,7 @@ func TestAgentRunTraceJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &trace); code != 0 || err != nil {
 		t.Fatalf("exit %d, %v:\n%s", code, err, out)
 	}
-	if trace.Run.ID != "run-1" || len(trace.Events) != 4 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
+	if trace.Run.ID != "run-1" || len(trace.Events) != 5 || trace.Dropped != 7 || !trace.Finished || len(trace.Contents) != 1 || trace.Contents[2].Output == nil {
 		t.Fatalf("trace = %+v", trace)
 	}
 }

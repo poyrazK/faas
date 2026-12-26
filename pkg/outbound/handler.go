@@ -1186,6 +1186,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		responseCheck = &aiResponseCheck{}
 	}
 	if aiObserver := observeAIResponse(integration, r, resp, cacheHit, aiReq, aiPlan); aiObserver != nil {
+		if _, isRun := relayAgentRunFromContext(ctx); isRun && aiReq != nil {
+			aiObserver.runRequest = aiReq.body
+		}
 		if agentRunGrant.RecordContent {
 			aiObserver.runCapture = newRunModelCapture(aiReq, resp.Header.Get("Content-Type"))
 		}
