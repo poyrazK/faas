@@ -363,3 +363,36 @@ func TestSandboxNamedVolumeStaleResumeNeedsTheOwner(t *testing.T) {
 	}
 	<-done
 }
+
+// A session whose VM ended is paused when it has a workspace volume, and
+// keeps the lease of the named volumes it writes for its resume
+// (ADR-20261116191801 amendment "headroom scales with RAM").
+func TestSandboxNamedVolumeLeaseOutlivesALostVM(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	vol, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: agentstore.SandboxPersistent,
+		Preset: "codex", RAMMB: 2048, VCPU: 2, VolumeGB: 10, NetworkMode: "registries", IdleTimeoutSec: 600,
+		ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 10,
+		Volumes: []agentstore.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agentstore.SandboxVolumeRW}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "vm-ended"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	if found := <-holdSandbox(t, sbx); !found {
+		t.Fatal("nothing was claimed")
+	}
+	if got := sandboxState(t, store, sb.ID); got.State != agentstore.SandboxPaused {
+		t.Fatalf("after the VM ended = %s %q, want paused", got.State, got.OutcomeCode)
+	}
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := store.SandboxNamedVolume(ctx, account, vol.ID); v.WriterSessionID != sb.ID || v.LatestVersion == nil {
+		t.Fatalf("the paused writer's volume = %+v", v)
+	}
+}

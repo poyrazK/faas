@@ -148,7 +148,7 @@ Cron limits: Free 1/app 1/acct, at most hourly (`CronMaxRunsPerHour`, ADR-202611
 
 - cgroups v2 only; host `unprivileged_userns_clone=0`; nothing runs as root except vmmd.
 - Every VM via jailer: unique uid/gid (20000–29999), chroot, seccomp, cgroup scope
-  `memory.max = plan + 8 MB + 24 MB VMM headroom` (`api.AppVMMemoryMaxMB`, ADR-20261116191801;
+  `memory.max = plan + 8 MB + VMM headroom (RAM/32, at least 24 MB)` (`api.AppVMMemoryMaxMB`, ADR-20261116191801;
   admission and billing stay at plan + 8 MB).
 - Tenant egress: deny 25/465/587, deny RFC1918 + link-local + metadata ranges.
 - No shared host directories with guests — block devices only. virtio-rng always attached.

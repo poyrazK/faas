@@ -27,18 +27,18 @@ func TestVMMemoryHighSitsBelowMaxAndWidensWithSnapshots(t *testing.T) {
 		}
 		return strings.TrimSpace(string(body))
 	}
-	ordinaryHigh := itoa((api.AppVMMemoryMaxMB(l.MemoryMaxMiB) - vmMemoryHighGapMB) << 20)
+	ordinaryHigh := itoa(api.BillableRAMMB(l.MemoryMaxMiB) << 20)
 	if err := setVMMemoryHigh(l); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("memory.high"); got != ordinaryHigh {
-		t.Fatalf("memory.high = %s, want %s (memory.max less %d MB)", got, ordinaryHigh, vmMemoryHighGapMB)
+		t.Fatalf("memory.high = %s, want %s, the billed RAM", got, ordinaryHigh)
 	}
 	restore, err := widenSnapshotMemoryCgroup(l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := read("memory.high"), itoa((api.SnapshotMemoryMaxMB(l.MemoryMaxMiB)-vmMemoryHighGapMB)<<20); got != want {
+	if got, want := read("memory.high"), itoa((api.SnapshotMemoryMaxMB(l.MemoryMaxMiB)-api.AppVMHeadroomMB(l.MemoryMaxMiB))<<20); got != want {
 		t.Fatalf("widened memory.high = %s, want %s: a capture would be throttled", got, want)
 	}
 	if err := restore(); err != nil {
