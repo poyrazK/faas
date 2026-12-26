@@ -7008,6 +7008,7 @@ type DataUpstreamProbe struct {
 	Ok               bool
 	ErrorClass       pgtype.Text
 	ProbeNode        pgtype.Text
+	Port             pgtype.Int4
 }
 
 type DataUpstreamProbesDefault struct {
@@ -7020,6 +7021,7 @@ type DataUpstreamProbesDefault struct {
 	Ok               bool
 	ErrorClass       pgtype.Text
 	ProbeNode        pgtype.Text
+	Port             pgtype.Int4
 }
 
 type DatabaseNode struct {
