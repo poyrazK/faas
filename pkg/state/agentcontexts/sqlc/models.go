@@ -101,6 +101,25 @@ type AgentContextDigestKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentContextEmbedding struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Sha256        string
+	AccountID     pgtype.UUID
+	Query         string
+	State         string
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ErrorCode     string
+	Dimensions    int32
+	Lines         []int32
+	Vectors       []byte
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+}
+
 type AgentContextEvaluation struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
@@ -287,6 +306,15 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSemanticSearch struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type AgentContextSuite struct {

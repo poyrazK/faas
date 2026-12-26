@@ -924,3 +924,66 @@ SELECT r.id, CASE a.state WHEN 'succeeded' THEN 'success' WHEN 'cancelled' THEN 
    AND NOT EXISTS (SELECT 1 FROM agent_context_run_outcomes o WHERE o.run_id = r.id)
  ORDER BY r.last_at LIMIT @lim
 ON CONFLICT (run_id) DO NOTHING;
+
+-- ADR-20261218233807 amendment 13: search by meaning.
+
+-- name: EmbeddingIntegration :one
+SELECT coalesce(ai_provider, '')::text AS provider FROM outbound_integrations WHERE id = @id AND account_id = @account_id;
+
+-- name: PutSemanticSearch :exec
+INSERT INTO agent_context_semantic_search (package_id, account_id, integration_id, model)
+VALUES (@package_id, @account_id, @integration_id, @model)
+ON CONFLICT (package_id) DO UPDATE SET integration_id = excluded.integration_id, model = excluded.model, updated_at = now();
+
+-- name: GetSemanticSearch :one
+SELECT * FROM agent_context_semantic_search WHERE package_id = @package_id;
+
+-- name: SemanticSearchByName :one
+SELECT s.* FROM agent_context_semantic_search s JOIN agent_context_packages p ON p.id = s.package_id
+WHERE p.account_id = @account_id AND p.name = @name;
+
+-- name: DeleteSemanticSearch :execrows
+DELETE FROM agent_context_semantic_search WHERE package_id = @package_id;
+
+-- name: RequestEmbeddings :execrows
+-- Asks for texts that have no vector, again for one that failed long enough
+-- ago, and notes once a day that a vector is still used. ON CONFLICT locks
+-- every row it meets, so rows that need nothing are left out first: a search
+-- waits for no other, nor for the worker. The rest are locked in the order
+-- the worker uses.
+INSERT INTO agent_context_embeddings AS e (integration_id, model, kind, sha256, account_id, query)
+SELECT @integration_id, @model, @kind, w.sha, @account_id, @query FROM unnest(@shas::text[]) AS w(sha)
+WHERE NOT EXISTS (
+  SELECT 1 FROM agent_context_embeddings k
+  WHERE k.integration_id = @integration_id AND k.model = @model AND k.kind = @kind AND k.sha256 = w.sha
+    AND NOT (k.state = 'failed' AND k.updated_at < now() - make_interval(secs => @retry_seconds::int))
+    AND NOT (k.state = 'done' AND k.used_at < now() - interval '1 day'))
+ORDER BY w.sha
+ON CONFLICT (integration_id, model, kind, sha256) DO UPDATE SET used_at = now(),
+  state = CASE WHEN e.state = 'failed' THEN 'pending' ELSE e.state END,
+  attempts = CASE WHEN e.state = 'failed' THEN 0 ELSE e.attempts END,
+  updated_at = CASE WHEN e.state = 'failed' THEN now() ELSE e.updated_at END
+WHERE (e.state = 'failed' AND e.updated_at < now() - make_interval(secs => @retry_seconds::int))
+   OR (e.state = 'done' AND e.used_at < now() - interval '1 day');
+
+-- name: NotifyEmbedding :exec
+SELECT pg_notify('agent_context_embedding', @kind::text);
+
+-- name: EmbeddingStates :many
+SELECT sha256, state, error_code FROM agent_context_embeddings
+WHERE integration_id = @integration_id AND model = @model AND kind = @kind AND sha256 = ANY(@shas::text[]);
+
+-- name: FileVectors :many
+SELECT sha256, dimensions, lines, vectors FROM agent_context_embeddings
+WHERE integration_id = @integration_id AND model = @model AND kind = 'file' AND state = 'done' AND sha256 = ANY(@shas::text[]);
+
+-- name: QueryVector :one
+SELECT state, vectors FROM agent_context_embeddings
+WHERE integration_id = @integration_id AND model = @model AND kind = 'query' AND sha256 = @sha256;
+
+-- name: SweepEmbeddings :execrows
+DELETE FROM agent_context_embeddings e USING (
+  SELECT integration_id, model, kind, sha256 FROM agent_context_embeddings
+  WHERE used_at < CASE kind WHEN 'query' THEN @query_cutoff::timestamptz ELSE @file_cutoff::timestamptz END
+  ORDER BY used_at LIMIT @batch FOR UPDATE SKIP LOCKED) old
+WHERE e.integration_id = old.integration_id AND e.model = old.model AND e.kind = old.kind AND e.sha256 = old.sha256;

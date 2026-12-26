@@ -40578,6 +40578,47 @@ COMMENT ON TABLE public.agent_context_digest_keys IS 'ADR-20261218233807 §5 per
 
 
 --
+-- Name: agent_context_embeddings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_embeddings (
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    kind text NOT NULL,
+    sha256 text NOT NULL,
+    account_id uuid NOT NULL,
+    query text DEFAULT ''::text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    error_code text DEFAULT ''::text NOT NULL,
+    dimensions integer DEFAULT 0 NOT NULL,
+    lines integer[] DEFAULT '{}'::integer[] NOT NULL,
+    vectors bytea DEFAULT '\x'::bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    used_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_embeddings_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_context_embeddings_check CHECK (((state <> 'done'::text) OR (query = ''::text))),
+    CONSTRAINT agent_context_embeddings_dimensions_check CHECK ((dimensions >= 0)),
+    CONSTRAINT agent_context_embeddings_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_embeddings_kind_check CHECK ((kind = ANY (ARRAY['file'::text, 'query'::text]))),
+    CONSTRAINT agent_context_embeddings_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 128))),
+    CONSTRAINT agent_context_embeddings_query_check CHECK ((octet_length(query) <= 1024)),
+    CONSTRAINT agent_context_embeddings_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_embeddings_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT agent_context_embeddings_vectors_check CHECK ((octet_length(vectors) <= 33554432))
+);
+
+
+--
+-- Name: TABLE agent_context_embeddings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_embeddings IS 'ADR-20261218233807 amendment 13: vectors of context file chunks and search queries, one signed byte per dimension; lines holds each chunk''s first and last line. apid requests, outboundd fills.';
+
+
+--
 -- Name: agent_context_evaluation_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -40961,6 +41002,21 @@ CREATE TABLE public.agent_context_runs (
     CONSTRAINT agent_context_runs_run_key_check CHECK ((run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text)),
     CONSTRAINT agent_context_runs_source_check CHECK ((source = ANY (ARRAY['header'::text, 'agent_run'::text, 'execution'::text]))),
     CONSTRAINT agent_context_runs_turn_count_check CHECK ((turn_count >= 0))
+);
+
+
+--
+-- Name: agent_context_semantic_search; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_semantic_search (
+    package_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_semantic_search_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 128)))
 );
 
 
@@ -86511,6 +86567,14 @@ ALTER TABLE ONLY public.agent_context_digest_keys
 
 
 --
+-- Name: agent_context_embeddings agent_context_embeddings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_pkey PRIMARY KEY (integration_id, model, kind, sha256);
+
+
+--
 -- Name: agent_context_evaluation_items agent_context_evaluation_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86636,6 +86700,14 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_pkey PRIMARY KEY (package_id);
 
 
 --
@@ -106656,6 +106728,27 @@ CREATE INDEX agent_context_canaries_package_idx ON public.agent_context_canaries
 
 
 --
+-- Name: agent_context_embeddings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_account_idx ON public.agent_context_embeddings USING btree (account_id);
+
+
+--
+-- Name: agent_context_embeddings_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_pending_idx ON public.agent_context_embeddings USING btree (kind, attempts, updated_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_context_embeddings_used_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_embeddings_used_idx ON public.agent_context_embeddings USING btree (used_at);
+
+
+--
 -- Name: agent_context_evaluations_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106772,6 +106865,20 @@ CREATE INDEX agent_context_runs_resolution_idx ON public.agent_context_runs USIN
 --
 
 CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btree (last_at);
+
+
+--
+-- Name: agent_context_semantic_search_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_semantic_search_account_idx ON public.agent_context_semantic_search USING btree (account_id);
+
+
+--
+-- Name: agent_context_semantic_search_integration_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_semantic_search_integration_idx ON public.agent_context_semantic_search USING btree (integration_id);
 
 
 --
@@ -133168,6 +133275,22 @@ ALTER TABLE ONLY public.agent_context_digest_keys
 
 
 --
+-- Name: agent_context_embeddings agent_context_embeddings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_embeddings agent_context_embeddings_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_embeddings
+    ADD CONSTRAINT agent_context_embeddings_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_evaluation_items agent_context_evaluation_items_evaluation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -133325,6 +133448,30 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_semantic_search agent_context_semantic_search_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_semantic_search
+    ADD CONSTRAINT agent_context_semantic_search_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --

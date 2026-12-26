@@ -597,6 +597,26 @@ type AgentContextDigestKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261218233807 amendment 13: vectors of context file chunks and search queries, one signed byte per dimension; lines holds each chunk's first and last line. apid requests, outboundd fills.
+type AgentContextEmbedding struct {
+	IntegrationID pgtype.UUID
+	Model         string
+	Kind          string
+	Sha256        string
+	AccountID     pgtype.UUID
+	Query         string
+	State         string
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ErrorCode     string
+	Dimensions    int32
+	Lines         []int32
+	Vectors       []byte
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	UsedAt        pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.
 type AgentContextEvaluation struct {
 	ID                 pgtype.UUID
@@ -788,6 +808,15 @@ type AgentContextRunOutcome struct {
 	Score      pgtype.Float8
 	Note       string
 	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextSemanticSearch struct {
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.

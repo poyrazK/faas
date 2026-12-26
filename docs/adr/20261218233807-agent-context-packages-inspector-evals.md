@@ -454,6 +454,19 @@ The owner asked on 2026-12-23 for the four steps that make packages easy to star
 - **Gregale's own use.** Gregale's agents run on packages through the same binding a customer uses, with no private path. The steps are in `docs/runbooks/AgentsDogfood.md`.
 - **Not in this amendment.** `refresh: push` of a code drive (ADR-20261027090019) is still stored and not acted on.
 
+## Amendment 13 (2026-12-26): search by meaning
+
+§2 chose keyword search without embeddings. An agent that asks for "money back" does not find a page that says "refund", and then records a need that the package already answers. The owner decided on 2026-12-25: a package opts in, the embeddings come from the customer's own AI integration, and keyword search stays the default and the fallback.
+
+- **Opt-in.** `PUT`, `GET` and `DELETE /v1/agent-context-packages/{name}/semantic-search` name an OpenAI or Gemini integration of the account and an embedding model. Turning it on sends the package's files, and every search of it, to that provider. Deleting the integration turns it off. The setting belongs to the package a search names, and covers the packages that one requires.
+- **Who does what.** apid writes the setting and asks for vectors in `agent_context_embeddings`. outboundd claims them, because only it may call a customer's integration, and calls it in process under the caller `context_search`, so caps, guardrails and accounting apply. `pg_notify` wakes it; its poll is the fallback. Files and queries have separate workers, so indexing never holds up a search. An account has at most one worker of each kind in an outboundd, so a provider that answers slowly holds up its own account only.
+- **Vectors.** A file is split at headings into chunks of about 1,500 bytes. A vector is kept as one signed byte per dimension, which is a quarter of the size and does not change the ranking noticeably. It is keyed by integration, model and the text's digest, so a new version embeds only its changed files, and packages share. Turning it on indexes the live version. Any other version is indexed when it is first searched.
+- **A search** finds keyword lines as before and the chunks nearest to the query, and merges both by reciprocal rank. Similarities of different models are not comparable, so no threshold is applied. Instead a search adds at most the `AgentContextSearchSemanticHitsMax` 10 nearest chunks, and a hit carries its `similarity`. `mode: keyword` leaves meaning out. The answer's `mode` says how it ran, and `indexing` that some files had no vector yet.
+- **It never fails a search.** A query waits at most `AgentContextEmbedQueryWaitMS` for its vector. Without one, keywords answer.
+- **Privacy.** A query's text is removed once it is embedded; its digest and vector stay for 7 days after their last use, a file's vector for 30.
+- **Failures.** A text is tried three times, alone after the first, so one that a provider refuses does not hold back others. A failed call costs a try only of the texts in it: those embedded before are kept, and the rest wait. A failed file is asked for again after an hour or when the setting is written again.
+- **Not included.** Recording a need still searches by keyword (§6), because "answered by search" needs every term and a similarity cannot say that. There is no vector index in Postgres: at most 4 MiB of text is embedded per resolution, and apid compares all of it.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

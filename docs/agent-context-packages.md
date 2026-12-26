@@ -170,6 +170,28 @@ You can also skip step 1. Without `--path`, or for a directory with no
 
 This needs the Gregale GitHub App on the repository.
 
+## 6. Search by meaning
+
+An agent's search finds the words it asks for. "Money back" does not find a
+page that only says "refund". Turn on search by meaning and it does:
+
+```sh
+gregale agent package semantic enable shop --integration <integration-id> --model text-embedding-3-small
+gregale agent package semantic status shop
+```
+
+- It uses your own OpenAI or Gemini [AI integration](ai-gateway.md). The
+  package's files and your agents' searches are sent to that provider, and
+  the calls count in the integration's spending and limits.
+- Nothing changes in your agent. Its searches return keyword matches and
+  matches by meaning together, best first. At most 10 come from meaning alone.
+- Files are indexed once and again only when their text changes. Until a file
+  is indexed, keywords still find it. If the provider does not answer a
+  search within 2.5 seconds, keywords answer alone; the result's `mode` says
+  which it was.
+- Up to 4 MB of a version is indexed. Keywords search the rest.
+- `gregale agent package semantic disable shop` goes back to keywords only.
+
 ## Agents Gregale runs
 
 A [hosted agent](agent-run-tools.md) gets a package with one command and no

@@ -357,7 +357,7 @@ func (h *Handler) internalCall(ctx context.Context, principal internalPrincipal,
 	defer cancel()
 	request := routeAttemptRequest(&http.Request{Method: http.MethodPost, Header: http.Header{"Content-Type": {"application/json"}}},
 		integrationID, attempt.path, attempt.rawQuery, attempt.body, true).WithContext(callCtx) //nolint:contextcheck // internal calls carry no request values; internalCallContext carries cancellation.
-	recorder := &replayRecorder{header: make(http.Header), now: time.Now}
+	recorder := &replayRecorder{header: make(http.Header), now: time.Now, max: attempt.maxResponse}
 	started := time.Now()
 	serveReplay(h, recorder, request, attempt.translator)
 	result := internalCallResult{status: recorder.status, body: recorder.body, contentType: recorder.header.Get("Content-Type"),

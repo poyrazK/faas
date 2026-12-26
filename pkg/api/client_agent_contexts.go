@@ -359,3 +359,20 @@ func (c *Client) StopAgentContextCanary(ctx context.Context, name string) (Agent
 	var out AgentContextCanary
 	return out, c.do(ctx, http.MethodDelete, agentContextPath(name, "canary"), nil, &out)
 }
+
+// SetAgentContextSemanticSearch turns search by meaning on for a package.
+func (c *Client) SetAgentContextSemanticSearch(ctx context.Context, name string, req AgentContextSemanticSearchRequest) (AgentContextSemanticSearch, error) {
+	var out AgentContextSemanticSearch
+	return out, c.do(ctx, http.MethodPut, agentContextPath(name, "semantic-search"), req, &out)
+}
+
+// GetAgentContextSemanticSearch returns a package's search by meaning.
+func (c *Client) GetAgentContextSemanticSearch(ctx context.Context, name string) (AgentContextSemanticSearch, error) {
+	var out AgentContextSemanticSearch
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "semantic-search"), nil, &out)
+}
+
+// DeleteAgentContextSemanticSearch turns search by meaning off.
+func (c *Client) DeleteAgentContextSemanticSearch(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, agentContextPath(name, "semantic-search"), nil, nil)
+}

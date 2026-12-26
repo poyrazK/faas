@@ -56,7 +56,7 @@ type contextNeedArgs struct {
 
 type contextSearchArgs struct {
 	Package string `json:"package" jsonschema:"Context package name"`
-	Query   string `json:"query" jsonschema:"Words to find; lines holding any of them match, files holding all rank first"`
+	Query   string `json:"query" jsonschema:"Words to find; lines holding any of them match, files holding all rank first. A package searched by meaning also finds text that says the same in other words"`
 	Version string `json:"version,omitempty" jsonschema:"Version number, or live (default)"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Most hits, 1 to 50 (default 50)"`
 	Run     string `json:"run,omitempty" jsonschema:"Context run key (X-Gregale-Context-Run) to record this read under"`
