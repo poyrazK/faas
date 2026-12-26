@@ -90,14 +90,14 @@ type Input struct {
 // browser view's.
 func (in Input) system() string {
 	if in.View != "" {
-		return browserSystem(in.View, in.Confirm)
+		return browserSystem(in.View, in.Confirm, in.Typed)
 	}
 	return System(in.Typed)
 }
 
 func (in Input) tools() []any {
 	if in.View != "" {
-		return browserToolList(in.View)
+		return browserToolList(in.View, in.Typed)
 	}
 	return Tools(in.Typed)
 }
@@ -128,8 +128,12 @@ func System(typed []TypedCredential) string {
 	if len(typed) == 0 {
 		return prompt
 	}
+	return prompt + typedCredentialList(typed)
+}
+
+// typedCredentialList names the credentials, their sites and what each is.
+func typedCredentialList(typed []TypedCredential) string {
 	var b strings.Builder
-	b.WriteString(prompt)
 	b.WriteString("\n\nTyped credentials you may enter with type_secret (you never see their values):")
 	for _, t := range typed {
 		kind := "secret"
