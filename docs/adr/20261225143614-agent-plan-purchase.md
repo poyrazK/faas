@@ -1,9 +1,9 @@
 # ADR-20261225143614: Agents buy a plan within a mandate
 
 Date: 2026-12-25
-Status: Proposed (owner decisions 1–4 open, see "Open decisions"). Slices 1
-and 2 are built; slice 2 is dark behind the `agent_plan_purchase` platform
-flag.
+Status: Accepted (owner 2026-12-26, with decisions 1–4 below). Slices 1 and 2
+are built; slice 2 is dark behind the `agent_plan_purchase` platform flag.
+Slice 3 waits for the Polar sandbox checks in §3.
 Amends: ADR-20261104140058 (human approval for risky agent actions)
 Related: ADR-20261111114059 (agent budgets), ADR-20261124080000 (claimable
 deploys), ADR-20261107140000 (agent approval notifications),
@@ -127,7 +127,7 @@ without asking.
   and `--clear`.
 - **Organizations are left out.** An agent bound to an organization can
   neither use the route nor hold a mandate, because Gregale already decided
-  that an organization's plan needs a person. See open decision 4.
+  that an organization's plan needs a person. See decision 4.
 - **Limited agents are left out.** A key limited to projects, or bound to one
   app, cannot reach the route.
 - **When it ends.** At `expires_at`; when the connection is revoked; when a
@@ -189,7 +189,7 @@ Provider changes:
   decides the version.
 - When a token can no longer pay, Polar calls the agent's callback. Gregale
   sees the subscription go past due and follows the failed-payment path
-  (`docs/billing-failed-payment.md`). See open decision 3.
+  (`docs/billing-failed-payment.md`). See decision 3.
 
 Checks in the Polar sandbox before this slice is built:
 
@@ -270,22 +270,24 @@ Off, the routes answer `404`. §1 is additive and has no flag.
 - **The agent fills in the hosted checkout page.** The agent would hold card
   details. There is nothing to build, and the docs should not recommend it.
 
-## Open decisions
+## Owner decisions
 
-1. **The ceiling: a plan, or also a monthly amount.** Proposed: a plan
-   only. A plan has one list price, and a second number can disagree with it
-   once tax and proration apply.
-2. **Undo.** Proposed for the first release: no self-serve refund. The
-   notice links to the plan page, a downgrade applies at the end of the
-   period as today, and support can refund with `Provider.Refund`. A refund
-   window needs rules for apps that already use the higher plan.
-3. **Warning before a token-paid plan lapses.** Proposed: when the
-   subscription goes past due, email the billing address the portal link and
-   the apps that would be parked, with the mail the failed-payment path
-   already sends.
-4. **Organizations.** Proposed: leave them out until an organization asks. An
-   organization's agent would need the owner's mandate, an organization
-   ceiling (`org_agent_policies.max_agent_plan`) and an exception to
+The owner accepted all four on 2026-12-26.
+
+1. **The ceiling is a plan only.** There is no monthly amount beside it. A
+   plan has one list price, and a second number can disagree with it once tax
+   and proration apply.
+2. **No self-serve refund in the first release.** The notice links to the
+   plan page, a downgrade applies at the end of the period as today, and
+   support can refund with `Provider.Refund`. A refund window needs rules for
+   apps that already use the higher plan.
+3. **A warning before a token-paid plan lapses.** When the subscription goes
+   past due, the billing address gets the portal link and the apps that would
+   be parked, with the mail the failed-payment path already sends. This
+   belongs to slice 3.
+4. **Organizations stay out until one asks.** An organization's agent would
+   need the owner's mandate, an organization ceiling
+   (`org_agent_policies.max_agent_plan`) and an exception to
    `requirePersonCredential`.
 
 ## Not included
