@@ -3712,6 +3712,10 @@ var cliCommands = []cliCommand{
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
 			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},
@@ -6062,7 +6066,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
@@ -6448,6 +6452,15 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{{Name: "out", Short: "create a new local path here", Value: "PATH", Req: true},
 					{Name: "directory", Short: "export a directory and its contents", Bool: true}},
 				Examples: []string{"gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory"}},
+			{Name: "folder", Short: "Save a workspace folder and mount copies of it in other sessions", Subcommands: []cliSub{
+				{Name: "save", Short: "Save one workspace folder as a snapshot", Positionals: []string{"<id>", "<path>"},
+					Notes:    []string{"Prints the snapshot ID. Snapshots expire after the plan's retention and count toward its snapshot storage."},
+					Examples: []string{"gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules"}},
+				{Name: "mount", Short: "Unpack a saved folder into a running session", Positionals: []string{"<id>", "<snapshot-id>"},
+					Flags:    []cliFlag{{Name: "to", Short: "new or empty directory inside the sandbox workspace", Value: "PATH", Req: true}},
+					Notes:    []string{"The session gets its own writable copy. Its changes never reach the snapshot or another session."},
+					Examples: []string{"gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules"}},
+			}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -6495,8 +6508,9 @@ var cliCommands = []cliCommand{
 				{Name: "on-conflict", Short: "a path changed in both sessions: fail (default), from (take the first session's) or to (keep the second's)", Value: "POLICY", ClosedSet: []string{"fail", "from", "to"}},
 				{Name: "only", Short: "take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since", Value: "[VERSION=]PATH"},
 				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
+				{Name: "merge", Short: "merge a text file edited in both sessions when the edits are on different lines (default true)", Bool: true},
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
-			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
@@ -6638,11 +6652,13 @@ var cliCommands = []cliCommand{
 					{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
 					{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
 				}, Examples: []string{"gregale agent package proposals create frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
-				{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
+				{Name: "proposals", Short: "List, show, promote or discard a package's proposals, or open one as a pull request", Subcommands: []cliSub{
 					{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},
 				// ADR-20261218233807 §7.1–7.2.
 				{Name: "evaluate", Short: "Replay a candidate version on real injected turns and judge it against live", Positionals: []string{"<name>"}, Flags: []cliFlag{
@@ -6989,6 +7005,33 @@ var cliCommands = []cliCommand{
 					Examples: []string{"gregale sandbox browser proxies add office --accept-aup < proxy-url.txt",
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy that no running session uses", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261223230500: goals in one call.
+			{Name: "run", Short: "Give a web page a goal for a model and print its answer", Positionals: []string{"<url>"},
+				Notes: []string{"Gregale opens a browser session on the page and closes it when the run ends.",
+					"The model is called through one of the account's Anthropic or OpenAI AI gateway integrations; the provider bills that integration's account, and its budgets and guardrails apply.",
+					"For a payment, a code, a CAPTCHA or a sign-in without a --type-credential it asks a person: the command says how to open the browser, and the run goes on once they hand it back, or fails after 30 minutes."},
+				Flags: []cliFlag{
+					{Name: "goal", Short: "what the run is to get done on the site, in words", Value: "TEXT"},
+					{Name: "integration", Short: "the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "model", Short: "the model (such as claude-sonnet-5-5)", Value: "MODEL"},
+					{Name: "view", Short: "what the model works from: text (default) or screenshots, for a model that takes the computer toolset", Value: "VIEW", ClosedSet: []string{"text", "screenshots"}},
+					{Name: "confirm", Short: "ask (default) has a person confirm steps that are hard to undo; never lets the goal decide", Value: "RULE", ClosedSet: []string{"ask", "never"}},
+					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)", Value: "JSON"},
+					{Name: "max-steps", Short: "the model turns the run may take, 1-100 (default 40)", Value: "N"},
+					{Name: "profile", Short: "start signed in from this saved browser profile", Value: "NAME"},
+					{Name: "profile-mode", Short: "read_write (default) or read_only", Value: "MODE", ClosedSet: []string{"read_write", "read_only"}},
+					{Name: "type-credential", Short: "a login the run may type and never sees, from a secret group (repeatable)", Value: "NAME=GROUP/KEY@SITES[:totp]"},
+					{Name: "type-credential-value", Short: "a login the run may type and never sees, from the local variable ENV (repeatable)", Value: "NAME=ENV@SITES[:totp]"},
+					{Name: "device", Short: "the browser's device preset (gregale sandbox browser devices list)", Value: "NAME"},
+					{Name: "record", Short: "record the session", Bool: true},
+					{Name: "lifetime", Short: "end the run and its session after this long (default: the plan's longest)", Value: "DURATION"},
+					{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+					{Name: "no-wait", Short: "print the queued run and return", Bool: true},
+				}, Examples: []string{"gregale sandbox browser run https://shop.example.com --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Find the cheapest blue mug and its price\""}},
+			{Name: "runs", Short: "Read or cancel a browser run", Subcommands: []cliSub{
+				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
+				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
 			// ADR-20261206083500 §5: the browser's network and console capture.
 			{Name: "requests", Short: "List recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},

@@ -77,8 +77,12 @@ type SandboxBrowserRunRequest struct {
 	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
 	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	Record             bool                        `json:"record,omitempty"`
+	SignedRequests     bool                        `json:"signed_requests,omitempty"`
 	LifetimeS          int                         `json:"lifetime_s,omitempty"`
 	Labels             map[string]string           `json:"labels,omitempty"`
+	// Credentials are typed ones only (use type): the run signs in with
+	// them by name and never reads their values (§3).
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
 }
 
 // ValidateSandboxBrowserRunSession says why r's own fields do not open a
@@ -95,6 +99,11 @@ func ValidateSandboxBrowserRunSession(r *SandboxBrowserRunRequest) string {
 	}
 	if r.Network.Mode != SandboxNetworkWeb {
 		return "network.mode must be web: a browser run works a public site"
+	}
+	for _, c := range r.Credentials {
+		if !c.Typed() {
+			return "a browser run's credentials are typed ones: set use to " + SandboxCredentialUseType
+		}
 	}
 	return ""
 }

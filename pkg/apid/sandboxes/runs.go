@@ -25,8 +25,8 @@ import (
 type RunStore interface {
 	CreateSandboxDesktopRun(ctx context.Context, accountID, sessionID, key string, req api.SandboxDesktopRunRequest,
 		typed []agentstore.SandboxDesktopRunTypedCredential, maxRuns, maxActive int) (string, bool, error)
-	CreateSandboxWithRun(ctx context.Context, a agentstore.SandboxAdmission, req api.SandboxDesktopRunRequest, startURL string,
-		maxActive int) (agentstore.Sandbox, string, error)
+	CreateSandboxWithRun(ctx context.Context, a agentstore.SandboxAdmission, req api.SandboxDesktopRunRequest,
+		typed []agentstore.SandboxDesktopRunTypedCredential, startURL string, maxActive int) (agentstore.Sandbox, string, error)
 	GetSandboxDesktopRun(ctx context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error)
 	ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID string, limit int) ([]agentstore.SandboxDesktopRun, error)
 	SandboxDesktopRunSteps(ctx context.Context, runID string) ([]agentstore.SandboxDesktopRunStep, error)
@@ -73,8 +73,17 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	p := h.runSessionRefusal(r.Context(), store, acct, sb)
+	if p == nil && !sb.Browser && body.Recipe != "" {
+		p = api.ErrValidation("a recipe runs on a browser session")
+	}
+	if p == nil {
+		_, p = h.applyRecipe(r.Context(), acct, &body)
+	}
 	if p == nil {
 		p = h.runRequestRefusal(r.Context(), store, acct, sb, &body)
+	}
+	if p == nil {
+		p = replayCredentialRefusal(body, h.sessionTypedCredentials(sb))
 	}
 	var key string
 	if p == nil {
@@ -85,7 +94,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	limit, maxActive := runsActiveMax(acct, sb)
-	id, existing, err := store.CreateSandboxDesktopRun(r.Context(), acct.ID, sb.ID, key, body, runTypedCredentials(sb),
+	id, existing, err := store.CreateSandboxDesktopRun(r.Context(), acct.ID, sb.ID, key, body, h.sessionTypedCredentials(sb),
 		api.SandboxDesktopRunsPerSessionMax, maxActive)
 	if err != nil {
 		api.WriteProblem(w, h.createRunProblem(acct, limit, maxActive, err))
@@ -165,11 +174,20 @@ func (h *Handler) runRequestRefusal(ctx context.Context, store RunStore, acct st
 	return nil
 }
 
-// runTypedCredentials is what a run's model may know of the session's
-// typed credentials: names, sites and TOTP flags.
-func runTypedCredentials(sb agentstore.Sandbox) []agentstore.SandboxDesktopRunTypedCredential {
+// sessionTypedCredentials are the typed credentials a run on sb may enter:
+// none while the session's kind has type_secret switched off.
+func (h *Handler) sessionTypedCredentials(sb agentstore.Sandbox) []agentstore.SandboxDesktopRunTypedCredential {
+	if sb.Browser && !h.BrowserTypeSecret {
+		return nil
+	}
+	return runTypedCredentials(sb.Credentials)
+}
+
+// runTypedCredentials is what a run's model may know of a session's typed
+// credentials: names, sites and TOTP flags.
+func runTypedCredentials(creds []api.SandboxCredentialView) []agentstore.SandboxDesktopRunTypedCredential {
 	var out []agentstore.SandboxDesktopRunTypedCredential
-	for _, c := range sb.Credentials {
+	for _, c := range creds {
 		if c.Use == api.SandboxCredentialUseType && c.Name != "" {
 			out = append(out, agentstore.SandboxDesktopRunTypedCredential{Name: c.Name, Hosts: c.Hosts, TOTP: c.TOTP})
 		}
@@ -302,7 +320,8 @@ func RunView(run agentstore.SandboxDesktopRun, steps []agentstore.SandboxDesktop
 	base := "/v1/sandboxes/" + run.SessionID
 	out := api.SandboxDesktopRun{ID: run.ID, SandboxID: run.SessionID, State: run.State, Goal: run.Goal, IntegrationID: run.IntegrationID,
 		Model: run.Model, View: run.View, Confirm: run.Confirm, StartURL: run.StartURL, Schema: run.Schema, MaxSteps: run.MaxSteps, Steps: run.Steps, Answer: run.Answer, Data: run.Data, Usage: run.Usage,
-		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID}
+		CreatedAt: run.CreatedAt, FinishedAt: run.FinishedAt, ResultURL: base + "/runs/" + run.ID,
+		Recipe: runRecipeView(run)}
 	if run.ErrorCode != "" {
 		out.Error = &api.SandboxDesktopRunError{Code: run.ErrorCode, Detail: run.ErrorDetail}
 	}

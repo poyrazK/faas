@@ -18,6 +18,8 @@ import { createGregaleFetch } from './release-context.js';
 
 export { FunctionMapSendError } from './function-map.js';
 export type { FunctionMap, FunctionMapOptions, MapResult } from './function-map.js';
+export { BATCH_DEFAULT_WAIT_MS, BATCH_MAX_WAIT_MS, batched } from './function-batch.js';
+export type { BatchContext, BatchOptions } from './function-batch.js';
 
 /** Header asking the service proxy to enqueue an async invocation. */
 export const GREGALE_INVOKE_HEADER = 'X-Gregale-Invoke';

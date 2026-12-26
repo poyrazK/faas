@@ -15,8 +15,7 @@ const (
 	AgentContextSourcePackage = "package"
 )
 
-// Refresh policies: push rebuilds when a tracked branch moves (rollout step
-// 8); manual rebuilds only on request.
+// Refresh policies: push rebuilds when a tracked branch moves; manual rebuilds only on request.
 const (
 	AgentContextRefreshPush   = "push"
 	AgentContextRefreshManual = "manual"
