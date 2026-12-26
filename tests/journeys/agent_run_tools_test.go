@@ -160,6 +160,13 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 			"run": []string{"python3", "-c", agentToolsScript, "/input/event.json", "/work/output/result.json"}},
 		"prompt_template": "Make the tool calls in /input/event.json.", "timeout_sec": agentToolsTimeoutSec, "capability_policy": policy,
 	}
+	return j.launch(t, spec, map[string]any{"inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant})
+}
+
+// launch stores spec as a new version of the agent, creating the agent
+// first, and starts a run of it with request.
+func (j *agentToolsJourney) launch(t *testing.T, spec, request map[string]any) string {
+	t.Helper()
 	path, versionField := "/v1/agents/"+j.name+"/versions", "version"
 	if !j.created {
 		spec["name"], path, versionField = j.name, "/v1/agents", "latest_version"
@@ -170,8 +177,8 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 	}
 	j.created = true
 	version := int(num(jsonBody(t, r), versionField))
-	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs",
-		map[string]any{"version": version, "inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant}, j.key)
+	request["version"] = version
+	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs", request, j.key)
 	if r.err != nil || r.status != http.StatusAccepted {
 		t.Fatalf("start a run of version %d: %s", version, r)
 	}

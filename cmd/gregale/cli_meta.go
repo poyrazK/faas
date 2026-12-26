@@ -3712,6 +3712,10 @@ var cliCommands = []cliCommand{
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
 			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},

@@ -57,6 +57,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL,
 			traffic_percent integer NOT NULL, rollout_state text NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz,
 			rootfs_key text NOT NULL DEFAULT '');
+		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');`); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
-		"20261225144905100_agent_run_results.sql"} {
+		"20261225144905100_agent_run_results.sql",
+		// ADR-20261223090000: reading a run looks up its issue.
+		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

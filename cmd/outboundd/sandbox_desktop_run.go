@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -42,7 +43,15 @@ func (s sandboxDesktopRunStore) ClaimSandboxDesktopRun(ctx context.Context) (out
 	}
 	job := outbound.SandboxDesktopRunJob{ID: c.ID, SessionID: c.SessionID, AccountID: c.AccountID, Goal: c.Goal,
 		IntegrationID: c.IntegrationID, Model: c.Model, Schema: c.Schema, MaxSteps: c.MaxSteps,
-		View: c.View, Confirm: c.Confirm, StartURL: c.StartURL, Claim: c}
+		View: c.View, Confirm: c.Confirm, StartURL: c.StartURL, SkipAnswer: c.SkipAnswer, Claim: c}
+	if len(c.Replay) > 0 {
+		if err := json.Unmarshal(c.Replay, &job.Replay); err != nil {
+			return outbound.SandboxDesktopRunJob{}, false, fmt.Errorf("read run %s's recipe: %w", c.ID, err)
+		}
+	}
+	if c.ReplayStopStep > 0 {
+		job.ReplayStop = &desktoprun.ReplayStop{Done: c.ReplayStopReason == "", Step: c.ReplayStopStep, Reason: c.ReplayStopReason}
+	}
 	for _, t := range c.TypedCredentials {
 		job.Typed = append(job.Typed, desktoprun.TypedCredential{Name: t.Name, Hosts: t.Hosts, TOTP: t.TOTP})
 	}
@@ -75,6 +84,12 @@ func (s sandboxDesktopRunStore) FinishSandboxDesktopRun(ctx context.Context, job
 	c, _ := job.Claim.(agentstore.ClaimedSandboxDesktopRun)
 	return s.store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: o.Answer, Data: o.Data,
 		ErrorCode: o.ErrorCode, ErrorDetail: o.ErrorDetail, Usage: o.Usage})
+}
+
+func (s sandboxDesktopRunStore) StopSandboxDesktopRunReplay(ctx context.Context, job outbound.SandboxDesktopRunJob,
+	stop desktoprun.ReplayStop) (bool, error) {
+	c, _ := job.Claim.(agentstore.ClaimedSandboxDesktopRun)
+	return s.store.StopSandboxDesktopRunReplay(ctx, c, stop.Step, stop.Reason)
 }
 
 func (s sandboxDesktopRunStore) SweepSandboxDesktopRuns(ctx context.Context) error {
