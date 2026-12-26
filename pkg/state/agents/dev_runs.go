@@ -143,3 +143,19 @@ func (s *Store) SweepDevSources(ctx context.Context, accountID string, cutoff ti
 	}
 	return limit, nil
 }
+
+// RunInputUntrusted reports whether a run started with text an outsider may
+// have written, so that its replay does too.
+func (s *Store) RunInputUntrusted(ctx context.Context, accountID, id string) (bool, error) {
+	if !isUUID(id) {
+		return false, ErrNotFound
+	}
+	untrusted, err := s.q.AgentRunInputUntrusted(ctx, s.pool, sqlc.AgentRunInputUntrustedParams{RunID: id, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the run's input origin: %w", err)
+	}
+	return untrusted, nil
+}
