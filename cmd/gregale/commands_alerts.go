@@ -137,8 +137,8 @@ func cmdAlertAdd(args []string) int {
 	agentName := fs.String("agent", "", "with --metric agent_run_failures or agent_missed_runs: watch only this agent")
 	var metricLabels multiFlag
 	fs.Var(&metricLabels, "metric-label", "with --custom-metric: watch the series with this label, key=value (repeatable)")
-	sloID := fs.String("slo", "", "SLO id — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
-	syntheticCheck := fs.String("synthetic-check", "", "synthetic check id — required iff --metric is synthetic_check_*")
+	sloID := fs.String("slo", "", "SLO id or name — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
+	syntheticCheck := fs.String("synthetic-check", "", "synthetic check id or name — required iff --metric is synthetic_check_*")
 	logQuery := fs.String("log-query", "", "log search filters, e.g. 'level=error&q=timeout' — with --metric log_search_matches")
 	savedSearch := fs.String("saved-search", "", "copy a saved log search's filters — with --metric log_search_matches")
 	action := fs.String(flagNameAction, "", "action (webhook|rollback|demote|promote; defaults to webhook)")
@@ -203,6 +203,9 @@ func cmdAlertAdd(args []string) int {
 	if err != nil {
 		return printErr("Saved log search unavailable", err)
 	}
+	if err := resolveAlertSubjects(client, *slug, sloID, syntheticCheck); err != nil {
+		return printErr("Could not create alert rule", err)
+	}
 	resp, err := client.CreateAlertRuleInEnvironment(context.Background(), *slug, *environment, api.CreateAlertRuleRequest{
 		MCPReadinessScope: *readinessScope, Name: *name,
 		Enabled:                         enabled,
@@ -237,6 +240,19 @@ func cmdAlertAdd(args []string) int {
 	}
 	PrintOK(osStdout, "Alert rule %s created for app %s.", resp.ID, *slug)
 	return 0
+}
+
+// resolveAlertSubjects replaces an SLO or check name with its id.
+func resolveAlertSubjects(client *api.Client, slug string, sloID, checkID *string) (err error) {
+	if *sloID != "" {
+		if *sloID, err = resolveSLORef(context.Background(), client, slug, *sloID); err != nil {
+			return err
+		}
+	}
+	if *checkID != "" {
+		*checkID, err = resolveSyntheticCheckRef(context.Background(), client, slug, *checkID)
+	}
+	return err
 }
 
 // requireAlertCreateFlags validates the presence + range of the
