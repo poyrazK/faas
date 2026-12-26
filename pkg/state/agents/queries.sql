@@ -8857,8 +8857,11 @@ SELECT m.* FROM agent_missions m
  WHERE (sqlc.arg(owner)::boolean AND m.account_id = sqlc.arg(account_id)
   OR sqlc.arg(person)::boolean AND m.org_id IN (SELECT om.org_id FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org
       AND NOT o.deleted_pending WHERE om.account_id = sqlc.arg(account_id) AND om.removed_at IS NULL)
-  OR sqlc.narg(key_principal)::uuid IS NOT NULL AND m.id IN (SELECT p.mission_id FROM agent_mission_participants p
-      WHERE p.key_principal = sqlc.narg(key_principal) AND p.kind = 'key' AND p.removed_at IS NULL))
+  OR sqlc.narg(key_principal)::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM agent_mission_participants p
+      WHERE p.mission_id = m.id AND p.key_principal = sqlc.narg(key_principal) AND p.kind = 'key' AND p.removed_at IS NULL
+      AND (p.account_id = m.account_id OR EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)
+       OR EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))))
  AND (sqlc.arg(state_filter)::text = ''
   OR sqlc.arg(state_filter)::text = 'open' AND m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)::timestamptz
   OR sqlc.arg(state_filter)::text = 'expired' AND (m.state = 'expired' OR m.state = 'open' AND m.deadline_at <= sqlc.arg(as_of)::timestamptz)
@@ -8885,10 +8888,19 @@ SELECT k.id, k.account_id, k.runs_principal_id, coalesce(k.label, '')::text AS l
  WHERE k.id = sqlc.arg(id) AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > sqlc.arg(as_of)::timestamptz)
  AND (k.account_id = sqlc.arg(account_id) OR k.org_id = sqlc.narg(org_id));
 
+-- name: AgentMissionKeyBelongs :one
+-- Whether a key of another account may still take part: the mission's
+-- organization holds it, or the person it belongs to still works there.
+-- Removing a member revokes the organization's keys, not their own.
+SELECT (EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = sqlc.arg(key_principal)::uuid AND k.org_id = sqlc.narg(org_id)::uuid)
+ OR EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = sqlc.narg(org_id) AND om.account_id = sqlc.arg(account_id)::uuid
+  AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))::boolean AS belongs;
+
 -- name: AgentMissionInviteApp :one
+-- Only the mission's account pays for its work, so only its apps take part.
 SELECT a.id, a.account_id, a.slug FROM apps a
  WHERE a.slug = sqlc.arg(slug) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
- AND (a.account_id = sqlc.arg(account_id) OR a.org_id = sqlc.narg(org_id));
+ AND a.account_id = sqlc.arg(account_id);
 
 -- name: InsertAgentMissionTask :one
 WITH n AS (UPDATE agent_missions SET tasks = tasks + 1 WHERE id = sqlc.arg(mission_id) RETURNING tasks)
@@ -8983,8 +8995,9 @@ SELECT DISTINCT t.mission_id FROM agent_mission_tasks t
  WHERE t.state = 'claimed' AND (t.lease_until <= sqlc.arg(as_of)::timestamptz
   OR p.kind = 'key' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal
       AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > sqlc.arg(as_of)))
-  OR p.kind IN ('person', 'profile') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
-      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))
+  OR p.kind IN ('person', 'profile', 'key') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))
+      AND NOT (p.kind = 'key' AND EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)))
  LIMIT 100;
 
 -- name: AgentMissionStaleTaskClaims :many
@@ -8995,8 +9008,9 @@ SELECT sqlc.embed(t), (t.lease_until <= sqlc.arg(as_of)::timestamptz)::boolean A
  WHERE t.mission_id = sqlc.arg(mission_id) AND t.state = 'claimed' AND (t.lease_until <= sqlc.arg(as_of)
   OR p.kind = 'key' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal
       AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > sqlc.arg(as_of)))
-  OR p.kind IN ('person', 'profile') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
-      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))
+  OR p.kind IN ('person', 'profile', 'key') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))
+      AND NOT (p.kind = 'key' AND EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)))
  ORDER BY t.number;
 
 -- name: AgentMissionTasksClaimedBy :many
@@ -9012,7 +9026,7 @@ SELECT * FROM agent_mission_tasks t WHERE t.mission_id = sqlc.arg(mission_id) AN
  ORDER BY t.number;
 
 -- name: InsertAgentMissionTaskMessage :one
-WITH s AS (UPDATE agent_missions SET task_seq = task_seq + 1, task_posts = task_posts + CASE WHEN sqlc.arg(kind) = 'state' THEN 0 ELSE 1 END
+WITH s AS (UPDATE agent_missions SET task_seq = task_seq + 1, task_posts = task_posts + CASE WHEN sqlc.arg(state)::text = '' THEN 1 ELSE 0 END
   WHERE id = sqlc.arg(mission_id) RETURNING task_seq)
 INSERT INTO agent_mission_task_messages (mission_id, seq, number, kind, state, author_id, author, author_kind, body, created_at)
 SELECT sqlc.arg(mission_id), s.task_seq, sqlc.arg(number), sqlc.arg(kind), sqlc.arg(state), sqlc.narg(author_id), sqlc.arg(author),
@@ -9025,14 +9039,18 @@ SELECT * FROM agent_mission_task_messages WHERE mission_id = sqlc.arg(mission_id
  AND seq > sqlc.arg(after_seq) ORDER BY seq LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: RedactAgentMissionTaskMessage :one
+-- A state change someone gave a text to can be redacted; its state stays.
 UPDATE agent_mission_task_messages SET body = '', redacted_at = coalesce(redacted_at, sqlc.arg(as_of)::timestamptz),
  redacted_by = CASE WHEN redacted_at IS NULL THEN sqlc.arg(redacted_by) ELSE redacted_by END
- WHERE mission_id = sqlc.arg(mission_id) AND number = sqlc.arg(number) AND seq = sqlc.arg(seq) AND kind <> 'state'
+ WHERE mission_id = sqlc.arg(mission_id) AND number = sqlc.arg(number) AND seq = sqlc.arg(seq)
+ AND (kind <> 'state' OR author_id IS NOT NULL AND (body <> '' OR redacted_at IS NOT NULL))
  RETURNING *;
 
 -- name: ClearRedactedAgentMissionTaskResult :exec
--- A result is stored on its task too.
-UPDATE agent_mission_tasks SET result = NULL WHERE mission_id = $1 AND number = $2;
+-- A result is stored on its task too, by the newest message that finished it.
+UPDATE agent_mission_tasks t SET result = NULL WHERE t.mission_id = sqlc.arg(mission_id) AND t.number = sqlc.arg(number)
+ AND sqlc.arg(seq)::bigint = (SELECT max(x.seq) FROM agent_mission_task_messages x
+  WHERE x.mission_id = t.mission_id AND x.number = t.number AND x.state = 'done');
 
 -- name: AgentMissionFeedEvents :many
 -- Mission events old enough that no earlier one can still be uncommitted.

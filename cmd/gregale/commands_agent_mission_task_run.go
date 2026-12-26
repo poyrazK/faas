@@ -49,9 +49,11 @@ func missionTaskRun(ctx context.Context, client *api.Client, mission string, f m
 			}
 			continue
 		}
-		code := runMissionTask(ctx, client, mission, hold, f, command)
+		code, started := runMissionTask(ctx, client, mission, hold, f, command)
 		worst = max(worst, code)
-		if ran++; !f.all || ctx.Err() != nil {
+		// A command that did not start gives its task back, so going on would
+		// claim the same task again.
+		if ran++; !f.all || !started || ctx.Err() != nil {
 			return worst
 		}
 		deadline = time.Now().Add(f.wait)
@@ -73,22 +75,44 @@ func missionTaskPrompt(t api.AgentMissionTaskDetail, thread []api.AgentMissionTa
 	}
 	heading := "\n## Thread so far\n"
 	for _, m := range thread {
-		if m.Body == "" || m.Kind == "state" {
-			continue
-		}
 		_, _ = fmt.Fprintf(&b, "%s\n%s (%s, %s):\n%s\n", heading, m.Author, m.AuthorKind, m.Kind, m.Body)
 		heading = ""
 	}
 	return b.String()
 }
 
-func runMissionTask(ctx context.Context, client *api.Client, mission string, hold *api.AgentMissionTaskHold, f missionTaskFlags, command []string) int {
+// missionThreadMax is how many of a task's newest messages a command gets.
+const missionThreadMax = 100
+
+// newestMissionMessages reads a task's whole thread and keeps its newest
+// texts, so the answer to a question is always among them.
+func newestMissionMessages(ctx context.Context, client *api.Client, mission string, number int) ([]api.AgentMissionTaskMessage, error) {
+	var out []api.AgentMissionTaskMessage
+	for after := int64(0); ; {
+		page, err := client.ListAgentMissionTaskMessages(ctx, mission, number, after)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range page.Messages {
+			if m.Body != "" && m.Kind != "state" {
+				out = append(out, m)
+			}
+		}
+		out = out[max(0, len(out)-missionThreadMax):]
+		if page.NextAfter <= after {
+			return out, nil
+		}
+		after = page.NextAfter
+	}
+}
+
+func runMissionTask(ctx context.Context, client *api.Client, mission string, hold *api.AgentMissionTaskHold, f missionTaskFlags, command []string) (code int, started bool) {
 	number := hold.Task.Number
 	settle := func(action, text string) int {
 		// The run may have been interrupted; the claim still has to end.
 		done, cancel := context.WithTimeout(context.WithoutCancel(ctx), missionSettleWait)
 		defer cancel()
-		defer dropMissionClaim(mission, number)
+		defer dropMissionClaim(mission, number, hold.Token)
 		now, err := client.GetAgentMissionTask(done, mission, number)
 		if err == nil && (now.State != "claimed" || now.ClaimNumber != hold.Task.ClaimNumber) {
 			_, _ = fmt.Fprintf(osStderr, "#%d is %s.\n", number, now.State)
@@ -108,13 +132,13 @@ func runMissionTask(ctx context.Context, client *api.Client, mission string, hol
 		_, _ = fmt.Fprintf(osStderr, "#%d is %s.\n", number, t.State)
 		return 0
 	}
-	thread, err := client.ListAgentMissionTaskMessages(ctx, mission, number, 0)
+	thread, err := newestMissionMessages(ctx, client, mission, number)
 	if err != nil {
 		_ = settle("release", "could not read the thread")
-		return printErr("Could not read the task's thread", err)
+		return printErr("Could not read the task's thread", err), false
 	}
 	cmd := exec.Command(command[0], command[1:]...) // #nosec G204 -- the operator's own command
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(missionTaskPrompt(hold.Task, thread.Messages)), osStdout, osStderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(missionTaskPrompt(hold.Task, thread)), osStdout, osStderr
 	cmd.Env = append(os.Environ(), envMissionID+"="+mission, envMissionTask+"="+strconv.Itoa(number), envMissionAs+"="+f.as)
 	if err = configureLocalAppProcess(cmd); err == nil {
 		_, _ = fmt.Fprintf(osStderr, "Working on #%d: %s\n", number, terminalSafeLine(hold.Task.Title, api.AgentMissionTitleMaxBytes))
@@ -122,7 +146,7 @@ func runMissionTask(ctx context.Context, client *api.Client, mission string, hol
 	}
 	if err != nil {
 		_ = settle("release", "the command did not start")
-		return printErr("Could not start the command", err)
+		return printErr("Could not start the command", err), false
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -132,18 +156,18 @@ func runMissionTask(ctx context.Context, client *api.Client, mission string, hol
 	}
 	switch {
 	case lost != nil:
-		dropMissionClaim(mission, number)
+		dropMissionClaim(mission, number, hold.Token)
 		_ = printErr(fmt.Sprintf("Stopped the command: the claim on #%d was lost", number), lost)
-		return 1
+		return 1, true
 	case ctx.Err() != nil:
 		_ = settle("release", "the worker was stopped")
-		return 130
+		return 130, true
 	}
 	if code := cmd.ProcessState.ExitCode(); code != 0 {
 		_ = settle("fail", fmt.Sprintf("the command exited with status %d", code))
-		return max(code, 1)
+		return max(code, 1), true
 	}
-	return settle("complete", "")
+	return settle("complete", ""), true
 }
 
 var errMissionStopped = errors.New("stopped")
@@ -174,7 +198,12 @@ func watchMissionTask(ctx context.Context, client *api.Client, mission string, h
 			// The command may have settled the task itself and still be
 			// finishing. Only a claim that ended another way stops it.
 			if now, getErr := client.GetAgentMissionTask(ctx, mission, hold.Task.Number); getErr == nil && settledByHolder(now, hold.Task.ClaimNumber) {
-				return nil, <-exited
+				select {
+				case err := <-exited:
+					return nil, err
+				case <-ctx.Done():
+					return nil, errMissionStopped
+				}
 			}
 			return err, errMissionStopped
 		case time.Now().After(until):

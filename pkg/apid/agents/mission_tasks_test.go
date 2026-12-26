@@ -554,3 +554,174 @@ func TestMissionTaskConcurrentClaims(t *testing.T) {
 		}
 	}
 }
+
+// A member's own key takes part only while the member may.
+func TestMissionTaskKeyOfAFormerMember(t *testing.T) {
+	f := newTaskFixture(t)
+	const key, principal, home = "a0000000-0000-4000-8000-000000000011", "a0000000-0000-4000-8000-000000000012", "a0000000-0000-4000-8000-000000000013"
+	f.sql(t, `INSERT INTO orgs(id, slug, name, personal_org) VALUES ($1,'dana-home','Dana',false)`, home)
+	f.sql(t, `INSERT INTO org_memberships(org_id, account_id, role, access_revision) VALUES ($1,$2,'owner',nextval('org_memberships_access_revision_seq'))`, home, missionDev)
+	f.sql(t, `INSERT INTO api_keys(id, account_id, org_id, key_sha256, scopes, label, runs_principal_id) VALUES ($1,$2,$3,sha256('dana'),'{agent,deploy:write}','Dana Bot',$4)`,
+		key, missionDev, home, principal)
+	bot := missionCaller{missionDev, &state.APIKey{ID: key, Label: "Dana Bot", RunsPrincipalID: principal, Scopes: []string{"agent", "deploy:write"}}}
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	f.do(t, dev, "POST", "./participants", api.AddAgentMissionParticipantRequest{KeyID: key}, 200, nil)
+	f.mustClaim(t, bot, 1)
+	var list api.AgentMissionList
+	if f.do(t, bot, "GET", "/m", nil, 200, &list); len(list.Items) != 1 {
+		t.Fatalf("an invited key lists %d missions", len(list.Items))
+	}
+
+	f.sql(t, `UPDATE org_memberships SET removed_at=now() WHERE org_id=$1 AND account_id=$2`, missionOrg, missionDev)
+	f.do(t, bot, "GET", "./tasks/1", nil, 404, nil)
+	f.do(t, bot, "POST", "./claims", api.ClaimAgentMissionTaskRequest{}, 404, nil)
+	list = api.AgentMissionList{}
+	if f.do(t, bot, "GET", "/m", nil, 200, &list); len(list.Items) != 0 {
+		t.Fatal("the key still lists the mission")
+	}
+	if f.sweep(t); f.states(t) != "ready" {
+		t.Fatalf("its claim: %s", f.states(t))
+	}
+}
+
+// Only the mission's account pays for its work, so only its apps take part.
+func TestMissionTaskAppOfAnotherAccount(t *testing.T) {
+	f := newTaskFixture(t)
+	f.sql(t, `INSERT INTO apps(id, account_id, org_id, slug, ram_mb, max_concurrency, idle_timeout_s) VALUES ('a0000000-0000-4000-8000-000000000021',$1,$2,'dana-app',512,1,60)`,
+		missionDev, missionOrg)
+	f.do(t, owner, "POST", "./participants", api.AddAgentMissionParticipantRequest{App: "dana-app"}, 400, nil)
+	f.do(t, dev, "POST", "./participants", api.AddAgentMissionParticipantRequest{App: "dana-app"}, 400, nil)
+}
+
+// The post limit stops chatter, not the messages that move a task.
+func TestMissionTaskPostLimit(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	posts := func() (n int) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT task_posts FROM agent_missions WHERE id=$1`, f.mission).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	f.change(t, owner, 1, "comment", api.ChangeAgentMissionTaskRequest{Text: "one"}, 200)
+	hold := f.mustClaim(t, dev, 1)
+	f.sql(t, `UPDATE agent_missions SET task_posts=$2 WHERE id=$1`, f.mission, api.AgentMissionPostsMax)
+	f.change(t, owner, 1, "comment", api.ChangeAgentMissionTaskRequest{Text: "two"}, 409)
+	f.change(t, dev, 1, "block", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "Which?"}, 200)
+	f.change(t, owner, 1, "answer", api.ChangeAgentMissionTaskRequest{Text: "That"}, 200)
+	hold = f.mustClaim(t, dev, 1)
+	f.change(t, dev, 1, "complete", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "done"}, 200)
+	if n := posts(); n != api.AgentMissionPostsMax {
+		t.Fatalf("state changes counted as posts: %d", n)
+	}
+}
+
+// Redacting reaches texts given with a state change, and an older message
+// leaves the task's current result alone.
+func TestMissionTaskRedaction(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	last := func() int64 {
+		t.Helper()
+		var page api.AgentMissionTaskMessageList
+		f.do(t, owner, "GET", "./tasks/1/messages", nil, 200, &page)
+		return page.Messages[len(page.Messages)-1].Seq
+	}
+	redact := func(seq int64) (m api.AgentMissionTaskMessage) {
+		t.Helper()
+		for range 2 { // the second time changes nothing
+			f.do(t, owner, "DELETE", fmt.Sprintf("./tasks/1/messages/%d", seq), nil, 200, &m)
+		}
+		return m
+	}
+	hold := f.mustClaim(t, dev, 1)
+	f.change(t, dev, 1, "release", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "token sk-1 did not work"}, 200)
+	if m := redact(last()); m.Body != "" || !m.Redacted || m.State != "ready" {
+		t.Fatalf("a release: %+v", m)
+	}
+	hold = f.mustClaim(t, dev, 1)
+	f.change(t, dev, 1, "fail", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Text: "sk-2 was refused"}, 200)
+	failed := last()
+	f.change(t, owner, 1, "reopen", api.ChangeAgentMissionTaskRequest{}, 200)
+	hold = f.mustClaim(t, dev, 1)
+	f.change(t, dev, 1, "complete", api.ChangeAgentMissionTaskRequest{Token: hold.Token, Result: json.RawMessage(`{"ok":true}`)}, 200)
+	done := last()
+	result := func() string {
+		t.Helper()
+		var d api.AgentMissionTaskDetail
+		f.do(t, owner, "GET", "./tasks/1", nil, 200, &d)
+		return string(d.Result)
+	}
+	if redact(failed); !strings.Contains(result(), "true") {
+		t.Fatalf("redacting an older message left the result %q", result())
+	}
+	if redact(done); result() != "" {
+		t.Fatalf("the redacted result is still on the task: %q", result())
+	}
+}
+
+// The words a state change starts with count toward its message's length.
+func TestMissionTaskLongTexts(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	hold := f.mustClaim(t, dev, 1)
+	for _, c := range []struct{ action, prefix string }{{"release", "released. "}, {"cancel", "cancelled. "}, {"reopen", "reopened. "}} {
+		as, in := owner, api.ChangeAgentMissionTaskRequest{}
+		if c.action == "release" {
+			as, in.Token = dev, hold.Token
+		}
+		in.Text = strings.Repeat("é", api.AgentMissionTaskMessageMaxChars-len(c.prefix)+1)
+		f.change(t, as, 1, c.action, in, 400)
+		in.Text = in.Text[len("é"):]
+		f.change(t, as, 1, c.action, in, 200)
+	}
+}
+
+// A cost reported while the spend is worked out again is kept.
+func TestMissionSpendKeepsAReportMadeMeanwhile(t *testing.T) {
+	f := newTaskFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	hold := f.mustClaim(t, dev, 1)
+	f.change(t, dev, 1, "renew", api.ChangeAgentMissionTaskRequest{Token: hold.Token, CostUSD: ptr(1.0)}, 200)
+	f.now = f.now.Add(time.Minute)
+
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`SELECT 1 FROM agent_missions WHERE id=$1 FOR UPDATE`, f.mission)
+	swept := make(chan error, 1)
+	go func() { swept <- f.store.SweepMissions(t.Context(), f.now) }()
+	for waiting := 0; waiting == 0; time.Sleep(20 * time.Millisecond) {
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+		 WHERE NOT l.granted AND a.datname=current_database() AND a.query LIKE '%agent_missions%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-swept:
+			t.Fatalf("the sweep did not wait for the mission: %v", err)
+		default:
+		}
+	}
+	exec(`UPDATE agent_mission_task_claims SET reported_millicents=500000 WHERE mission_id=$1`, f.mission)
+	exec(`UPDATE agent_missions SET spent_millicents=500000, budget_reached_at=now() WHERE id=$1`, f.mission)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	var m api.AgentMission
+	f.do(t, owner, "GET", "/m/"+f.mission, nil, 200, &m)
+	if m.SpentMillicents != 500_000 || !m.BudgetReached {
+		t.Fatalf("the report was overwritten: spent %d, reached %t", m.SpentMillicents, m.BudgetReached)
+	}
+}

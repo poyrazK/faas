@@ -2810,13 +2810,12 @@ func (q *Queries) AgentMissionFeedEvents(ctx context.Context, db DBTX, arg Agent
 const agentMissionInviteApp = `-- name: AgentMissionInviteApp :one
 SELECT a.id, a.account_id, a.slug FROM apps a
  WHERE a.slug = $1 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
- AND (a.account_id = $2 OR a.org_id = $3)
+ AND a.account_id = $2
 `
 
 type AgentMissionInviteAppParams struct {
 	Slug      string
 	AccountID pgtype.UUID
-	OrgID     pgtype.UUID
 }
 
 type AgentMissionInviteAppRow struct {
@@ -2825,8 +2824,9 @@ type AgentMissionInviteAppRow struct {
 	Slug      string
 }
 
+// Only the mission's account pays for its work, so only its apps take part.
 func (q *Queries) AgentMissionInviteApp(ctx context.Context, db DBTX, arg AgentMissionInviteAppParams) (AgentMissionInviteAppRow, error) {
-	row := db.QueryRow(ctx, agentMissionInviteApp, arg.Slug, arg.AccountID, arg.OrgID)
+	row := db.QueryRow(ctx, agentMissionInviteApp, arg.Slug, arg.AccountID)
 	var i AgentMissionInviteAppRow
 	err := row.Scan(&i.ID, &i.AccountID, &i.Slug)
 	return i, err
@@ -2912,6 +2912,28 @@ func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMi
 		&i.CancelledAt,
 	)
 	return i, err
+}
+
+const agentMissionKeyBelongs = `-- name: AgentMissionKeyBelongs :one
+SELECT (EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = $1::uuid AND k.org_id = $2::uuid)
+ OR EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = $2 AND om.account_id = $3::uuid
+  AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))::boolean AS belongs
+`
+
+type AgentMissionKeyBelongsParams struct {
+	KeyPrincipal pgtype.UUID
+	OrgID        pgtype.UUID
+	AccountID    pgtype.UUID
+}
+
+// Whether a key of another account may still take part: the mission's
+// organization holds it, or the person it belongs to still works there.
+// Removing a member revokes the organization's keys, not their own.
+func (q *Queries) AgentMissionKeyBelongs(ctx context.Context, db DBTX, arg AgentMissionKeyBelongsParams) (bool, error) {
+	row := db.QueryRow(ctx, agentMissionKeyBelongs, arg.KeyPrincipal, arg.OrgID, arg.AccountID)
+	var belongs bool
+	err := row.Scan(&belongs)
+	return belongs, err
 }
 
 const agentMissionMemberRole = `-- name: AgentMissionMemberRole :one
@@ -3315,8 +3337,9 @@ SELECT t.mission_id, t.number, t.title, t.brief, t.labels, t.needs, t.assignee_i
  WHERE t.mission_id = $2 AND t.state = 'claimed' AND (t.lease_until <= $1
   OR p.kind = 'key' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal
       AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > $1))
-  OR p.kind IN ('person', 'profile') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
-      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))
+  OR p.kind IN ('person', 'profile', 'key') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))
+      AND NOT (p.kind = 'key' AND EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)))
  ORDER BY t.number
 `
 
@@ -7339,17 +7362,20 @@ func (q *Queries) ClearAgentMissionTaskAssignee(ctx context.Context, db DBTX, ar
 }
 
 const clearRedactedAgentMissionTaskResult = `-- name: ClearRedactedAgentMissionTaskResult :exec
-UPDATE agent_mission_tasks SET result = NULL WHERE mission_id = $1 AND number = $2
+UPDATE agent_mission_tasks t SET result = NULL WHERE t.mission_id = $1 AND t.number = $2
+ AND $3::bigint = (SELECT max(x.seq) FROM agent_mission_task_messages x
+  WHERE x.mission_id = t.mission_id AND x.number = t.number AND x.state = 'done')
 `
 
 type ClearRedactedAgentMissionTaskResultParams struct {
 	MissionID pgtype.UUID
 	Number    int32
+	Seq       int64
 }
 
-// A result is stored on its task too.
+// A result is stored on its task too, by the newest message that finished it.
 func (q *Queries) ClearRedactedAgentMissionTaskResult(ctx context.Context, db DBTX, arg ClearRedactedAgentMissionTaskResultParams) error {
-	_, err := db.Exec(ctx, clearRedactedAgentMissionTaskResult, arg.MissionID, arg.Number)
+	_, err := db.Exec(ctx, clearRedactedAgentMissionTaskResult, arg.MissionID, arg.Number, arg.Seq)
 	return err
 }
 
@@ -9852,8 +9878,9 @@ SELECT DISTINCT t.mission_id FROM agent_mission_tasks t
  WHERE t.state = 'claimed' AND (t.lease_until <= $1::timestamptz
   OR p.kind = 'key' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal
       AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > $1))
-  OR p.kind IN ('person', 'profile') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
-      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))
+  OR p.kind IN ('person', 'profile', 'key') AND p.account_id <> m.account_id AND NOT EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer'))
+      AND NOT (p.kind = 'key' AND EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)))
  LIMIT 100
 `
 
@@ -16706,7 +16733,7 @@ func (q *Queries) InsertAgentMissionTaskClaim(ctx context.Context, db DBTX, arg 
 }
 
 const insertAgentMissionTaskMessage = `-- name: InsertAgentMissionTaskMessage :one
-WITH s AS (UPDATE agent_missions SET task_seq = task_seq + 1, task_posts = task_posts + CASE WHEN $3 = 'state' THEN 0 ELSE 1 END
+WITH s AS (UPDATE agent_missions SET task_seq = task_seq + 1, task_posts = task_posts + CASE WHEN $4::text = '' THEN 1 ELSE 0 END
   WHERE id = $1 RETURNING task_seq)
 INSERT INTO agent_mission_task_messages (mission_id, seq, number, kind, state, author_id, author, author_kind, body, created_at)
 SELECT $1, s.task_seq, $2, $3, $4, $5, $6,
@@ -21193,8 +21220,11 @@ SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint,
  WHERE ($1::boolean AND m.account_id = $2
   OR $3::boolean AND m.org_id IN (SELECT om.org_id FROM org_memberships om JOIN orgs o ON o.id = om.org_id AND NOT o.personal_org
       AND NOT o.deleted_pending WHERE om.account_id = $2 AND om.removed_at IS NULL)
-  OR $4::uuid IS NOT NULL AND m.id IN (SELECT p.mission_id FROM agent_mission_participants p
-      WHERE p.key_principal = $4 AND p.kind = 'key' AND p.removed_at IS NULL))
+  OR $4::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM agent_mission_participants p
+      WHERE p.mission_id = m.id AND p.key_principal = $4 AND p.kind = 'key' AND p.removed_at IS NULL
+      AND (p.account_id = m.account_id OR EXISTS (SELECT 1 FROM api_keys k WHERE k.runs_principal_id = p.key_principal AND k.org_id = m.org_id)
+       OR EXISTS (SELECT 1 FROM org_memberships om
+      WHERE om.org_id = m.org_id AND om.account_id = p.account_id AND om.removed_at IS NULL AND om.role IN ('owner', 'admin', 'developer')))))
  AND ($5::text = ''
   OR $5::text = 'open' AND m.state = 'open' AND m.deadline_at > $6::timestamptz
   OR $5::text = 'expired' AND (m.state = 'expired' OR m.state = 'open' AND m.deadline_at <= $6::timestamptz)
@@ -28721,7 +28751,8 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 const redactAgentMissionTaskMessage = `-- name: RedactAgentMissionTaskMessage :one
 UPDATE agent_mission_task_messages SET body = '', redacted_at = coalesce(redacted_at, $1::timestamptz),
  redacted_by = CASE WHEN redacted_at IS NULL THEN $2 ELSE redacted_by END
- WHERE mission_id = $3 AND number = $4 AND seq = $5 AND kind <> 'state'
+ WHERE mission_id = $3 AND number = $4 AND seq = $5
+ AND (kind <> 'state' OR author_id IS NOT NULL AND (body <> '' OR redacted_at IS NOT NULL))
  RETURNING mission_id, seq, number, kind, state, author_id, author, author_kind, body, created_at, redacted_at, redacted_by
 `
 
@@ -28733,6 +28764,7 @@ type RedactAgentMissionTaskMessageParams struct {
 	Seq        int64
 }
 
+// A state change someone gave a text to can be redacted; its state stays.
 func (q *Queries) RedactAgentMissionTaskMessage(ctx context.Context, db DBTX, arg RedactAgentMissionTaskMessageParams) (AgentMissionTaskMessage, error) {
 	row := db.QueryRow(ctx, redactAgentMissionTaskMessage,
 		arg.AsOf,

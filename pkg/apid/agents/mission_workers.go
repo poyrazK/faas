@@ -201,7 +201,7 @@ type taskPromptNeed struct {
 }
 
 type taskPrompt struct {
-	Mission      string              `json:"mission"`
+	Mission      string              `json:"mission,omitempty"`
 	Number       int                 `json:"number"`
 	Title        string              `json:"title"`
 	Brief        string              `json:"brief,omitempty"`
@@ -215,7 +215,8 @@ type taskPrompt struct {
 }
 
 // missionTaskPrompt tells a run its task. A prompt has a size limit, so the
-// oldest messages go first, then needed results, then the brief's end.
+// oldest messages go first, then needed results, then the end of the brief
+// or of the newest message, whichever is longer.
 func missionTaskPrompt(t agentstore.MissionTaskRun) (string, error) {
 	d := t.Task
 	p := taskPrompt{Mission: t.MissionTitle, Number: d.Number, Title: d.Title, Brief: d.Brief, Labels: d.Labels, ResultSchema: d.ResultSchema, Attempt: d.Attempts + 1}
@@ -260,12 +261,17 @@ func (p *taskPrompt) shrink() bool {
 		left(fmt.Sprintf("the result of #%d", p.Needs[i].Number))
 		return true
 	}
-	if r := []rune(p.Brief); len(r) > 1 {
-		p.Brief = string(r[:len(r)*3/4])
-		left("the end of the brief")
-		return true
+	text, what := &p.Brief, "the end of the brief"
+	if len(p.Thread) > 0 && len(p.Thread[0].Body) > len(p.Brief) {
+		text, what = &p.Thread[0].Body, "the end of the newest message"
 	}
-	return false
+	r := []rune(*text)
+	if len(r) < 2 {
+		return false
+	}
+	*text = string(r[:len(r)*3/4])
+	left(what)
+	return true
 }
 
 // addMissionWorker adds a hosted agent as a worker.

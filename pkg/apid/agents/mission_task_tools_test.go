@@ -330,3 +330,46 @@ func TestMissionWorkerStopsWhenItCannotRun(t *testing.T) {
 		t.Fatalf("runs %d, tasks %s", len(ids), f.states(t))
 	}
 }
+
+// prompt is what the newest run was told.
+func (f *taskFixture) prompt(t *testing.T) (text string) {
+	t.Helper()
+	if err := f.pool.QueryRow(t.Context(), `SELECT prompt FROM agent_runs ORDER BY queued_at DESC, id DESC LIMIT 1`).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+// A task is cut down to fit the prompt, whatever its texts escape to.
+func TestMissionWorkerPromptAlwaysFits(t *testing.T) {
+	f := newWorkerFixture(t)
+	noise := strings.Repeat("\x01", api.AgentMissionTaskMessageMaxChars)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One", Brief: strings.Repeat("\x02", api.AgentMissionTaskBriefMaxBytes)})
+	f.change(t, owner, 1, "comment", api.ChangeAgentMissionTaskRequest{Text: noise}, 200)
+	f.addWorker(t, api.AddAgentMissionParticipantRequest{})
+	f.work(t)
+	if ids, _ := f.runs(t); len(ids) != 1 || f.states(t) != "claimed" {
+		t.Fatalf("runs %d, tasks %s", len(ids), f.states(t))
+	}
+	if p := f.prompt(t); len(p) > api.AgentMissionWorkerPromptBytes || !strings.Contains(p, "the end of the brief") || !strings.Contains(p, "the end of the newest message") {
+		t.Fatalf("a prompt of %d bytes: %.300s", len(p), p)
+	}
+}
+
+// A title an agent wrote never reaches a run that counts as trusted.
+func TestMissionWorkerLeavesOutAnAgentsTitle(t *testing.T) {
+	f := newWorkerFixture(t)
+	f.addWorker(t, api.AddAgentMissionParticipantRequest{MaxRuns: 2})
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "One"})
+	f.work(t)
+	if p := f.prompt(t); !strings.Contains(p, "Fix the tests") {
+		t.Fatalf("a person's title is missing: %s", p)
+	}
+	f.sql(t, `UPDATE agent_missions SET started_key=$2 WHERE id=$1`, f.mission, fixPrincipal)
+	f.sql(t, `UPDATE agent_runs SET queued_at=queued_at-interval '1 hour'`)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "Two"})
+	f.work(t)
+	if p := f.prompt(t); !strings.Contains(p, `"Two"`) || strings.Contains(p, "Fix the tests") || f.untrusted(t) != 0 {
+		t.Fatalf("%d untrusted runs: %s", f.untrusted(t), p)
+	}
+}

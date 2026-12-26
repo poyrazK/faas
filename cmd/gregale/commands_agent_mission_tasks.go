@@ -627,7 +627,7 @@ func missionTaskChange(ctx context.Context, client *api.Client, mission string, 
 	t, err := client.ChangeAgentMissionTask(ctx, mission, number, action, req)
 	lost := missionProblemIs(err, api.CodeAgentMissionTaskClaimLost)
 	if holder && verb != "renew" && (err == nil || lost) {
-		dropMissionClaim(mission, number)
+		dropMissionClaim(mission, number, req.Token)
 	}
 	if err != nil {
 		return printErr("Could not "+verb+" the task", err)
@@ -690,7 +690,12 @@ func loadMissionClaim(mission string, number int) (missionClaim, error) {
 	return c, json.Unmarshal(raw, &c)
 }
 
-func dropMissionClaim(mission string, number int) {
+// dropMissionClaim removes the token of a claim that ended. Another worker on
+// this machine may hold the task by now, so its token stays.
+func dropMissionClaim(mission string, number int, token string) {
+	if held, err := loadMissionClaim(mission, number); err != nil || held.Token != token {
+		return
+	}
 	if path, err := missionClaimPath(mission, number); err == nil {
 		_ = os.Remove(path)
 	}

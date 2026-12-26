@@ -111,6 +111,15 @@ func (s *Store) access(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMission, a
 		out.self = out.find(func(p sqlc.AgentMissionParticipant) bool {
 			return key.Valid && p.Kind == ParticipantKey && p.KeyPrincipal == key
 		})
+		if out.self != nil && out.self.AccountID != m.AccountID {
+			belongs, err := s.q.AgentMissionKeyBelongs(ctx, db, sqlc.AgentMissionKeyBelongsParams{KeyPrincipal: key, OrgID: m.OrgID, AccountID: out.self.AccountID})
+			if err != nil {
+				return out, err
+			}
+			if !belongs {
+				out.self = nil
+			}
+		}
 		out.write = out.self != nil
 		out.read = out.write || own && !a.AgentKey
 		// An account's ordinary key could always cancel its missions.
@@ -454,9 +463,9 @@ func (t *missionTx) invite(ctx context.Context, in MissionInvite) (sqlc.InsertAg
 			name = t.freeName(k.Label)
 		}
 	case in.App != "" && in.Profile == "" && in.KeyID == "":
-		app, err := t.s.q.AgentMissionInviteApp(ctx, t.tx, sqlc.AgentMissionInviteAppParams{Slug: in.App, AccountID: t.m.AccountID, OrgID: t.m.OrgID})
+		app, err := t.s.q.AgentMissionInviteApp(ctx, t.tx, sqlc.AgentMissionInviteAppParams{Slug: in.App, AccountID: t.m.AccountID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return p, fmt.Errorf("%w: app: no such app in the mission's account or organization", ErrMissionInput)
+			return p, fmt.Errorf("%w: app: the account that owns the mission has no such app", ErrMissionInput)
 		}
 		if err != nil {
 			return p, err

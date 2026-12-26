@@ -317,9 +317,9 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   files on tasks, in slice 4.
 - **Results** are JSON of at most 10,000 bytes, because the result is also a
   message in the thread.
-- **Post limit.** Comments, progress, questions and answers count toward the
-  mission's 10,000 posts. State changes and results don't, so a held task
-  can always finish.
+- **Post limit.** Comments and progress count toward the mission's 10,000
+  posts. Messages that move a task don't, so a held task can always finish,
+  ask and be answered.
 - **Feed.** Its cursor has two parts, the last event and the last message.
   Events appear about 2 seconds late, so that none is skipped.
 - **Reported cost** is at most $10,000 per claim.
@@ -361,3 +361,18 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   `create` makes the tasks again, and a claim made then runs out with its lease.
 - **Flag.** `agent_mission_workers`. Off, no new run starts; started runs still
   settle their tasks.
+
+## Amendment 3 (2026-12-26): after review
+
+- **Apps.** Only apps of the account that owns the mission take part. Another
+  account's app would work on its own account's bill, outside the budget.
+- **Keys.** A key from another account works only while the organization holds
+  it or its person is still an owner, admin or developer there.
+- **Titles.** A run that is otherwise trusted isn't told the title of a
+  mission an agent or a hosted thread started.
+- **Prompts.** The newest message is shortened like the brief, so one task
+  can't stop a worker.
+- **Redacting** also covers the text of a release, reopen or cancel. Redacting
+  an older message keeps the task's current result.
+- **Spend** is worked out under the mission's lock, so a report made meanwhile
+  is counted.

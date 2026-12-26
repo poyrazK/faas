@@ -140,8 +140,9 @@ func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess
 
 // message appends to a task's thread. By nobody means the platform.
 func (t *missionTx) message(ctx context.Context, number int32, kind, state, body string, by *sqlc.AgentMissionParticipant) (MissionTaskMessage, error) {
-	// State changes and results are always recorded, so held work can finish.
-	counted := kind != TaskState && kind != TaskResult
+	// A message that moves the task is always recorded, so held work can
+	// finish and a question can be asked and answered.
+	counted := state == ""
 	if posts := t.m.Posts + t.m.TaskPosts; counted && posts >= api.AgentMissionPostsMax {
 		return MissionTaskMessage{}, &LimitError{Limit: "AgentMissionPostsMax", Max: api.AgentMissionPostsMax, Observed: int(posts) + 1}
 	}
@@ -660,6 +661,10 @@ type TaskChangeRequest struct {
 	CostMillicents *int64
 }
 
+// taskTextPrefix opens the message of a change that takes an optional text.
+// It counts toward the message's length.
+var taskTextPrefix = map[string]string{TaskDoRelease: "released. ", TaskDoReopen: "reopened. ", TaskDoCancel: "cancelled. "}
+
 func (r *TaskChangeRequest) check() error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrMissionInput}, args...)...)
@@ -667,8 +672,8 @@ func (r *TaskChangeRequest) check() error {
 	if !slices.Contains(TaskActions, r.Action) {
 		return bad("no such action")
 	}
-	if utf8.RuneCountInString(r.Text) > api.AgentMissionTaskMessageMaxChars || !plainText(r.Text) {
-		return bad("text must be at most %d characters", api.AgentMissionTaskMessageMaxChars)
+	if limit := api.AgentMissionTaskMessageMaxChars - len(taskTextPrefix[r.Action]); utf8.RuneCountInString(r.Text) > limit || !plainText(r.Text) {
+		return bad("text must be at most %d characters", limit)
 	}
 	if strings.TrimSpace(r.Text) == "" && slices.Contains([]string{TaskDoBlock, TaskDoComment, TaskDoProgress, TaskDoAnswer, TaskDoFail}, r.Action) {
 		return bad("%s needs text", r.Action)
@@ -746,7 +751,7 @@ func (t *missionTx) changeHeld(ctx context.Context, r sqlc.AgentMissionTask, in 
 	case TaskDoBlock:
 		return t.endClaim(ctx, r, "blocked", taskChange{state: TaskBlocked, kind: TaskQuestion, body: in.Text, by: by})
 	}
-	return t.endClaim(ctx, r, "released", taskChange{state: TaskReady, body: strings.TrimSpace("released. " + in.Text), by: by})
+	return t.endClaim(ctx, r, "released", taskChange{state: TaskReady, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
 }
 
 func (t *missionTx) complete(ctx context.Context, r sqlc.AgentMissionTask, in TaskChangeRequest) error {
@@ -812,7 +817,7 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 		if err != nil {
 			return err
 		}
-		c := taskChange{state: TaskReady, reopen: true, body: strings.TrimSpace("reopened. " + in.Text), by: by}
+		c := taskChange{state: TaskReady, reopen: true, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by}
 		if unmet.Open > 0 {
 			c.state = TaskWaiting
 		}
@@ -822,7 +827,7 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 	if r.FinishedAt.Valid {
 		return wrong("open")
 	}
-	return t.endClaim(ctx, r, "cancelled", taskChange{state: TaskCancelled, body: strings.TrimSpace("cancelled. " + in.Text), by: by})
+	return t.endClaim(ctx, r, "cancelled", taskChange{state: TaskCancelled, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
 }
 
 // RedactTaskMessage removes a message's text and keeps its record. Someone
@@ -850,7 +855,7 @@ func (s *Store) RedactTaskMessage(ctx context.Context, id string, a MissionActor
 		}
 		out = taskMessage(r)
 		if r.Kind == TaskResult {
-			return s.q.ClearRedactedAgentMissionTaskResult(ctx, t.tx, sqlc.ClearRedactedAgentMissionTaskResultParams{MissionID: t.m.ID, Number: int32(number)})
+			return s.q.ClearRedactedAgentMissionTaskResult(ctx, t.tx, sqlc.ClearRedactedAgentMissionTaskResultParams{MissionID: t.m.ID, Number: int32(number), Seq: seq})
 		}
 		return nil
 	})

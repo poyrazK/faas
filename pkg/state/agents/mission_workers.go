@@ -140,9 +140,11 @@ func (s *Store) PauseMissionWorker(ctx context.Context, workerID string, until t
 
 // MissionTaskRun is a claim whose run is to be started.
 type MissionTaskRun struct {
-	MissionID, MissionTitle string
-	Claim                   int
-	Task                    MissionTaskDetail
+	MissionID string
+	// MissionTitle is empty when it would be the only untrusted text.
+	MissionTitle string
+	Claim        int
+	Task         MissionTaskDetail
 	// Thread is the task's newest messages, oldest first.
 	Thread []MissionTaskMessage
 	// ContinueRun asked the question this claim has the answer to.
@@ -216,6 +218,11 @@ func (t *missionTx) runFor(ctx context.Context, c sqlc.AgentMissionTaskClaim) (M
 	}
 	if out.Untrusted, err = t.s.q.AgentMissionTaskTaint(ctx, t.tx, sqlc.AgentMissionTaskTaintParams{MissionID: t.m.ID, Number: c.Number, Needs: task.Needs}); err != nil {
 		return out, err
+	}
+	// An agent may have written the mission's title. It is worth less than a
+	// trusted run, so only a run that is untrusted anyway reads it.
+	if !out.Untrusted && (t.m.StartedKey.Valid || t.m.RootEndpoint.Valid) {
+		out.MissionTitle = ""
 	}
 	asked, err := t.s.q.AgentMissionBlockedRun(ctx, t.tx, sqlc.AgentMissionBlockedRunParams{MissionID: t.m.ID, Number: c.Number, ClaimNumber: c.ClaimNumber, ParticipantID: c.ParticipantID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

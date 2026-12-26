@@ -101,15 +101,7 @@ func (s *Store) refreshMissionSpend(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("due mission spend: %w", err)
 	}
 	for _, d := range due {
-		_, total, err := s.missionCosts(ctx, s.pool, d.ID, d.AccountID, d.CreatedAt.Time)
-		if err != nil {
-			return err
-		}
-		priced, err := s.missionPriceMillicents(ctx, s.pool, d.ID, now)
-		if err != nil {
-			return err
-		}
-		if err := s.recordMissionSpend(ctx, d.ID, total, saturatingAdd(total, priced), now); err != nil {
+		if err := s.recordMissionSpend(ctx, d.ID, now); err != nil {
 			return err
 		}
 	}
@@ -124,7 +116,9 @@ func (s *Store) missionPriceMillicents(ctx context.Context, db sqlc.DBTX, id pgt
 	return cents * api.MillicentsPerCent, err
 }
 
-func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total, committed int64, now time.Time) error {
+// recordMissionSpend adds up the costs under the mission's lock, so a cost
+// reported meanwhile is counted and never overwritten.
+func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, now time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := s.q.LockAgentMission(ctx, tx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -133,6 +127,15 @@ func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total, c
 		if err != nil {
 			return err
 		}
+		_, total, err := s.missionCosts(ctx, tx, id, before.AccountID, before.CreatedAt.Time)
+		if err != nil {
+			return err
+		}
+		priced, err := s.missionPriceMillicents(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
+		committed := saturatingAdd(total, priced)
 		after, err := s.q.RecordAgentMissionSpend(ctx, tx, sqlc.RecordAgentMissionSpendParams{ID: id, SpentMillicents: total,
 			CommittedMillicents: committed, AsOf: eventTime(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
