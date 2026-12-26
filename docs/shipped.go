@@ -364,6 +364,7 @@ import "embed"
 //go:embed sandbox-checkpoints-volumes.md
 //go:embed sandbox-dev.md
 //go:embed sandbox-docker.md
+//go:embed sandbox-folders.md
 //go:embed cold-wake.md
 //go:embed scale-to-zero-before-snapshot.md
 //go:embed scale-to-zero-faster-wakes.md
@@ -815,6 +816,7 @@ var Shipped = []ShippedPage{
 	{Slug: "sandbox-checkpoints-volumes", File: "sandbox-checkpoints-volumes.md"},
 	{Slug: "sandbox-dev", File: "sandbox-dev.md"},
 	{Slug: "sandbox-docker", File: "sandbox-docker.md"},
+	{Slug: "sandbox-folders", File: "sandbox-folders.md"},
 	{Slug: "scale-to-zero", File: "cold-wake.md"},
 	{Slug: "scale-to-zero-before-snapshot", File: "scale-to-zero-before-snapshot.md"},
 	{Slug: "scale-to-zero-faster-wakes", File: "scale-to-zero-faster-wakes.md"},
