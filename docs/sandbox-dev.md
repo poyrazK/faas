@@ -132,7 +132,8 @@ gregale sandbox session transfer $FORK_ID $SANDBOX_ID
 Only files the fork changed are written or deleted. A small text file edited
 in both sessions is merged when the edits are on different lines. Any other
 file both changed stops the transfer, and nothing changes until you pick a
-side with `--on-conflict from` or `--on-conflict to`. The files pass through
+side with `--on-conflict from` or `--on-conflict to`. Files that merge are still
+merged then, unless you add `--merge=false`. The files pass through
 your computer and are not kept on it.
 
 ## Options

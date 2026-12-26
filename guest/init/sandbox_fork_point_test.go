@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func (f *sandboxFixture) forkPoints(t *testing.T) ([]wsync.Record, map[string][]
 		}
 		return data
 	}
-	return wsync.DecodeRecords(read(wsync.RecordFile), 1<<20), wsync.DecodeTexts(read(wsync.TextsFile))
+	return wsync.DecodeRecords(read(wsync.RecordFile), wsync.RecordLimits{Entries: 100, Bytes: 1 << 20}, nil), wsync.DecodeTexts(read(wsync.TextsFile))
 }
 
 func TestForkedRecordsTheWorkspace(t *testing.T) {
@@ -64,7 +65,7 @@ func TestForkedRecordsTheWorkspace(t *testing.T) {
 	var points []wsync.Record
 	var texts map[string][]byte
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if points, texts = f.forkPoints(t); len(points) == 2 && points[0].ID != "mark" {
+		if points, texts = f.forkPoints(t); len(points) == 3 && points[0].ID != "mark" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -75,10 +76,62 @@ func TestForkedRecordsTheWorkspace(t *testing.T) {
 	if points[0].SandboxID != source || len(idx) != 3 || idx["app/a"].Hash != hash("a") || idx["app/late"].Hash != hash("late") {
 		t.Errorf("the point = %+v, want app/a as it was, app/late as the client's mark has it, and .gitignore", points[0])
 	}
-	if points[1].ID != "own" {
-		t.Errorf("the source's own point is gone: %+v", points)
+	if points[1].ID != "mark" || points[2].ID != "own" {
+		t.Errorf("a mark other forks may hold, or the source's own point, is gone: %+v", points)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.workspace, wsync.ForkRecordDir, ".gitignore")); err != nil || string(data) != "*\n" {
+		t.Errorf("git would add the record: %q %v", data, err)
 	}
 	if string(texts[hash("a")]) != "a" || texts[hash("written in the fork")] != nil {
+		t.Errorf("texts = %q", texts)
+	}
+}
+
+// TestForkPointSaysWhatItDoesNotKnow: with no mark, what was written since the
+// capture, and the directories that changed, are unknown; a secret's contents
+// are not kept, nor are texts that nothing lists any more.
+func TestForkPointSaysWhatItDoesNotKnow(t *testing.T) {
+	f := newSandboxFixture(t)
+	write := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(f.workspace, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale, err := wsync.EncodeTexts(map[string][]byte{wsync.HashText([]byte("stale")): []byte("stale")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(path.Join(wsync.ForkRecordDir, wsync.TextsFile), string(stale))
+	for _, name := range []string{"app/a", "app/late", "app/gone", "lib/b", ".env"} {
+		write(name, name)
+	}
+	time.Sleep(30 * time.Millisecond)
+	captured := time.Now()
+	time.Sleep(30 * time.Millisecond)
+	write("app/late", "written in the fork")
+	if err := os.Remove(filepath.Join(f.workspace, "app/gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.srv.recordForkPoint(t.Context(), "6f1c1c0e-1111-4222-8333-944444444444", captured); err != nil {
+		t.Fatal(err)
+	}
+	points, texts := f.forkPoints(t)
+	if len(points) != 1 {
+		t.Fatalf("points = %+v", points)
+	}
+	idx := wsync.NewIndex(points[0].Entries)
+	if len(idx) != 3 || idx["app/a"].Hash == "" || idx["lib/b"].Hash == "" || idx[".env"].Hash == "" {
+		t.Errorf("entries = %+v", points[0].Entries)
+	}
+	if !slices.Equal(points[0].Unknown, []string{"app/late"}) || !slices.Equal(points[0].UnknownDirs, []string{"app"}) {
+		t.Errorf("unknown = %v, directories %v", points[0].Unknown, points[0].UnknownDirs)
+	}
+	if len(texts) != 2 || texts[wsync.HashText([]byte(".env"))] != nil {
 		t.Errorf("texts = %q", texts)
 	}
 }
@@ -97,9 +150,13 @@ func TestForkedWithoutACaptureClock(t *testing.T) {
 func TestCaptureClock(t *testing.T) {
 	t.Cleanup(func() { clockBeforeRestore.Store(0) })
 	now := time.Now()
-	noteRestoreClock(now, now.Add(-time.Hour).UnixNano())
+	noteRestoreClock(now, now.Add(-time.Hour).UnixNano(), false)
 	if got := time.Unix(0, clockBeforeRestore.Load()); !got.Before(now.Add(-time.Hour)) {
 		t.Errorf("a clock stepped back leaves %s, not before the files written since", got)
+	}
+	noteRestoreClock(now, now.UnixNano(), true)
+	if got, ok := captureClock(); !ok || got.After(now.Add(-forkPointMargin)) {
+		t.Errorf("a program ran, and the clock is %s", got)
 	}
 	proc := t.TempDir()
 	add := func(pid, cmdline string) {
