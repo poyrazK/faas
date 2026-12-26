@@ -10,7 +10,10 @@ faas_agentd_managed: "{{ (faas_environment | default('')) == 'production' }}"
 # Peer authentication: the faas OS user maps to faas_shared (pg_ident), so
 # the URL carries no secret.
 faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
-faas_agentd_concurrency: 4
+# Agent runs at once for the whole platform; no account may take the last one.
+# It was 4, so a Scale account ran 3 at once although its plan allows 20
+# (AgentRunConcurrentPerAccount). Node admission still decides what fits.
+faas_agentd_concurrency: 150
 # ADR-20261224190100: one turn to fix a result its schema refuses, and pull
 # requests with a run's changes. On since every agent node runs rc.423. Before
 # a node goes back to a release without #9367, turn it off: its guest refuses
