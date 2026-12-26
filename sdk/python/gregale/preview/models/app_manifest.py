@@ -221,6 +221,9 @@ class AppManifest:
     """Whether the edge issues its own host-only rollout-affinity cookie."""
     revision_pin_ttl_seconds: int | Unset = 0
     """Configured revision pin window in seconds; zero disables pinning."""
+    old_tab_protection: bool | Unset = False
+    """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
+    revision_pin_ttl_seconds."""
     release_policy: AppManifestReleasePolicy | Unset = UNSET
     """Effective default rollout for production releases."""
     release_probe_paths: list[str] | Unset = UNSET
@@ -457,6 +460,8 @@ class AppManifest:
 
         revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
 
+        old_tab_protection = self.old_tab_protection
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -564,6 +569,8 @@ class AppManifest:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1023,6 +1030,8 @@ class AppManifest:
 
         revision_pin_ttl_seconds = d.pop("revision_pin_ttl_seconds", UNSET)
 
+        old_tab_protection = d.pop("old_tab_protection", UNSET)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppManifestReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1080,6 +1089,7 @@ class AppManifest:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
         )

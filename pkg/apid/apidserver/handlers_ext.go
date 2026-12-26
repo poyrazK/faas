@@ -344,6 +344,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 	if req.RequestRateLimitBurst != nil && (*req.RequestRateLimitBurst < 0 || *req.RequestRateLimitBurst > limits.RateLimitBurst) {
 		return api.ErrValidation(fmt.Sprintf("request_rate_limit_burst must be 0..%d (0 restores the plan default); got %d", limits.RateLimitBurst, *req.RequestRateLimitBurst))
 	}
+	if prob := oldTabProtectionProblem(app, req); prob != nil {
+		return prob
+	}
 	if manifest, changed := mergedLifecycleManifest(app, req); changed {
 		maxConcurrency := app.MaxConcurrency
 		if req.MaxConcurrency != nil {

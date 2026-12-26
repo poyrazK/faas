@@ -197,6 +197,10 @@ export type UpdateAppRequest = {
    */
   revision_pin_ttl_seconds?: number | null;
   /**
+   * Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change.
+   */
+  old_tab_protection?: boolean | null;
+  /**
    * Set the default rollout for production releases. Omit for no change.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';

@@ -5749,6 +5749,11 @@ type Querier interface {
 	// through pgCore (EdgeStore); apid replaces them.
 	ListObjectDeriveRules(ctx context.Context, db DBTX, arg ListObjectDeriveRulesParams) ([]ListObjectDeriveRulesRow, error)
 	ListObjectMultipartPartRecovery(ctx context.Context, db DBTX, arg ListObjectMultipartPartRecoveryParams) ([]ListObjectMultipartPartRecoveryRow, error)
+	// Releases a browser tab opened before a deploy may still load from
+	// (ADR-20261225160000): serving ones, and replaced ones inside their pin
+	// window. A release that was aborted or rolled back is never one of them. A
+	// rollback goes to an older release: going to a newer one undoes a rollback.
+	ListOldTabReleases(ctx context.Context, db DBTX, arg ListOldTabReleasesParams) ([]pgtype.UUID, error)
 	// Usable overrides: unused, unexpired, and unbound or bound to a deployment
 	// that is still a candidate.
 	ListOpenMCPContractOverrides(ctx context.Context, db DBTX, arg ListOpenMCPContractOverridesParams) ([]McpContractOverride, error)

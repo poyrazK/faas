@@ -131290,6 +131290,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -136693,6 +136697,9 @@ components:
           type: [integer, "null"]
           minimum: 0
           maximum: 604800
+        old_tab_protection:
+          description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
+          type: [boolean, "null"]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -137868,6 +137875,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Effective default rollout for production releases."
           type: string

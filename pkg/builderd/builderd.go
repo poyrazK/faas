@@ -1344,6 +1344,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		Function:               app.Type == state.AppTypeFunction,
 		SharedRuntime:          sharedRuntime != "",
 		NextStandalone:         nextStandaloneBuild(sharedRuntime, os.Getenv),
+		NextDeploymentID:       nextDeploymentID(app, dep.ID),
 		NodeTrace:              nodeTraceBuild(sharedRuntime, os.Getenv),
 		StartCommand:           strings.TrimSpace(app.StartCommand),
 		ReleaseCommand:         sharedruntime.CommandLine(dep.ReleaseCommand),

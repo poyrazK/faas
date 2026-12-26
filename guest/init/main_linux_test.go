@@ -409,6 +409,26 @@ func TestBuildArgv_NextStandaloneHelper(t *testing.T) {
 	}
 }
 
+// adr: 20261225160000
+func TestBuildArgv_NextDeploymentIDHelper(t *testing.T) {
+	m := api.BuildManifest{Framework: api.FrameworkRailpackNode, Workdir: "/build/src", OutDir: "/build/out", NextDeploymentID: "dep-1"}
+	want := "{ GREGALE_INIT_HELPER=next-deployment-id /proc/1/exe '/build/railpack-plan.json' '/build/src' 'dep-1' || true; }"
+	if joined := strings.Join(buildArgv(m), " "); !strings.Contains(joined, want) {
+		t.Fatalf("argv = %s\nwant it to contain %s", joined, want)
+	}
+	for name, change := range map[string]func(*api.BuildManifest){
+		"protection off": func(m *api.BuildManifest) { m.NextDeploymentID = "" },
+		"function":       func(m *api.BuildManifest) { m.Function = true },
+		"developer app":  func(m *api.BuildManifest) { m.DevWatchCommand = "npm run dev" },
+	} {
+		other := m
+		change(&other)
+		if strings.Contains(strings.Join(buildArgv(other), " "), nextDeploymentHelperValue) {
+			t.Errorf("%s: the helper runs", name)
+		}
+	}
+}
+
 func TestBuildArgv_WorkspaceContextUsesSelectedWorkdir(t *testing.T) {
 	got := buildArgv(api.BuildManifest{
 		Framework:    api.FrameworkRailpackNode,

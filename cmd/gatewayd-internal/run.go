@@ -3162,6 +3162,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pgStore != nil {
 		// Service calls record request metrics under the target's plan.
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
+		handler.WithOldTabReleases(deps.pgStore.OldTabReleases)
 		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
 		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}

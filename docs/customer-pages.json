@@ -116,6 +116,7 @@
     {"path": "rollouts-canary-ladders", "source": "docs/rollouts-canary-ladders.md"},
     {"path": "rollouts-automatic-canary", "source": "docs/rollouts-automatic-canary.md"},
     {"path": "rollouts-sticky-revisions", "source": "docs/rollouts-sticky-revisions.md"},
+    {"path": "old-browser-tabs", "source": "docs/old-browser-tabs.md"},
     {"path": "rollback-to-revision", "source": "docs/rollback-to-revision.md"},
     {"path": "rollback-with-database", "source": "docs/rollback-with-database.md"},
     {"path": "release-command-failures", "source": "docs/release-command-failures.md"},
