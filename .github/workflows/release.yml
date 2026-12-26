@@ -871,10 +871,12 @@ jobs:
   daemon-bundle:
     name: Build and sign canonical daemon bundle
     runs-on: ubuntu-22.04
-    # The builder-base publisher is a separate workflow and can use most of
-    # its 25-minute budget before the immutable tag is available. Leave room
-    # for that hand-off plus bundle creation and signing.
-    timeout-minutes: 45
+    # The images this bundle pins come from images.yml, a separate workflow.
+    # Behind a busy runner queue its builds can finish over an hour after this
+    # job starts (rc.423, 2026-12-26), so leave room for that wait
+    # (scripts/ci/wait_image_jobs.sh, 100 minutes) plus about 25 minutes of
+    # bundle creation and signing.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -943,8 +945,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
           IMAGE_NAME: ghcr.io/poyrazk/builder-base
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
         run: |
           set -euo pipefail
           # images.yml publishes an immutable sha-<commit> tag whenever the
@@ -986,56 +986,15 @@ jobs:
           # The image publisher is a separate main-branch workflow. A tag
           # pushed immediately after a merge can therefore start this job
           # before images.yml has finished publishing its immutable tag. Wait
-          # for that exact source commit's successful publisher run instead of
-          # racing the registry and failing with MANIFEST_UNKNOWN. The run
-          # check also prevents us from consuming an image that was pushed
-          # before the publisher's guest-init verification failed.
+          # for that exact source commit's builder-base job instead of racing
+          # the registry and failing with MANIFEST_UNKNOWN. The job verifies
+          # guest-init and scans the image before it promotes the tag, so its
+          # success also means no unverified image is consumed.
+          scripts/ci/wait_image_jobs.sh "$BUILDER_SOURCE_SHA" "builder-base (linux/amd64 + linux/arm64)"
           MANIFEST_JSON=""
-          IMAGE_RUN_URL=""
-          IMAGE_RUN_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            IMAGE_RUNS="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$BUILDER_SOURCE_SHA" \
-              -f per_page=100 \
-              --jq '[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, url: .html_url}]')"
-            IMAGE_RUN_URL="$(jq -r --arg sha "$BUILDER_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha and .conclusion == "success")]
-              | sort_by(.databaseId) | last | .url // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$IMAGE_RUN_URL" ]]; then
-              echo "builder-base publisher succeeded: $IMAGE_RUN_URL"
-              IMAGE_RUN_SUCCEEDED=true
-              break
-            fi
-
-            LATEST_IMAGE_RUN="$(jq -c --arg sha "$BUILDER_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha)]
-              | sort_by(.databaseId) | last // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$LATEST_IMAGE_RUN" ]]; then
-              IMAGE_RUN_STATUS="$(jq -r '.status' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_URL="$(jq -r '.url' <<< "$LATEST_IMAGE_RUN")"
-              if [[ "$IMAGE_RUN_STATUS" == "completed" ]]; then
-                echo "::error::builder-base publisher for $BUILDER_SOURCE_SHA finished with $IMAGE_RUN_CONCLUSION: $IMAGE_RUN_URL" >&2
-                exit 1
-              fi
-              echo "waiting for builder-base publisher ($IMAGE_RUN_STATUS): $IMAGE_RUN_URL"
-            else
-              echo "waiting for images.yml publisher for builder-base source $BUILDER_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_RUN_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish builder-base source $BUILDER_SOURCE_SHA" >&2
-            exit 1
-          }
 
           # GHCR can take a few seconds to serve a manifest after the Actions
-          # run is complete, so retain a short registry retry as well.
+          # job is complete, so retain a short registry retry as well.
           for attempt in $(seq 1 12); do
             if MANIFEST_JSON="$(DOCKER_CONFIG="$CONFIG_DIR" crane manifest "$REF" 2>/tmp/crane-manifest-error)"; then
               break
@@ -1074,8 +1033,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
           IMAGE_NAME: ghcr.io/poyrazk/agent-base
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
           CONFIG_DIR: ${{ runner.temp }}/crane-config
         run: |
           set -euo pipefail
@@ -1091,56 +1048,9 @@ jobs:
           }
           REF="${IMAGE_NAME}:sha-${AGENT_SOURCE_SHA}"
 
-          # Wait for that commit's images.yml run, but judge only its
-          # agent-base job: it builds, scans, smokes, promotes and attests
-          # agent-base:sha-<commit>. The run's other bases must not hold
-          # every release on an unrelated failed image.
-          JOB_NAME="agent-base (linux/amd64)"
-          IMAGE_JOB_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            RUN_JSON="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$AGENT_SOURCE_SHA" \
-              -f per_page=100 \
-              | jq -c --arg sha "$AGENT_SOURCE_SHA" \
-                '[.workflow_runs[] | select(.head_sha == $sha)] | sort_by(.id) | last // empty | {id, status, url: .html_url}')"
-            if [[ -n "$RUN_JSON" ]]; then
-              RUN_ID="$(jq -r '.id' <<< "$RUN_JSON")"
-              RUN_STATUS="$(jq -r '.status' <<< "$RUN_JSON")"
-              RUN_URL="$(jq -r '.url' <<< "$RUN_JSON")"
-              JOB_JSON="$(gh api --paginate \
-                "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-                | jq -c --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | {status, conclusion, url: .html_url}' \
-                | tail -n 1)"
-              if [[ -n "$JOB_JSON" && "$(jq -r '.status' <<< "$JOB_JSON")" == completed ]]; then
-                JOB_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$JOB_JSON")"
-                JOB_URL="$(jq -r '.url' <<< "$JOB_JSON")"
-                if [[ "$JOB_CONCLUSION" == success ]]; then
-                  echo "agent-base publisher job succeeded: $JOB_URL"
-                  IMAGE_JOB_SUCCEEDED=true
-                  break
-                fi
-                echo "::error::agent-base publisher job for $AGENT_SOURCE_SHA finished with $JOB_CONCLUSION: $JOB_URL" >&2
-                exit 1
-              fi
-              if [[ -z "$JOB_JSON" && "$RUN_STATUS" == completed ]]; then
-                echo "::error::images.yml run $RUN_URL for $AGENT_SOURCE_SHA has no $JOB_NAME job" >&2
-                exit 1
-              fi
-              echo "waiting for $JOB_NAME in $RUN_URL ($RUN_STATUS)"
-            else
-              echo "waiting for images.yml publisher for agent-base source $AGENT_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_JOB_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish agent-base source $AGENT_SOURCE_SHA" >&2
-            exit 1
-          }
+          # Wait for that commit's agent-base job: it builds, scans, smokes,
+          # promotes and attests agent-base:sha-<commit>.
+          scripts/ci/wait_image_jobs.sh "$AGENT_SOURCE_SHA" "agent-base (linux/amd64)"
 
           MANIFEST_JSON=""
           for attempt in $(seq 1 12); do
@@ -1238,8 +1148,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
           CONFIG_DIR: ${{ runner.temp }}/crane-config
           OUT_DIR: ${{ runner.temp }}/gregale-release
         run: |
@@ -1274,48 +1182,6 @@ jobs:
             echo "::error::could not find a runtime-base source commit in release history" >&2
             exit 1
           }
-          IMAGE_RUN_URL=""
-          IMAGE_RUN_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            IMAGE_RUNS="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$RUNTIME_SOURCE_SHA" \
-              -f per_page=100 \
-              --jq '[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, url: .html_url}]')"
-            IMAGE_RUN_URL="$(jq -r --arg sha "$RUNTIME_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha and .conclusion == "success")]
-              | sort_by(.databaseId) | last | .url // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$IMAGE_RUN_URL" ]]; then
-              IMAGE_RUN_SUCCEEDED=true
-              echo "runtime-base publisher succeeded: $IMAGE_RUN_URL"
-              break
-            fi
-            LATEST_IMAGE_RUN="$(jq -c --arg sha "$RUNTIME_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha)]
-              | sort_by(.databaseId) | last // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$LATEST_IMAGE_RUN" ]]; then
-              IMAGE_RUN_STATUS="$(jq -r '.status' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_URL="$(jq -r '.url' <<< "$LATEST_IMAGE_RUN")"
-              if [[ "$IMAGE_RUN_STATUS" == completed ]]; then
-                echo "::error::runtime-base publisher for $RUNTIME_SOURCE_SHA finished with $IMAGE_RUN_CONCLUSION: $IMAGE_RUN_URL" >&2
-                exit 1
-              fi
-              echo "waiting for runtime-base publisher ($IMAGE_RUN_STATUS): $IMAGE_RUN_URL"
-            else
-              echo "waiting for images.yml publisher for runtime source $RUNTIME_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_RUN_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish runtime source $RUNTIME_SOURCE_SHA" >&2
-            exit 1
-          }
-
           declare -a RUNTIME_IMAGES=(
             "MINIMAL base-minimal"
             "DEBIAN_PARENT base-debian-parent"
@@ -1326,6 +1192,14 @@ jobs:
             "NODE24 runner-node24"
             "PYTHON313 runner-python313"
           )
+          # Each image's own images.yml job builds, scans, promotes and attests
+          # its sha-<commit> tag.
+          RUNTIME_JOBS=()
+          for item in "${RUNTIME_IMAGES[@]}"; do
+            RUNTIME_JOBS+=("${item#* } (linux/amd64)")
+          done
+          scripts/ci/wait_image_jobs.sh "$RUNTIME_SOURCE_SHA" "${RUNTIME_JOBS[@]}"
+
           : > "$OUT_DIR/runtime-bases.env"
           for item in "${RUNTIME_IMAGES[@]}"; do
             read -r key image <<< "$item"
