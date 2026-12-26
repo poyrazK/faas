@@ -28,6 +28,12 @@ var (
 	ErrHandleTaken = errors.New("market: publisher handle taken")
 	// ErrKind means a listing cannot change what kind of thing it sells.
 	ErrKind = errors.New("market: a listing cannot change kind")
+	// ErrSold means an agent listing cannot change its agent or skill: its
+	// buyers' allowances name the agent, and the old skill would become free.
+	ErrSold = errors.New("market: an agent listing cannot change its agent or skill")
+	// ErrRouteApp means the app serves one route of another app, so it has no
+	// address of its own that a call could reach.
+	ErrRouteApp = errors.New("market: the app serves a route of another app")
 	// ErrSuspended means an operator suspended the listing.
 	ErrSuspended = errors.New("market: listing is suspended")
 	// ErrOwnListing means a publisher cannot buy its own service.
@@ -124,10 +130,14 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 		if _, err := s.q.LockPublisher(ctx, tx, p.AccountID); err != nil {
 			return missing(err, "lock market publisher")
 		}
-		appID, err := s.q.OwnedApp(ctx, tx, sqlc.OwnedAppParams{Slug: p.App, AccountID: p.AccountID})
+		app, err := s.q.OwnedApp(ctx, tx, sqlc.OwnedAppParams{Slug: p.App, AccountID: p.AccountID})
 		if err != nil {
 			return missing(err, "find market app")
 		}
+		if app.RouteOnly {
+			return ErrRouteApp
+		}
+		appID := app.ID
 		if p.Kind == market.KindAgent {
 			if err := s.checkSkill(ctx, tx, appID, p); err != nil {
 				return err
@@ -153,6 +163,8 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 			return ErrKind
 		case old.State == "suspended":
 			return ErrSuspended
+		case p.Kind == market.KindAgent && (old.AppID != appID || old.Skill != p.Skill):
+			return ErrSold
 		}
 		out.ListingID, out.Revision, out.PriceRevision = old.ID, int(old.Revision)+1, int(old.PriceRevision)+1
 		if out.ExistingFrom, err = s.replacePrice(ctx, tx, old.ID, p.Price, now); err != nil {
@@ -173,20 +185,27 @@ func (s *Store) Publish(ctx context.Context, p Publication, now time.Time) (Publ
 }
 
 // replacePrice drops rises that wait for their notice and returns when next
-// applies to buyers who already use the listing.
+// applies to buyers who already use the listing. A price that is a rise for
+// one of them waits for all: a price revision has one date.
 func (s *Store) replacePrice(ctx context.Context, tx pgx.Tx, listingID string, next market.Price, now time.Time) (time.Time, error) {
-	row, err := s.q.PriceInForce(ctx, tx, sqlc.PriceInForceParams{ListingID: listingID, AsOf: ts(now)})
+	paid, err := s.q.PricesPaid(ctx, tx, sqlc.PricesPaidParams{ListingID: listingID, AsOf: ts(now)})
 	if err != nil {
-		return time.Time{}, fmt.Errorf("read market price in force: %w", err)
+		return time.Time{}, fmt.Errorf("read market prices paid: %w", err)
 	}
-	current, err := decodePrice(row.Price)
-	if err != nil {
-		return time.Time{}, err
+	from := now
+	for _, raw := range paid {
+		current, err := decodePrice(raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if at := current.ExistingFrom(next, now); at.After(from) {
+			from = at
+		}
 	}
 	if err := s.q.DropPendingPrices(ctx, tx, sqlc.DropPendingPricesParams{ListingID: listingID, AsOf: ts(now)}); err != nil {
 		return time.Time{}, fmt.Errorf("drop pending market prices: %w", err)
 	}
-	return current.ExistingFrom(next, now), nil
+	return from, nil
 }
 
 func (s *Store) addRevision(ctx context.Context, tx pgx.Tx, out Published, p Publication) error {
@@ -273,7 +292,8 @@ func (s *Store) OwnListings(ctx context.Context, accountID string) ([]OwnListing
 }
 
 // Subscription is a service an organization uses, with this month's spend.
-// Available is false while the service takes no calls.
+// Available is false while the service takes no calls, and once the account
+// that enabled it, and pays, has left the organization.
 type Subscription struct {
 	ID, ListingID, Handle, Name, Kind string
 	Available                         bool

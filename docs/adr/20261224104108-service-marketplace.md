@@ -71,13 +71,21 @@ It holds:
 
 Every change writes an immutable **revision**. A call records the revision it
 was admitted under. A price rise reaches existing buyers 14 days after it is
-published; a price cut applies at once.
+published; a price cut applies at once. A new price that is a rise for any
+current buyer waits for all of them.
+
+An `agent` listing keeps its app and skill for good, because its buyers'
+allowances name them; another skill is another listing. An app that serves one
+route of another app (a route split) has no address of its own and cannot be
+listed.
 
 ### 2. A buyer enables a service, then calls it with its own key
 
 An owner or admin of the buying organization enables a listing and sets a
 **monthly limit**. This creates a **subscription**. There is no default limit:
-the buyer must choose one.
+the buyer must choose one. The account that enables the service pays for it.
+When that account leaves the organization, the service stops there until a
+remaining owner or admin disables it and enables it again.
 
 **Routes and MCP** are called through one host:
 
@@ -120,7 +128,8 @@ that send the same key never get each other's answers. In place of
 the buyer's address the app sees a private IPv6 address that is stable for one
 subscription, so per-address limits count each buyer on its own. An app that
 allows only listed addresses or countries therefore refuses market calls.
-Responses are never cached between buyers, and their cookies are removed.
+Responses are never cached, for buyers or from the app's cache rules, and their
+cookies are removed.
 
 **Caller checks.** The market host has verified the buyer, so the app's own
 `require_authn`, public-auth and consumer-key checks do not apply to a paid
@@ -128,7 +137,8 @@ call. Edge rules, such as a JWT rule, still do.
 
 **Direct calls.** By default the listed route refuses requests that arrive on
 the app's own hosts (`403 market_only_route`), so nobody can skip the price.
-`allow_direct` opens it. Gateways reload these routes every 10 seconds. A
+`allow_direct` opens it. A route rule or a route split of the listed app that
+serves the route from another app changes neither. Gateways reload these routes every 10 seconds. A
 suspended listing keeps its route closed.
 
 **MCP.** The buyer points its MCP client at the service's address. The listing
@@ -141,7 +151,8 @@ result later or unseen: GET streams (event IDs are removed too), tools run as
 tasks, batches, resources and prompts. The app's own MCP policy is satisfied by
 the market host's check. The app's endpoint stays open to its direct
 customers. A streamed answer reports its units in the response header; a
-trailer comes after the result and is too late.
+trailer comes after the result and is too late. A result whose ID does not match
+the call's is held back and free.
 
 **Agents** keep their built path. The publisher first lists the agent for
 other accounts, as today, and then sells one of its skills. Enabling the
@@ -158,6 +169,8 @@ way to call an agent, so the market host does not serve one.
 - The price counts against the sender's mission budget.
 - Disabling the service ends the allowance it created. Open handoffs are then
   cancelled and cost nothing.
+- Unpublishing or suspending the service closes the skill to organizations that
+  still have it enabled. It does not become free for them.
 - Only a price per call for now. A price per unit needs a usage field on
   `gregale_complete_handoff`.
 
@@ -294,10 +307,13 @@ ends, and the job's final state decides the charge.
 The gateway settles a finished job when the buyer reads the status, and a
 sweep in apid settles the rest every minute. The reservation lasts until the
 job's deadline plus one hour. The status shows the job's result only once it is
-paid for, and only while Gregale keeps the job.
+paid for, and only while Gregale keeps the job. A job whose answer is larger
+than Gregale keeps (1 MB) fails and is free.
 
-If a gateway dies after it accepts a job and before it ties the job to the
-call, the job runs unpaid and the buyer gets an error.
+The gateway ties the job to its call before it stores the job, so even a job
+that ends at once reports its units. That record, and not the job's headers,
+makes a job a marketplace call. If the gateway dies in between, the buyer gets
+an error, and a retry with the same idempotency key gets the job.
 
 Async routes take JSON bodies only. A large document is passed as a signed URL
 to the buyer's own storage. File upload is not in this version.

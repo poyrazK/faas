@@ -3873,3 +3873,11 @@ func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
 
 var ApplyCanaryAudience = canaryAudienceFlags.apply
 var AddCanaryAudience = canaryAudienceFlags.addTo
+
+// SetMarketPoll sets how often market call --wait reads a call's status, and
+// returns what restores it.
+func SetMarketPoll(d time.Duration) (restore func()) {
+	prev := marketPoll
+	marketPoll = d
+	return func() { marketPoll = prev }
+}

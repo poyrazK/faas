@@ -19,6 +19,33 @@ import (
 
 const marketCallsPath = "/calls/"
 
+// marketJobKey makes every marketplace job's ID known before it is stored.
+func marketJobKey(r *http.Request) string {
+	key := r.Header.Get("Idempotency-Key")
+	if call := marketCallFrom(r.Context()); call != nil && key == "" {
+		return "market-call:" + call.id
+	}
+	return key
+}
+
+// attachMarketJob ties the job to its call before the job is stored; nil for
+// any other request.
+func (h *Handler) attachMarketJob(r *http.Request, deadline *time.Time) func(context.Context, string) error {
+	call := marketCallFrom(r.Context())
+	if call == nil {
+		return nil
+	}
+	expires := time.Now().Add(api.MarketJobTTL)
+	if deadline != nil {
+		expires = deadline.Add(api.MarketJobGrace)
+	}
+	return func(ctx context.Context, invocationID string) error {
+		ctx, cancel := context.WithTimeout(ctx, api.MarketStoreTimeout)
+		defer cancel()
+		return h.market.store.AttachJob(ctx, call.id, invocationID, expires)
+	}
+}
+
 // marketJobHeaders are stored with the job, so its delivery can name the
 // subscription and the call.
 func marketJobHeaders(r *http.Request, headers map[string]string) map[string]string {
@@ -29,18 +56,14 @@ func marketJobHeaders(r *http.Request, headers map[string]string) map[string]str
 	return headers
 }
 
-// acceptMarketJob ties an accepted job to its call and answers the buyer.
-func (h *Handler) acceptMarketJob(w http.ResponseWriter, r *http.Request, call *marketCall, invocationID string, deadline *time.Time) {
-	expires := time.Now().Add(api.MarketJobTTL)
-	if deadline != nil {
-		expires = deadline.Add(api.MarketJobGrace)
-	}
+// acceptMarketJob answers the buyer whose job was stored.
+func (h *Handler) acceptMarketJob(w http.ResponseWriter, r *http.Request, call *marketCall, invocationID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), api.MarketStoreTimeout)
 	defer cancel()
-	owner, err := h.market.store.AttachJob(ctx, call.id, invocationID, expires)
+	owner, err := h.market.store.JobCall(ctx, invocationID)
 	if err != nil {
 		// The job runs, but unpaid and without a buyer to read it.
-		h.log.Error("gateway: marketplace job not attached", "err", err, "call_id", call.id, "invocation_id", invocationID)
+		h.log.Error("gateway: marketplace job without a call", "err", err, "call_id", call.id, "invocation_id", invocationID)
 		api.WriteProblem(w, marketUnavailable())
 		return
 	}
@@ -91,13 +114,18 @@ func (h *Handler) marketStatus(r *http.Request) (api.MarketCall, *api.Problem) {
 	return call.API(), nil
 }
 
-// WithMarketJob prepares the delivery of a job that serves a marketplace
-// call: its stored headers may reach the guest, and the platform reads the
-// usage the app reports. Any other job is returned as it is.
-func WithMarketJob(r *http.Request) *http.Request {
-	if r.Header.Get(api.MarketCallHeader) == "" || r.Header.Get(api.MarketSubscriptionHeader) == "" {
-		return r
-	}
+// MayBeMarketJob reports whether a stored job carries the marketplace's
+// headers. Anyone who can queue a job can write them, so the caller still has
+// to find the job's call.
+func MayBeMarketJob(r *http.Request) bool {
+	return r.Header.Get(api.MarketCallHeader) != "" && r.Header.Get(api.MarketSubscriptionHeader) != ""
+}
+
+// WithMarketJob prepares the delivery of the job that serves the marketplace
+// call callID: its headers may reach the guest, and the platform reads the
+// usage the app reports.
+func WithMarketJob(r *http.Request, callID string) *http.Request {
+	r.Header.Set(api.MarketCallHeader, callID)
 	r = r.WithContext(context.WithValue(r.Context(), marketHeadersKey{}, true))
 	return withGuestExecutionEvidence(r, true)
 }

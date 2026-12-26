@@ -28,6 +28,7 @@ type fakeMarket struct {
 	jobs                  map[string]string // invocation to call
 	orgs                  []string
 	mcp                   bool
+	method                string   // of the route; POST when empty
 	unused                bool     // no service is listed
 	tools                 []string // reserved for
 }
@@ -40,7 +41,11 @@ func (f *fakeMarket) Listing(_ context.Context, handle, name string) (marketstor
 		content, err := json.Marshal(api.MarketServiceContent{Path: "/mcp", Tools: []string{"summarize", "translate"}})
 		return marketstore.Listing{ID: "listing-1", AccountID: "acct-1", AppID: "app-1", App: "jane-api", Kind: "mcp", Content: content}, err
 	}
-	content, err := json.Marshal(api.MarketServiceContent{Method: http.MethodPost, Path: "/v1/summarize"})
+	method := f.method
+	if method == "" {
+		method = http.MethodPost
+	}
+	content, err := json.Marshal(api.MarketServiceContent{Method: method, Path: "/v1/summarize"})
 	return marketstore.Listing{ID: "listing-1", AccountID: "acct-1", AppID: "app-1", App: "jane-api", Kind: "route", Content: content}, err
 }
 
@@ -78,17 +83,25 @@ func (f *fakeMarket) Settle(ctx context.Context, _ string, res marketstore.Resul
 	return marketstore.Receipt{}, f.settleErr
 }
 
-func (f *fakeMarket) AttachJob(_ context.Context, callID, invocationID string, _ time.Time) (string, error) {
+func (f *fakeMarket) AttachJob(_ context.Context, callID, invocationID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.jobs == nil {
+		f.jobs = map[string]string{}
+	}
+	if _, ok := f.jobs[invocationID]; !ok {
+		f.jobs[invocationID] = callID
+	}
+	return nil
+}
+
+func (f *fakeMarket) JobCall(_ context.Context, invocationID string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if owner, ok := f.jobs[invocationID]; ok {
 		return owner, nil
 	}
-	if f.jobs == nil {
-		f.jobs = map[string]string{}
-	}
-	f.jobs[invocationID] = callID
-	return callID, nil
+	return "", marketstore.ErrNotFound
 }
 
 func (f *fakeMarket) Call(_ context.Context, orgID, callID string, _ time.Time) (marketstore.Call, error) {
@@ -394,6 +407,70 @@ func TestPaidRouteRefusesDirectCalls(t *testing.T) {
 	}
 	if forged != "" {
 		t.Errorf("forged headers reached the app: %q", forged)
+	}
+}
+
+// A route split or a route rule serves the sold route from another app of the
+// publisher. The market host still reaches it, and direct callers do not.
+func TestPaidRouteServedByAnotherApp(t *testing.T) {
+	h, b, _ := newTestHandler(t)
+	store := &fakeMarket{price: market.Price{Model: "call", Millicents: 2000}}
+	h.WithAppsSuffix(".apps.dom").WithMarket(store)
+	h.WithRequireAuthn(limitedKeyAuthn{accountID: "acct-buyer", key: marketCallKeyRow}, nil)
+	h.WithCapabilities(func(capability, _ string) bool { return capability == marketCapability })
+	if err := h.refreshMarket(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	target := App{ID: "app-target", AccountID: b.app.AccountID, Slug: "target", Plan: api.PlanPro, RouteOfAppID: b.app.ID, RequireAuthn: true}
+	h.WithEdgeRules(routeRuleMatcher{route: &EdgeRuleResolved{ID: "rule-route", AccountID: b.app.AccountID, TargetAppSlug: "target"}},
+		func(context.Context, string) (App, bool) { return target, true }, &captureAuditor{})
+	gw := httptest.NewServer(h)
+	t.Cleanup(gw.Close)
+	if resp, body, err := send(t, marketRequest(t, gw, http.MethodPost, "jane-api.apps.dom", "/v1/summarize")); err != nil ||
+		resp.StatusCode != http.StatusForbidden || !strings.Contains(body, api.CodeMarketOnlyRoute) {
+		t.Fatalf("a direct call: %d %s, %v", resp.StatusCode, body, err)
+	}
+	if resp, body, err := send(t, marketRequest(t, gw, http.MethodPost, "market.apps.dom", "/acme/summary")); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("a paid call: %d %s, %v", resp.StatusCode, body, err)
+	}
+	if res := store.results(); len(res) != 1 || res[0].Outcome != market.Succeeded {
+		t.Fatalf("settled %+v", res)
+	}
+}
+
+// A buyer pays for the app's answer. It gets no stored one, and its own is not
+// stored for others.
+func TestMarketCallsSkipTheResponseCache(t *testing.T) {
+	served := 0
+	gw, store, _ := marketServer(t, marketCallKeyRow, func(w http.ResponseWriter, _ *http.Request) {
+		served++
+		w.Header().Set("Cache-Control", "public, max-age=600")
+		_, _ = w.Write([]byte("fresh"))
+	})
+	store.method = http.MethodGet
+	h, ok := gw.Config.Handler.(*Handler)
+	if !ok {
+		t.Fatal("not the gateway's handler")
+	}
+	cache := NewResponseCache()
+	h.WithResponseCache(cache)
+	seedCacheRule(t, h, "jane-api.apps.dom", EdgeRuleCacheResolved{ID: "rule-cache", AccountID: "acct-1", PathGlob: "/v1/summarize", MaxAgeSeconds: 600})
+	for range 2 {
+		if resp, body, err := send(t, marketRequest(t, gw, http.MethodGet, "market.apps.dom", "/acme/summary")); err != nil || body != "fresh" {
+			t.Fatalf("got %d %q, %v", resp.StatusCode, body, err)
+		}
+	}
+	if served != 2 || cache.Len() != 0 {
+		t.Fatalf("the app served %d of 2 paid calls; %d answers stored", served, cache.Len())
+	}
+	// An answer that is not the app's is free, whichever part of the gateway
+	// wrote it.
+	w := httptest.NewRecorder()
+	call := &marketCall{h: h, id: "call-1", client: t.Context(), w: w, firstByte: &firstByteRecorder{}}
+	call.Header().Set("Content-Length", "2")
+	_, _ = call.Write([]byte("ok"))
+	if res := store.results(); len(res) != 3 || res[2].Outcome != market.Platform {
+		t.Fatalf("settled %+v", res)
 	}
 }
 

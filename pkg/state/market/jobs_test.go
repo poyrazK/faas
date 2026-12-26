@@ -35,8 +35,14 @@ func TestJobsSettleFromTheirFinalState(t *testing.T) {
 			if err := s.Reserve(ctx, call, tm, "", now, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-			if owner, err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil || owner != call {
+			if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if owner, err := s.JobCall(ctx, job); err != nil || owner != call {
 				t.Fatalf("attached to %s, %v", owner, err)
+			}
+			if _, err := s.JobCall(ctx, uuid.NewString()); !errors.Is(err, marketstore.ErrNotFound) {
+				t.Fatalf("another job serves a call: %v", err)
 			}
 			if _, err := pool.Exec(ctx, `INSERT INTO invocations (id,state,result) VALUES ($1,$2,'{"summary":"ok"}')`, job, tc.state); err != nil {
 				t.Fatal(err)
@@ -82,7 +88,10 @@ func TestSweepSettlesUnreadJobsAndRepeatsKeepTheFirstCall(t *testing.T) {
 		if err := s.Reserve(ctx, call, tm, "", now, time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		if owner, err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil || owner != first {
+		if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if owner, err := s.JobCall(ctx, job); err != nil || owner != first {
 			t.Fatalf("attached to %s, %v", owner, err)
 		}
 	}
@@ -96,9 +105,51 @@ func TestSweepSettlesUnreadJobsAndRepeatsKeepTheFirstCall(t *testing.T) {
 		t.Fatalf("settled %d, %v", n, err)
 	}
 	wantBalance(t, s, 4000, 0)
-	if _, err := s.AttachJob(ctx, first, uuid.NewString(), now); !errors.Is(err, marketstore.ErrNotOpen) {
+	if err := s.AttachJob(ctx, first, uuid.NewString(), now); !errors.Is(err, marketstore.ErrNotOpen) {
 		t.Fatalf("a settled call took another job: %v", err)
 	}
+}
+
+// A full queue refuses the first call after it named its job. The buyer's
+// retry gets the job, and pays for it; once the job exists nobody else does.
+func TestARetryTakesTheJobOfACallThatNeverStoredIt(t *testing.T) {
+	s, pool := open(t)
+	ctx := t.Context()
+	tm := shop(t, s, perCall(1000), 5000, 5000)
+	job := uuid.NewString()
+	attach := func(want string) string {
+		t.Helper()
+		call := uuid.NewString()
+		if err := s.Reserve(ctx, call, tm, "", now, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AttachJob(ctx, call, job, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			want = call
+		}
+		if owner, err := s.JobCall(ctx, job); err != nil || owner != want {
+			t.Fatalf("the job serves %s, want %s (%v)", owner, want, err)
+		}
+		return call
+	}
+	free := func(call string) {
+		t.Helper()
+		if _, err := s.Settle(ctx, call, marketstore.Result{Outcome: market.Platform}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free(attach(""))
+	retry := attach("")
+	if _, err := pool.Exec(ctx, `INSERT INTO invocations (id,state) VALUES ($1,'completed')`, job); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SettleJobs(ctx, now, 10); err != nil || n != 1 {
+		t.Fatalf("settled %d, %v", n, err)
+	}
+	free(attach(retry))
+	wantBalance(t, s, 4000, 0)
 }
 
 func TestPersonalOrgAndPaidRoutes(t *testing.T) {

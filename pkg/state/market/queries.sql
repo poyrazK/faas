@@ -10,11 +10,12 @@ SELECT account_id::text AS account_id, handle, display_name, created_at FROM mar
 SELECT handle FROM market_publishers WHERE account_id=sqlc.arg(account_id)::text::uuid FOR UPDATE;
 
 -- name: OwnedApp :one
-SELECT id::text AS id FROM apps WHERE slug=sqlc.arg(slug) AND account_id=sqlc.arg(account_id)::text::uuid AND status<>'deleted';
+SELECT id::text AS id, (route_of_app_id IS NOT NULL)::boolean AS route_only FROM apps WHERE slug=sqlc.arg(slug) AND account_id=sqlc.arg(account_id)::text::uuid AND status<>'deleted';
 
 -- name: LockListingByName :one
-SELECT id::text AS id, kind, state, revision, price_revision FROM market_listings
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name) FOR UPDATE;
+SELECT l.id::text AS id, l.kind, l.state, l.revision, l.price_revision, COALESCE(l.app_id::text,'')::text AS app_id, COALESCE(r.content->>'skill','')::text AS skill
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.name=sqlc.arg(name) FOR UPDATE OF l;
 
 -- name: InsertListing :one
 INSERT INTO market_listings (account_id,app_id,name,kind)
@@ -32,10 +33,14 @@ VALUES (sqlc.arg(listing_id)::text::uuid,sqlc.arg(revision),sqlc.arg(content),sq
 INSERT INTO market_price_revisions (listing_id,revision,price,fee_basis_points,existing_from,created_by)
 VALUES (sqlc.arg(listing_id)::text::uuid,sqlc.arg(revision),sqlc.arg(price),sqlc.arg(fee_basis_points),sqlc.arg(existing_from),sqlc.narg(created_by)::text::uuid);
 
--- name: PriceInForce :one
--- What buyers who already use the listing pay at a time.
-SELECT revision, price, fee_basis_points FROM market_price_revisions
- WHERE listing_id=sqlc.arg(listing_id)::text::uuid AND existing_from<=sqlc.arg(as_of)::timestamptz ORDER BY revision DESC LIMIT 1;
+-- name: PricesPaid :many
+-- Every price a buyer who already uses the listing can pay at a time: the one
+-- in force, and later ones that buyers joined at before they took effect.
+SELECT p.price FROM market_price_revisions p CROSS JOIN LATERAL (SELECT max(f.revision) AS revision FROM market_price_revisions f
+  WHERE f.listing_id=p.listing_id AND f.existing_from<=sqlc.arg(as_of)::timestamptz) f
+ WHERE p.listing_id=sqlc.arg(listing_id)::text::uuid AND (p.revision=f.revision OR (p.revision>f.revision
+  AND EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.listing_id=p.listing_id AND s.joined_price_revision=p.revision AND s.ended_at IS NULL)))
+ ORDER BY p.revision;
 
 -- name: DropPendingPrices :exec
 -- A newer price replaces rises that have not taken effect.
@@ -82,14 +87,17 @@ UPDATE market_subscriptions SET ended_at=now()
 
 -- name: SubscriptionTerms :one
 -- The newest price that applies to the buyer: the one it joined at, or a
--- later one whose notice has passed.
+-- later one whose notice has passed. The account that enabled the service pays,
+-- so the service stops once that account leaves the organization.
 SELECT s.id::text AS id, s.listing_id::text AS listing_id, s.buyer_account_id::text AS buyer_account_id, l.account_id::text AS publisher_account_id,
  l.revision AS listing_revision, s.monthly_limit_millicents, pr.revision AS price_revision, pr.price, pr.fee_basis_points
  FROM market_subscriptions s JOIN market_listings l ON l.id=s.listing_id AND l.state='published' AND l.app_id IS NOT NULL
  JOIN LATERAL (SELECT p.revision, p.price, p.fee_basis_points FROM market_price_revisions p WHERE p.listing_id=l.id
   AND (p.revision=s.joined_price_revision OR (p.revision>s.joined_price_revision AND p.existing_from<=sqlc.arg(as_of)::timestamptz))
   ORDER BY p.revision DESC LIMIT 1) pr ON true
- WHERE s.buyer_org_id=sqlc.arg(org_id)::text::uuid AND s.listing_id=sqlc.arg(listing_id)::text::uuid AND s.ended_at IS NULL;
+ WHERE s.buyer_org_id=sqlc.arg(org_id)::text::uuid AND s.listing_id=sqlc.arg(listing_id)::text::uuid AND s.ended_at IS NULL
+ AND (EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id=s.buyer_org_id AND m.account_id=s.buyer_account_id AND m.removed_at IS NULL)
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=s.buyer_org_id AND o.personal_owner_account_id=s.buyer_account_id));
 
 -- name: ReserveMonth :execrows
 -- One statement decides, so parallel calls cannot pass the limit together.
@@ -207,7 +215,9 @@ SELECT l.id::text AS id, COALESCE(a.slug,'')::text AS app, l.name, l.kind, l.sta
 SELECT count(*)::integer FROM market_listings WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: Subscriptions :many
-SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL)::boolean AS available,
+SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id=s.buyer_org_id AND m.account_id=s.buyer_account_id AND m.removed_at IS NULL)
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=s.buyer_org_id AND o.personal_owner_account_id=s.buyer_account_id)))::boolean AS available,
  s.monthly_limit_millicents, s.created_at, COALESCE(m.reserved_millicents,0)::bigint AS reserved_millicents, COALESCE(m.charged_millicents,0)::bigint AS charged_millicents,
  pr.price
  FROM market_subscriptions s JOIN market_listings l ON l.id=s.listing_id JOIN market_publishers p ON p.account_id=l.account_id
@@ -236,9 +246,13 @@ SELECT l.app_id::text AS app_id, (r.content->>'method')::text AS method, (r.cont
 -- that is no longer sold. The host does not serve agents.
 SELECT EXISTS (SELECT 1 FROM market_listings WHERE kind<>'agent')::boolean AS in_use;
 
--- name: InsertCallJob :execrows
-INSERT INTO market_call_jobs (call_id,invocation_id) VALUES (sqlc.arg(call_id)::text::uuid,sqlc.arg(invocation_id)::text::uuid)
-ON CONFLICT (invocation_id) DO NOTHING;
+-- name: InsertCallJob :exec
+-- The row is written before the job is stored. A call that ended without
+-- storing its job, because the queue was full, gives the job to the next one.
+INSERT INTO market_call_jobs AS j (call_id,invocation_id) VALUES (sqlc.arg(call_id)::text::uuid,sqlc.arg(invocation_id)::text::uuid)
+ON CONFLICT (invocation_id) DO UPDATE SET call_id=excluded.call_id
+ WHERE NOT EXISTS (SELECT 1 FROM invocations i WHERE i.id=j.invocation_id)
+ AND NOT EXISTS (SELECT 1 FROM market_calls c WHERE c.id=j.call_id AND c.state='reserved');
 
 -- name: CallOfJob :one
 SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
@@ -274,10 +288,14 @@ SELECT EXISTS (SELECT 1 FROM agent_listings l WHERE l.app_id=sqlc.arg(app_id)::t
 
 -- name: SoldSkills :many
 -- The skills of an agent that other accounts reach only through the
--- marketplace. A suspended listing keeps its skill closed.
+-- marketplace. A suspended listing keeps its skill closed. An unpublished one
+-- keeps it closed for an organization that still has the service enabled: its
+-- allowance would otherwise open the skill for free.
 SELECT l.id::text AS id, l.name, l.state, (r.content->>'skill')::text AS skill
  FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
- WHERE l.kind='agent' AND l.state IN ('published','suspended') AND l.app_id=sqlc.arg(app_id)::text::uuid;
+ WHERE l.kind='agent' AND l.app_id=sqlc.arg(app_id)::text::uuid AND (l.state IN ('published','suspended')
+  OR EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL AND s.buyer_org_id::text=sqlc.arg(org_id)::text))
+ ORDER BY (l.state='unpublished'), l.id;
 
 -- name: InsertServiceAllowance :one
 -- Enabling the service is the organization's approval of its handoffs.

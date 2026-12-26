@@ -5,13 +5,16 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/market"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // A call to an async route answers with the market's own status URL and
@@ -99,14 +102,19 @@ func TestMarketStatus(t *testing.T) {
 // Only the delivery of a marketplace job passes the headers and reports
 // units.
 func TestMarketJobDelivery(t *testing.T) {
-	plain := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	if _, ok := MarketJobMeters(WithMarketJob(plain)); ok {
-		t.Error("an ordinary job counts as a marketplace call")
-	}
 	job := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", nil)
 	job.Header.Set(api.MarketSubscriptionHeader, "sub-1")
-	job.Header.Set(api.MarketCallHeader, "call-1")
-	job = WithMarketJob(job)
+	if MayBeMarketJob(job) {
+		t.Error("a job without a call may be a marketplace one")
+	}
+	job.Header.Set(api.MarketCallHeader, "call-0")
+	if _, ok := MarketJobMeters(job); ok || !MayBeMarketJob(job) || guestReceivesFaasHeader(job.Context(), api.MarketCallHeader) {
+		t.Error("the headers alone make a job a marketplace call")
+	}
+	job = WithMarketJob(job, "call-1")
+	if got := job.Header.Get(api.MarketCallHeader); got != "call-1" {
+		t.Errorf("the app is told call %s", got)
+	}
 	guestExecutionEvidenceOf(job).addUsageHeader("pages=7")
 	if meters, ok := MarketJobMeters(job); !ok || meters["pages"] != 7 {
 		t.Errorf("meters %v, %v", meters, ok)
@@ -114,4 +122,43 @@ func TestMarketJobDelivery(t *testing.T) {
 	if !guestReceivesFaasHeader(job.Context(), api.MarketCallHeader) || !usageHeaderOwned(job.Context()) {
 		t.Error("the job's headers do not reach the app")
 	}
+}
+
+// A job is tied to its call before it can run, so one that ends at once still
+// finds its call. Without the tie it is not stored.
+func TestMarketJobIsAttachedBeforeItIsStored(t *testing.T) {
+	store := &orderedInvocations{app: state.App{ID: "app-1", AccountID: "acct-1"}}
+	req := AsyncRouteRequest{AppID: "app-1", AccountID: "acct-1", Payload: json.RawMessage(`{}`), IdempotencyKey: "market-call:1",
+		BeforeStore: func(_ context.Context, id string) error {
+			store.steps = append(store.steps, "attach "+id)
+			return store.attachErr
+		}}
+	accepted, err := EnqueueAsyncRoute(t.Context(), store, req)
+	if want := []string{"attach " + accepted.ID, "store " + accepted.ID}; err != nil || !slices.Equal(store.steps, want) {
+		t.Fatalf("steps %v, want %v (%v)", store.steps, want, err)
+	}
+	store.steps, store.attachErr = nil, errors.New("database down")
+	if _, err := EnqueueAsyncRoute(t.Context(), store, req); err == nil || len(store.steps) != 1 {
+		t.Fatalf("stored a job nobody pays for: %v, %v", store.steps, err)
+	}
+	if marketJobKey(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)) != "" {
+		t.Fatal("an ordinary job got an idempotency key")
+	}
+}
+
+type orderedInvocations struct {
+	app       state.App
+	steps     []string
+	attachErr error
+}
+
+func (s *orderedInvocations) AppByID(context.Context, string) (state.App, error) { return s.app, nil }
+
+func (s *orderedInvocations) EnqueueInvocation(_ context.Context, inv state.Invocation) (state.Invocation, error) {
+	s.steps = append(s.steps, "store "+inv.ID)
+	return inv, nil
+}
+
+func (s *orderedInvocations) InvocationByID(context.Context, string) (state.Invocation, error) {
+	return state.Invocation{}, state.ErrNotFound
 }

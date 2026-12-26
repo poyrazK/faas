@@ -29,7 +29,7 @@ func (s *Store) checkSkill(ctx context.Context, tx pgx.Tx, appID string, p Publi
 	if !offered.Bool {
 		return ErrSkill
 	}
-	sold, err := s.q.SoldSkills(ctx, tx, appID)
+	sold, err := s.q.SoldSkills(ctx, tx, sqlc.SoldSkillsParams{AppID: appID})
 	if err != nil {
 		return fmt.Errorf("read sold skills: %w", err)
 	}
@@ -73,7 +73,7 @@ var ErrSkillRequired = errors.New("market: name the skill")
 // has not enabled the service, or it takes no calls. A caller without an
 // organization passes none.
 func (s *Store) HandoffTerms(ctx context.Context, tx pgx.Tx, orgID, appID, skill string, now time.Time) (*Terms, error) {
-	sold, err := s.q.SoldSkills(ctx, tx, appID)
+	sold, err := s.q.SoldSkills(ctx, tx, sqlc.SoldSkillsParams{AppID: appID, OrgID: orgID})
 	if err != nil {
 		return nil, fmt.Errorf("read sold skills: %w", err)
 	}

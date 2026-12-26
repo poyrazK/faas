@@ -89,8 +89,8 @@ func readMarketMCP(r *http.Request, sold []string) (m *marketMCP, refusal []byte
 func (m *marketMCP) readTool(params json.RawMessage) []byte {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(params, &fields) != nil || !mcpPolicyFieldsUnambiguous(params, "name", "task") ||
-		json.Unmarshal(fields["name"], &m.tool) != nil || len(m.id) == 0 || string(m.id) == "null" {
-		return m.refuse(mcpInvalidParams, "tools/call needs an id and one tool name")
+		json.Unmarshal(fields["name"], &m.tool) != nil || !sameMCPID(m.id, m.id) {
+		return m.refuse(mcpInvalidParams, "tools/call needs one tool name, and an id that is a string or a number")
 	}
 	if !slices.Contains(m.sold, m.tool) {
 		return m.refuse(mcpInvalidParams, "this service does not sell the tool "+strconv.Quote(m.tool))
@@ -123,7 +123,10 @@ const (
 	mcpEvents
 )
 
-var errMarketMCPAnswer = errors.New("gateway: the MCP answer is too large to check")
+var (
+	errMarketMCPAnswer  = errors.New("gateway: the MCP answer is too large to check")
+	errMarketMCPUnnamed = errors.New("gateway: the MCP result does not name its call")
+)
 
 func (w *marketMCPWriter) Header() http.Header         { return w.call.Header() }
 func (w *marketMCPWriter) Unwrap() http.ResponseWriter { return w.call }
@@ -239,12 +242,19 @@ func (w *marketMCPWriter) checkEvent(event []byte) ([]byte, error) {
 }
 
 // checkMessage settles a paid call when message is its result, and drops the
-// tools a listing does not sell from a tool list.
+// tools a listing does not sell from a tool list. A buyer's client may accept a
+// result that does not name its call exactly, so such a result is held back:
+// passed on, it would be free.
 func (w *marketMCPWriter) checkMessage(message []byte) ([]byte, error) {
 	m := w.call.mcp
 	var envelope map[string]json.RawMessage
-	isJSON := json.Unmarshal(message, &envelope) == nil
-	if !isJSON || envelope["method"] != nil || !sameJSON(envelope["id"], m.id) {
+	if json.Unmarshal(message, &envelope) != nil {
+		if m.paid() && json.Valid(message) {
+			return nil, errMarketMCPUnnamed // a batch, which MCP no longer has
+		}
+		return message, nil
+	}
+	if envelope["method"] != nil {
 		return message, nil
 	}
 	if !m.paid() {
@@ -252,6 +262,9 @@ func (w *marketMCPWriter) checkMessage(message []byte) ([]byte, error) {
 	}
 	if !mcpResultComplete(envelope["result"]) {
 		return message, nil
+	}
+	if !sameMCPID(envelope["id"], m.id) {
+		return nil, errMarketMCPUnnamed
 	}
 	m.returned = true
 	w.call.settle(true)
@@ -269,9 +282,18 @@ func mcpResultComplete(raw json.RawMessage) bool {
 		(result.ResultType == "" || result.ResultType == "complete")
 }
 
-func sameJSON(a, b json.RawMessage) bool {
-	var x, y bytes.Buffer
-	return len(a) > 0 && json.Compact(&x, a) == nil && json.Compact(&y, b) == nil && bytes.Equal(x.Bytes(), y.Bytes())
+// sameMCPID compares two JSON-RPC IDs by value, as clients do: an app may
+// answer 1 to a call named 1.0. Only strings and numbers are IDs.
+func sameMCPID(a, b json.RawMessage) bool {
+	var x, y any
+	if len(a) == 0 || len(b) == 0 || json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	switch x.(type) {
+	case string, float64:
+		return x == y
+	}
+	return false
 }
 
 func (m *marketMCP) filterTools(message []byte, envelope map[string]json.RawMessage) []byte {
@@ -318,6 +340,10 @@ func (w *marketMCPWriter) end() {
 		return
 	}
 	message, err := w.checkMessage(w.buf.Bytes())
+	if errors.Is(err, errMarketMCPUnnamed) {
+		w.fail(http.StatusBadGateway, "the service's result does not name this call, so it was withheld; the call is free")
+		return
+	}
 	if err != nil {
 		w.fail(http.StatusServiceUnavailable, "the charge could not be stored, so the result was withheld; the call is free")
 		return

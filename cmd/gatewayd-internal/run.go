@@ -1161,9 +1161,16 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
-	if inv.Source == state.InvocationAsyncInvoke {
-		//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
-		req = gateway.WithMarketJob(req)
+	marketJob := false
+	if inv.Source == state.InvocationAsyncInvoke && a.marketJobs != nil && gateway.MayBeMarketJob(req) {
+		switch callID, err := a.marketJobs.JobCall(ctx, inv.ID); {
+		case err == nil:
+			marketJob = true
+			//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
+			req = gateway.WithMarketJob(req, callID)
+		case !errors.Is(err, marketstore.ErrNotFound):
+			return inv, 0, nil, fmt.Errorf("gateway synth: find marketplace call: %w", err)
+		}
 	}
 	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
 	var answeredBy func() string
@@ -1231,7 +1238,8 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	}
 	if rec.truncated() || len(inv.Result) > resultLimit {
 		observed := max(rec.total, int64(len(inv.Result)))
-		if publish && strictInvocationResult(inv) {
+		// A marketplace buyer does not pay for an answer it cannot read.
+		if publish && (marketJob || strictInvocationResult(inv)) {
 			inv.Result = nil
 			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
 		}
@@ -1248,8 +1256,10 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	return inv, rec.Code, append([]byte(nil), body...), nil
 }
 
-// marketJobReporter records what an app reported for a marketplace call.
+// marketJobReporter finds the marketplace call a job serves and records what
+// the app reported for it.
 type marketJobReporter interface {
+	JobCall(ctx context.Context, invocationID string) (string, error)
 	ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error
 }
 

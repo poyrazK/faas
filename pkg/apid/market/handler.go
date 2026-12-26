@@ -77,6 +77,10 @@ func (h *Handler) problem(w http.ResponseWriter, what string, err error) {
 		conflict(api.CodeMarketHandleTaken, "the handle is taken, or this account already has one; a handle cannot be changed")
 	case errors.Is(err, marketstore.ErrKind):
 		conflict(api.CodeMarketListingConflict, "a listing cannot change kind; publish it under another name")
+	case errors.Is(err, marketstore.ErrSold):
+		conflict(api.CodeMarketListingConflict, "an agent service cannot change its app or skill, because its buyers enabled that one; publish the other under a new name")
+	case errors.Is(err, marketstore.ErrRouteApp):
+		conflict(api.CodeMarketListingConflict, "this app serves one route of another app and has no address of its own; publish the route of that other app")
 	case errors.Is(err, marketstore.ErrSuspended):
 		conflict(api.CodeMarketListingConflict, "Gregale suspended this listing; contact support")
 	case errors.Is(err, marketstore.ErrOwnListing):

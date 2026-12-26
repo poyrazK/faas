@@ -49,7 +49,50 @@ func sellReview(t *testing.T, f *eventFixture, s *marketstore.Store) string {
 	if _, err := s.Publish(ctx, again, f.now); !errors.Is(err, marketstore.ErrSkill) {
 		t.Fatalf("two listings sell one skill: %v", err)
 	}
+	// Buyers enabled this agent's skill, so the listing keeps both.
+	other := p
+	other.Skill, other.Content = "deploy", []byte(`{"title":"Contract review","skill":"deploy"}`)
+	if _, err := s.Publish(ctx, other, f.now); !errors.Is(err, marketstore.ErrSold) {
+		t.Fatalf("a listing changed its skill: %v", err)
+	}
 	return listed.ListingID
+}
+
+// payer makes the calling account a member of the organization it pays for.
+func payer(t *testing.T, f *eventFixture, org string) {
+	t.Helper()
+	f.sql(t, `INSERT INTO org_memberships (org_id, account_id, role) VALUES ($1, $2, 'admin')`, org, callbackAccount)
+}
+
+// Unpublishing a service does not give its skill away: the allowance of a
+// buyer that still has it enabled opens nothing.
+func TestUnpublishedSkillIsNotFree(t *testing.T) {
+	f, org := newCrossAccountFixture(t)
+	payer(t, f, org)
+	ctx := t.Context()
+	s := marketstore.New(f.pool)
+	listing := sellReview(t, f, s)
+	if _, err := s.Subscribe(ctx, listing, callbackAccount, org, "", 2*reviewPrice); err != nil {
+		t.Fatal(err)
+	}
+	review := map[string]any{"agent": "partner", "task": "Review the NDA", "skill": "review"}
+	refused := func(call string) {
+		t.Helper()
+		if text := f.call(t, "worker", "handoff", call, review); !strings.Contains(text, "sold on the marketplace") {
+			t.Fatalf("%s: %s", call, text)
+		}
+	}
+	if err := s.Unpublish(ctx, partnerAccount, "contract-review"); err != nil {
+		t.Fatal(err)
+	}
+	refused("unpublished")
+	if err := s.Suspend(ctx, listing, "review"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LiftSuspension(ctx, listing); err != nil {
+		t.Fatal(err)
+	}
+	refused("suspension-lifted")
 }
 
 func (f *eventFixture) partnerCompletes(t *testing.T, hid string) {
@@ -60,6 +103,7 @@ func (f *eventFixture) partnerCompletes(t *testing.T, hid string) {
 
 func TestMarketHandoff(t *testing.T) {
 	f, org := newCrossAccountFixture(t)
+	payer(t, f, org)
 	ctx := t.Context()
 	s := marketstore.New(f.pool)
 	listing := sellReview(t, f, s)
@@ -150,6 +194,7 @@ func TestMarketHandoff(t *testing.T) {
 // A mission's budget counts what its handoffs reserve and pay here.
 func TestMarketHandoffMissionBudget(t *testing.T) {
 	f, org := newCrossAccountFixture(t)
+	payer(t, f, org)
 	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
 	ctx := t.Context()
 	s := marketstore.New(f.pool)

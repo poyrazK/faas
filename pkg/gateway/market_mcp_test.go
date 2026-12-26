@@ -34,10 +34,11 @@ func TestMarketMCPChargesForResults(t *testing.T) {
 		status        int
 		want          market.Outcome
 	}{
+		"batched result":  {"application/json", "[" + result + "]", 502, market.Failed},
 		"JSON result":     {"application/json", result, 200, market.Succeeded},
 		"tool error":      {"application/json", `{"jsonrpc":"2.0","id":7,"result":{"content":[],"isError":true}}`, 200, market.Failed},
 		"protocol error":  {"application/json", `{"jsonrpc":"2.0","id":7,"error":{"code":-1,"message":"no"}}`, 200, market.Failed},
-		"another ID":      {"application/json", `{"jsonrpc":"2.0","id":8,"result":{"content":[]}}`, 200, market.Failed},
+		"another ID":      {"application/json", `{"jsonrpc":"2.0","id":8,"result":{"content":[]}}`, 502, market.Failed},
 		"needs input":     {"application/json", `{"jsonrpc":"2.0","id":7,"result":{"resultType":"input_required"}}`, 200, market.Failed},
 		"HTTP error":      {"application/json", result, 500, market.Failed},
 		"stream result":   {"text/event-stream", "id: 1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\nid: 2\ndata: " + result + "\n\n", 200, market.Succeeded},
@@ -50,7 +51,9 @@ func TestMarketMCPChargesForResults(t *testing.T) {
 					t.Errorf("app got %s %s %v", r.URL.Path, body, r.Header)
 				}
 				w.Header().Set("Content-Type", tc.media)
-				w.WriteHeader(tc.status)
+				if tc.status == http.StatusInternalServerError {
+					w.WriteHeader(tc.status)
+				}
 				_, _ = w.Write([]byte(tc.answer))
 			})
 			store.mcp = true
@@ -81,7 +84,8 @@ func TestMarketMCPFreeAndRefusedRequests(t *testing.T) {
 		"tool list":     {`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, `"summarize"`, `"admin"`, true},
 		"unsold tool":   {`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"admin"}}`, "does not sell", "", false},
 		"task":          {`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"summarize","task":{}}}`, "as tasks", "", false},
-		"without an ID": {`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"summarize"}}`, "needs an id", "", false},
+		"without an ID": {`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"summarize"}}`, "an id that is", "", false},
+		"object ID":     {`{"jsonrpc":"2.0","id":{"a":1},"method":"tools/call","params":{"name":"summarize"}}`, "an id that is", "", false},
 		"resources":     {`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"x"}}`, "tools only", "", false},
 		"task result":   {`{"jsonrpc":"2.0","id":1,"method":"tasks/result","params":{}}`, "tools only", "", false},
 		"batch":         {`[` + callSummarize + `]`, "one JSON-RPC message", "", false},
@@ -103,6 +107,41 @@ func TestMarketMCPFreeAndRefusedRequests(t *testing.T) {
 				t.Fatalf("reached the app %v; reserved %v, settled %v", reached, store.reserved, store.results())
 			}
 		})
+	}
+}
+
+// A client matches a result to its call by the ID's value, so the gateway
+// charges for one that is only written differently, and holds back one that
+// names no call.
+func TestMarketMCPChargesHoweverTheIDIsWritten(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sent, answered string
+		paid           bool
+	}{
+		"number":  {`1.0`, `1`, true},
+		"power":   {`10e1`, `100`, true},
+		"escape":  {`"\u0061"`, `"a"`, true},
+		"another": {`1`, `"1"`, false},
+		"none":    {`1`, `null`, false},
+	} {
+		for _, media := range []string{"application/json", "text/event-stream"} {
+			t.Run(name+" "+media, func(t *testing.T) {
+				gw, store, _ := marketServer(t, marketCallKeyRow, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", media)
+					answer := `{"jsonrpc":"2.0","id":` + tc.answered + `,"result":{"content":["secret"]}}`
+					if media == "text/event-stream" {
+						answer = "data: " + answer + "\n\n"
+					}
+					_, _ = w.Write([]byte(answer))
+				})
+				store.mcp = true
+				_, body, _ := send(t, mcpRequestTo(t, gw, strings.Replace(callSummarize, `"id":7`, `"id":`+tc.sent, 1)))
+				res := store.results()
+				if len(res) != 1 || (res[0].Outcome == market.Succeeded) != tc.paid || strings.Contains(body, "secret") != tc.paid {
+					t.Fatalf("settled %+v; the buyer got %q", res, body)
+				}
+			})
+		}
 	}
 }
 

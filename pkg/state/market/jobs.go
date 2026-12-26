@@ -14,13 +14,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/market/sqlc"
 )
 
-// AttachJob ties a reserved call to the background job that serves it and
-// keeps the reservation until expires. A job accepted for an earlier call,
-// because the buyer repeated its idempotency key, stays with that call:
-// AttachJob then returns the earlier call's ID and changes nothing.
-func (s *Store) AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) (string, error) {
-	owner := callID
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// AttachJob ties a reserved call to the background job that will serve it and
+// keeps the reservation until expires. The gateway attaches a job before it
+// stores it, so even a job that ends at once finds its call. A buyer that
+// repeats its idempotency key names the same job: it stays with the earlier
+// call, which JobCall returns.
+func (s *Store) AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		n, err := s.q.ExtendCall(ctx, tx, sqlc.ExtendCallParams{ID: callID, ExpiresAt: ts(expires)})
 		if err != nil {
 			return fmt.Errorf("extend market call: %w", err)
@@ -28,17 +28,20 @@ func (s *Store) AttachJob(ctx context.Context, callID, invocationID string, expi
 		if n == 0 {
 			return ErrNotOpen
 		}
-		if n, err = s.q.InsertCallJob(ctx, tx, sqlc.InsertCallJobParams{CallID: callID, InvocationID: invocationID}); err != nil {
+		if err := s.q.InsertCallJob(ctx, tx, sqlc.InsertCallJobParams{CallID: callID, InvocationID: invocationID}); err != nil {
 			return fmt.Errorf("attach market job: %w", err)
-		}
-		if n == 0 {
-			if owner, err = s.q.CallOfJob(ctx, tx, invocationID); err != nil {
-				return missing(err, "read market job")
-			}
 		}
 		return nil
 	})
-	return owner, err
+}
+
+// JobCall returns the call a job serves, or ErrNotFound for any other job.
+func (s *Store) JobCall(ctx context.Context, invocationID string) (string, error) {
+	id, err := s.q.CallOfJob(ctx, s.pool, invocationID)
+	if err != nil {
+		return "", missing(err, "read market job")
+	}
+	return id, nil
 }
 
 // ReportJob records what the app reported when it answered a job. The last

@@ -25279,6 +25279,8 @@ const (
 	MarketMeasuredCallsMin = 100
 	// MarketExampleWait is how long publishing waits for the example call.
 	MarketExampleWait = 60 * time.Second
+	// MarketPublishTimeout is how long a client waits for a publication.
+	MarketPublishTimeout = MarketExampleWait + 30*time.Second
 	// MarketStoreTimeout bounds one marketplace read or write on the request
 	// path, and MarketPaidRouteRefresh is how often a gateway reloads the
 	// routes that answer only marketplace calls.

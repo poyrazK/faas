@@ -56,10 +56,11 @@ type AgentMissionThread struct {
 }
 
 type App struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	Slug      string
-	Status    string
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	Slug         string
+	Status       string
+	RouteOfAppID pgtype.UUID
 }
 
 type Deployment struct {
@@ -195,4 +196,10 @@ type Org struct {
 	ID                     pgtype.UUID
 	PersonalOrg            bool
 	PersonalOwnerAccountID pgtype.UUID
+}
+
+type OrgMembership struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+	RemovedAt pgtype.Timestamptz
 }

@@ -47,10 +47,11 @@ func open(t *testing.T) (*marketstore.Store, *pgxpool.Pool) {
 		}
 	}
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY);
-		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, slug text NOT NULL, status text NOT NULL DEFAULT 'active', route_of_app_id uuid);
 		CREATE TABLE invocations (id uuid PRIMARY KEY, state text NOT NULL, result jsonb, completed_at timestamptz);
 		CREATE TABLE agent_handoffs (id uuid PRIMARY KEY, state text NOT NULL, finished_at timestamptz);
-		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, personal_owner_account_id uuid);`, up, up, // the second run proves replay
+		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, personal_owner_account_id uuid);
+		CREATE TABLE org_memberships (org_id uuid NOT NULL, account_id uuid NOT NULL, removed_at timestamptz);`, up, up, // the second run proves replay
 		`INSERT INTO accounts VALUES ('` + seller + `'),('` + buyer + `');
 		INSERT INTO apps (id,account_id,slug) VALUES ('` + app + `','` + seller + `','docs'),('` + buyerApp + `','` + buyer + `','web');
 		INSERT INTO orgs VALUES ('` + org + `',true,'` + buyer + `'),('` + other + `',false,NULL);`} {
@@ -232,8 +233,11 @@ func TestLostCallsAreReleased(t *testing.T) {
 }
 
 func TestPriceRiseWaitsForBuyers(t *testing.T) {
-	s, _ := open(t)
+	s, pool := open(t)
 	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO org_memberships VALUES ($1,$2,NULL)`, other, buyer); err != nil {
+		t.Fatal(err)
+	}
 	id := shop(t, s, perCall(1000), 1, 0).ListingID
 	publish := func(price int64, at time.Time) marketstore.Published {
 		t.Helper()
@@ -371,5 +375,92 @@ func TestLedgerRefusesEditsAndRealMoney(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), q); err == nil {
 			t.Errorf("%s: the ledger took it", name)
 		}
+	}
+}
+
+func publish(t *testing.T, s *marketstore.Store, p marketstore.Publication, at time.Time) marketstore.Published {
+	t.Helper()
+	out, err := s.Publish(t.Context(), p, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A buyer that joined while a price waited for its notice keeps that price for
+// its own notice: a later price can be a rise for it and not for the others.
+func TestAPriceRiseGivesNoticeToEveryBuyer(t *testing.T) {
+	s, pool := open(t)
+	tools := func(a, b int64) market.Price {
+		return market.Price{Model: market.PerCall, Millicents: 10, Tools: map[string]int64{"a": a, "b": b}}
+	}
+	if _, err := s.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	p := publication(tools(10, 1))
+	p.Kind = market.KindMCP
+	listing := publish(t, s, p, now).ListingID
+	p.Price = tools(1, 2) // a rise for tool b, so it waits
+	publish(t, s, p, now)
+	if _, err := s.Subscribe(t.Context(), listing, buyer, org, "", 1000); err != nil {
+		t.Fatal(err)
+	}
+	p.Price = tools(10, 1)
+	notice := now.Add(api.MarketPriceRiseNotice)
+	if got := publish(t, s, p, now); !got.ExistingFrom.Equal(notice) {
+		t.Fatalf("the rise from 1 to 10 applies from %s, want %s", got.ExistingFrom, notice)
+	}
+	if got := terms(t, s, listing, now).Price.Most("a"); got != 1 {
+		t.Fatalf("pays %d without notice", got)
+	}
+	// Without that buyer the price is the one already in force.
+	if _, err := pool.Exec(t.Context(), `UPDATE market_subscriptions SET ended_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if got := publish(t, s, p, now); !got.ExistingFrom.Equal(now) {
+		t.Fatalf("an unchanged price waits until %s", got.ExistingFrom)
+	}
+}
+
+// The account that enabled a service pays for it, and only while it belongs to
+// the organization.
+func TestARemovedMemberStopsPaying(t *testing.T) {
+	s, pool := open(t)
+	ctx := t.Context()
+	listing := shop(t, s, perCall(1000), 5000, 5000).ListingID
+	if _, err := s.Subscribe(ctx, listing, buyer, other, "", 5000); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		change string
+		pays   bool
+	}{
+		{`SELECT 1`, false},
+		{`INSERT INTO org_memberships VALUES ('` + other + `','` + buyer + `',NULL)`, true},
+		{`UPDATE org_memberships SET removed_at=now()`, false},
+	} {
+		if _, err := pool.Exec(ctx, step.change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Terms(ctx, other, listing, now); (err == nil) != step.pays || err != nil && !errors.Is(err, marketstore.ErrNotFound) {
+			t.Fatalf("after %s: %v, want pays=%v", step.change, err, step.pays)
+		}
+		if subs, err := s.Subscriptions(ctx, other, now); err != nil || len(subs) != 1 || subs[0].Available != step.pays {
+			t.Fatalf("after %s: %+v, %v", step.change, subs, err)
+		}
+	}
+	terms(t, s, listing, now) // the owner of a personal organization needs no membership
+}
+
+func TestARouteSplitsAppCannotBeListed(t *testing.T) {
+	s, pool := open(t)
+	if _, err := s.CreatePublisher(t.Context(), seller, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE apps SET route_of_app_id=$1 WHERE id=$2`, buyerApp, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Publish(t.Context(), publication(perCall(1)), now); !errors.Is(err, marketstore.ErrRouteApp) {
+		t.Fatalf("listed an app without its own address: %v", err)
 	}
 }

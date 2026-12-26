@@ -544,9 +544,11 @@ func (q *Queries) InsertCall(ctx context.Context, db DBTX, arg InsertCallParams)
 	return result.RowsAffected(), nil
 }
 
-const insertCallJob = `-- name: InsertCallJob :execrows
-INSERT INTO market_call_jobs (call_id,invocation_id) VALUES ($1::text::uuid,$2::text::uuid)
-ON CONFLICT (invocation_id) DO NOTHING
+const insertCallJob = `-- name: InsertCallJob :exec
+INSERT INTO market_call_jobs AS j (call_id,invocation_id) VALUES ($1::text::uuid,$2::text::uuid)
+ON CONFLICT (invocation_id) DO UPDATE SET call_id=excluded.call_id
+ WHERE NOT EXISTS (SELECT 1 FROM invocations i WHERE i.id=j.invocation_id)
+ AND NOT EXISTS (SELECT 1 FROM market_calls c WHERE c.id=j.call_id AND c.state='reserved')
 `
 
 type InsertCallJobParams struct {
@@ -554,12 +556,11 @@ type InsertCallJobParams struct {
 	InvocationID string
 }
 
-func (q *Queries) InsertCallJob(ctx context.Context, db DBTX, arg InsertCallJobParams) (int64, error) {
-	result, err := db.Exec(ctx, insertCallJob, arg.CallID, arg.InvocationID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// The row is written before the job is stored. A call that ended without
+// storing its job, because the queue was full, gives the job to the next one.
+func (q *Queries) InsertCallJob(ctx context.Context, db DBTX, arg InsertCallJobParams) error {
+	_, err := db.Exec(ctx, insertCallJob, arg.CallID, arg.InvocationID)
+	return err
 }
 
 const insertCharge = `-- name: InsertCharge :exec
@@ -955,8 +956,9 @@ func (q *Queries) LockChargedCall(ctx context.Context, db DBTX, arg LockChargedC
 }
 
 const lockListingByName = `-- name: LockListingByName :one
-SELECT id::text AS id, kind, state, revision, price_revision FROM market_listings
- WHERE account_id=$1::text::uuid AND name=$2 FOR UPDATE
+SELECT l.id::text AS id, l.kind, l.state, l.revision, l.price_revision, COALESCE(l.app_id::text,'')::text AS app_id, COALESCE(r.content->>'skill','')::text AS skill
+ FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
+ WHERE l.account_id=$1::text::uuid AND l.name=$2 FOR UPDATE OF l
 `
 
 type LockListingByNameParams struct {
@@ -970,6 +972,8 @@ type LockListingByNameRow struct {
 	State         string
 	Revision      int32
 	PriceRevision int32
+	AppID         string
+	Skill         string
 }
 
 func (q *Queries) LockListingByName(ctx context.Context, db DBTX, arg LockListingByNameParams) (LockListingByNameRow, error) {
@@ -981,6 +985,8 @@ func (q *Queries) LockListingByName(ctx context.Context, db DBTX, arg LockListin
 		&i.State,
 		&i.Revision,
 		&i.PriceRevision,
+		&i.AppID,
+		&i.Skill,
 	)
 	return i, err
 }
@@ -1179,7 +1185,7 @@ func (q *Queries) OwnListings(ctx context.Context, db DBTX, accountID string) ([
 }
 
 const ownedApp = `-- name: OwnedApp :one
-SELECT id::text AS id FROM apps WHERE slug=$1 AND account_id=$2::text::uuid AND status<>'deleted'
+SELECT id::text AS id, (route_of_app_id IS NOT NULL)::boolean AS route_only FROM apps WHERE slug=$1 AND account_id=$2::text::uuid AND status<>'deleted'
 `
 
 type OwnedAppParams struct {
@@ -1187,11 +1193,16 @@ type OwnedAppParams struct {
 	AccountID string
 }
 
-func (q *Queries) OwnedApp(ctx context.Context, db DBTX, arg OwnedAppParams) (string, error) {
+type OwnedAppRow struct {
+	ID        string
+	RouteOnly bool
+}
+
+func (q *Queries) OwnedApp(ctx context.Context, db DBTX, arg OwnedAppParams) (OwnedAppRow, error) {
 	row := db.QueryRow(ctx, ownedApp, arg.Slug, arg.AccountID)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i OwnedAppRow
+	err := row.Scan(&i.ID, &i.RouteOnly)
+	return i, err
 }
 
 const paidRoutes = `-- name: PaidRoutes :many
@@ -1240,28 +1251,39 @@ func (q *Queries) PersonalOrg(ctx context.Context, db DBTX, accountID string) (s
 	return id, err
 }
 
-const priceInForce = `-- name: PriceInForce :one
-SELECT revision, price, fee_basis_points FROM market_price_revisions
- WHERE listing_id=$1::text::uuid AND existing_from<=$2::timestamptz ORDER BY revision DESC LIMIT 1
+const pricesPaid = `-- name: PricesPaid :many
+SELECT p.price FROM market_price_revisions p CROSS JOIN LATERAL (SELECT max(f.revision) AS revision FROM market_price_revisions f
+  WHERE f.listing_id=p.listing_id AND f.existing_from<=$1::timestamptz) f
+ WHERE p.listing_id=$2::text::uuid AND (p.revision=f.revision OR (p.revision>f.revision
+  AND EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.listing_id=p.listing_id AND s.joined_price_revision=p.revision AND s.ended_at IS NULL)))
+ ORDER BY p.revision
 `
 
-type PriceInForceParams struct {
-	ListingID string
+type PricesPaidParams struct {
 	AsOf      pgtype.Timestamptz
+	ListingID string
 }
 
-type PriceInForceRow struct {
-	Revision       int32
-	Price          []byte
-	FeeBasisPoints int32
-}
-
-// What buyers who already use the listing pay at a time.
-func (q *Queries) PriceInForce(ctx context.Context, db DBTX, arg PriceInForceParams) (PriceInForceRow, error) {
-	row := db.QueryRow(ctx, priceInForce, arg.ListingID, arg.AsOf)
-	var i PriceInForceRow
-	err := row.Scan(&i.Revision, &i.Price, &i.FeeBasisPoints)
-	return i, err
+// Every price a buyer who already uses the listing can pay at a time: the one
+// in force, and later ones that buyers joined at before they took effect.
+func (q *Queries) PricesPaid(ctx context.Context, db DBTX, arg PricesPaidParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, pricesPaid, arg.AsOf, arg.ListingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var price []byte
+		if err := rows.Scan(&price); err != nil {
+			return nil, err
+		}
+		items = append(items, price)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publisher = `-- name: Publisher :one
@@ -1628,8 +1650,15 @@ func (q *Queries) SharedServiceAllowance(ctx context.Context, db DBTX, arg Share
 const soldSkills = `-- name: SoldSkills :many
 SELECT l.id::text AS id, l.name, l.state, (r.content->>'skill')::text AS skill
  FROM market_listings l JOIN market_listing_revisions r ON r.listing_id=l.id AND r.revision=l.revision
- WHERE l.kind='agent' AND l.state IN ('published','suspended') AND l.app_id=$1::text::uuid
+ WHERE l.kind='agent' AND l.app_id=$1::text::uuid AND (l.state IN ('published','suspended')
+  OR EXISTS (SELECT 1 FROM market_subscriptions s WHERE s.listing_id=l.id AND s.ended_at IS NULL AND s.buyer_org_id::text=$2::text))
+ ORDER BY (l.state='unpublished'), l.id
 `
+
+type SoldSkillsParams struct {
+	AppID string
+	OrgID string
+}
 
 type SoldSkillsRow struct {
 	ID    string
@@ -1639,9 +1668,11 @@ type SoldSkillsRow struct {
 }
 
 // The skills of an agent that other accounts reach only through the
-// marketplace. A suspended listing keeps its skill closed.
-func (q *Queries) SoldSkills(ctx context.Context, db DBTX, appID string) ([]SoldSkillsRow, error) {
-	rows, err := db.Query(ctx, soldSkills, appID)
+// marketplace. A suspended listing keeps its skill closed. An unpublished one
+// keeps it closed for an organization that still has the service enabled: its
+// allowance would otherwise open the skill for free.
+func (q *Queries) SoldSkills(ctx context.Context, db DBTX, arg SoldSkillsParams) ([]SoldSkillsRow, error) {
+	rows, err := db.Query(ctx, soldSkills, arg.AppID, arg.OrgID)
 	if err != nil {
 		return nil, err
 	}
@@ -1673,6 +1704,8 @@ SELECT s.id::text AS id, s.listing_id::text AS listing_id, s.buyer_account_id::t
   AND (p.revision=s.joined_price_revision OR (p.revision>s.joined_price_revision AND p.existing_from<=$1::timestamptz))
   ORDER BY p.revision DESC LIMIT 1) pr ON true
  WHERE s.buyer_org_id=$2::text::uuid AND s.listing_id=$3::text::uuid AND s.ended_at IS NULL
+ AND (EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id=s.buyer_org_id AND m.account_id=s.buyer_account_id AND m.removed_at IS NULL)
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=s.buyer_org_id AND o.personal_owner_account_id=s.buyer_account_id))
 `
 
 type SubscriptionTermsParams struct {
@@ -1694,7 +1727,8 @@ type SubscriptionTermsRow struct {
 }
 
 // The newest price that applies to the buyer: the one it joined at, or a
-// later one whose notice has passed.
+// later one whose notice has passed. The account that enabled the service pays,
+// so the service stops once that account leaves the organization.
 func (q *Queries) SubscriptionTerms(ctx context.Context, db DBTX, arg SubscriptionTermsParams) (SubscriptionTermsRow, error) {
 	row := db.QueryRow(ctx, subscriptionTerms, arg.AsOf, arg.OrgID, arg.ListingID)
 	var i SubscriptionTermsRow
@@ -1713,7 +1747,9 @@ func (q *Queries) SubscriptionTerms(ctx context.Context, db DBTX, arg Subscripti
 }
 
 const subscriptions = `-- name: Subscriptions :many
-SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL)::boolean AS available,
+SELECT s.id::text AS id, s.listing_id::text AS listing_id, p.handle, l.name, l.kind, (l.state='published' AND l.app_id IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id=s.buyer_org_id AND m.account_id=s.buyer_account_id AND m.removed_at IS NULL)
+  OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=s.buyer_org_id AND o.personal_owner_account_id=s.buyer_account_id)))::boolean AS available,
  s.monthly_limit_millicents, s.created_at, COALESCE(m.reserved_millicents,0)::bigint AS reserved_millicents, COALESCE(m.charged_millicents,0)::bigint AS charged_millicents,
  pr.price
  FROM market_subscriptions s JOIN market_listings l ON l.id=s.listing_id JOIN market_publishers p ON p.account_id=l.account_id

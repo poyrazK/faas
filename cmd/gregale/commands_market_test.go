@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	main "github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -75,5 +77,52 @@ func TestMarketEnableAndCall(t *testing.T) {
 	}
 	if code, _, _ := runCLI(t, "market", "call", "acme/doc-summary", "--data", "long"); code == 0 {
 		t.Fatal("sent a body that is not JSON")
+	}
+}
+
+// A status read that fails says nothing about the call: it runs on, and may be
+// charged.
+func TestMarketCallWaitSurvivesAFailedStatusRead(t *testing.T) {
+	restore := main.SetMarketPoll(time.Millisecond)
+	t.Cleanup(restore)
+	for name, tc := range map[string]struct {
+		statuses []int
+		ok       bool
+	}{
+		"passing": {[]int{http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusOK}, true},
+		"lasting": {[]int{http.StatusNotFound}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var srv *httptest.Server
+			reads := 0
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /v1/market/services/acme/doc-summary", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(api.MarketService{Address: "acme/doc-summary", Kind: "route", URL: srv.URL + "/acme/doc-summary",
+					Content: api.MarketServiceContent{Method: "POST"}})
+			})
+			mux.HandleFunc("POST /acme/doc-summary", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(api.MarketCallAccepted{ID: "c-1", StatusURL: srv.URL + "/calls/c-1"})
+			})
+			mux.HandleFunc("GET /calls/c-1", func(w http.ResponseWriter, _ *http.Request) {
+				status := tc.statuses[min(reads, len(tc.statuses)-1)]
+				reads++
+				w.WriteHeader(status)
+				_ = json.NewEncoder(w).Encode(api.MarketCall{ID: "c-1", State: "succeeded"})
+			})
+			srv = httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			clearCapabilityReleaseAll(t)
+			t.Setenv("FAAS_API", srv.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_x")
+			t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
+			code, out, errOut := runCLI(t, "market", "call", "acme/doc-summary", "--data", "{}", "--wait")
+			if (code == 0) != tc.ok || reads != len(tc.statuses) || strings.Contains(out+errOut, "not charged") {
+				t.Fatalf("exit %d after %d reads: %s %s", code, reads, out, errOut)
+			}
+			if !tc.ok && !strings.Contains(errOut, srv.URL+"/calls/c-1") {
+				t.Fatalf("the error does not say where to read the call: %s", errOut)
+			}
+		})
 	}
 }

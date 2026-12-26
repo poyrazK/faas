@@ -38,7 +38,8 @@ type MarketStore interface {
 	Terms(ctx context.Context, orgID, listingID string, now time.Time) (marketstore.Terms, error)
 	Reserve(ctx context.Context, callID string, t marketstore.Terms, tool string, now time.Time, ttl time.Duration) error
 	Settle(ctx context.Context, callID string, res marketstore.Result, now time.Time) (marketstore.Receipt, error)
-	AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) (string, error)
+	AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) error
+	JobCall(ctx context.Context, invocationID string) (string, error)
 	Call(ctx context.Context, orgID, callID string, now time.Time) (marketstore.Call, error)
 	PaidRoutes(ctx context.Context) ([]marketstore.PaidRoute, error)
 	HostInUse(ctx context.Context) (bool, error)
@@ -110,10 +111,18 @@ func marketCallFrom(ctx context.Context) *marketCall {
 
 // marketAdmits reports whether r is a paid call to app. The market host has
 // already verified the buyer, and its key does not reach the app, so the
-// app's own caller checks do not apply.
+// app's own caller checks do not apply. A route rule of the listed app may
+// serve the call from another of its account's apps.
 func marketAdmits(r *http.Request, app App) bool {
 	call := marketCallFrom(r.Context())
-	return call != nil && call.appID == app.ID
+	return call != nil && (call.appID == app.ID || call.appID == edgeRouteSourceID(r))
+}
+
+// edgeRouteSourceID is the app whose route rule sent r to the app that serves
+// it, or empty.
+func edgeRouteSourceID(r *http.Request) string {
+	source, _ := r.Context().Value(edgeRouteSourceKey{}).(App)
+	return source.ID
 }
 
 // serveMarket answers a request to the market host and reports whether it
@@ -294,7 +303,8 @@ func (h *Handler) marketProblem(err error) *api.Problem {
 }
 
 // refuseUnpaidMarketRoute refuses a direct call to a route that is sold on
-// the marketplace only.
+// the marketplace only, also when a route rule of the listed app sends it to
+// another app.
 func (h *Handler) refuseUnpaidMarketRoute(w http.ResponseWriter, r *http.Request, app App) bool {
 	if h.market == nil || marketAdmits(r, app) || isSyntheticInvocation(r.Context()) {
 		return false
@@ -303,7 +313,11 @@ func (h *Handler) refuseUnpaidMarketRoute(w http.ResponseWriter, r *http.Request
 	if paid == nil {
 		return false
 	}
-	for _, route := range (*paid)[app.ID] {
+	routes := (*paid)[app.ID]
+	if source := edgeRouteSourceID(r); source != "" && source != app.ID {
+		routes = append(slices.Clone(routes), (*paid)[source]...)
+	}
+	for _, route := range routes {
 		if !sameMarketRoute(route, r) || !h.marketAllowed(app.AccountID) {
 			continue
 		}
@@ -524,13 +538,12 @@ func (c *marketCall) outcome(completing bool) market.Outcome {
 		return market.Platform
 	}
 	switch {
-	case c.status == 0, c.repeated():
+	case !c.answered():
+		// The gateway's own answer, such as the 202 for a repeated call to an
+		// async route: the earlier call pays for that job.
 		return market.Platform
 	case !c.succeeding():
-		if c.answered() {
-			return market.Failed
-		}
-		return market.Platform
+		return market.Failed
 	case completing, c.declared >= 0 && c.written >= c.declared:
 		return market.Succeeded
 	case c.client.Err() != nil:
@@ -540,10 +553,6 @@ func (c *marketCall) outcome(completing bool) market.Outcome {
 	}
 	return market.Succeeded
 }
-
-// repeated reports a call that only named an earlier one: the gateway
-// answers 202 itself, and the earlier call pays for the job.
-func (c *marketCall) repeated() bool { return c.status == http.StatusAccepted && !c.answered() }
 
 // answered reports whether the app itself sent the response.
 func (c *marketCall) answered() bool {

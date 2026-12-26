@@ -1,8 +1,9 @@
 -- Compile-time projection of migration 20261226005503100 and of the columns
 -- read from accounts, apps, orgs, invocations and the agent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
-CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
+CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL, route_of_app_id uuid);
 CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid);
+CREATE TABLE org_memberships (org_id uuid NOT NULL, account_id uuid NOT NULL, removed_at timestamptz);
 CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, status text NOT NULL, scope text NOT NULL, traffic_percent integer NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz);
 CREATE TABLE agent_cards (deployment_id uuid PRIMARY KEY, card jsonb NOT NULL);
 CREATE TABLE agent_listings (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, skills text[] NOT NULL, public boolean NOT NULL, accounts uuid[] NOT NULL, revoked_at timestamptz);

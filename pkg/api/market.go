@@ -264,9 +264,13 @@ func (c *Client) GetMarketPublisher(ctx context.Context) (MarketPublisher, error
 	return out, c.do(ctx, "GET", "/v1/market/publisher", nil, &out)
 }
 
+// PublishMarketListing waits for the server, which calls the service with the
+// listing's example before it publishes.
 func (c *Client) PublishMarketListing(ctx context.Context, name string, req PublishMarketListingRequest) (PublishedMarketListing, error) {
 	var out PublishedMarketListing
-	return out, c.do(ctx, "PUT", "/v1/market/listings/"+url.PathEscape(name), req, &out)
+	ctx = context.WithValue(ctx, longAnswerKey{}, true)
+	err := c.doWithClientAndIdempotencyKey(ctx, c.operationHTTP(MarketPublishTimeout), "PUT", "/v1/market/listings/"+url.PathEscape(name), req, &out, "")
+	return out, err
 }
 
 func (c *Client) ListMarketListings(ctx context.Context) (MarketListingList, error) {

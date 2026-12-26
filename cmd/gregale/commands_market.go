@@ -306,6 +306,9 @@ func marketCallService(ctx context.Context, c marketCommand) error {
 		return errors.New("--data is not JSON")
 	}
 	answer, status, err := c.send(ctx, s.Content.Method, s.URL, body)
+	if refused := (*marketRefusal)(nil); errors.As(err, &refused) {
+		return fmt.Errorf("the call failed and was not charged: %w", err)
+	}
 	if err != nil {
 		return err
 	}
@@ -317,6 +320,19 @@ func marketCallService(ctx context.Context, c marketCommand) error {
 	}
 	_, err = fmt.Fprintln(osStdout, strings.TrimRight(string(answer), "\n"))
 	return err
+}
+
+// marketRefusal is an answer of the market host that is not 2xx.
+type marketRefusal struct {
+	status, body string
+	code         int
+}
+
+func (e *marketRefusal) Error() string { return e.status + ": " + e.body }
+
+// passing reports a refusal that a later try may not get.
+func (e *marketRefusal) passing() bool {
+	return e.code == http.StatusTooManyRequests || e.code >= http.StatusInternalServerError
 }
 
 // send makes one request to the market host. The key goes nowhere without
@@ -349,7 +365,7 @@ func (c marketCommand) send(ctx context.Context, method, target string, body []b
 		return nil, 0, fmt.Errorf("read the answer: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, 0, fmt.Errorf("the call failed and was not charged: %s: %s", resp.Status, strings.TrimSpace(string(answer)))
+		return nil, 0, &marketRefusal{status: resp.Status, code: resp.StatusCode, body: strings.TrimSpace(string(answer))}
 	}
 	return answer, resp.StatusCode, nil
 }
@@ -357,19 +373,25 @@ func (c marketCommand) send(ctx context.Context, method, target string, body []b
 // marketPoll is how often --wait reads a call's status; tests shorten it.
 var marketPoll = 2 * time.Second
 
+// await reads a call's status until the call has ended. The call runs on
+// whatever happens to a read, so a read that fails says nothing about its
+// price, and a passing failure is tried again.
 func (c marketCommand) await(ctx context.Context, statusURL string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.flags.timeout)
 	defer cancel()
 	for {
 		answer, _, err := c.send(ctx, http.MethodGet, statusURL, nil)
-		if err != nil {
-			return nil, err
+		refused := (*marketRefusal)(nil)
+		if errors.As(err, &refused) && !refused.passing() {
+			return nil, fmt.Errorf("the call was accepted, but its status could not be read; read %s later: %w", statusURL, err)
 		}
 		var call api.MarketCall
-		if err := json.Unmarshal(answer, &call); err != nil {
-			return nil, fmt.Errorf("read the call's status: %w", err)
+		if err == nil {
+			if err := json.Unmarshal(answer, &call); err != nil {
+				return nil, fmt.Errorf("read the call's status at %s: %w", statusURL, err)
+			}
 		}
-		if call.State != "running" {
+		if err == nil && call.State != "running" {
 			if call.State == "failed" {
 				return nil, fmt.Errorf("call %s failed and was not charged", call.ID)
 			}
@@ -377,6 +399,9 @@ func (c marketCommand) await(ctx context.Context, statusURL string) ([]byte, err
 		}
 		select {
 		case <-ctx.Done():
+			if err != nil {
+				return nil, fmt.Errorf("the call was accepted, but its status could not be read; read %s later: %w", statusURL, err)
+			}
 			return nil, fmt.Errorf("call %s still runs; read %s later", call.ID, statusURL)
 		case <-time.After(marketPoll):
 		}
