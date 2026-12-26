@@ -3,6 +3,7 @@ package state
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -76,7 +78,7 @@ func (m *MemStore) ReleaseOutcomes(_ context.Context, q ReleaseOutcomeQuery) ([]
 		if !slices.Contains(q.AppIDs, app.ID) || app.Status == AppDeleted || app.PreviewOfSlug != "" || !IsProductionScope(d.Scope) {
 			continue
 		}
-		started := m.releaseStartedLocked(id)
+		started := m.releaseStartedLocked(d)
 		if started.IsZero() || started.Before(q.From) || !started.Before(q.Until) {
 			continue
 		}
@@ -93,18 +95,54 @@ func (m *MemStore) ReleaseOutcomes(_ context.Context, q ReleaseOutcomeQuery) ([]
 	return out[:min(len(out), q.Limit)], nil
 }
 
-// releaseStartedLocked is when a deployment first served production, by
-// itself or in a project release that was not a rollback; zero if never.
-func (m *MemStore) releaseStartedLocked(id string) time.Time {
-	started := m.deploymentFirstTraffic[id].recordedAt
-	for _, r := range m.projectReleaseActivations[id] {
+// releaseStartedLocked is when a deployment first served production: by
+// itself, to a canary's chosen customers, in a project canary, or in a project
+// release that was not a rollback; zero if never.
+func (m *MemStore) releaseStartedLocked(d Deployment) time.Time {
+	started := m.deploymentFirstTraffic[d.ID].recordedAt
+	add := func(at time.Time) {
+		if started.IsZero() || at.Before(started) {
+			started = at
+		}
+	}
+	if _, ok := d.CanaryAudience(); ok && d.RolloutStartedAt != nil {
+		add(*d.RolloutStartedAt)
+	}
+	for _, c := range m.projectCanariesOfLocked(d.ID) {
+		if at := c.Policy.SharedTrafficStartedAt; at != nil {
+			add(*at)
+		}
+	}
+	for _, r := range m.projectReleaseActivations[d.ID] {
 		a := r.baseline.ProjectActivation
-		if IsProductionScope(a.Environment) && m.projectReleaseSets[a.ReleaseID].RollbackSourceReleaseID == "" &&
-			(started.IsZero() || r.recordedAt.Before(started)) {
-			started = r.recordedAt
+		if IsProductionScope(a.Environment) && m.projectReleaseSets[a.ReleaseID].RollbackSourceReleaseID == "" {
+			add(r.recordedAt)
 		}
 	}
 	return started
+}
+
+// projectCanariesOfLocked are the project canaries whose candidate release
+// brought the deployment; the baseline's own served before and serve on.
+func (m *MemStore) projectCanariesOfLocked(deploymentID string) []projectCanaryRecord {
+	member := func(releaseID string) bool {
+		return slices.ContainsFunc(m.projectReleaseSets[releaseID].Members, func(r ProjectReleaseMember) bool { return r.DeploymentID == deploymentID })
+	}
+	var out []projectCanaryRecord
+	for _, c := range m.projectCanaries {
+		if member(c.Policy.CandidateReleaseID) && !member(c.Policy.BaselineReleaseID) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// projectCanaryConflictedLocked reports a canary that a newer production
+// change stopped, which is no failure of its release.
+func (m *MemStore) projectCanaryConflictedLocked(c projectCanaryRecord) bool {
+	var receipt api.ProjectSubmissionReceipt
+	err := json.Unmarshal(m.projectSubmissions[c.AccountID+"\x00"+c.AttemptID].Payload, &receipt)
+	return err == nil && receipt.Apply.SafeRelease != nil && receipt.Apply.SafeRelease.Status == "conflicted"
 }
 
 // releaseTakenBackLocked is when traffic first went back from d to an older
@@ -131,11 +169,23 @@ func (m *MemStore) releaseTakenBackLocked(d Deployment, started time.Time) *time
 			add(r.CurrentDeploymentID, r.TargetDeploymentID, at)
 		}
 	}
+	restoredFrom := map[string]bool{}
+	for _, c := range m.projectCanariesOfLocked(d.ID) {
+		switch {
+		case c.Policy.Status == "rolled_back":
+			restoredFrom[c.Policy.CandidateReleaseID] = true
+		case c.Policy.Status == "aborted" && !m.projectCanaryConflictedLocked(c):
+			add(d.ID, "", c.Policy.SharedTrafficEndedAt)
+		}
+	}
 	for target, receipts := range m.projectReleaseActivations {
 		for _, r := range receipts {
 			a := r.baseline.ProjectActivation
 			if IsProductionScope(a.Environment) && m.projectReleaseSets[a.ReleaseID].RollbackSourceReleaseID != "" {
 				add(a.PreviousDeploymentID, target, &r.recordedAt)
+			}
+			if restoredFrom[a.PreviousReleaseID] {
+				add(a.PreviousDeploymentID, "", &r.recordedAt)
 			}
 		}
 	}

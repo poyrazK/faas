@@ -16,7 +16,7 @@ The same report is at `GET /v1/release-report?app=my-api&days=14`. A period is
 
 | Number | Meaning |
 |---|---|
-| Releases | Releases that took production traffic for the first time in the period. |
+| Releases | Releases that took production traffic for the first time in the period, including canaries that only some customers got. |
 | Per week | Releases ÷ days × 7. |
 | Failed | Releases that were rolled back, by a person or automatically, and releases aborted after they started taking traffic. |
 | Time to recover | The median time from a failed release's first traffic until it was taken back. |

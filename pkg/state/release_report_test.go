@@ -72,6 +72,27 @@ func TestReleaseOutcomes(t *testing.T) {
 				}
 				read("a replaced canary", 2, 0)
 			}
+			if name == "pg" {
+				// A canary's customer stage serves its customers at 0%, so it
+				// has no first-traffic receipt.
+				customers, err := s.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:e",
+					Status: state.DeployPending, Scope: "default", TrafficPercentExplicit: true, CanaryPreset: "custom", CanaryTotalSteps: 3, CanaryStages: []byte(customerStage)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				read("a customer stage not live yet", 2, 0)
+				if err := s.MarkDeploymentLive(ctx, customers.ID); err != nil {
+					t.Fatal(err)
+				}
+				read("a customer stage", 3, 0)
+				if _, err := pool.Exec(ctx, `UPDATE deployments SET rollout_state='aborted', rollout_aborted_at=now(), rollout_aborted_reason='errors' WHERE id=$1`, customers.ID); err != nil {
+					t.Fatal(err)
+				}
+				read("an aborted customer stage", 3, 1)
+				if _, err := pool.Exec(ctx, `DELETE FROM deployments WHERE id=$1`, customers.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			record, err := s.RecordRollbackRequest(ctx, state.RollbackRecord{ID: uuid.NewString(), AccountID: account.ID, AppID: app.ID, Scope: "default",
 				TargetDeploymentID: first, FromDeploymentID: second, Trigger: state.RollbackTriggerManual})
 			if err != nil {
