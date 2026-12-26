@@ -268,6 +268,10 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs list` | `gregale agent run list` |
 | `gregale agents runs trace` | `gregale agent run trace` |
 | `gregale agents stats` | `gregale agent stats` |
+| `gregale agents telemetry add` | `gregale agent telemetry add` |
+| `gregale agents telemetry list` | `gregale agent telemetry list` |
+| `gregale agents telemetry rm` | `gregale agent telemetry rm` |
+| `gregale agents telemetry update` | `gregale agent telemetry update` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
 | `gregale agents validate` | `gregale agent validate` |
