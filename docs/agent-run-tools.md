@@ -296,8 +296,10 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - A run of an agent you sell to your customers, charged to one of them, always
   runs once.
 - Continuing the run continues the winner. For `test`, Gregale keeps every try's
-  files until the fan-out ends, also when the agent keeps none. After that only
-  the winner's count toward your kept workspaces.
+  files until the fan-out ends, also when the agent keeps none. Then it keeps
+  only the winner's, which count toward your kept workspaces.
+- If your account reaches its spend cap, no test and no judge start: a try
+  without its test does not pass, and the cheapest try that passed wins.
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
@@ -340,6 +342,8 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 | Sessions one run holds open (`AgentRunToolSessionsMax`) | 0 | 1 | 2 | 4 |
 | Largest kept workspace, compressed (`AgentRunWorkspaceMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
+| Test command of a fan-out, in KiB (`AgentFanoutTestMaxBytes`) | 0 | 4 | 4 | 4 |
+| Judge instructions of a fan-out, in KiB (`AgentFanoutJudgeInstructionsMaxBytes`) | 0 | 8 | 8 | 8 |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |

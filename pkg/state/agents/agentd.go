@@ -158,7 +158,10 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				if claim.Override, err = s.override(ctx, tx, runID); err != nil {
 					return err
 				}
-				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
+				// A test and a judge leave nothing to go on from, also when the
+				// version keeps its runs' files.
+				claim.KeepWorkspace = claim.Override.KeepWorkspace ||
+					claim.KeepWorkspace && claim.Override.TestCommand == "" && !claim.Override.ModelsOnly
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
 			}

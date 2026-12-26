@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -194,10 +196,10 @@ func validResultSchema(raw json.RawMessage) (json.RawMessage, *api.Problem) {
 
 // validIntegrations requires each provider to be one the harness reads a
 // base URL for, and each value to be an integration ID. The store checks
-// the integration itself in the version's transaction.
-// validIntegrations takes a provider the harness reads. An agent of a preset
-// may also name one that only another preset reads: a run may fan out to that
-// preset (ADR-20261224162000).
+// the integration itself in the version's transaction. An agent of a preset
+// may also name a provider that only another preset reads, because a run may
+// fan out to that preset (ADR-20261224162000), but not only such ones: its
+// own harness would have no model.
 func validIntegrations(in map[string]string, harness agentstore.Harness) (map[string]string, *api.Problem) {
 	if len(in) == 0 {
 		return nil, nil
@@ -215,6 +217,9 @@ func validIntegrations(in map[string]string, harness agentstore.Harness) (map[st
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s must be an AI gateway integration ID", provider))
 		}
 		out[provider] = id.String()
+	}
+	if !agentpresets.ReadsOne(harness.Models, in) {
+		return nil, api.ErrValidation(fmt.Sprintf("integrations: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(harness.Models)), " or ")))
 	}
 	return out, nil
 }

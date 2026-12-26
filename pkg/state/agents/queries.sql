@@ -8783,31 +8783,27 @@ ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason WHE
 
 -- name: ExpireExtraAgentRunWorkspaces :exec
 -- Expires the account's oldest kept workspaces past what its plan holds.
--- Files kept only for a fan-out's test do not count, except the winner's,
--- which a follow-up may continue.
+-- Of a fan-out's candidates only the winner's files count: a follow-up may
+-- continue those.
 UPDATE agent_run_workspaces w SET expires_at=now()
  WHERE w.run_id IN (
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
-    AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o JOIN agent_run_fanout_members m ON m.run_id=o.run_id
-      JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE o.run_id=k.run_id AND o.keep_workspace AND f.winner_run_id IS DISTINCT FROM k.run_id)
+    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
 
--- name: ExpireFanoutTestWorkspaces :exec
--- A decided fan-out needs only the winner's of the files it kept for its
--- test.
+-- name: ExpireFanoutWorkspaces :exec
+-- A decided fan-out needs only the winner's files.
 UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_overrides o ON o.run_id=m.run_id AND o.keep_workspace
-  JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now();
 
--- name: ExpireLateFanoutTestWorkspace :exec
+-- name: ExpireLateFanoutWorkspace :exec
 -- The same for a candidate that ended after the decision.
 UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_overrides o ON o.run_id=m.run_id AND o.keep_workspace
-  JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
  WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND w.run_id=m.run_id AND w.expires_at > now();
 
 -- name: ListExpiredAgentRunWorkspaces :many

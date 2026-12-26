@@ -106,7 +106,6 @@ func (a *Agentd) addJudgeFiles(ctx context.Context, claim agentstore.Claim, req 
 	for _, f := range req.Files {
 		used += len(f.Content)
 	}
-	maxBytes := api.AgentRunInputFilesMaxBytes - used
 	var candidates []agentfanout.JudgeCandidate
 	for _, ordinal := range slices.Sorted(maps.Keys(in.Candidates)) {
 		out := in.Candidates[ordinal]
@@ -115,15 +114,15 @@ func (a *Agentd) addJudgeFiles(ctx context.Context, claim agentstore.Claim, req 
 			c.Files = append(c.Files, agentfanout.JudgeFile{Path: "result.json", Content: out.Result})
 		}
 		for _, f := range out.Files {
-			file, err := a.judgeFile(ctx, f, maxBytes)
-			if err != nil {
-				return err
-			}
-			c.Files = append(c.Files, file)
+			c.Files = append(c.Files, a.judgeFile(ctx, f))
 		}
 		candidates = append(candidates, c)
 	}
-	for _, f := range agentfanout.JudgeFiles(in.Task, candidates, api.AgentRunInputFilesMax-len(req.Files), maxBytes) {
+	files, err := agentfanout.JudgeFiles(in.Task, candidates, api.AgentRunInputFilesMax-len(req.Files), api.AgentRunInputFilesMaxBytes-used)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
 		req.Files = append(req.Files, agentrunproto.File{Path: f.Path, Content: f.Content})
 	}
 	if err := req.Validate(); err != nil {
@@ -136,26 +135,30 @@ func judgeInputsFailed(err error) error {
 	return &CheckoutError{Code: "judge_inputs_unavailable", Err: err}
 }
 
-// judgeFile reads one output file, unless it is too large to give the judge
-// or was not stored.
-func (a *Agentd) judgeFile(ctx context.Context, f agentstore.OutputFile, maxBytes int) (agentfanout.JudgeFile, error) {
-	out := agentfanout.JudgeFile{Path: "files/" + f.Name}
-	if f.Size > maxBytes || f.Key == "" || a.outputs == nil {
-		out.Omitted = max(f.Size, 1)
-		return out, nil
+// judgeFile is one output file, read from storage only if the judge gets it.
+// One that was not stored is listed as omitted.
+func (a *Agentd) judgeFile(ctx context.Context, f agentstore.OutputFile) agentfanout.JudgeFile {
+	out := agentfanout.JudgeFile{Path: "files/" + f.Name, Size: f.Size}
+	if f.Key == "" || a.outputs == nil {
+		out.Size = max(f.Size, 1)
+		return out
 	}
-	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
-	defer stop()
-	body, err := a.outputs.Storage.Get(ctx, f.Key)
-	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-		return out, judgeInputsFailed(fmt.Errorf("output %q is no longer stored", f.Name))
+	out.Read = func() ([]byte, error) {
+		ctx, stop := context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
+		body, err := a.outputs.Storage.Get(ctx, f.Key)
+		if errors.Is(err, storage.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			return nil, judgeInputsFailed(fmt.Errorf("output %q is no longer stored", f.Name))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read output %q: %w", f.Name, err)
+		}
+		defer func() { _ = body.Close() }()
+		content, err := io.ReadAll(io.LimitReader(body, int64(f.Size)))
+		if err != nil {
+			return nil, fmt.Errorf("read output %q: %w", f.Name, err)
+		}
+		return content, nil
 	}
-	if err != nil {
-		return out, fmt.Errorf("read output %q: %w", f.Name, err)
-	}
-	defer func() { _ = body.Close() }()
-	if out.Content, err = io.ReadAll(io.LimitReader(body, int64(f.Size))); err != nil {
-		return out, fmt.Errorf("read output %q: %w", f.Name, err)
-	}
-	return out, nil
+	return out
 }

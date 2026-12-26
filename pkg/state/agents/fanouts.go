@@ -176,12 +176,22 @@ func (s *Store) fanOut(ctx context.Context, tx pgx.Tx, a Admission, agentID stri
 		c := a
 		c.DedupeKey, c.Workflow, c.Callback, c.Issue, c.Fanout = "", nil, nil, nil, nil
 		c.member = &fanoutMember{fanoutRunID: id, role: api.AgentFanoutCandidate, ordinal: i + 1,
-			override: RunOverride{Preset: agentfanout.Variant(f, i), KeepWorkspace: f.Test != "" && !version.KeepWorkspace}}
+			override: RunOverride{Preset: variantOverride(f, i, version), KeepWorkspace: f.Test != "" && !version.KeepWorkspace}}
 		if _, err := s.insertLinkedRun(ctx, tx, c, agentID, version, Offer{}); err != nil {
 			return fmt.Errorf("fan-out candidate %d: %w", i+1, err)
 		}
 	}
 	return nil
+}
+
+// variantOverride is the preset candidate i runs instead of its version's
+// harness. A variant that names the version's own preset runs that harness
+// as it is, with the command and models the version may have changed.
+func variantOverride(f api.AgentFanout, i int, version Version) string {
+	if name := agentfanout.Variant(f, i); name != version.Harness.Preset {
+		return name
+	}
+	return ""
 }
 
 // linkFanout records a member's place and its overrides. A follow-up run
@@ -253,7 +263,11 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 	}
 	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason}
 	for _, m := range members {
-		out.Members = append(out.Members, FanoutMember{RunID: m.RunID, Role: m.Role, Preset: m.HarnessPreset, State: m.State,
+		preset := m.HarnessPreset
+		if preset == "" && m.Role == api.AgentFanoutCandidate {
+			preset = agentfanout.Variant(*spec, int(m.Ordinal)-1) // the version's own
+		}
+		out.Members = append(out.Members, FanoutMember{RunID: m.RunID, Role: m.Role, Preset: preset, State: m.State,
 			Verdict: m.Verdict, Reason: m.Reason, Ordinal: int(m.Ordinal), SpentMillicents: m.SpentMillicents})
 	}
 	return out, nil
@@ -338,6 +352,14 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	}
 	candidates, judge := fanoutRuns(members)
 	step := agentfanout.Next(*spec, candidates, judge)
+	if len(step.Test) > 0 || step.Judge {
+		// Like every run, a test or a judge does not start at the spend cap.
+		if _, capped, err := s.spendCapReachedIn(ctx, tx, accountID); err != nil {
+			return nil, err
+		} else if capped {
+			step = agentfanout.AtSpendCap(*spec, candidates)
+		}
+	}
 	for _, v := range step.Verdicts {
 		verdict := api.AgentFanoutFailed
 		if v.Passed {
@@ -462,8 +484,8 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	if n, err := s.q.DecideAgentRunFanout(ctx, tx, decision); err != nil || n != 1 {
 		return nil, fmt.Errorf("decide fan-out: %w", fenced(n, err, "decide"))
 	}
-	if err := s.q.ExpireFanoutTestWorkspaces(ctx, tx, runID); err != nil {
-		return nil, fmt.Errorf("expire the workspaces of the test: %w", err)
+	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, runID); err != nil {
+		return nil, fmt.Errorf("expire the workspaces of the losers: %w", err)
 	}
 	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {

@@ -17,12 +17,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/verifycontract"
 )
 
-// Byte limits of a declaration's text.
-const (
-	TestCommandMaxBytes       = 4 << 10
-	JudgeInstructionsMaxBytes = 8 << 10
-)
-
 // LimitError is a fan-out with more candidates than the plan allows.
 type LimitError struct{ Max, Observed int }
 
@@ -73,6 +67,13 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 	if f.Extend {
 		return f, errors.New("fanout.extend is only for a run, which it completes from its agent's fan-out")
 	}
+	// An empty list says no more than one left out.
+	if len(f.Variants) == 0 {
+		f.Variants = nil
+	}
+	if len(f.Checks) == 0 {
+		f.Checks = nil
+	}
 	if f.Count == 1 && len(f.Variants) < 2 {
 		if !reflect.DeepEqual(f, api.AgentFanout{Count: 1}) {
 			return f, errors.New("fanout: one run is not a fan-out and takes no variants, checks, test, pick, budget or judge; raise count, or set count: 1 alone to run once")
@@ -93,8 +94,8 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 		return f, fmt.Errorf("fanout.judge needs pick: %s", api.AgentFanoutPickJudge)
 	case f.AIBudgetMillicents < 0 || f.AIBudgetMillicents > api.MaxOutboundAICostMillicents:
 		return f, fmt.Errorf("the fan-out's budget must be between 1 and %d millicents, or omitted", api.MaxOutboundAICostMillicents)
-	case len(f.Test) > TestCommandMaxBytes || !text(f.Test):
-		return f, fmt.Errorf("fanout.test must be UTF-8 text of at most %d bytes", TestCommandMaxBytes)
+	case len(f.Test) > api.AgentFanoutTestMaxBytes || !text(f.Test):
+		return f, fmt.Errorf("fanout.test must be UTF-8 text of at most %d bytes", api.AgentFanoutTestMaxBytes)
 	case f.Test != "" && strings.TrimSpace(f.Test) == "":
 		return f, errors.New("fanout.test is blank")
 	}
@@ -114,8 +115,8 @@ func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 				return f, err
 			}
 		}
-		if len(f.Judge.Instructions) > JudgeInstructionsMaxBytes || !text(f.Judge.Instructions) {
-			return f, fmt.Errorf("fanout.judge.instructions must be UTF-8 text of at most %d bytes", JudgeInstructionsMaxBytes)
+		if len(f.Judge.Instructions) > api.AgentFanoutJudgeInstructionsMaxBytes || !text(f.Judge.Instructions) {
+			return f, fmt.Errorf("fanout.judge.instructions must be UTF-8 text of at most %d bytes", api.AgentFanoutJudgeInstructionsMaxBytes)
 		}
 	}
 	if err := validChecks(f.Checks); err != nil {

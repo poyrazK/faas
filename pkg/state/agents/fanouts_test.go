@@ -156,8 +156,14 @@ func TestFanoutDeliversTheCheapest(t *testing.T) {
 		presets[c.Override.Preset]++
 		claims = append(claims, c)
 	}
-	if presets["codex"] != 2 || presets["claude-code"] != 1 {
+	// The version's own preset is no override: it may have its own command.
+	if presets[""] != 2 || presets["claude-code"] != 1 {
 		t.Fatalf("candidates ran %v", presets)
+	}
+	for i, m := range run.Fanout.Members {
+		if want := in.Fanout.Variants[i%2]; m.Preset != want {
+			t.Errorf("candidate %d is shown as %q, want %s", m.Ordinal, m.Preset, want)
+		}
 	}
 	r.idle()
 	r.finish(claims[0], 500, `{"comment":"dear"}`)
@@ -558,6 +564,83 @@ func TestFanoutTestFilesDoNotCount(t *testing.T) {
 	mine("after the decision", limit-1) // the winner's takes one place, the losers' none
 }
 
+// An agent that keeps workspaces keeps the winner's: its losers do not push
+// out the account's own, and its test and judge keep nothing.
+func TestKeepingAgentKeepsOnlyTheWinner(t *testing.T) {
+	r := newFanoutRig(t)
+	_, latest, err := r.s.Agent(context.Background(), account, "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest.KeepWorkspace = true
+	version := r.addVersion("triage", latest.VersionSpec)
+	limit := api.AgentRunWorkspacesKept[api.PlanPro.PlanIndex()]
+	for range limit {
+		admit(t, r.s, agents.Admission{Version: version.Version})
+		r.finish(r.claim(), 0, `{}`)
+	}
+	run := admit(t, r.s, agents.Admission{Version: version.Version, Fanout: &api.AgentFanout{Count: 2, Pick: "judge", Test: "true"}})
+	for range 2 {
+		r.finish(r.claim(), 0, `{}`)
+	}
+	if n := len(r.kept()); n != limit+2 {
+		t.Errorf("%d workspaces kept before the decision, want %d", n, limit+2)
+	}
+	r.advance()
+	for range 2 {
+		c := r.claim()
+		if c.KeepWorkspace || c.Override.TestCommand == "" {
+			t.Errorf("a test keeps its files: %+v", c.Override)
+		}
+		r.finish(c, 0, `{}`)
+	}
+	r.advance()
+	judge := r.claim()
+	if judge.KeepWorkspace || !judge.Override.ModelsOnly {
+		t.Errorf("the judge keeps its files: %+v", judge.Override)
+	}
+	r.finish(judge, 0, `{"winner":1,"reason":"better"}`)
+	r.advance()
+	got := runState(t, r.s, run.ID)
+	if kept := r.kept(); len(kept) != limit+1 || !kept[got.Fanout.WinnerRunID] {
+		t.Errorf("%d kept after the decision, the winner's %v", len(kept), kept[got.Fanout.WinnerRunID])
+	}
+}
+
+// adr: 20261214155209 — at the account's spend cap no test and no judge
+// starts, and the fan-out still ends.
+func TestFanoutEndsAtTheSpendCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fanout api.AgentFanout
+		state  string
+	}{
+		"test":  {api.AgentFanout{Count: 2, Pick: "cheapest", Test: "true"}, agents.StateFailed},
+		"judge": {api.AgentFanout{Count: 2, Pick: "judge"}, agents.StateSucceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFanoutRig(t)
+			run := admit(t, r.s, agents.Admission{Fanout: &tc.fanout})
+			r.finish(r.claim(), 900, `{"n":1}`)
+			cheap := r.claim()
+			r.finish(cheap, 100, `{"n":2}`)
+			r.exec(`UPDATE accounts SET overage_cap_cents=500 WHERE id=$1`, account)
+			r.exec(`INSERT INTO account_spend_cap_holds (account_id, month, cap_cents, observed_cents)
+				VALUES ($1, date_trunc('month', timezone('UTC', now()))::date, 500, 512)`, account)
+			if ends := r.advance(); len(ends) != 1 {
+				t.Fatalf("ends %+v", ends)
+			}
+			r.idle()
+			got := runState(t, r.s, run.ID)
+			if got.State != tc.state || tc.state == agents.StateSucceeded && (got.Fanout.WinnerRunID != cheap.RunID || !strings.Contains(got.Fanout.Reason, "spend cap")) {
+				t.Errorf("ended %s %+v", got.State, got.Fanout)
+			}
+			if tc.state == agents.StateFailed && !strings.Contains(got.Fanout.Members[0].Reason, "spend cap") {
+				t.Errorf("reason %q", got.Fanout.Members[0].Reason)
+			}
+		})
+	}
+}
+
 // A follow-up about the same pull request goes on from the winner, never
 // from a try that lost.
 func TestFollowUpSkipsTheLosers(t *testing.T) {
@@ -607,7 +690,7 @@ func TestWorkflowRunFansOut(t *testing.T) {
 	r := newFanoutRig(t)
 	link := func(step string) *agents.WorkflowLink {
 		id := uuid.NewString()
-		return &agents.WorkflowLink{RunID: id, Step: step, Event: api.WorkflowAgentEventName(id, step, 1), Wait: time.Minute}
+		return &agents.WorkflowLink{RunID: id, Step: step, Event: api.WorkflowAgentEventName(id, step, 1), Wait: time.Minute, FanoutWait: time.Hour}
 	}
 	many, one := link("many"), link("one")
 	admit(t, r.s, agents.Admission{Trigger: "workflow", Workflow: many, Fanout: &api.AgentFanout{Count: 2}})
@@ -615,6 +698,10 @@ func TestWorkflowRunFansOut(t *testing.T) {
 	for event, want := range map[string]bool{many.Event: true, one.Event: false} {
 		if got, err := r.s.WorkflowRunFansOut(context.Background(), event); err != nil || got != want {
 			t.Errorf("%s: %v %v", event, got, err)
+		}
+		var long bool
+		if err := r.pool.QueryRow(context.Background(), `SELECT workflow_wait_until > now() + interval '30 minutes' FROM agent_runs WHERE workflow_event = $1`, event).Scan(&long); err != nil || long != want {
+			t.Errorf("%s waits long: %v %v", event, long, err)
 		}
 	}
 }

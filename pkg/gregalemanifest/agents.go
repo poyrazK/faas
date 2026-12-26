@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"path"
 	"regexp"
@@ -318,6 +319,9 @@ func (a *AgentConfig) validateModels() error {
 		if name == "" {
 			return fmt.Errorf("models.%s must name an AI integration", provider)
 		}
+	}
+	if len(a.Models) > 0 && !agentpresets.ReadsOne(variables, a.Models) {
+		return fmt.Errorf("models: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(variables)), " or "))
 	}
 	return nil
 }

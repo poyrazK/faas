@@ -1298,7 +1298,8 @@ type Querier interface {
 	CountActiveWorkflowRunsForRetry(ctx context.Context, db DBTX, arg CountActiveWorkflowRunsForRetryParams) (int64, error)
 	// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
 	// that failed, timed out or ran out of memory in a window, whatever started
-	// them; dev and test runs do not count. An app rule counts the agents the
+	// them; dev and test runs do not count, nor do the members of a fan-out
+	// (ADR-20261224162000), whose own run counts. An app rule counts the agents the
 	// app declares and the account's agents that no app declares. The latter are
 	// left out of an organization's app, whose rules its members read: they are
 	// the creator's own.

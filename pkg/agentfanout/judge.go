@@ -18,13 +18,17 @@ const (
 	pathMaxDepth = 8
 )
 
-// JudgeFile is an input file of the judge. Omitted is the size of one that
-// was not read because it is too large; it has no content.
+// JudgeFile is an input file of the judge: its content, or its size and how
+// to read it. Read is called only for a file that fits; one with neither is
+// listed as omitted.
 type JudgeFile struct {
 	Path    string
 	Content []byte
-	Omitted int
+	Size    int
+	Read    func() ([]byte, error)
 }
+
+func (f JudgeFile) size() int { return max(f.Size, len(f.Content)) }
 
 // JudgeCandidate is what one candidate that passed left to compare.
 type JudgeCandidate struct {
@@ -57,11 +61,11 @@ func JudgePrompt(ordinals []int, instructions string) string {
 // JudgeFiles lays out the task and the candidates' files within maxFiles and
 // maxBytes. Each candidate gets the same share, so a large one cannot push
 // out the others. Files that are not text or do not fit are listed instead.
-func JudgeFiles(task string, candidates []JudgeCandidate, maxFiles, maxBytes int) []JudgeFile {
+func JudgeFiles(task string, candidates []JudgeCandidate, maxFiles, maxBytes int) ([]JudgeFile, error) {
 	const reserved = 2 // the task and the list of omitted files
 	out := []JudgeFile{{Path: JudgeTaskFile, Content: []byte(task)}}
 	if len(candidates) == 0 {
-		return out
+		return out, nil
 	}
 	const listMax = 16 << 10
 	files := (maxFiles - reserved) / len(candidates)
@@ -71,9 +75,17 @@ func JudgeFiles(task string, candidates []JudgeCandidate, maxFiles, maxBytes int
 		leftFiles, leftBytes := files, bytes
 		for _, f := range c.Files {
 			path := fmt.Sprintf("%s/%d/%s", JudgeDir, c.Ordinal, f.Path)
-			if f.Omitted > 0 || leftFiles < 1 || len(path) > pathMaxBytes || strings.Count(path, "/")+1 > pathMaxDepth || len(f.Content) > leftBytes || !utf8.Valid(f.Content) {
+			fits := leftFiles > 0 && f.size() <= leftBytes && len(path) <= pathMaxBytes && strings.Count(path, "/") < pathMaxDepth &&
+				(f.Read != nil || f.size() == len(f.Content))
+			if fits && f.Read != nil {
+				var err error
+				if f.Content, err = f.Read(); err != nil {
+					return nil, err
+				}
+			}
+			if !fits || !utf8.Valid(f.Content) {
 				if omitted.Len()+len(path) < listMax {
-					fmt.Fprintf(&omitted, "%s (%d bytes)\n", path, max(f.Omitted, len(f.Content)))
+					fmt.Fprintf(&omitted, "%s (%d bytes)\n", path, f.size())
 				}
 				continue
 			}
@@ -84,5 +96,5 @@ func JudgeFiles(task string, candidates []JudgeCandidate, maxFiles, maxBytes int
 	if omitted.Len() > 0 {
 		out = append(out, JudgeFile{Path: JudgeDir + "/OMITTED.txt", Content: []byte(omitted.String())})
 	}
-	return out
+	return out, nil
 }

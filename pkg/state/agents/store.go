@@ -342,8 +342,9 @@ type WorkflowLink struct {
 	RunID string
 	Step  string
 	Event string
-	// Wait is how long the step waits for the run.
-	Wait time.Duration
+	// Wait is how long the step waits for the run, and FanoutWait how long
+	// if the run fans out (0: the same).
+	Wait, FanoutWait time.Duration
 }
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
@@ -774,6 +775,11 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	}
 	if err := s.resolveDeliveryTargets(ctx, tx, &a, version); err != nil {
 		return "", err
+	}
+	if w := a.Workflow; w != nil && fanout != nil && w.FanoutWait > 0 {
+		link := *w
+		link.Wait = w.FanoutWait
+		a.Workflow = &link
 	}
 	id, err := s.insertLinkedRun(ctx, tx, a, agentID, version, offer)
 	if err != nil || fanout == nil {

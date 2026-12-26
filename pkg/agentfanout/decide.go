@@ -120,6 +120,30 @@ func Next(spec api.AgentFanout, candidates []Candidate, judge *Run) Step {
 	return step
 }
 
+// AtSpendCap is Next for an account at its spend cap, which starts neither a
+// test nor a judge: a candidate without its test did not pass, and the
+// cheapest wins in place of the judge's pick.
+func AtSpendCap(spec api.AgentFanout, candidates []Candidate) Step {
+	untested := slices.Clone(candidates)
+	var failed []Verdict
+	for _, ordinal := range Next(spec, candidates, nil).Test {
+		i := slices.IndexFunc(untested, func(c Candidate) bool { return c.Ordinal == ordinal })
+		v := Verdict{Ordinal: ordinal, Reason: "the account reached its spend cap before the test could start", CandidateRunID: untested[i].ID}
+		untested[i].Verdict, untested[i].Reason = api.AgentFanoutFailed, v.Reason
+		failed = append(failed, v)
+	}
+	judged := spec.Pick == api.AgentFanoutPickJudge
+	if judged {
+		spec.Pick = api.AgentFanoutPickCheapest
+	}
+	step := Next(spec, untested, nil)
+	step.Verdicts = append(failed, step.Verdicts...)
+	if judged && step.Winner != nil && step.Winner.PickedBy == api.AgentFanoutPickCheapest {
+		step.Winner.Reason = "the account reached its spend cap before the judge could start"
+	}
+	return step
+}
+
 // score applies the checks and then the test. wait: the test has not ended.
 func score(spec api.AgentFanout, c Candidate) (passed bool, reason string, wait bool) {
 	if !c.Succeeded {

@@ -9428,9 +9428,8 @@ UPDATE agent_run_workspaces w SET expires_at=now()
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=$1::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
-    AND NOT EXISTS (SELECT 1 FROM agent_run_overrides o JOIN agent_run_fanout_members m ON m.run_id=o.run_id
-      JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE o.run_id=k.run_id AND o.keep_workspace AND f.winner_run_id IS DISTINCT FROM k.run_id)
+    AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
    ORDER BY k.created_at DESC, k.run_id DESC OFFSET $2::integer)
 `
 
@@ -9440,8 +9439,8 @@ type ExpireExtraAgentRunWorkspacesParams struct {
 }
 
 // Expires the account's oldest kept workspaces past what its plan holds.
-// Files kept only for a fan-out's test do not count, except the winner's,
-// which a follow-up may continue.
+// Of a fan-out's candidates only the winner's files count: a follow-up may
+// continue those.
 func (q *Queries) ExpireExtraAgentRunWorkspaces(ctx context.Context, db DBTX, arg ExpireExtraAgentRunWorkspacesParams) error {
 	_, err := db.Exec(ctx, expireExtraAgentRunWorkspaces, arg.AccountID, arg.Kept)
 	return err
@@ -9468,30 +9467,27 @@ func (q *Queries) ExpireExtraConversationWorkspaces(ctx context.Context, db DBTX
 	return err
 }
 
-const expireFanoutTestWorkspaces = `-- name: ExpireFanoutTestWorkspaces :exec
+const expireFanoutWorkspaces = `-- name: ExpireFanoutWorkspaces :exec
 UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_overrides o ON o.run_id=m.run_id AND o.keep_workspace
-  JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE m.fanout_run_id=$1::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now()
 `
 
-// A decided fan-out needs only the winner's of the files it kept for its
-// test.
-func (q *Queries) ExpireFanoutTestWorkspaces(ctx context.Context, db DBTX, fanoutRunID string) error {
-	_, err := db.Exec(ctx, expireFanoutTestWorkspaces, fanoutRunID)
+// A decided fan-out needs only the winner's files.
+func (q *Queries) ExpireFanoutWorkspaces(ctx context.Context, db DBTX, fanoutRunID string) error {
+	_, err := db.Exec(ctx, expireFanoutWorkspaces, fanoutRunID)
 	return err
 }
 
-const expireLateFanoutTestWorkspace = `-- name: ExpireLateFanoutTestWorkspace :exec
+const expireLateFanoutWorkspace = `-- name: ExpireLateFanoutWorkspace :exec
 UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_overrides o ON o.run_id=m.run_id AND o.keep_workspace
-  JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
  WHERE m.run_id=$1::text::uuid AND w.run_id=m.run_id AND w.expires_at > now()
 `
 
 // The same for a candidate that ended after the decision.
-func (q *Queries) ExpireLateFanoutTestWorkspace(ctx context.Context, db DBTX, runID string) error {
-	_, err := db.Exec(ctx, expireLateFanoutTestWorkspace, runID)
+func (q *Queries) ExpireLateFanoutWorkspace(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, expireLateFanoutWorkspace, runID)
 	return err
 }
 
