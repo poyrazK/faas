@@ -34,6 +34,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -238,7 +240,7 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		wireReq.Snapshot = &vmmdpb.SnapshotRef{
 			DeploymentId: req.Snapshot.DeploymentID, VmstatePath: req.Snapshot.VMStatePath,
 			FcVersion: req.Snapshot.FCVersion, StorageKey: req.Snapshot.StorageKey,
-			VmstateStorageKey: req.Snapshot.VMStateStorageKey, Networkless: true,
+			VmstateStorageKey: req.Snapshot.VMStateStorageKey, Networkless: len(egressAllow) == 0,
 			MemBytes: req.Snapshot.MemBytes,
 		}
 	}
@@ -251,6 +253,13 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		defer cancel()
 	}
 	resp, err := c.cli.RestoreExecution(ctx, wireReq, grpc.WaitForReady(true))
+	if len(egressAllow) > 0 && wireReq.GetSnapshot() != nil && status.Code(err) == codes.InvalidArgument {
+		// A vmmd from before networked templates refuses names with a snapshot
+		// while reading the request, before it starts anything. The template is
+		// only a cache (ADR-005): cold boot, as that release always does.
+		wireReq.Snapshot = nil
+		resp, err = c.cli.RestoreExecution(ctx, wireReq, grpc.WaitForReady(true))
+	}
 	if err != nil {
 		return nil, liftErr(err)
 	}
@@ -264,16 +273,20 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 }
 
 // executionEgressAllow is the network allowlist to send for req, or nil for a
-// Run without a network. The mode and the names must agree, and an allowlist
-// Run has no snapshot to restore (ADR-20261224160000 §3).
+// Run without a network. The mode and the names must agree, and a snapshot must
+// be of the same kind of machine (ADR-20261224160000 amendment 1).
 func executionEgressAllow(req ExecutionRestoreRequest) ([]string, error) {
+	hasSnapshot := req.Snapshot.StorageKey != "" || req.Snapshot.VMStateStorageKey != "" || req.Snapshot.VMStatePath != ""
 	if req.NetworkMode != api.ExecutionNetworkAllowlist {
 		if len(req.NetworkAllow) > 0 {
 			return nil, errors.New("sched: execution network names require the allowlist mode")
 		}
+		if hasSnapshot && !req.Snapshot.Networkless {
+			return nil, errors.New("sched: an execution without a network cannot restore a networked snapshot")
+		}
 		return nil, nil
 	}
-	if req.Snapshot.StorageKey != "" || req.Snapshot.VMStateStorageKey != "" || req.Snapshot.VMStatePath != "" {
+	if hasSnapshot && req.Snapshot.Networkless {
 		return nil, errors.New("sched: an allowlist execution cannot restore a networkless snapshot")
 	}
 	allow, err := api.NormalizeExecutionNetworkAllow(req.NetworkAllow)

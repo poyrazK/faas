@@ -106,6 +106,9 @@ func TestCreateSelfRunChecksInputs(t *testing.T) {
 }
 
 func (s fakeStore) CustomerAgents(context.Context, string, string) ([]agentstore.CustomerAgent, error) {
+	if s.f.agents != nil {
+		return s.f.agents, nil
+	}
 	most := int64(9_000)
 	return []agentstore.CustomerAgent{
 		{OfferSpec: agentstore.OfferSpec{PricingModel: api.AgentPricingPerRun, PriceMillicents: 500}, PlanAgent: agentstore.PlanAgent{AgentName: "fixed"}},

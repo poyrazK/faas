@@ -21,6 +21,9 @@ type ExecutionTemplateCapture struct {
 	AccountID, Runtime, BaseKey, LayerKey string
 	KernelDigest, BaseDigest              string
 	MemoryMB, EphemeralDiskMB             int
+	// Networked captures a guest with a network device and no way out, for
+	// Runs that name hosts (ADR-20261224160000 amendment 1).
+	Networked bool
 }
 
 // CaptureExecutionTemplate owns the complete boot/capture/retirement flight.
@@ -32,6 +35,12 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	}
 	if uuid.Validate(c.AccountID) != nil || !api.ExecutionRuntime(c.Runtime).Valid() || !api.ValidExecutionMemoryMB(c.MemoryMB) || !api.ValidExecutionEphemeralDiskMB(c.EphemeralDiskMB) || !platformTemplateKey(c.BaseKey, "base/") || !platformTemplateKey(c.LayerKey, "layers/run-") || !validBackingDigest(c.KernelDigest) || !validBackingDigest(c.BaseDigest) {
 		return nil, info, errors.New("fcvm: invalid execution template envelope")
+	}
+	if c.Networked && m.nativeVMM() != nil {
+		// Native recovery's durable flight and capture records describe a
+		// networkless guest, and their readers are pinned (run-release
+		// preflight). Allowlist Runs cold boot on such a node.
+		return nil, info, errNetworkedTemplateNativeRecovery
 	}
 	waiter, ok := m.vmm.(interface {
 		WaitExecutionTemplateReady(context.Context, string, time.Duration) error
@@ -82,7 +91,7 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 		}
 		result = errors.Join(result, owner.finishExecutionTemplateFlight(cleanup, id, key))
 		if result == nil {
-			m.log.Info("execution template captured", "storage_key", key, "runtime", c.Runtime, "kernel_digest", c.KernelDigest, "base_digest", c.BaseDigest)
+			m.log.Info("execution template captured", "storage_key", key, "runtime", c.Runtime, "networked", c.Networked, "kernel_digest", c.KernelDigest, "base_digest", c.BaseDigest)
 		} else {
 			snap = nil
 			result = errors.Join(result, m.retireExecutionTemplate(cleanup, key))
@@ -91,7 +100,13 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	if err := executionTemplateCaptureCheckpoint(ctx, "flight", id, key); err != nil {
 		return nil, info, err
 	}
+	var network string
+	var egress []string
+	if c.Networked {
+		network, egress = api.SandboxNetworkWeb, executionTemplateEgress
+	}
 	inst, err = m.Wake(ctx, WakeRequest{
+		sandboxNetwork: network, sandboxEgressAllow: egress, sandboxEgressDeny: egress,
 		Instance: id, ExecutionOnly: true, executionTemplateOnly: true,
 		AccountID: c.AccountID, Plan: api.PlanScale, Runtime: c.Runtime,
 		BaseKey: c.BaseKey, LayerKey: c.LayerKey, VcpuCount: api.SizeVCPUs(c.MemoryMB),
@@ -99,6 +114,9 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	})
 	if err != nil {
 		return nil, info, err
+	}
+	if !executionNetworkIs(inst, c.Networked) {
+		return nil, info, errors.New("fcvm: execution template did not boot with the requested network")
 	}
 	if err := waiter.WaitExecutionTemplateReady(ctx, id, api.ExecutionTemplateCaptureTimeout); err != nil {
 		return nil, info, fmt.Errorf("fcvm: execution template readiness: %w", err)
@@ -131,12 +149,14 @@ func (m *Manager) CaptureExecutionTemplate(ctx context.Context, c ExecutionTempl
 	if err := executionTemplateCaptureCheckpoint(ctx, "complete", id, key); err != nil {
 		return nil, info, err
 	}
-	snap = &Snapshot{StorageKey: key, VMStateStorageKey: vmKey, FCVersion: m.fcVersion, MemBytes: info.MemBytes, Networkless: true}
+	snap = &Snapshot{StorageKey: key, VMStateStorageKey: vmKey, FCVersion: m.fcVersion, MemBytes: info.MemBytes, Networkless: !c.Networked}
 	if verdict, err := m.CheckSnapshotBackingCurrent(ctx, snap, c.BaseKey); err != nil || verdict != SnapshotBackingCurrent {
 		return nil, info, errors.Join(ErrSnapshotBackingUnverified, err)
 	}
 	return snap, info, nil
 }
+
+var errNetworkedTemplateNativeRecovery = errors.New("fcvm: networked execution templates are not supported under native process recovery")
 
 var errExecutionImportFailed = errors.New("the guest could not import its profile")
 

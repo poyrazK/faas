@@ -74,9 +74,11 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 `customers_are_isolated` (runs, events, outputs, cancel, start and the seller's
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
-`margin_counts_memory` and `page_opens_once`. Not covered: model cost and its
-markup, a customer's own model key, an approval the customer decides, a
-waiver after a finalized statement, a suspended customer.
+`margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
+`schedule_starts_a_run` and `page_carries_the_seller`. Not covered: model cost
+and its markup, a customer's own model key, an approval the customer decides, a
+waiver after a finalized statement, a suspended customer, a customer's account
+at a provider, run emails, the page's logo and own domain.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),

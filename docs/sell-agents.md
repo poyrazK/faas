@@ -64,6 +64,30 @@ gregale api tenant plan set --id "$TENANT_ID" --plan team
 
 The plan must be in USD. Included runs are free and start again each UTC month.
 
+### Give free runs
+
+```sh
+gregale agent offer set contract-review --trial-runs 3
+```
+
+Each customer's first three runs cost nothing. They do not use the runs its
+plan includes, and a run that fails does not use one up. To let people try the
+agent before they pay, add it to your free plan too.
+
+### Work on the customer's own accounts
+
+If the agent uses [connections](agent-run-tools.md), name the accounts and the
+access it needs. Customers then sign in at GitHub, Slack or another provider on
+their page, and cannot start the agent before they do:
+
+```sh
+gregale agent offer set contract-review --connect slack:chat:write
+gregale agent offer link create --tenant "$TENANT_ID" --allow run,connect
+```
+
+Register your OAuth client for each provider first. A customer connects each
+provider once, for all your agents.
+
 ## 3. Open the customer's page
 
 On your backend, after the customer signs in to your site, make a link and
@@ -81,13 +105,48 @@ revoke`.
 The [`agent-seller-node` starter](../cmd/gregale/templates/agent-seller-node/README.md)
 is a small site that does this.
 
+### Make the page yours
+
+```sh
+gregale agent offer page set --seller-name "Example" --accent-color "#1a73e8" \
+  --logo logo.png --home-url https://example.com/agents
+```
+
+Customers go to the home URL when their session ends, so put your sign-in
+there. To serve the page on your own domain, add a hostname only for it as a
+[custom domain](domains.md) of one of your apps, verify it, then:
+
+```sh
+gregale agent offer page set --domain agents.example.com
+```
+
+The whole hostname then belongs to the page, and your app no longer answers on
+it. New links use it at once; it works within a minute.
+
+### Schedules and emails
+
+A customer who can start runs can also schedule them, at most once an hour, and
+ask for an email when a run finishes. The email says how the run ended and
+links to the page; it never has the result. Gregale sends it in your name after
+the customer confirms the address.
+
+```sh
+gregale agent offer schedule list --tenant "$TENANT_ID"
+gregale agent offer schedule delete <schedule-id> --tenant "$TENANT_ID"
+```
+
+Scheduled runs count toward the customer's limits. A schedule pauses after
+three starts in a row that were refused, or five failed runs in a row.
+
+### Build your own page
+
 To build your own page instead, give the customer a
 [tenant token](platform-tenants.md) with the scopes it needs:
 
 | Scope | Allows |
 |---|---|
 | `platform_tenant:agents:read` | See agents, runs, results and charges |
-| `platform_tenant:agents:run` | Start runs, and cancel the ones it started |
+| `platform_tenant:agents:run` | Start and schedule runs, and cancel the ones it started |
 | `platform_tenant:agents:approve` | Decide the tool calls you left to the customer |
 | `platform_tenant:agents:keys` | Store its own model key |
 
