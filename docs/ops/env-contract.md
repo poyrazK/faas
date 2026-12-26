@@ -191,8 +191,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_BRIDGE_URL` | vmmd-stream-bridge | `internal` |  |  | `` | set by vmmd for the per-request stream-bridge subprocess |
 | `FAAS_BROKER_EGRESS_IFNAME` | schedd | `default` |  |  | `` |  |
 | `FAAS_BROKER_EGRESS_MBIT` | schedd | `default` |  |  | `` |  |
-| `FAAS_BROWSER_SIGNING_AGENT` | apid, shared, vmmd | `default` |  |  | `url` | ADR-20261226130000: optional https origin whose /.well-known/http-message-signatures-directory names the browser signing key; defaults to https://api.gregale.dev |
-| `FAAS_BROWSER_SIGNING_KEY_PATH` | apid, shared, vmmd | `dropin` |  |  | `` | ADR-20261226130000: the Ed25519 key (PKCS#8 PEM) that signs browser sessions' requests; 99-faas-browser-signing.conf sets it when the key is installed, and without it vmmd signs nothing and apid serves no key directory |
+| `FAAS_BROWSER_SIGNING_AGENT` | apid, vmmd, shared | `default` |  |  | `url` | ADR-20261226130000: optional https origin whose /.well-known/http-message-signatures-directory names the browser signing key; defaults to https://api.gregale.dev |
+| `FAAS_BROWSER_SIGNING_KEY_PATH` | apid, vmmd, shared | `dropin` |  |  | `` | ADR-20261226130000: the Ed25519 key (PKCS#8 PEM) that signs browser sessions' requests; 99-faas-browser-signing.conf sets it when the key is installed, and without it vmmd signs nothing and apid serves no key directory |
 | `FAAS_BUILDERD_CONFIG` | builderd, shared | `unit` |  |  | `` |  |
 | `FAAS_BUILDERD_ROLE` | builderd, shared | `dropin` |  |  | `` |  |
 | `FAAS_BUILDER_AGENT_CONTEXTS` | builderd | `default` |  |  | `` | ADR-20261027090019 §2 agent contexts: 1 builds the source and dependency images of context versions agentd recorded, after the app and Run environment queues and in the same builder slots (deps commands run in a builder microVM; the host assembles ext4 with mkfs.ext4 -d); reads archives from and publishes images to the artifact store (FAAS_STORAGE_*); unset leaves versions building until another builderd claims them |
