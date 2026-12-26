@@ -176,10 +176,11 @@ func (j *sandboxJourney) workspaceSyncReview(t *testing.T) {
 //     comes here and the local edit goes there, with no conflict;
 //   - `transfer --dry-run` lists the fork's changes and makes none, then
 //     `transfer` brings them into the source, whose own edit stays;
-//   - a file changed in both stops the transfer until a side is picked, and
+//   - a text file edited in both on different lines is merged;
+//   - any other file changed in both stops the transfer until a side is picked, and
 //     the Gregale MCP tool, on a remote connection, picks one.
 func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
-	d := j.newSyncDir(t, "fork", map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
+	d := j.newSyncDir(t, "fork", map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n", "m.txt": "1\n2\n3\n4\n5\n6\n7\n"})
 	// The record's time is compared with the fork's, which counts whole
 	// seconds.
 	time.Sleep(2 * time.Second)
@@ -213,6 +214,15 @@ func (j *sandboxJourney) workspaceForkTransfer(t *testing.T) {
 	wantPaths(t, "transfer", got, "kept", "c.txt")
 	if s := source(); field(got, "applied") != true || num(got, "written") != 2 || s != "a-fork\nb-local\nc-source" {
 		t.Errorf("the source holds %q after the transfer: %v", s, got)
+	}
+
+	// Edits on different lines merge, from the text the fork started with.
+	j.mustRunIn(t, fork, token, "sed -i 1s/1/fork/ "+d.remote+"/m.txt")
+	j.mustRunIn(t, j.id, j.token, "sed -i 7s/7/source/ "+d.remote+"/m.txt")
+	got = j.report(t, "a merging transfer", transfer(), 0)
+	wantPaths(t, "a merging transfer", got, "merged", "m.txt")
+	if m := j.mustRunIn(t, j.id, j.token, "cat "+d.remote+"/m.txt"); m != "fork\n2\n3\n4\n5\n6\nsource" {
+		t.Errorf("the merged file holds %q", m)
 	}
 
 	j.mustRunIn(t, fork, token, "echo a-fork2 > "+d.remote+"/a.txt")

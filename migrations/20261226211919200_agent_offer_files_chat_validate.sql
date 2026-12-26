@@ -1,7 +1,7 @@
--- filename: 20261226171218200_agent_offer_files_chat_validate.sql
+-- filename: 20261226211919200_agent_offer_files_chat_validate.sql
 -- migration-compat: expand
 -- ADR-20261222164500 amendment 9: validates the checks of
--- 20261226171218100 and drops the one it replaces.
+-- 20261226211919100 and drops the one it replaces.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

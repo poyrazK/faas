@@ -229,8 +229,10 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
-	Workspace         *Workspace
+	ContinuedFrom string
+	Workspace     *Workspace
+	// NoResult: it succeeded without a result.json or an output file.
+	NoResult          bool
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -1185,7 +1187,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
-	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

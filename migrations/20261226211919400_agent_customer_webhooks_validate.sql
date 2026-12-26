@@ -1,6 +1,6 @@
--- filename: 20261226171218400_agent_customer_webhooks_validate.sql
+-- filename: 20261226211919400_agent_customer_webhooks_validate.sql
 -- migration-compat: expand
--- Validates the CHECK 20261226171218300 widened, in a later transaction, so
+-- Validates the CHECK 20261226211919300 widened, in a later transaction, so
 -- the scan does not hold the ADD's lock.
 
 -- +goose Up
