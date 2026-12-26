@@ -316,7 +316,7 @@ const AIUsageCallerAgentMemory = "agent_memory"
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true
