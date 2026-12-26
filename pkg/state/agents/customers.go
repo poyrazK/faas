@@ -168,9 +168,9 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err != nil {
 		return err
 	}
-	if trial, err := s.trialRun(ctx, tx, a.TenantID, offer); err != nil {
+	if trial, err := s.trialRun(ctx, tx, a, offer); err != nil {
 		return err
-	} else if trial {
+	} else if trial || a.conversationPaid {
 		maxRun = 0
 	}
 	return s.checkCustomerLimits(ctx, tx, a, offer.AgentID, maxRun, plan, settings.MonthlySpendMillicents)
@@ -199,12 +199,13 @@ func (s *Store) missingConnections(ctx context.Context, db sqlc.DBTX, accountID,
 }
 
 // trialRun reports whether the tenant's next run under the offer is one of
-// its free ones. The caller holds the account's admission lock.
-func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, tenantID string, offer Offer) (bool, error) {
-	if offer.TrialRuns == 0 {
+// its free ones. A message its conversation has paid for uses none. The
+// caller holds the account's admission lock.
+func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) (bool, error) {
+	if offer.TrialRuns == 0 || a.conversationPaid {
 		return false, nil
 	}
-	used, err := s.q.CountAgentTrialRuns(ctx, tx, sqlc.CountAgentTrialRunsParams{TenantID: tenantID, AgentID: offer.AgentID})
+	used, err := s.q.CountAgentTrialRuns(ctx, tx, sqlc.CountAgentTrialRunsParams{TenantID: a.TenantID, AgentID: offer.AgentID})
 	if err != nil {
 		return false, fmt.Errorf("count the tenant's free runs: %w", err)
 	}
@@ -357,7 +358,8 @@ func (s *Store) CustomerAgents(ctx context.Context, accountID, tenantID string) 
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
 			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns,
 			ModelKey: r.ModelKey, InputSchema: string(r.InputSchema), CustomerStart: r.CustomerStart,
-			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat}})
+			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat,
+			ChatPricing: r.ChatPricing, ChatMessagesMax: int(r.ChatMessagesMax)}})
 	}
 	if err := s.fillMaxRun(ctx, accountID, offers...); err != nil {
 		return nil, err

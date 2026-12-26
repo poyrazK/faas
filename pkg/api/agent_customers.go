@@ -61,6 +61,10 @@ type CustomerAgent struct {
 	Files string `json:"files"`
 	// Chat: the customer can hold conversations with the agent.
 	Chat bool `json:"chat"`
+	// ChatPricing is message, or conversation when the price is charged once
+	// for up to ChatMessagesMax messages.
+	ChatPricing     string `json:"chat_pricing"`
+	ChatMessagesMax int    `json:"chat_messages_max,omitempty"`
 }
 
 // CustomerAgentPricing is what a run costs the customer, in USD millicents.

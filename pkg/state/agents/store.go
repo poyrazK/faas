@@ -320,6 +320,10 @@ type Admission struct {
 	Limits   AdmitLimits
 	// versionFixed: neither the app's release nor a rollout chose the version.
 	versionFixed bool
+	// paidConversation is the conversation the run's price pays for as a
+	// whole, if it does; conversationPaid: an earlier message has paid it.
+	paidConversation string
+	conversationPaid bool
 }
 
 // RunCallback is the stateless agent thread and tool call a run answers when
@@ -921,14 +925,15 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 	}
 	if offer.Revision != 0 {
 		// meterd charges the run once it finishes (ADR-20261222164500 §3).
-		trial, err := s.trialRun(ctx, tx, a.TenantID, offer)
+		trial, err := s.trialRun(ctx, tx, a, offer)
 		if err != nil {
 			return "", err
 		}
-		if trial {
+		if trial || a.conversationPaid {
 			maxRun = 0
 		}
-		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial}); err != nil {
+		if err := s.q.QueueAgentRunCharge(ctx, tx, sqlc.QueueAgentRunChargeParams{RunID: id, MaxMillicents: maxRun, Trial: trial,
+			ConversationID: optText(a.paidConversation)}); err != nil {
 			return "", fmt.Errorf("queue agent run charge: %w", err)
 		}
 	}

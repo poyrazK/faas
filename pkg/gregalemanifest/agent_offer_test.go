@@ -27,6 +27,8 @@ customer_start: true
 trial_runs: 3
 files: required
 chat: true
+chat_pricing: conversation
+chat_messages_max: 20
 input_schema:
   type: object
   properties:
@@ -44,7 +46,8 @@ connections:
 		t.Fatal(err)
 	}
 	if *got.Pricing.PriceMillicents != 50_000 || got.Pricing.Model != api.AgentPricingPerRun || !got.CustomerStart || got.TrialRuns != 3 ||
-		got.Files != api.AgentOfferFilesRequired || !got.Chat || len(got.Connections) != 1 {
+		got.Files != api.AgentOfferFilesRequired || !got.Chat ||
+		got.ChatPricing != api.AgentChatPerConversation || got.ChatMessagesMax != 20 || len(got.Connections) != 1 {
 		t.Errorf("request = %+v", got)
 	}
 	// The form shows the properties in this order.

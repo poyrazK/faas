@@ -704,8 +704,21 @@ the upload in `files_id` when it starts a run.
 inputs, files and a message. It uses the store of ADR-20261224213000.
 
 - **Each message is one run the customer starts.** It is priced, counted,
-  limited and refused as one, and takes an included or a free run as one. There
-  is no price per conversation.
+  limited and refused as one, and takes an included or a free run as one.
+- **The seller can charge a conversation once instead** (owner decision,
+  2026-12-26): `chat_pricing: conversation` with a fixed price and
+  `chat_messages_max`. The first message that succeeds pays, or uses the
+  included or free run; the later ones are charged 0 with the reason
+  `conversation`. A unique index lets one message pay. Usage pricing cannot do
+  this: it already charges what each message uses.
+  - A conversation keeps the offer revision it was opened under, so neither a
+    dearer offer nor one that charges each message changes what an open one
+    costs. A withdrawn offer, or one without `chat`, still ends it.
+  - Every message counts against the limits on starts. A message reserves the
+    price until one has succeeded, and nothing after that.
+  - The rule is the same for a conversation the seller opens for a customer.
+  - An older meterd would charge every message, so every meterd needs this
+    release before `agent-offers` is on.
 - Every turn starts tainted. Only the customer sends messages, because it pays
   for each; the seller can read, stop and delete the conversation.
 - The page asks for changes every two seconds. A run in a conversation sends no

@@ -13419,6 +13419,9 @@ const (
 	// free, and AgentOfferConnectionsMax the provider accounts it asks for.
 	AgentOfferTrialRunsMax   = 1_000
 	AgentOfferConnectionsMax = 5
+	// AgentOfferChatMessagesMax bounds the messages one price can cover in an
+	// offer that charges a conversation once.
+	AgentOfferChatMessagesMax = 500
 	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
 	AgentOfferSchemaMaxBytes = 32 << 10
 	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.

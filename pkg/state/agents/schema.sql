@@ -2252,6 +2252,8 @@ CREATE TABLE agent_offer_revisions (
  connections json,
  files text NOT NULL DEFAULT 'none',
  chat boolean NOT NULL DEFAULT false,
+ chat_pricing text NOT NULL DEFAULT 'message',
+ chat_messages_max integer,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE platform_tenant_model_keys (
@@ -2267,7 +2269,8 @@ CREATE TABLE platform_tenant_model_keys (
 CREATE TABLE agent_run_charge_queue (
  run_id uuid PRIMARY KEY,
  max_millicents bigint NOT NULL,
- trial boolean NOT NULL DEFAULT false
+ trial boolean NOT NULL DEFAULT false,
+ conversation_id uuid
 );
 CREATE TABLE platform_tenant_rate_cards (
  platform_tenant_id uuid NOT NULL,
@@ -2307,6 +2310,7 @@ CREATE TABLE agent_run_charges (
  agent_id uuid NOT NULL,
  amount_millicents bigint NOT NULL,
  reason text NOT NULL,
+ conversation_id uuid,
  finished_at timestamptz NOT NULL
 );
 CREATE TABLE agent_run_charge_waivers (
@@ -2445,7 +2449,8 @@ CREATE TABLE agent_conversations (
  deleted_at timestamptz,
  version_fixed boolean NOT NULL DEFAULT false,
  customer_started boolean NOT NULL DEFAULT false,
- customer_files_id uuid
+ customer_files_id uuid,
+ offer_revision integer
 );
 CREATE TABLE agent_conversation_tokens (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -41324,6 +41324,7 @@ CREATE TABLE public.agent_conversations (
     version_fixed boolean DEFAULT false NOT NULL,
     customer_started boolean DEFAULT false NOT NULL,
     customer_files_id uuid,
+    offer_revision integer,
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
     CONSTRAINT agent_conversations_checkout_installation_id_check CHECK ((checkout_installation_id > 0)),
@@ -43013,7 +43014,10 @@ CREATE TABLE public.agent_offer_revisions (
     connections json,
     files text DEFAULT 'none'::text NOT NULL,
     chat boolean DEFAULT false NOT NULL,
+    chat_pricing text DEFAULT 'message'::text NOT NULL,
+    chat_messages_max integer,
     CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
+    CONSTRAINT agent_offer_revisions_chat_pricing_check CHECK ((((chat_pricing = 'message'::text) AND (chat_messages_max IS NULL)) OR ((chat_pricing = 'conversation'::text) AND chat AND (pricing_model = 'per_run'::text) AND (chat_messages_max IS NOT NULL) AND ((chat_messages_max >= 1) AND (chat_messages_max <= 10000))))),
     CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
     CONSTRAINT agent_offer_revisions_connections_check CHECK (((json_typeof(connections) = 'array'::text) AND (octet_length((connections)::text) <= 8192))),
     CONSTRAINT agent_offer_revisions_description_check CHECK ((char_length(description) <= 2000)),
@@ -43520,6 +43524,7 @@ CREATE TABLE public.agent_run_charge_queue (
     run_id uuid NOT NULL,
     max_millicents bigint NOT NULL,
     trial boolean DEFAULT false NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_charge_queue_max_millicents_check CHECK ((max_millicents >= 0))
 );
 
@@ -43556,12 +43561,13 @@ CREATE TABLE public.agent_run_charges (
     reason text NOT NULL,
     finished_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_run_charges_ai_cost_millicents_check CHECK ((ai_cost_millicents >= 0)),
     CONSTRAINT agent_run_charges_amount_millicents_check CHECK ((amount_millicents >= 0)),
     CONSTRAINT agent_run_charges_compute_mb_ms_check CHECK ((compute_mb_ms >= 0)),
     CONSTRAINT agent_run_charges_free_check CHECK (((reason = ANY (ARRAY['succeeded'::text, 'unsuccessful'::text])) OR (amount_millicents = 0))),
     CONSTRAINT agent_run_charges_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
-    CONSTRAINT agent_run_charges_reason_v2_chk CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
+    CONSTRAINT agent_run_charges_reason_v3_chk CHECK ((reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text, 'conversation'::text, 'not_succeeded'::text, 'unsuccessful'::text, 'platform_fault'::text])))
 );
 
 
@@ -107923,6 +107929,13 @@ CREATE INDEX agent_run_callbacks_undelivered_idx ON public.agent_run_callbacks U
 --
 
 CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capability_decisions USING btree (run_id, created_at);
+
+
+--
+-- Name: agent_run_charges_conversation_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_run_charges_conversation_key ON public.agent_run_charges USING btree (conversation_id) WHERE ((conversation_id IS NOT NULL) AND (reason = ANY (ARRAY['succeeded'::text, 'included'::text, 'trial'::text])));
 
 
 --

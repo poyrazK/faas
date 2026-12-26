@@ -19,17 +19,21 @@ import (
 // the block withdraws it. PriceUSD charges each run that succeeds; Usage
 // charges what each run uses.
 type AgentOfferConfig struct {
-	Title       string                  `yaml:"title"`
-	Description string                  `yaml:"description,omitempty"`
-	PriceUSD    string                  `yaml:"price_usd,omitempty"`
-	Usage       *AgentOfferUsageConfig  `yaml:"usage,omitempty"`
-	ModelKey    string                  `yaml:"model_key,omitempty"`
-	InputSchema OrderedJSON             `yaml:"input_schema,omitempty"`
-	Start       bool                    `yaml:"customer_start,omitempty"`
-	TrialRuns   int                     `yaml:"trial_runs,omitempty"`
-	Files       string                  `yaml:"files,omitempty"`
-	Chat        bool                    `yaml:"chat,omitempty"`
-	Connections []AgentOfferConnections `yaml:"connections,omitempty"`
+	Title       string                 `yaml:"title"`
+	Description string                 `yaml:"description,omitempty"`
+	PriceUSD    string                 `yaml:"price_usd,omitempty"`
+	Usage       *AgentOfferUsageConfig `yaml:"usage,omitempty"`
+	ModelKey    string                 `yaml:"model_key,omitempty"`
+	InputSchema OrderedJSON            `yaml:"input_schema,omitempty"`
+	Start       bool                   `yaml:"customer_start,omitempty"`
+	TrialRuns   int                    `yaml:"trial_runs,omitempty"`
+	Files       string                 `yaml:"files,omitempty"`
+	Chat        bool                   `yaml:"chat,omitempty"`
+	// ChatPricing is message, or conversation to charge PriceUSD once for up
+	// to ChatMessagesMax messages.
+	ChatPricing     string                  `yaml:"chat_pricing,omitempty"`
+	ChatMessagesMax int                     `yaml:"chat_messages_max,omitempty"`
+	Connections     []AgentOfferConnections `yaml:"connections,omitempty"`
 }
 
 // AgentOfferUsageConfig prices what a run uses. ChargeFailedRuns has no
@@ -55,7 +59,8 @@ var (
 // checks it as that route does.
 func (o *AgentOfferConfig) Request() (api.AgentOfferRequest, error) {
 	out := api.AgentOfferRequest{Title: o.Title, Description: o.Description, ModelKey: o.ModelKey, InputSchema: json.RawMessage(o.InputSchema),
-		CustomerStart: o.Start, TrialRuns: o.TrialRuns, Files: o.Files, Chat: o.Chat}
+		CustomerStart: o.Start, TrialRuns: o.TrialRuns, Files: o.Files, Chat: o.Chat,
+		ChatPricing: o.ChatPricing, ChatMessagesMax: o.ChatMessagesMax}
 	for _, c := range o.Connections {
 		out.Connections = append(out.Connections, api.AgentOfferConnection{Provider: c.Provider, Scopes: c.Scopes})
 	}

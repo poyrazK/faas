@@ -399,10 +399,24 @@ func TestOfferWays(t *testing.T) {
 	if spec, prob := agentoffers.OfferSpec(req(func(*api.AgentOfferRequest) {})); prob != nil || spec.Files != api.AgentOfferFilesNone {
 		t.Errorf("default files = %q, %v", spec.Files, prob)
 	}
+	if spec, prob := agentoffers.OfferSpec(req(func(in *api.AgentOfferRequest) {
+		in.Chat, in.ChatPricing, in.ChatMessagesMax = true, api.AgentChatPerConversation, 5
+	})); prob != nil || spec.ChatPricing != api.AgentChatPerConversation || spec.ChatMessagesMax != 5 {
+		t.Errorf("one price for a conversation = %+v, %v", spec, prob)
+	}
 	for name, change := range map[string]func(*api.AgentOfferRequest){
-		"unknown files":       func(in *api.AgentOfferRequest) { in.Files = "some" },
-		"files without start": func(in *api.AgentOfferRequest) { in.Files, in.CustomerStart = api.AgentOfferFilesOptional, false },
-		"chat without start":  func(in *api.AgentOfferRequest) { in.Chat, in.CustomerStart = true, false },
+		"unknown files":                  func(in *api.AgentOfferRequest) { in.Files = "some" },
+		"files without start":            func(in *api.AgentOfferRequest) { in.Files, in.CustomerStart = api.AgentOfferFilesOptional, false },
+		"chat without start":             func(in *api.AgentOfferRequest) { in.Chat, in.CustomerStart = true, false },
+		"unknown chat pricing":           func(in *api.AgentOfferRequest) { in.Chat, in.ChatPricing = true, "month" },
+		"a conversation without a bound": func(in *api.AgentOfferRequest) { in.Chat, in.ChatPricing = true, api.AgentChatPerConversation },
+		"a conversation without chat":    func(in *api.AgentOfferRequest) { in.ChatPricing, in.ChatMessagesMax = api.AgentChatPerConversation, 5 },
+		"a bound on charged messages":    func(in *api.AgentOfferRequest) { in.Chat, in.ChatMessagesMax = true, 5 },
+		"a conversation priced by use": func(in *api.AgentOfferRequest) {
+			none, free := int64(0), false
+			in.Pricing = api.AgentOfferPricing{Model: api.AgentPricingUsage, ComputeMillicentsPerGBHour: &price, AIMarkupBasisPoints: &none, ChargeFailedRuns: &free}
+			in.Chat, in.ChatPricing, in.ChatMessagesMax = true, api.AgentChatPerConversation, 5
+		},
 	} {
 		if _, prob := agentoffers.OfferSpec(req(change)); prob == nil {
 			t.Errorf("%s: accepted", name)

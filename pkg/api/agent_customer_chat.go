@@ -99,6 +99,9 @@ type CustomerAgentConversation struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	LastMessageAt *time.Time `json:"last_message_at,omitempty"`
 	ExpiresAt     time.Time  `json:"expires_at"`
+	// MessagesLeft is how many more messages the conversation's one price
+	// covers; absent when each message is charged.
+	MessagesLeft *int `json:"messages_left,omitempty"`
 }
 
 type CustomerAgentConversationList struct {

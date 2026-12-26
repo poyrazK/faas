@@ -58,6 +58,13 @@ type Conversation struct {
 	CustomerFilesID string
 	// Title is what the agent's customers read, or its name.
 	Title string
+	// OfferRevision is the offer the conversation was opened under when that
+	// charges it once: its price and MessagesMax hold until it ends. It is 0
+	// when each message is charged.
+	OfferRevision int
+	MessagesMax   int
+	// MessagesSent are the user messages that got a run or still may.
+	MessagesSent int
 
 	lastRunID string
 	// versionFixed: neither the app's release nor a rollout chose the version.
@@ -227,6 +234,15 @@ func (s *Store) insertConversation(ctx context.Context, tx pgx.Tx, n NewConversa
 		params.CheckoutRepository, params.CheckoutCommit = optText(checkout.Repository), optText(checkout.Commit)
 		params.CheckoutInstallationID = optInt8(checkout.InstallationID)
 	}
+	if n.TenantID != "" {
+		offer, active, err := s.offer(ctx, tx, n.AccountID, agent.ID)
+		if err != nil && !errors.Is(err, ErrOfferNotFound) {
+			return "", err
+		}
+		if active && offer.ChatPricing == api.AgentChatPerConversation {
+			params.OfferRevision = optInt(offer.Revision)
+		}
+	}
 	id, err := s.q.InsertAgentConversation(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert conversation: %w", err)
@@ -333,7 +349,7 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.RunID != "" {
 		pending++
 	}
-	if c.Messages+pending+2 > api.AgentConversationMessagesMax {
+	if c.Messages+pending+2 > api.AgentConversationMessagesMax || (c.OfferRevision != 0 && c.MessagesSent >= c.MessagesMax) {
 		return 0, false, ErrConversationFull
 	}
 	if m.TokenID != "" {
@@ -408,6 +424,11 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 	if err != nil {
 		return err
 	}
+	if offer.Revision != 0 && c.OfferRevision != 0 {
+		if offer, err = s.conversationOffer(ctx, tx, c, accountID, offer, &a); err != nil {
+			return err
+		}
+	}
 	runID, err := s.admitVersion(ctx, tx, a, c.AgentID, version.Version, offer)
 	if err != nil {
 		return err
@@ -420,6 +441,22 @@ func (s *Store) startTurn(ctx context.Context, tx pgx.Tx, accountID string, c Co
 		return fmt.Errorf("agents: message %d of conversation %s has started already", t.seq, c.ID)
 	}
 	return nil
+}
+
+// conversationOffer is the offer a conversation charged once was opened
+// under, and tells the admission what the conversation has paid. Whether
+// customers may still start the agent is for the current offer to say.
+func (s *Store) conversationOffer(ctx context.Context, tx pgx.Tx, c Conversation, accountID string, current Offer, a *Admission) (Offer, error) {
+	offer, _, err := s.offerAt(ctx, tx, accountID, c.AgentID, c.OfferRevision)
+	if err != nil {
+		return Offer{}, err
+	}
+	offer.CustomerStart, offer.Chat = current.CustomerStart, current.Chat
+	a.paidConversation = c.ID
+	if a.conversationPaid, err = s.q.AgentConversationPaid(ctx, tx, c.ID); err != nil {
+		return Offer{}, fmt.Errorf("read what the conversation paid: %w", err)
+	}
+	return offer, nil
 }
 
 // continueTurn makes a continue the newest turn whose workspace is kept. It
@@ -510,7 +547,8 @@ func conversationFrom(row sqlc.GetAgentConversationRow) Conversation {
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, Untrusted: row.InputUntrusted,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Messages: int(row.NextSeq - 1), Queued: int(row.Queued), CreatedAt: row.CreatedAt.Time, LastMessageAt: row.LastMessageAt.Time,
-		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title, lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
+		ExpiresAt: row.ExpiresAt.Time, CustomerStarted: row.CustomerStarted, CustomerFilesID: row.CustomerFilesID, Title: row.Title,
+		OfferRevision: int(row.OfferRevision), MessagesMax: int(row.MessagesMax), MessagesSent: int(row.MessagesSent), lastRunID: row.LastRunID, versionFixed: row.VersionFixed}
 	if row.LastRunID != "" && !terminalState(row.LastRunState) {
 		c.RunID = row.LastRunID
 	}

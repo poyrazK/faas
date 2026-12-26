@@ -220,6 +220,58 @@ func TestCustomerConversations(t *testing.T) {
 	}
 }
 
+// One price pays for a whole conversation: the first message that succeeds
+// takes it, and the terms it was opened under hold until it ends.
+func TestConversationChargedOnce(t *testing.T) {
+	s, pool := selling(t, 500, agents.PlanAgentSpec{})
+	c := conversationTest{T: t, ctx: context.Background(), pool: pool, s: s, account: account, limits: agents.ConversationPlanLimits(api.PlanPro)}
+	offerWith(t, s, func(o *agents.OfferSpec) {
+		o.Chat, o.ChatPricing, o.ChatMessagesMax = true, api.AgentChatPerConversation, 3
+	})
+	chat, err := openChat(s, tenant, "one", "")
+	if err != nil || chat.OfferRevision == 0 || chat.MessagesMax != 3 || chat.MessagesSent != 1 {
+		t.Fatalf("conversation = %+v, %v", chat, err)
+	}
+	reserved := func(want int64) {
+		t.Helper()
+		now, err := s.Conversation(c.ctx, account, chat.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := c.count(`SELECT count(*) FROM agent_run_charge_queue q JOIN agent_runs r ON r.id = q.run_id
+			WHERE q.run_id = $1 AND q.conversation_id = $2 AND q.max_millicents = $3 AND r.offer_revision = $4`, now.RunID, chat.ID, want, chat.OfferRevision); n != 1 {
+			t.Fatalf("the message does not reserve %d under revision %d", want, chat.OfferRevision)
+		}
+	}
+	send := func(content string) error {
+		_, _, err := s.SendMessage(c.ctx, account, chat.ID, agents.NewMessage{Content: content, TenantID: tenant}, c.limits)
+		return err
+	}
+	reserved(500)
+	c.end(c.claim(), agents.StateFailed, "", false)
+
+	// A dearer offer that charges each message is for new conversations.
+	offerWith(t, s, func(o *agents.OfferSpec) { o.Chat, o.PriceMillicents = true, 900 })
+	if err := send("two"); err != nil {
+		t.Fatal(err)
+	}
+	reserved(500)
+	c.end(c.claim(), agents.StateSucceeded, "hi", false)
+	// meterd has not charged the second message yet; the third is free.
+	if err := send("three"); err != nil {
+		t.Fatal(err)
+	}
+	reserved(0)
+	c.end(c.claim(), agents.StateSucceeded, "bye", false)
+	if err := send("four"); !errors.Is(err, agents.ErrConversationFull) {
+		t.Fatalf("a message the price does not cover: %v", err)
+	}
+	next, err := openChat(s, tenant, "again", "")
+	if err != nil || next.OfferRevision != 0 {
+		t.Fatalf("a conversation under the new offer = %+v, %v", next, err)
+	}
+}
+
 func deliveries(t *testing.T, pool *pgxpool.Pool) map[string]json.RawMessage {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), `SELECT event, payload FROM app_webhook_deliveries`)

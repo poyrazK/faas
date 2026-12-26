@@ -26315,6 +26315,8 @@
       "ai_markup_basis_points",
       "charge_failed_runs",
       "chat",
+      "chat_messages_max",
+      "chat_pricing",
       "compute_millicents_per_gb_hour",
       "connections",
       "created_at",
@@ -26457,6 +26459,7 @@
   {
     "table": "agent_run_charge_queue",
     "columns": [
+      "conversation_id",
       "max_millicents",
       "run_id",
       "trial"
@@ -26472,6 +26475,7 @@
       "amount_millicents",
       "capped",
       "compute_mb_ms",
+      "conversation_id",
       "created_at",
       "finished_at",
       "offer_revision",
@@ -27485,6 +27489,7 @@
       "inputs",
       "last_message_at",
       "next_seq",
+      "offer_revision",
       "tenant_id",
       "version_fixed"
     ],

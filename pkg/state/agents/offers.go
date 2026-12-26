@@ -63,6 +63,11 @@ type OfferSpec struct {
 	// the agent, and needs CustomerStart.
 	Files string
 	Chat  bool
+	// ChatPricing is what the price buys in a conversation:
+	// api.AgentChatPerMessage or ...PerConversation, which takes at most
+	// ChatMessagesMax messages. The latter is 0 otherwise.
+	ChatPricing     string
+	ChatMessagesMax int
 }
 
 // OfferConnections are the provider accounts a customer connects before it
@@ -141,6 +146,9 @@ func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent
 	if spec.Files == "" {
 		spec.Files = api.AgentOfferFilesNone
 	}
+	if spec.ChatPricing == "" {
+		spec.ChatPricing = api.AgentChatPerMessage
+	}
 	err = func() error {
 		if version, err = s.offeredVersion(ctx, tx, accountID, agent, spec); err != nil {
 			return err
@@ -177,7 +185,8 @@ func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent
 			PriceMillicents: spec.PriceMillicents, AiMarkupBasisPoints: int32(spec.AIMarkupBasisPoints), //nolint:gosec // G115: at most api.PlatformTenantAIMarkupMaxBasisPoints.
 			ComputeMillicentsPerGbHour: spec.ComputeMillicentsPerGBHour, ChargeFailedRuns: spec.ChargeFailedRuns, ModelKey: spec.ModelKey,
 			InputSchema: optJSON(spec.InputSchema), CustomerStart: spec.CustomerStart,
-			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections), Files: spec.Files, Chat: spec.Chat}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
+			TrialRuns: int32(spec.TrialRuns), Connections: optJSON(spec.Connections), Files: spec.Files, Chat: spec.Chat,
+			ChatPricing: spec.ChatPricing, ChatMessagesMax: optInt(spec.ChatMessagesMax)}); err != nil { //nolint:gosec // G115: at most api.AgentOfferTrialRunsMax.
 			return fmt.Errorf("save agent offer revision: %w", err)
 		}
 		offer, _, err = s.offer(ctx, tx, accountID, agent.ID)
@@ -245,7 +254,12 @@ func (s *Store) offerable(ctx context.Context, tx pgx.Tx, accountID, agentID str
 
 // offer reads an agent's offer and whether it is active.
 func (s *Store) offer(ctx context.Context, db sqlc.DBTX, accountID, agentID string) (Offer, bool, error) {
-	row, err := s.q.GetAgentOffer(ctx, db, sqlc.GetAgentOfferParams{AgentID: agentID, AccountID: accountID})
+	return s.offerAt(ctx, db, accountID, agentID, 0)
+}
+
+// offerAt reads the offer as a revision had it; 0 is the latest.
+func (s *Store) offerAt(ctx context.Context, db sqlc.DBTX, accountID, agentID string, revision int) (Offer, bool, error) {
+	row, err := s.q.GetAgentOffer(ctx, db, sqlc.GetAgentOfferParams{AgentID: agentID, AccountID: accountID, Revision: optInt(revision)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Offer{}, false, ErrOfferNotFound
 	}
@@ -441,6 +455,6 @@ func offerFrom(row sqlc.GetAgentOfferRow) Offer {
 		PricingModel: row.PricingModel, PriceMillicents: row.PriceMillicents, AIMarkupBasisPoints: int64(row.AiMarkupBasisPoints),
 		ComputeMillicentsPerGBHour: row.ComputeMillicentsPerGbHour, ChargeFailedRuns: row.ChargeFailedRuns, ModelKey: row.ModelKey,
 		InputSchema: string(row.InputSchema), CustomerStart: row.CustomerStart, TrialRuns: int(row.TrialRuns), Connections: string(row.Connections),
-		Files: row.Files, Chat: row.Chat}, ManagedVersion: int(row.ManagedVersion),
+		Files: row.Files, Chat: row.Chat, ChatPricing: row.ChatPricing, ChatMessagesMax: int(row.ChatMessagesMax)}, ManagedVersion: int(row.ManagedVersion),
 		AgentID: row.AgentID, AgentName: row.AgentName, Revision: int(row.Revision), CreatedAt: row.CreatedAt.Time, RevisedAt: row.RevisedAt.Time}
 }

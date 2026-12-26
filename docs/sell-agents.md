@@ -92,7 +92,21 @@ gregale agent offer set contract-review --chat
 ```
 
 A customer can then hold a conversation with the agent on its page. **Each
-message is one run**, with the same price, limits and approvals. Files go with
+message is one run**, with the same price, limits and approvals. To charge a
+fixed price once for the whole conversation instead, say how many messages it
+covers:
+
+```sh
+gregale agent offer set contract-review --chat --chat-pricing conversation --chat-messages-max 20
+```
+
+The customer pays with its first answer, and the later messages are free. After
+20 messages it starts another conversation. A free or included run covers a
+whole conversation too. You pay for the models and compute of every message, so
+price for all of them. A conversation that is open keeps its price when you
+change the offer.
+
+Files go with
 the first message and stay for the whole conversation. A conversation ends 30
 days after its last message. Hosted conversations must be enabled for your
 account.
@@ -128,6 +142,8 @@ agents:
       trial_runs: 3
       files: required
       chat: true
+      chat_pricing: conversation # or message, the default
+      chat_messages_max: 20
       input_schema:
         type: object
         additionalProperties: false

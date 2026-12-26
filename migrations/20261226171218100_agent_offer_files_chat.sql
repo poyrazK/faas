@@ -29,7 +29,21 @@ CREATE INDEX IF NOT EXISTS agent_customer_files_expires_idx ON agent_customer_fi
 
 ALTER TABLE agent_offer_revisions
     ADD COLUMN IF NOT EXISTS files text NOT NULL DEFAULT 'none',
-    ADD COLUMN IF NOT EXISTS chat boolean NOT NULL DEFAULT false;
+    ADD COLUMN IF NOT EXISTS chat boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS chat_pricing text NOT NULL DEFAULT 'message',
+    ADD COLUMN IF NOT EXISTS chat_messages_max integer;
+-- chat_pricing 'conversation' charges a conversation once, for at most
+-- chat_messages_max messages.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_offer_revisions'::regclass AND conname = 'agent_offer_revisions_chat_pricing_check') THEN
+        ALTER TABLE agent_offer_revisions ADD CONSTRAINT agent_offer_revisions_chat_pricing_check
+            CHECK ((chat_pricing = 'message' AND chat_messages_max IS NULL)
+                OR (chat_pricing = 'conversation' AND chat AND pricing_model = 'per_run' AND chat_messages_max IS NOT NULL AND chat_messages_max BETWEEN 1 AND 10000)) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -68,20 +82,45 @@ CREATE INDEX CONCURRENTLY agent_versions_offer_idx ON agent_versions (agent_id) 
 
 -- customer_started: the tenant holds the conversation itself, so each turn is
 -- one of its own starts. customer_files_id is what it sent along.
+-- offer_revision is set when the offer charges the conversation once: its
+-- price holds until the conversation ends.
 ALTER TABLE agent_conversations
     ADD COLUMN IF NOT EXISTS customer_started boolean NOT NULL DEFAULT false,
-    ADD COLUMN IF NOT EXISTS customer_files_id uuid;
+    ADD COLUMN IF NOT EXISTS customer_files_id uuid,
+    ADD COLUMN IF NOT EXISTS offer_revision integer;
 DROP INDEX CONCURRENTLY IF EXISTS agent_conversations_customer_files_idx;
 CREATE INDEX CONCURRENTLY agent_conversations_customer_files_idx ON agent_conversations (customer_files_id) WHERE customer_files_id IS NOT NULL;
+
+-- The conversation a run's price pays for as a whole. It has no foreign key:
+-- a charge outlives the conversation. The index lets one message pay.
+ALTER TABLE agent_run_charge_queue ADD COLUMN IF NOT EXISTS conversation_id uuid;
+ALTER TABLE agent_run_charges ADD COLUMN IF NOT EXISTS conversation_id uuid;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_run_charges'::regclass AND conname = 'agent_run_charges_reason_v3_chk') THEN
+        ALTER TABLE agent_run_charges ADD CONSTRAINT agent_run_charges_reason_v3_chk
+            CHECK (reason IN ('succeeded', 'included', 'trial', 'conversation', 'not_succeeded', 'unsuccessful', 'platform_fault')) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
+DROP INDEX CONCURRENTLY IF EXISTS agent_run_charges_conversation_key;
+CREATE UNIQUE INDEX CONCURRENTLY agent_run_charges_conversation_key ON agent_run_charges (conversation_id)
+    WHERE conversation_id IS NOT NULL AND reason IN ('succeeded', 'included', 'trial');
 
 RESET statement_timeout;
 
 -- +goose Down
 SET lock_timeout = '5s';
+DROP INDEX CONCURRENTLY IF EXISTS agent_run_charges_conversation_key;
+ALTER TABLE agent_run_charges DROP CONSTRAINT IF EXISTS agent_run_charges_reason_v3_chk;
+ALTER TABLE agent_run_charges DROP COLUMN IF EXISTS conversation_id;
+ALTER TABLE agent_run_charge_queue DROP COLUMN IF EXISTS conversation_id;
 DROP INDEX CONCURRENTLY IF EXISTS agent_conversations_customer_files_idx;
-ALTER TABLE agent_conversations DROP COLUMN IF EXISTS customer_files_id, DROP COLUMN IF EXISTS customer_started;
+ALTER TABLE agent_conversations DROP COLUMN IF EXISTS offer_revision, DROP COLUMN IF EXISTS customer_files_id, DROP COLUMN IF EXISTS customer_started;
 DROP INDEX CONCURRENTLY IF EXISTS agent_versions_offer_idx;
 ALTER TABLE agent_versions DROP COLUMN IF EXISTS offer;
 ALTER TABLE agent_offers DROP COLUMN IF EXISTS managed_version;
-ALTER TABLE agent_offer_revisions DROP COLUMN IF EXISTS chat, DROP COLUMN IF EXISTS files;
+ALTER TABLE agent_offer_revisions DROP COLUMN IF EXISTS chat_messages_max, DROP COLUMN IF EXISTS chat_pricing,
+    DROP COLUMN IF EXISTS chat, DROP COLUMN IF EXISTS files;
 DROP TABLE IF EXISTS agent_customer_files;

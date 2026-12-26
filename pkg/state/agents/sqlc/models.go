@@ -195,6 +195,7 @@ type AgentConversation struct {
 	VersionFixed           bool
 	CustomerStarted        bool
 	CustomerFilesID        pgtype.UUID
+	OfferRevision          pgtype.Int4
 }
 
 type AgentConversationDraft struct {
@@ -778,6 +779,8 @@ type AgentOfferRevision struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPricing                string
+	ChatMessagesMax            pgtype.Int4
 	CreatedAt                  pgtype.Timestamptz
 }
 
@@ -1042,13 +1045,15 @@ type AgentRunCharge struct {
 	AgentID          pgtype.UUID
 	AmountMillicents int64
 	Reason           string
+	ConversationID   pgtype.UUID
 	FinishedAt       pgtype.Timestamptz
 }
 
 type AgentRunChargeQueue struct {
-	RunID         pgtype.UUID
-	MaxMillicents int64
-	Trial         bool
+	RunID          pgtype.UUID
+	MaxMillicents  int64
+	Trial          bool
+	ConversationID pgtype.UUID
 }
 
 type AgentRunChargeWaiver struct {

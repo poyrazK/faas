@@ -321,7 +321,7 @@ func conversationProblem(err error) *api.Problem {
 			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send one")
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
-			fmt.Sprintf("a conversation holds at most %d messages, replies included; start another", api.AgentConversationMessagesMax))
+			fmt.Sprintf("a conversation holds at most %d messages, replies included, or as many as the agent's offer covers with one price; start another", api.AgentConversationMessagesMax))
 	}
 	return nil
 }

@@ -310,6 +310,12 @@
     return res;
   }
 
+  function chatPrice(agent) {
+    if (agent.chat_pricing !== "conversation") return "Each message is one run.";
+    return "A conversation costs " + money(agent.pricing.price_millicents || 0) + " once, for up to " + agent.chat_messages_max +
+      (agent.chat_messages_max === 1 ? " message." : " messages.") + " You pay when you get your first answer.";
+  }
+
   function chatForm(agent, index) {
     const prefix = "chat-" + index;
     const inputsOf = inputFields(agent, prefix);
@@ -319,7 +325,7 @@
     const button = el("button", { type: "submit", textContent: "Send" });
     const send = sender();
     const form = el("form", {}, ...inputsOf.nodes, ...files.nodes, el("label", { htmlFor: message.id, textContent: "Your message" }), message,
-      el("p", { className: "muted", textContent: "Each message is one run." }), problem, button);
+      el("p", { className: "muted", textContent: chatPrice(agent) }), problem, button);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       say(problem, "");
@@ -940,9 +946,12 @@
       const working = chat.state === "working";
       $("chat-title").textContent = chat.title;
       $("chat-state").textContent = working ? "Answering" : "Your turn";
-      $("composer").hidden = $("chat-delete").hidden = !may("run");
+      const full = chat.messages_left === 0;
+      $("chat-delete").hidden = !may("run");
+      $("composer").hidden = !may("run") || full;
       $("chat-stop").hidden = !working;
-      $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + " unless you write again.";
+      $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + (full ? "." : " unless you write again.") +
+        (typeof chat.messages_left === "number" ? (full ? " It has no messages left: start another." : " Messages left: " + chat.messages_left + ".") : "");
       show("chat");
       const now = [chat.messages, chat.state, chat.run_id].join();
       if (now !== seen && (await loadMessages())) seen = now;

@@ -912,6 +912,7 @@ type AgentConversation struct {
 	VersionFixed           bool
 	CustomerStarted        bool
 	CustomerFilesID        pgtype.UUID
+	OfferRevision          pgtype.Int4
 }
 
 // ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
@@ -1596,6 +1597,8 @@ type AgentOfferRevision struct {
 	Connections                []byte
 	Files                      string
 	Chat                       bool
+	ChatPricing                string
+	ChatMessagesMax            pgtype.Int4
 }
 
 type AgentPageSession struct {
@@ -1975,12 +1978,14 @@ type AgentRunCharge struct {
 	Reason           string
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ConversationID   pgtype.UUID
 }
 
 type AgentRunChargeQueue struct {
-	RunID         pgtype.UUID
-	MaxMillicents int64
-	Trial         bool
+	RunID          pgtype.UUID
+	MaxMillicents  int64
+	Trial          bool
+	ConversationID pgtype.UUID
 }
 
 type AgentRunChargeWaiver struct {

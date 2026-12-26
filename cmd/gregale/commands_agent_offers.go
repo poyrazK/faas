@@ -43,8 +43,8 @@ type agentOfferVerb struct {
 var agentOfferVerbs = map[string]agentOfferVerb{
 	"list": {run: agentOfferList, usage: "list"},
 	"get":  {args: 1, run: agentOfferGet, usage: "get <agent>"},
-	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "connect"},
-		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
+	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "connect"},
+		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
 	"delete":          {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
 	"plans":           {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
 	"plan-set":        {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
@@ -77,6 +77,8 @@ type agentOfferFlags struct {
 	trialRuns                                        int
 	files                                            string
 	chat                                             bool
+	chatPricing                                      string
+	chatMessagesMax                                  int
 	connect                                          connectFlag
 	homeURL, accentColor, domain, logo               string
 	set                                              map[string]bool
@@ -108,6 +110,8 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&f.trialRuns, "trial-runs", 0, "runs each customer gets free, once")
 	fs.StringVar(&f.files, "files", "", "whether customers send files with a run: none, optional or required")
 	fs.BoolVar(&f.chat, "chat", false, "let customers hold conversations; each message is one run")
+	fs.StringVar(&f.chatPricing, "chat-pricing", "", "what --price buys in a conversation: message (each answer) or conversation (all of it, once)")
+	fs.IntVar(&f.chatMessagesMax, "chat-messages-max", 0, "messages a customer may send in a conversation that is charged once")
 	fs.Var(&f.connect, "connect", "account a customer connects first, as provider:scope,scope; repeatable, or none")
 	fs.StringVar(&f.homeURL, "home-url", "", "your page where customers open their agents, or none")
 	fs.StringVar(&f.accentColor, "accent-color", "", "color of the page's buttons (#rrggbb), or none")
@@ -190,7 +194,8 @@ func agentOfferSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, err
 	case err == nil:
 		req = api.AgentOfferRequest{Title: current.Title, Description: current.Description, Version: current.Version, Pricing: current.Pricing,
 			ModelKey: current.ModelKey, InputSchema: current.InputSchema, CustomerStart: current.CustomerStart,
-			TrialRuns: current.TrialRuns, Connections: current.Connections, Files: current.Files, Chat: current.Chat}
+			TrialRuns: current.TrialRuns, Connections: current.Connections, Files: current.Files, Chat: current.Chat,
+			ChatPricing: current.ChatPricing, ChatMessagesMax: current.ChatMessagesMax}
 	case errors.As(err, &problem) && problem.Problem.Code == api.CodeAgentOfferNotFound:
 	default:
 		return nil, err
@@ -232,6 +237,14 @@ func applyAgentOfferFlags(req api.AgentOfferRequest, f *agentOfferFlags) (api.Ag
 	}
 	if f.set["chat"] {
 		req.Chat = f.chat
+	}
+	if f.set["chat-pricing"] {
+		req.ChatPricing = f.chatPricing
+	}
+	if f.set["chat-messages-max"] {
+		req.ChatMessagesMax = f.chatMessagesMax
+	} else if req.ChatPricing != api.AgentChatPerConversation {
+		req.ChatMessagesMax = 0
 	}
 	if f.set["connect"] {
 		req.Connections = f.connect

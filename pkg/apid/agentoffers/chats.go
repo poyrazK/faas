@@ -177,6 +177,10 @@ func conversationJSON(conv agentstore.Conversation) api.CustomerAgentConversatio
 	if !conv.LastMessageAt.IsZero() {
 		out.LastMessageAt = &conv.LastMessageAt
 	}
+	if conv.OfferRevision != 0 {
+		left := max(0, conv.MessagesMax-conv.MessagesSent)
+		out.MessagesLeft = &left
+	}
 	return out
 }
 

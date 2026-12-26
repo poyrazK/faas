@@ -48,6 +48,13 @@ const (
 	AgentOfferFilesRequired = "required"
 )
 
+// What a fixed price buys in a conversation: the answer to each message, or
+// the whole conversation, up to the offer's chat_messages_max.
+const (
+	AgentChatPerMessage      = "message"
+	AgentChatPerConversation = "conversation"
+)
+
 // Agent offer problem and warning codes.
 const (
 	CodeAgentOfferNotFound      = "agent_offer_not_found"
@@ -112,8 +119,14 @@ type AgentOfferRequest struct {
 	// sends files along, which the run finds in /input/repo/files.
 	Files string `json:"files,omitempty"`
 	// Chat lets customers hold conversations with the agent. Each message is
-	// one run, and is charged as one.
+	// one run.
 	Chat bool `json:"chat,omitempty"`
+	// ChatPricing is message (the default), which charges each message as a
+	// run, or conversation, which charges the fixed price once: with the first
+	// message that succeeds. A conversation then takes ChatMessagesMax
+	// messages of the customer's.
+	ChatPricing     string `json:"chat_pricing,omitempty"`
+	ChatMessagesMax int    `json:"chat_messages_max,omitempty"`
 }
 
 // AgentOfferConnection is one provider account an offered agent needs, and
@@ -148,6 +161,8 @@ type AgentOffer struct {
 	Connections      []AgentOfferConnection `json:"connections,omitempty"`
 	Files            string                 `json:"files"`
 	Chat             bool                   `json:"chat"`
+	ChatPricing      string                 `json:"chat_pricing"`
+	ChatMessagesMax  int                    `json:"chat_messages_max,omitempty"`
 	// ManagedVersion is the released agent version whose gregale.yaml sets
 	// the offer; absent for an offer made through the API.
 	ManagedVersion *int                `json:"managed_version,omitempty"`
@@ -192,7 +207,8 @@ type PlanAgentList struct {
 
 // AgentRunCharge is what one finished run charges a platform tenant, in USD
 // millicents. Reason is succeeded, included, trial (one of the customer's
-// free runs), not_succeeded, unsuccessful (it
+// free runs), conversation (an earlier message paid for the whole
+// conversation), not_succeeded, unsuccessful (it
 // did not succeed and the offer charges such runs) or platform_fault (Gregale
 // ended it, which is free).
 type AgentRunCharge struct {

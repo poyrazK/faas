@@ -366,3 +366,49 @@ func TestPgAgentTrialCharges(t *testing.T) {
 		}
 	}
 }
+
+// Of a conversation that is charged once, the first message that succeeds
+// pays, and an included run covers a whole conversation.
+func TestPgConversationIsChargedOnce(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	owner, _ := seedPgAccountAndApp(t, s, ctx)
+	account := owner.ID
+	tenant, _, err := s.CreatePlatformTenant(ctx, account, "acme", "Acme", 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	if _, _, err := store.CreateAgent(ctx, account, "triage", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 60}, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.PutOffer(ctx, account, "triage", agents.OfferSpec{Title: "Triage", PricingModel: api.AgentPricingPerRun, PriceMillicents: 500,
+		InputSchema: `{"type":"object"}`, CustomerStart: true, Chat: true, ChatPricing: api.AgentChatPerConversation, ChatMessagesMax: 10}, 5); err != nil {
+		t.Fatal(err)
+	}
+	limits := agents.ConversationPlanLimits(api.PlanPro)
+	chat, _, err := store.StartConversation(ctx, agents.NewConversation{AccountID: account, Agent: "triage", TenantID: tenant.ID, Limits: limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for i, step := range []struct {
+		state, reason string
+		amount        int64
+	}{{"failed", "not_succeeded", 0}, {"succeeded", "succeeded", 500}, {"failed", "not_succeeded", 0}, {"succeeded", "conversation", 0}} {
+		msg, _, err := store.SendMessage(ctx, account, chat.ID, agents.NewMessage{Content: "hi"}, limits)
+		if err != nil || msg.RunID == "" {
+			t.Fatalf("message %d = %+v, %v", i+1, msg, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state = $2, finished_at = $3 WHERE id = $1`, msg.RunID, step.state, month.Add(time.Duration(i+1)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.ChargeFinishedAgentRuns(ctx, 10); err != nil || n != 1 {
+			t.Fatalf("message %d: charged %d, %v", i+1, n, err)
+		}
+		got, err := s.ListPlatformTenantAgentCharges(ctx, account, tenant.ID, state.AgentRunChargeFilter{Since: month, Until: month.AddDate(0, 1, 0), Limit: 1})
+		if err != nil || len(got) != 1 || got[0].RunID != msg.RunID || got[0].Reason != step.reason || got[0].AmountMillicents != step.amount {
+			t.Fatalf("message %d: charge = %+v, %v; want %s %d", i+1, got, err, step.reason, step.amount)
+		}
+	}
+}

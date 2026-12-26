@@ -108,7 +108,8 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 		item := api.CustomerAgent{Agent: a.AgentName, Title: a.Title, Description: a.Description,
 			Pricing: customerPricing(a), ModelKey: a.ModelKey, CanStart: a.CanStart,
 			IncludedRunsPerMonth: a.IncludedRunsPerMonth, IncludedRunsUsed: a.IncludedRunsUsed, MaxRunsPerDay: a.MaxRunsPerDay, MaxConcurrent: a.MaxConcurrent,
-			TrialRunsLeft: a.TrialRunsLeft, Files: cmp.Or(a.Files, api.AgentOfferFilesNone), Chat: a.Chat && s.Host.ChatOn(acct)}
+			TrialRunsLeft: a.TrialRunsLeft, Files: cmp.Or(a.Files, api.AgentOfferFilesNone), Chat: a.Chat && s.Host.ChatOn(acct),
+			ChatPricing: cmp.Or(a.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: a.ChatMessagesMax}
 		if a.InputSchema != "" {
 			item.InputSchema = json.RawMessage(a.InputSchema)
 		}
@@ -529,7 +530,7 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 			fmt.Sprintf("you have no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return refuse(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
-			fmt.Sprintf("a conversation holds at most %d messages, replies included; start another", api.AgentConversationMessagesMax))
+			"the conversation holds all the messages it can; start another")
 	case errors.Is(err, agentstore.ErrEmailNotFound):
 		return refuse(http.StatusNotFound, api.CodeAgentEmailNotFound, "No email address", "you set no address for run emails")
 	case errors.Is(err, agentstore.ErrBeforeNotFound):

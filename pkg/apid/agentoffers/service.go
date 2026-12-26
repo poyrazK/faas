@@ -160,7 +160,8 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
 		"pricing_model": offer.PricingModel, "price_millicents": offer.PriceMillicents, "ai_markup_basis_points": offer.AIMarkupBasisPoints,
 		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns, "model_key": offer.ModelKey,
-		"trial_runs": offer.TrialRuns, "files": offer.Files, "chat": offer.Chat})
+		"trial_runs": offer.TrialRuns, "files": offer.Files, "chat": offer.Chat,
+		"chat_pricing": offer.ChatPricing, "chat_messages_max": offer.ChatMessagesMax})
 	out := offerJSON(offer)
 	out.Warnings = append(priceWarnings(offer, version, acct.Plan), warnings...)
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -229,6 +230,30 @@ func offerWays(body api.AgentOfferRequest, spec *agentstore.OfferSpec) *api.Prob
 	if spec.Chat && !body.CustomerStart {
 		return api.ErrValidation("chat needs customer_start: each message a customer sends starts a run")
 	}
+	return offerChatPricing(body, spec)
+}
+
+// offerChatPricing checks what a conversation costs.
+func offerChatPricing(body api.AgentOfferRequest, spec *agentstore.OfferSpec) *api.Problem {
+	spec.ChatPricing, spec.ChatMessagesMax = cmp.Or(body.ChatPricing, api.AgentChatPerMessage), body.ChatMessagesMax
+	switch spec.ChatPricing {
+	case api.AgentChatPerMessage:
+		if spec.ChatMessagesMax != 0 {
+			return api.ErrValidation("chat_messages_max is for chat_pricing conversation")
+		}
+		return nil
+	case api.AgentChatPerConversation:
+	default:
+		return api.ErrValidation("chat_pricing must be message or conversation")
+	}
+	switch {
+	case !spec.Chat:
+		return api.ErrValidation("chat_pricing conversation needs chat")
+	case spec.PricingModel != api.AgentPricingPerRun:
+		return api.ErrValidation("chat_pricing conversation needs pricing.model per_run: usage pricing charges what each message uses")
+	case spec.ChatMessagesMax < 1 || spec.ChatMessagesMax > api.AgentOfferChatMessagesMax:
+		return api.ErrValidation(fmt.Sprintf("chat_messages_max must be 1 to %d: it is how many messages the price of a conversation covers", api.AgentOfferChatMessagesMax))
+	}
 	return nil
 }
 
@@ -291,6 +316,11 @@ func priceWarnings(offer agentstore.Offer, version agentstore.Version, plan api.
 	budget := version.AIBudgetMillicents
 	if budget == 0 {
 		budget = api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
+	}
+	if offer.ChatPricing == api.AgentChatPerConversation && offer.PriceMillicents < budget*int64(offer.ChatMessagesMax) {
+		return []api.AgentOfferWarning{{Code: api.AgentWarningPriceBelowAICap,
+			Message: fmt.Sprintf("a conversation of %d messages may spend up to %d millicents on models but is priced at %d; lower chat_messages_max or the version's AI budget, or raise the price",
+				offer.ChatMessagesMax, budget*int64(offer.ChatMessagesMax), offer.PriceMillicents)}}
 	}
 	if offer.PriceMillicents >= budget {
 		return nil
@@ -578,7 +608,8 @@ func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
 func offerJSON(o agentstore.Offer) api.AgentOffer {
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
 		Pricing: pricingJSON(o.OfferSpec), MaxRunMillicents: o.MaxRunMillicents, ModelKey: o.ModelKey,
-		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Files: cmp.Or(o.Files, api.AgentOfferFilesNone), Chat: o.Chat, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Files: cmp.Or(o.Files, api.AgentOfferFilesNone), Chat: o.Chat,
+		ChatPricing: cmp.Or(o.ChatPricing, api.AgentChatPerMessage), ChatMessagesMax: o.ChatMessagesMax, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version

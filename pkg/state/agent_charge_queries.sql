@@ -10,7 +10,7 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-charges', 0));
 -- model calls can still settle; one on the customer's own model key costs the
 -- seller nothing.
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial, q.conversation_id,
        COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
        (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
        COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
@@ -25,6 +25,11 @@ WHERE r.finished_at IS NOT NULL AND r.tenant_id IS NOT NULL
        SELECT 1 FROM agent_run_ai_reservations a WHERE a.run_id = r.id AND a.expires_at > now()))
 ORDER BY r.finished_at, r.id
 LIMIT sqlc.arg(max_rows);
+
+-- name: AgentConversationCharged :one
+-- Whether an earlier message paid for a conversation that is charged once.
+SELECT EXISTS (SELECT 1 FROM agent_run_charges c WHERE c.conversation_id = sqlc.arg(conversation_id)::uuid
+  AND c.reason IN ('succeeded', 'included', 'trial'))::boolean AS charged;
 
 -- name: AgentRunsIncludedAt :one
 -- The runs of the agent the tenant's plan in effect at the given time
@@ -44,9 +49,9 @@ SELECT COALESCE((
 
 -- name: InsertAgentRunCharge :exec
 INSERT INTO agent_run_charges (run_id, account_id, tenant_id, agent_id, offer_revision, pricing_model, amount_millicents,
-                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at)
+                               ai_cost_millicents, compute_mb_ms, capped, reason, finished_at, conversation_id)
 VALUES (sqlc.arg(run_id), sqlc.arg(account_id), sqlc.arg(tenant_id), sqlc.arg(agent_id), sqlc.arg(offer_revision),
-        sqlc.arg(pricing_model), sqlc.arg(amount_millicents), sqlc.arg(ai_cost_millicents), sqlc.arg(compute_mb_ms), sqlc.arg(capped), sqlc.arg(reason), sqlc.arg(finished_at));
+        sqlc.arg(pricing_model), sqlc.arg(amount_millicents), sqlc.arg(ai_cost_millicents), sqlc.arg(compute_mb_ms), sqlc.arg(capped), sqlc.arg(reason), sqlc.arg(finished_at), sqlc.narg(conversation_id));
 
 -- name: DeleteAgentRunChargeQueue :exec
 DELETE FROM agent_run_charge_queue WHERE run_id = sqlc.arg(run_id);
