@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,6 +51,9 @@ type AgentDaemons struct {
 }
 
 const agentIdentityKeyID = "e2e-agent-relay"
+
+// agentdStopTimeout is past the time agentd takes to hand its runs over.
+const agentdStopTimeout = 30 * time.Second
 
 // prepareAgentDaemons fixes the agent daemons' keys and sockets before apid
 // and vmmd boot, and returns the environment every daemon then shares.
@@ -145,6 +151,59 @@ func startAgentDaemons(t *testing.T, h *Harness, bin, dbURL string, which Which,
 		h.procs = append(h.procs, startProc(t, bin, "agentd", env))
 		waitTCP(t, metrics, 30*time.Second)
 	}
+}
+
+// StopAgentd stops agentd as systemd does, with SIGTERM, and waits for it to
+// exit, so it can hand over the runs it drives (ADR-20261225190100). It
+// reports how long that took.
+func (h *Harness) StopAgentd() (time.Duration, error) {
+	for _, proc := range h.procs {
+		if proc == nil || proc.Process == nil || proc.ProcessState != nil || childName(proc) != "agentd" {
+			continue
+		}
+		start := time.Now()
+		if err := proc.Process.Signal(syscall.SIGTERM); err != nil {
+			return 0, fmt.Errorf("e2etest: stop agentd: %w", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- proc.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(agentdStopTimeout):
+			err = errors.Join(fmt.Errorf("agentd still runs after %s", agentdStopTimeout), proc.Process.Kill())
+			<-done
+		}
+		h.markKilled(proc)
+		h.markDaemonStopped(proc)
+		if err != nil {
+			return time.Since(start), fmt.Errorf("e2etest: stop agentd: %w", err)
+		}
+		return time.Since(start), nil
+	}
+	return 0, errors.New("e2etest: agentd is not running")
+}
+
+// StartAgentd starts agentd again after StopAgentd, with the same environment.
+func (h *Harness) StartAgentd() error {
+	for i := len(h.procs) - 1; i >= 0; i-- {
+		old := h.procs[i]
+		if old == nil || childName(old) != "agentd" {
+			continue
+		}
+		if old.ProcessState == nil {
+			return errors.New("e2etest: agentd is still running")
+		}
+		// The stopped process stays in procs: its log is part of a failure.
+		h.procs = append(h.procs, startProc(h.T, h.BinDir, "agentd", old.Env))
+		for _, entry := range old.Env {
+			if addr, ok := strings.CutPrefix(entry, "FAAS_AGENTD_METRICS_ADDR="); ok {
+				waitTCP(h.T, addr, 30*time.Second)
+			}
+		}
+		return nil
+	}
+	return errors.New("e2etest: agentd was never started")
 }
 
 func startOutboundd(t *testing.T, h *Harness, bin, dbURL string, extraEnv []string) {
