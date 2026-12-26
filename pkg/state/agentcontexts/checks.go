@@ -229,7 +229,7 @@ func (s *Store) fillCheck(ctx context.Context, tx pgx.Tx, w GitSyncWork, p PullR
 	switch {
 	case p.Problem != nil:
 		end(api.AgentContextCheckFailure, agentcontext.CheckInvalid(c.Package, p.Problem))
-		return nil
+		return nil //nolint:nilerr // an invalid package fails its check, not the worker
 	case p.Before == nil:
 		return neutral("Nothing to compare with", "The branch has no valid package yet, so there is nothing to compare with.")
 	case p.After == nil || agentcontext.CompareBundles(*p.Before, *p.After).Empty():
