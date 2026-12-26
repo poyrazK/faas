@@ -3322,7 +3322,7 @@ message RestoreExecutionRequest {
   repeated string outbound_integration_ids = 13;
   // egress_allow holds the domain names an allowlist Run may reach
   // (ADR-20261224160000); empty boots the guest without a network. A request
-  // with names carries no snapshot.
+  // with names restores only a snapshot that is not networkless.
   repeated string egress_allow = 14;
 }
 
@@ -5466,6 +5466,10 @@ message CaptureExecutionTemplateRequest {
   int32 ephemeral_disk_mb = 6;
   string kernel_digest = 7;
   string base_digest = 8;
+  // networked captures a guest with a network device, for Runs that name the
+  // hosts they may reach (ADR-20261224160000). Its snapshot answers
+  // networkless = false; a vmmd from before the field answers true.
+  bool networked = 9;
 }
 message CaptureExecutionTemplateResponse {
   SnapshotRef snapshot = 1;
