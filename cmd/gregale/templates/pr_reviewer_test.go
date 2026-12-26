@@ -1,7 +1,9 @@
 package templates
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,6 +46,33 @@ func TestPRReviewerStarter(t *testing.T) {
 	reviewer = checkPRReviewer(t, dir)
 	if len(reviewer.Triggers) != 1 || reviewer.Triggers[0].Repository != "your-org/your-repo" || len(reviewer.Deliver) != 1 {
 		t.Fatalf("the commented pull request settings do not work: %+v", reviewer)
+	}
+}
+
+// The diffs of the test cases are ones git accepts, so a reviewer has no reason
+// to call the good one broken.
+func TestPRReviewerTestDiffsAreValid(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	for _, name := range []string{"bug", "good"} {
+		raw, err := FS.ReadFile("pr-reviewer/agents/tests/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inputs struct {
+			Diff string `json:"diff"`
+		}
+		if err := json.Unmarshal(raw, &inputs); err != nil || inputs.Diff == "" {
+			t.Fatalf("%s: diff %q, %v", name, inputs.Diff, err)
+		}
+		cmd := exec.Command(git, "apply", "--numstat", "-")
+		cmd.Dir = t.TempDir() // in a repository, git skips files outside the current folder
+		cmd.Stdin = strings.NewReader(inputs.Diff)
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "cart.js") {
+			t.Errorf("%s: git apply: %v: %s", name, err, out)
+		}
 	}
 }
 

@@ -13,7 +13,7 @@ gregale init --template pr-reviewer --path ./agents
 ```
 
 This writes a pull request reviewer with two test cases and an agent that reads
-a page every week. Its `README.md` lists the few commands to deploy it.
+a feed every week. Its `README.md` lists the few commands to deploy it.
 
 ## Declare an agent
 

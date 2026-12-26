@@ -37,7 +37,7 @@ agents:
           - { pointer: /verdict, equals: ok }
 
   - name: weekly-news
-    description: Reads a page every week and reports what is new
+    description: Reads a feed every week and reports what is new
     harness: { preset: codex }
     prompt: agents/weekly-news.md
     timeout: 5m
@@ -47,4 +47,5 @@ agents:
     tool_calls: 20
     triggers:
       - schedule: "0 7 * * 1"         # Mondays at 07:00 UTC
-        inputs: { url: "https://nodejs.org/en/blog" }
+        # An RSS or Atom feed: web_fetch leaves out the links of a web page.
+        inputs: { url: "https://nodejs.org/en/feed/blog.xml" }
