@@ -135,7 +135,7 @@ The schedd `/metrics` registry exposes payload-free execution signals:
 
 * `schedd_execution_active{runtime}` — claimed runs currently in restore or execution.
 * `schedd_execution_total{runtime,status}` — runs durably acknowledged in a terminal state.
-* `schedd_execution_phase_duration_seconds{runtime,phase}` — restore, execute, teardown, and finalize latency.
+* `schedd_execution_phase_duration_seconds{runtime,phase}` — resolve, restore, execute, teardown, and finalize latency. `resolve` is the time schedd spends choosing the template or cold boot before it asks vmmd for the VM.
 * `schedd_execution_failures_total{runtime,reason}` — bounded restore, transport, teardown, finalization, lease, protocol, and output-limit failures.
 * `schedd_execution_output_bytes_total{runtime}` — result/stdout/stderr byte volume, without output content.
 * `schedd_execution_sweeps_total{outcome}` — recovery-sweep success and error counts.

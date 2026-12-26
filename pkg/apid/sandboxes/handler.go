@@ -177,6 +177,18 @@ type Handler struct {
 	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
 	// sessions (ADR-20261223230500 §9).
 	BrowserRuns bool
+	// BrowserRecipes is FAAS_SANDBOX_BROWSER_RECIPES: browser runs saved and
+	// repeated (ADR-20261226090000 §6). It needs BrowserRuns.
+	BrowserRecipes bool
+	// BrowserBatches is FAAS_SANDBOX_BROWSER_BATCHES: batches and schedules of
+	// one-call browser runs (ADR-20261226110000 §6). It needs BrowserRuns.
+	BrowserBatches bool
+	// BrowserRunsAllowed reports whether the account may still use browser
+	// runs when one of a batch or schedule is due. Nil allows every account.
+	BrowserRunsAllowed func(state.Account) bool
+	// BrowserRunCaller is ctx for a request by the stored API key keyID of
+	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
+	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
@@ -198,6 +210,11 @@ type Handler struct {
 	// once vmmd and the agent base image carry them. Off, they are
 	// sandbox_browser_request_rules_unavailable.
 	BrowserRequestRules bool
+	// BrowserSigning is FAAS_SANDBOX_BROWSER_SIGNING: signed_requests on
+	// create (ADR-20261226130000), once schedd, vmmd and the agent base image
+	// carry it and the key directory is served. Off, it is
+	// sandbox_browser_signing_unavailable.
+	BrowserSigning bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -978,6 +995,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.AllowPaymentFrames = sb.PaymentFrames
+	out.SignedRequests = sb.SignedRequests
 	out.Dialogs = sb.Dialogs
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials

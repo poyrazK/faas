@@ -1,4 +1,4 @@
--- filename: 20261226171157100_sandbox_names_and_expiring.sql
+-- filename: 20261226220338100_sandbox_names_and_expiring.sql
 -- migration-compat: expand
 
 -- Sandbox names and the expiry warning (ADR-20261224200000). A later

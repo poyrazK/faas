@@ -3712,6 +3712,10 @@ var cliCommands = []cliCommand{
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
 			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},
@@ -6062,7 +6066,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
@@ -6458,6 +6462,15 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{{Name: "out", Short: "create a new local path here", Value: "PATH", Req: true},
 					{Name: "directory", Short: "export a directory and its contents", Bool: true}},
 				Examples: []string{"gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory"}},
+			{Name: "folder", Short: "Save a workspace folder and mount copies of it in other sessions", Subcommands: []cliSub{
+				{Name: "save", Short: "Save one workspace folder as a snapshot", Positionals: []string{"<id>", "<path>"},
+					Notes:    []string{"Prints the snapshot ID. Snapshots expire after the plan's retention and count toward its snapshot storage."},
+					Examples: []string{"gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules"}},
+				{Name: "mount", Short: "Unpack a saved folder into a running session", Positionals: []string{"<id>", "<snapshot-id>"},
+					Flags:    []cliFlag{{Name: "to", Short: "new or empty directory inside the sandbox workspace", Value: "PATH", Req: true}},
+					Notes:    []string{"The session gets its own writable copy. Its changes never reach the snapshot or another session."},
+					Examples: []string{"gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules"}},
+			}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
@@ -6511,8 +6524,9 @@ var cliCommands = []cliCommand{
 				{Name: "on-conflict", Short: "a path changed in both sessions: fail (default), from (take the first session's) or to (keep the second's)", Value: "POLICY", ClosedSet: []string{"fail", "from", "to"}},
 				{Name: "only", Short: "take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since", Value: "[VERSION=]PATH"},
 				{Name: "allow-deletes", Short: "delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops", Bool: true},
+				{Name: "merge", Short: "merge a text file edited in both sessions when the edits are on different lines (default true)", Bool: true},
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
-			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
+			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
@@ -7357,6 +7371,18 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "export", Short: "Write an agent's test cases as Harbor tasks", Positionals: []string{"<name>"},
+				Notes: []string{
+					"Each task has the case's prompt, inputs and checkout, and gives the reward 1 when its checks pass. Any Harbor agent can run it.",
+					"It needs no login. The code of a checkout comes from the local repository, or from GitHub with your Git credentials.",
+				},
+				Flags: []cliFlag{
+					{Name: "case", Short: "export only this case", Value: "NAME"},
+					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
+					{Name: "output", Short: "directory for the tasks (default harbor-tasks)", Value: "DIR"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
