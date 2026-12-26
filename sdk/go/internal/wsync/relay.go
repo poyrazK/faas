@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 )
 
 // ErrChanged is a file that is no longer the version a plan saw.
@@ -21,7 +22,8 @@ var ErrChanged = errors.New("it changed while syncing; run the sync again")
 // chunk lists), so that nothing is kept between the two
 // (ADR-20261218140941 amendment 16). Each file must be the version its op
 // names; the receiver checks its contents against that. A file in made is not
-// fetched: its contents are there. Each small file that passes goes to seen,
+// fetched: its contents are there; nor is one whose op lists chunks, which the
+// receiver has by now. Each small file that passes goes to seen,
 // when it is set.
 func Relay(w io.Writer, fetched io.Reader, ops []Op, made map[string][]byte, seen func(hash string, data []byte)) error {
 	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
@@ -31,7 +33,7 @@ func Relay(w io.Writer, fetched io.Reader, ops []Op, made map[string][]byte, see
 	tw := tar.NewWriter(gz)
 	want := map[string]Op{}
 	for _, op := range ops {
-		if _, ok := made[op.Path]; op.Kind == OpPut && !ok {
+		if _, ok := made[op.Path]; op.Kind == OpPut && !ok && len(op.Chunks) == 0 {
 			want[op.Path] = op
 		}
 	}
@@ -44,6 +46,18 @@ func Relay(w io.Writer, fetched io.Reader, ops []Op, made map[string][]byte, see
 		if op.Kind != OpPut {
 			if err := writeOp(tw, nil, "", op, false); err != nil {
 				return err
+			}
+			continue
+		}
+		if len(op.Chunks) > 0 {
+			list := encodeChunkList(op.Chunks)
+			hdr := relayHeader(op, op.Entry.Mode, int64(len(list)))
+			hdr.PAXRecords[paxChunked], hdr.PAXRecords[paxSize] = "1", strconv.FormatInt(op.Entry.Size, 10)
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			if _, err := tw.Write(list); err != nil {
+				return fmt.Errorf("send %s: %w", op.Path, err)
 			}
 			continue
 		}
