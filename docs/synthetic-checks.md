@@ -73,6 +73,14 @@ Checks need a public app. An internal app is not served on its public
 hostname, so a check cannot be created or resumed on one (`409`), and the
 checks of an app made internal stop running until it is public again.
 
+Checks send no credentials. When Gregale itself asks callers of your app for a
+token or a sign-in, it refuses the probe with `401` before your app sees it,
+so a check cannot tell whether that app works. When your own code does the
+authentication, check a path that needs none.
+
+Checks use the app's Gregale hostname. They do not test a custom domain's DNS
+or certificate.
+
 ## Default emails
 
 When a check fails its last 3 runs, Gregale emails the app's owner, at most
