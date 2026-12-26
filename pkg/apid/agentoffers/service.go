@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,10 +49,12 @@ type Store interface {
 	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
 	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
 	CreatePageLink(ctx context.Context, accountID, tenantID string, link agentstore.PageLink) (time.Time, error)
-	OpenPageLink(ctx context.Context, link, session string, ttl time.Duration) (agentstore.PageSession, error)
+	OpenPageLink(ctx context.Context, link, session, accountID string, ttl time.Duration) (agentstore.PageSession, error)
 	PageSession(ctx context.Context, session string) (agentstore.PageSession, error)
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
+	ScheduleStore
+	EmailStore
 	CustomerStore
 }
 
@@ -82,7 +85,17 @@ type Host interface {
 	AccountByID(ctx context.Context, accountID string) (state.Account, error)
 	// PublicOrigin is the origin customers open the hosted page on.
 	PublicOrigin() string
+	// PlatformHost reports whether the host is Gregale's own.
+	PlatformHost(host string) bool
 	ClientIP(r *http.Request) string
+	// OffersOn reports whether the account may use agent offers now, for
+	// work that no request started.
+	OffersOn(acct state.Account) bool
+	// Connections is nil while tenant connections are switched off.
+	Connections() Connections
+	// SellerPages is nil on a host without one.
+	SellerPages() state.AgentSellerPageStore
+	SendMail(ctx context.Context, mail Mail) error
 }
 
 // Service serves the routes.
@@ -118,6 +131,11 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	warnings, prob := s.checkOfferConnections(r.Context(), store, acct, r.PathValue("agent"), body.Connections)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	offer, version, err := store.PutOffer(r.Context(), acct.ID, r.PathValue("agent"), spec, api.AgentOffersPerAccount[acct.Plan.PlanIndex()])
 	if err != nil {
 		s.fail(w, acct, "agent_offer.put", err)
@@ -125,9 +143,10 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	s.Host.Audit(r.Context(), "agent_offer.saved", acct.ID, map[string]any{"agent_id": offer.AgentID, "revision": offer.Revision,
 		"pricing_model": offer.PricingModel, "price_millicents": offer.PriceMillicents, "ai_markup_basis_points": offer.AIMarkupBasisPoints,
-		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns, "model_key": offer.ModelKey})
+		"compute_millicents_per_gb_hour": offer.ComputeMillicentsPerGBHour, "charge_failed_runs": offer.ChargeFailedRuns, "model_key": offer.ModelKey,
+		"trial_runs": offer.TrialRuns})
 	out := offerJSON(offer)
-	out.Warnings = priceWarnings(offer, version, acct.Plan)
+	out.Warnings = append(priceWarnings(offer, version, acct.Plan), warnings...)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -135,6 +154,9 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 	spec := agentstore.OfferSpec{Title: strings.TrimSpace(body.Title), Description: strings.TrimSpace(body.Description), PricingModel: body.Pricing.Model}
 	if n := utf8.RuneCountInString(spec.Title); n < 1 || n > offerTitleMax {
 		return spec, api.ErrValidation(fmt.Sprintf("title must be 1 to %d characters", offerTitleMax))
+	}
+	if strings.ContainsFunc(spec.Title, unicode.IsControl) {
+		return spec, api.ErrValidation("title must be one line of text")
 	}
 	if utf8.RuneCountInString(spec.Description) > offerDescriptionMax {
 		return spec, api.ErrValidation(fmt.Sprintf("description must be at most %d characters", offerDescriptionMax))
@@ -164,7 +186,12 @@ func offerSpec(body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) 
 		return spec, api.ErrValidation("customer_start needs an input_schema: it is all a customer can send to a run")
 	}
 	spec.InputSchema, spec.CustomerStart = schema, body.CustomerStart
-	return spec, nil
+	if body.TrialRuns < 0 || body.TrialRuns > api.AgentOfferTrialRunsMax {
+		return spec, api.ErrValidation(fmt.Sprintf("trial_runs must be 0 to %d", api.AgentOfferTrialRunsMax))
+	}
+	spec.TrialRuns = body.TrialRuns
+	spec.Connections, prob = offerConnections(body.Connections)
+	return spec, prob
 }
 
 // offerPricing checks the pricing against its model. A field of the other
@@ -469,6 +496,10 @@ func (s *Service) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
 			"model_key customer needs a version that names a model integration, each on the provider's own API (https://api.openai.com or https://api.anthropic.com)")
+	case errors.Is(err, agentstore.ErrOfferConnection):
+		return api.ErrValidation("connections may name only providers the agent version's capability policy connects to")
+	case errors.Is(err, agentstore.ErrScheduleNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentScheduleNotFound, "Schedule not found", "the tenant has no such schedule")
 	case errors.Is(err, agentstore.ErrModelKeyNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentModelKeyNotFound, "Model key not found", "the tenant has no key for that provider")
 	case errors.Is(err, agentstore.ErrTenantInactive), errors.Is(err, agentstore.ErrTenantNotFound):
@@ -505,13 +536,17 @@ func pricingJSON(o agentstore.OfferSpec) api.AgentOfferPricing {
 func offerJSON(o agentstore.Offer) api.AgentOffer {
 	out := api.AgentOffer{Agent: o.AgentName, Title: o.Title, Description: o.Description,
 		Pricing: pricingJSON(o.OfferSpec), MaxRunMillicents: o.MaxRunMillicents, ModelKey: o.ModelKey,
-		CustomerStart: o.CustomerStart, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
+		CustomerStart: o.CustomerStart, TrialRuns: o.TrialRuns, Revision: o.Revision, CreatedAt: o.CreatedAt, RevisedAt: o.RevisedAt}
 	if o.Version != 0 {
 		version := o.Version
 		out.Version = &version
 	}
 	if o.InputSchema != "" {
 		out.InputSchema = json.RawMessage(o.InputSchema)
+	}
+	if o.Connections != "" {
+		// What the store holds was marshalled from this type.
+		_ = json.Unmarshal([]byte(o.Connections), &out.Connections)
 	}
 	return out
 }
