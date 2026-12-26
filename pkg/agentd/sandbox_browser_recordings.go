@@ -6,8 +6,8 @@ package agentd
 // uploads each closed segment through a browser_recording persist, which
 // agentd reserves within the recording's cap (SandboxBrowserRecordingMaxMB)
 // and the account's quota (SandboxBrowserRecordingGBPerAccount), and marks
-// stored once written. Segments are not sealed: like screenshots, they are
-// what the account's own browser showed. The sweep finishes recordings
+// stored once written. A session with a recording key has its segments
+// encrypted to it (amendment 1): agentd passes vmmd the public half. The sweep finishes recordings
 // whose session ended, which starts the plan's retention, and deletes
 // recordings past it or asked to be deleted.
 
@@ -19,6 +19,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -35,7 +36,7 @@ const recordingSegmentOverhead = 1 << 20
 type browserRecordingStore interface {
 	StartBrowserRecording(ctx context.Context, r agentstore.BrowserRecordingStart) (agentstore.BrowserRecordingStarted, error)
 	ReserveBrowserRecordingSegment(ctx context.Context, r agentstore.BrowserRecordingSegmentReservation) (agentstore.BrowserRecordingSegment, error)
-	CompleteBrowserRecordingSegment(ctx context.Context, recordingID string, n int, bytes int64, sha256 string, truncated bool) error
+	CompleteBrowserRecordingSegment(ctx context.Context, g agentstore.StoredBrowserRecordingSegment) error
 	DropBrowserRecordingSegment(ctx context.Context, recordingID string, n int) error
 	TruncateBrowserRecording(ctx context.Context, recordingID string) error
 	FinishEndedBrowserRecordings(ctx context.Context) (int64, error)
@@ -62,6 +63,8 @@ type recordingSegment struct {
 	// account's quota left: an archive that fails within it lost frames
 	// to that limit, and the recording is truncated.
 	short bool
+	// recipient is the key the segment was to be encrypted to.
+	recipient string
 }
 
 // sessionBrowserRecording is the recording a claimed browser session
@@ -97,9 +100,10 @@ func (s *Sandboxes) grantRecordingSegment(ctx context.Context, ss *session, req 
 	} else {
 		ss.mu.Lock()
 		ss.recordingSegs[req.GetRequestId()] = recordingSegment{recordingID: seg.RecordingID, n: seg.N, truncated: req.GetSegment().GetTruncated(),
-			short: seg.ReservedBytes < req.GetSegment().GetBytes()+recordingSegmentOverhead}
+			short: seg.ReservedBytes < req.GetSegment().GetBytes()+recordingSegmentOverhead, recipient: seg.Recipient}
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = seg.RecordingID, seg.StorageKey, seg.ReservedBytes
+		grant.SealRecipient = seg.Recipient
 	}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_PersistGrant{PersistGrant: grant}}); err != nil {
 		s.log.Warn("agentd: send recording segment grant failed", "sandbox_id", ss.claim.ID, "err", err)
@@ -162,7 +166,13 @@ func (s *Sandboxes) recordRecordingSegment(ctx context.Context, ss *session, don
 			}
 		}
 	default:
-		err := store.CompleteBrowserRecordingSegment(ctx, seg.recordingID, seg.n, done.GetBytes(), done.GetSha256(), seg.truncated)
+		if seg.recipient != "" && !done.GetSealed() {
+			// A node older than amendment 1; the segment is still the
+			// customer's recording, so it is kept as it is.
+			s.log.Warn("agentd: recording segment stored unencrypted; the node cannot encrypt it", "sandbox_id", ss.claim.ID, "segment", seg.n)
+		}
+		err := store.CompleteBrowserRecordingSegment(ctx, agentstore.StoredBrowserRecordingSegment{RecordingID: seg.recordingID, N: seg.n,
+			Bytes: done.GetBytes(), SHA256: done.GetSha256(), Truncated: seg.truncated, Sealed: done.GetSealed()})
 		if err != nil {
 			s.log.Warn("agentd: record recording segment failed", "sandbox_id", ss.claim.ID, "segment", seg.n, "err", err)
 		} else {
@@ -196,7 +206,7 @@ func (s *Sandboxes) sweepBrowserRecordings(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, g := range segs {
-		if err := deleteObject(ctx, s.scfg.Workspaces, g.StorageKey); err != nil {
+		if err := deleteSegment(ctx, s.scfg.Workspaces, g.StorageKey); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -225,11 +235,17 @@ func (s *Sandboxes) deleteRecording(ctx context.Context, store browserRecordingS
 		return err
 	}
 	for _, key := range keys {
-		if err := deleteObject(ctx, s.scfg.Workspaces, key); err != nil {
+		if err := deleteSegment(ctx, s.scfg.Workspaces, key); err != nil {
 			return err
 		}
 	}
 	return store.DeleteSweptBrowserRecording(ctx, id)
+}
+
+// deleteSegment deletes a segment in either form: a reservation does not
+// say which one its node wrote.
+func deleteSegment(ctx context.Context, backend storage.StorageBackend, key string) error {
+	return errors.Join(deleteObject(ctx, backend, key+crashcrypt.Suffix), deleteObject(ctx, backend, key))
 }
 
 func deleteObject(ctx context.Context, backend storage.StorageBackend, key string) error {
