@@ -33,10 +33,11 @@ export interface FunctionMap<Out = unknown> {
 }
 
 /**
- * sendMap could not queue every input. invocationIds holds the ids of the ones
- * it did queue, which keep running: collect them with attachMap. cause is what
- * went wrong. Inputs past the end of invocationIds were not sent, except that a
- * request cut off by a network error may still have queued its batch.
+ * A map stopped before every input had its result, or sendMap before every
+ * input was queued. invocationIds holds the ids of the inputs that were
+ * queued, which keep running: collect them with attachMap. cause is what went
+ * wrong. Inputs past the end of invocationIds were not sent, except that the
+ * last batch may have been when its answers never arrived.
  */
 export class FunctionMapSendError extends Error {
   readonly invocationIds: readonly (string | null)[];
@@ -61,6 +62,7 @@ const BATCH_INPUTS = 100;
 const BATCH_BYTES = 7 * 1024 * 1024;
 const WINDOW = 1000;
 const WAIT_SECONDS = 20;
+/** Failures in a row before a map gives up: about 20 s of them. */
 const MAX_UNAVAILABLE = 5;
 /** How long a batch that has inputs waits for a slow source's next one. */
 const LINGER_MS = 20;
@@ -87,6 +89,25 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined
   }
 }
 
+/** The promise's value, unless signal aborts first. */
+async function unlessAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return await promise;
+  signal.throwIfAborted();
+  let abort = (): void => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason as Error);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+/** The platform is full or did not answer for itself; ask again later. */
+const busy = (status: number): boolean => status === 429 || (status >= 502 && status <= 504);
+
 const byteLength = (s: string): number => new TextEncoder().encode(s).length;
 
 class MapRun<Out> {
@@ -97,9 +118,14 @@ class MapRun<Out> {
   private nextInput = 0;
   private attached = 0;
   private drained = false;
+  /** The batch being sent. It stays until it is answered, so it is repeated under one key. */
+  private pending: { key: string; batch: Unsent[] } | undefined;
+  private closed = false;
   /** An async source's next input, asked for but not here yet. */
   private pulling: Promise<IteratorResult<unknown>> | undefined;
   private retryAt = 0;
+  /** The pause is for a full backlog, which a finished input makes room in. */
+  private backlogged = false;
   private unavailable = 0;
 
   constructor(
@@ -110,7 +136,7 @@ class MapRun<Out> {
   ) {}
 
   get waiting(): boolean { return this.running.size > 0; }
-  get sending(): boolean { return !this.drained || this.unsent.length > 0; }
+  get sending(): boolean { return !this.drained || this.unsent.length > 0 || this.pending !== undefined; }
   get attaching(): boolean { return this.attached < this.saved.length; }
 
   takeReady(): MapResult<Out>[] {
@@ -137,11 +163,24 @@ class MapRun<Out> {
    */
   async send(window: number, collecting = true): Promise<void> {
     if (Date.now() < this.retryAt) return;
-    const batch = await this.nextBatch(Math.min(BATCH_INPUTS, window - this.running.size), collecting && this.waiting);
-    if (!batch.length) return;
+    if (!this.pending) {
+      const batch = await this.nextBatch(Math.min(BATCH_INPUTS, window - this.running.size), collecting && this.waiting);
+      if (!batch.length) return;
+      this.pending = { key: globalThis.crypto.randomUUID(), batch };
+    }
+    const { key, batch } = this.pending;
     const url = `${this.target.platformURL}/v1/function-maps/${encodeURIComponent(this.target.function)}?path=${encodeURIComponent(this.path())}`;
-    const res = await this.post(url, `{"inputs":[${batch.map((item) => item.json).join(',')}]}`);
-    const text = await res.text();
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.post(url, `{"key":"${key}","inputs":[${batch.map((item) => item.json).join(',')}]}`);
+      text = await res.text();
+    } catch (err) {
+      // The batch may be queued already; its key makes repeating it safe.
+      this.options.signal?.throwIfAborted();
+      this.noAnswer(err);
+      return;
+    }
     const body = parseObject(text);
     const accepted = res.ok && Array.isArray(body?.invocation_ids) ? (body.invocation_ids as string[]) : [];
     batch.slice(0, accepted.length).forEach((item, i) => {
@@ -151,22 +190,26 @@ class MapRun<Out> {
     });
     const rest = batch.slice(accepted.length);
     if (!rest.length) {
+      this.pending = undefined;
       this.unavailable = 0;
       return;
     }
     const problem = res.ok ? (body?.refused as Problem | undefined) : body;
     const status = res.ok ? Number(problem?.status ?? 500) : res.status;
     const error = this.target.error(status, problem, text);
-    if (status === 429 || status === 503) {
+    if (busy(status)) {
       this.backOff(error, res.headers.get('retry-after'), accepted.length > 0);
-    } else if (status === 413 && (res.ok || rest.length === 1)) {
-      // Only this input is too large; the ones after it were not tried.
+      this.backlogged = res.ok && status === 429;
+      if (!accepted.length) return;
+    } else if ((res.ok && (status === 413 || status === 422)) || (status === 413 && rest.length === 1)) {
+      // Only this input is refused; the ones after it were not tried.
       const { index } = rest.shift() as Unsent;
       this.ids[index] = null;
       this.ready.push({ ok: false, index, invocationId: null, error });
     } else {
       throw error;
     }
+    this.pending = undefined;
     this.unsent.unshift(...rest);
   }
 
@@ -188,7 +231,7 @@ class MapRun<Out> {
       res = undefined;
     }
     const body = parseObject(text);
-    if (!res || res.status === 429 || res.status === 503) {
+    if (!res || busy(res.status)) {
       this.backOff(this.target.error(503, body, 'map results are unavailable'), null, false);
       await this.pause();
       return;
@@ -213,7 +256,7 @@ class MapRun<Out> {
   }
 
   private settle(results: FunctionInvocationStatus[], missing: string[]): void {
-    if (results.length) this.retryAt = 0;
+    if (results.length && this.backlogged) this.retryAt = 0;
     const take = (id: string): number | undefined => {
       const index = this.running.get(id);
       this.running.delete(id);
@@ -238,16 +281,43 @@ class MapRun<Out> {
     }
   }
 
+  /** error, with the ids of the inputs already queued when there are any. */
+  stopped(error: unknown): unknown {
+    if (this.options.signal?.aborted || !this.ids.some((id) => id)) return error;
+    return new FunctionMapSendError(this.target.function, this.ids, error);
+  }
+
+  /** Lets the source clean up when the map ends before it does. */
+  async close(): Promise<void> {
+    if (this.closed || this.drained) return;
+    this.closed = true;
+    try {
+      const closing = this.inputs.return?.();
+      // A generator that is still waiting for its next input closes only after
+      // that, which may be never.
+      if (this.pulling) Promise.resolve(closing).catch(() => {});
+      else await closing;
+    } catch {
+      // The map has its own outcome to report.
+    }
+  }
+
   /** The source's next input, or undefined when it has none within ms. */
   private async pull(ms: number | undefined): Promise<IteratorResult<unknown> | undefined> {
     if (!this.pulling) {
-      const next = this.inputs.next();
+      let next: ReturnType<typeof this.inputs.next>;
+      try {
+        next = this.inputs.next();
+      } catch (err) {
+        this.closed = true;
+        throw err;
+      }
       if (!(next instanceof Promise)) return next;
       this.pulling = next;
       // It may fail while results are being read; the next pull reports it.
-      next.catch(() => {});
+      next.catch(() => { this.closed = true; });
     }
-    const next = await (ms === undefined ? this.pulling : within(this.pulling, ms));
+    const next = await unlessAborted(ms === undefined ? this.pulling : within(this.pulling, ms), this.options.signal);
     if (next) this.pulling = undefined;
     return next;
   }
@@ -275,12 +345,19 @@ class MapRun<Out> {
     return batch;
   }
 
+  private noAnswer(err: unknown): void {
+    if (++this.unavailable >= MAX_UNAVAILABLE) throw err;
+    this.backlogged = false;
+    this.retryAt = Date.now() + mapBackoff.ms;
+  }
+
   // 429 is the plan's rate or backlog, which drains; 503 may not.
   private backOff(error: FunctionCallError, retryAfter: string | null, progress: boolean): void {
-    if (error.status === 503) {
+    if (error.status !== 429) {
       this.unavailable = progress ? 1 : this.unavailable + 1;
       if (this.unavailable >= MAX_UNAVAILABLE) throw error;
     }
+    this.backlogged = false;
     const asked = Number(retryAfter ?? NaN) * 1000;
     this.retryAt = Date.now() + (asked > 0 ? Math.min(asked, mapBackoff.ms) : mapBackoff.ms);
   }
@@ -309,6 +386,14 @@ function parseObject(text: string): Problem | undefined {
 }
 
 async function* drive<Out>(run: MapRun<Out>, ordered: boolean): AsyncGenerator<MapResult<Out>, void, undefined> {
+  try {
+    yield* steps(run, ordered);
+  } finally {
+    await run.close();
+  }
+}
+
+async function* steps<Out>(run: MapRun<Out>, ordered: boolean): AsyncGenerator<MapResult<Out>, void, undefined> {
   const held = new Map<number, MapResult<Out>>();
   let next = 0;
   for (;;) {
@@ -329,7 +414,7 @@ async function* drive<Out>(run: MapRun<Out>, ordered: boolean): AsyncGenerator<M
       held.delete(next++);
       yield result;
     }
-    if (failure) throw failure.error;
+    if (failure) throw run.stopped(failure.error);
     if (!run.waiting && !run.sending && !run.attaching) return;
   }
 }
@@ -346,8 +431,9 @@ export async function sendFunctionMap<Out>(target: MapTarget, inputs: Iterable<u
       if (run.sending) await run.pause();
     }
   } catch (error) {
-    if (!run.ids.some((id) => id)) throw error;
-    throw new FunctionMapSendError(target.function, run.ids, error);
+    throw run.stopped(error);
+  } finally {
+    await run.close();
   }
   return attachFunctionMap(target, run.ids, run.takeReady());
 }

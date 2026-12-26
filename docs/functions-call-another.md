@@ -96,6 +96,8 @@ inputs carry on. To try it again alone, run
   full, the SDK waits for results and then sends more.
 - Maps need a plan with async invocations (Hobby and up). Each input counts as
   one invocation, with the plan's payload size.
+- An input that is too large, or that holds a NUL character (`\u0000`) or half
+  of a surrogate pair, is refused and returned as an error. The others go on.
 - An input can run more than once, as with any async invocation, so make the
   callee safe to repeat.
 
@@ -113,10 +115,12 @@ async for result in functions.resize.attach_map(await load()).results():
 
 In Node these are `sendMap`, `invocationIds` and `attachMap(ids).results()`. A
 synchronous Python handler uses `map_sync`, `send_map_sync` and `results_sync`.
-If the map cannot send every input, `send_map` raises `FunctionMapSendError`
-(Node and Python). Its `invocation_ids` (Node `invocationIds`) are the inputs
-that were queued and keep running; pass them to `attach_map` to collect them.
-In Go, `SendMap` returns those ids beside the error.
+The SDK repeats a request that got no answer, and the platform does not queue
+its inputs twice. If the map still cannot go on, `map` and `send_map` raise
+`FunctionMapSendError` (Node and Python). Its `invocation_ids` (Node
+`invocationIds`) are the inputs that were queued and keep running; pass them to
+`attach_map` to collect them. In Go, `Map` ends with a `*MapError` that holds
+them, and `SendMap` returns them beside the error.
 
 Results are kept as long as any async invocation's, and only the function that
 started the map can read them.

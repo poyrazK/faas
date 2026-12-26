@@ -22,6 +22,9 @@ type mapPlatform struct {
 	refuseSends []int // 0 accepts that send
 	stuck       bool  // no invocation finishes
 	dropReads   int
+	dropSends   int // sends that queue their batch and then lose the answer
+	cannotStore int
+	answered    map[string][]byte
 	values      map[string]int
 	running     map[string]bool
 	requests    int
@@ -30,6 +33,7 @@ type mapPlatform struct {
 func (p *mapPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.requests++
 	var body struct {
+		Key    string   `json:"key"`
 		Inputs []int    `json:"inputs"`
 		IDs    []string `json:"invocation_ids"`
 	}
@@ -57,9 +61,23 @@ func (p *mapPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	raw, repeated := p.answered[body.Key]
+	if !repeated {
+		raw = p.admit(body.Inputs)
+		p.answered[body.Key] = raw
+	}
+	if p.dropSends > 0 {
+		p.dropSends--
+		panic(http.ErrAbortHandler)
+	}
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write(raw)
+}
+
+func (p *mapPlatform) admit(inputs []int) []byte {
 	answer := map[string]any{}
 	ids := []string{}
-	for _, v := range body.Inputs {
+	for _, v := range inputs {
 		if p.backlog > 0 && len(p.running) >= p.backlog {
 			answer["refused"] = map[string]any{"status": 429, "code": "plan_async_backlog"}
 			break
@@ -68,13 +86,20 @@ func (p *mapPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			answer["refused"] = map[string]any{"status": 413, "code": "plan_source_bytes"}
 			break
 		}
+		if p.cannotStore > 0 && v == p.cannotStore {
+			answer["refused"] = map[string]any{"status": 422, "code": "validation"}
+			break
+		}
 		id := fmt.Sprintf("inv-%d", len(p.values)+1)
 		p.values[id], p.running[id] = v, true
 		ids = append(ids, id)
 	}
 	answer["invocation_ids"] = ids
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(answer)
+	raw, err := json.Marshal(answer)
+	if err != nil {
+		p.t.Error(err)
+	}
+	return raw
 }
 
 func (p *mapPlatform) results(w http.ResponseWriter, ids []string) {
@@ -101,7 +126,7 @@ func (p *mapPlatform) results(w http.ResponseWriter, ids []string) {
 
 func newMapPlatform(t *testing.T, p mapPlatform) (*mapPlatform, Option) {
 	t.Helper()
-	p.t, p.values, p.running = t, map[string]int{}, map[string]bool{}
+	p.t, p.values, p.running, p.answered = t, map[string]int{}, map[string]bool{}, map[string][]byte{}
 	if p.tooBig == 0 {
 		p.tooBig = -1
 	}
@@ -131,7 +156,8 @@ func fastMapBackoff(t *testing.T) {
 
 func TestMapYieldsEveryResultInOrder(t *testing.T) {
 	fastMapBackoff(t)
-	for name, p := range map[string]mapPlatform{"plain": {}, "small backlog": {backlog: 30}, "limited, then dropped reads": {refuseSends: []int{429, 503}, dropReads: 2}} {
+	for name, p := range map[string]mapPlatform{"plain": {}, "small backlog": {backlog: 30}, "limited, then dropped reads": {refuseSends: []int{429, 503}, dropReads: 2},
+		"lost send answers": {refuseSends: []int{0, 0, 502}, dropSends: 2}} {
 		t.Run(name, func(t *testing.T) {
 			platform, env := newMapPlatform(t, p)
 			next := 0
@@ -260,5 +286,54 @@ func TestMapDoesNotSpinInTheLastSecond(t *testing.T) {
 	}
 	if platform.requests > 10 {
 		t.Fatalf("%d requests in half a second", platform.requests)
+	}
+}
+
+func TestMapThatStopsNamesTheQueuedInputs(t *testing.T) {
+	fastMapBackoff(t)
+	_, env := newMapPlatform(t, mapPlatform{refuseSends: []int{0, 503, 503, 503, 503, 503, 503, 503, 503, 503}})
+	var last error
+	for _, err := range Map[int, int](context.Background(), "resize", seq(1500), env) {
+		last = err
+	}
+	var stopped *MapError
+	var cause *Error
+	if !errors.As(last, &stopped) || len(stopped.InvocationIDs) != mapBatchInputs || !errors.As(last, &cause) || cause.Status != http.StatusServiceUnavailable {
+		t.Fatalf("map ended with %v, want a MapError with %d ids", last, mapBatchInputs)
+	}
+}
+
+func TestMapInputThatCannotBeStoredFailsAlone(t *testing.T) {
+	_, env := newMapPlatform(t, mapPlatform{cannotStore: 1})
+	failed, count := -1, 0
+	for r, err := range Map[int, int](context.Background(), "resize", seq(3), env) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count++; r.Err != nil {
+			failed = r.Index
+		}
+	}
+	if count != 3 || failed != 1 {
+		t.Fatalf("%d results, input %d failed; want 3 and input 1", count, failed)
+	}
+}
+
+func TestMapResultsDoNotCutARateLimitShort(t *testing.T) {
+	run := newMapRun("resize", resolve(nil), 0, nil, nil)
+	limited := func(status int, backlog bool) time.Duration {
+		run.retryAt = time.Time{}
+		if err := run.backOff(&Error{Status: status}, "2", false); err != nil {
+			t.Fatal(err)
+		}
+		run.backlogged = backlog
+		run.settle([]Status{{ID: "a", State: "completed"}}, nil)
+		return time.Until(run.retryAt)
+	}
+	if wait := limited(http.StatusTooManyRequests, false); wait < time.Second {
+		t.Errorf("a rate limit's pause ended after a result: %s left", wait)
+	}
+	if wait := limited(http.StatusTooManyRequests, true); wait > 0 {
+		t.Errorf("a full backlog still pauses %s after a result", wait)
 	}
 }

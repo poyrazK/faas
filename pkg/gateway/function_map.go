@@ -14,7 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/trafficdeadline"
 )
@@ -106,10 +109,16 @@ func functionMapBindingRequest(r *http.Request, store FunctionMapStore, caller, 
 	return out, nil
 }
 
+// FunctionMapAdmitStore also reads the sends a repeated map request made.
+type FunctionMapAdmitStore interface {
+	FunctionSendStore
+	SentInvocationStates(ctx context.Context, senderAppID string, ids []string) ([]state.SentInvocationState, error)
+}
+
 // NewFunctionMapAdmitter admits a service call marked X-Gregale-Invoke: map.
 // Like NewFunctionSendAdmitter it runs only after the service proxy
 // authorized the caller; each input is stored as that input's own send.
-func NewFunctionMapAdmitter(store FunctionSendStore) ServiceProxyAsyncAdmitter {
+func NewFunctionMapAdmitter(store FunctionMapAdmitStore) ServiceProxyAsyncAdmitter {
 	sends := &functionSendRate{}
 	return func(w http.ResponseWriter, r *http.Request, caller ServiceCaller, target ServiceTarget, path string) bool {
 		if r.Header.Get(api.FunctionInvokeHeader) != api.FunctionInvokeMap {
@@ -129,8 +138,9 @@ func NewFunctionMapAdmitter(store FunctionSendStore) ServiceProxyAsyncAdmitter {
 }
 
 // functionMapEnqueue is the request every input shares, and the payload cap
-// each input meets on its own.
+// each input meets on its own. key is the caller's name for the batch.
 type functionMapEnqueue struct {
+	key          string
 	route        AsyncRouteRequest
 	payloadLimit int
 }
@@ -159,7 +169,7 @@ func prepareFunctionMap(r *http.Request, store FunctionSendStore, sends *functio
 		return none, nil, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invocation is incompatible with this workload",
 			"this app has no request invocation listener; use a queue binding for workers or the jobs API for run-to-completion work.")
 	}
-	inputs, problem := readFunctionMapInputs(r)
+	key, inputs, problem := readFunctionMapInputs(r)
 	if problem != nil {
 		return none, nil, problem
 	}
@@ -175,7 +185,7 @@ func prepareFunctionMap(r *http.Request, store FunctionSendStore, sends *functio
 		scope = deployment.Scope
 	}
 	uri := url.URL{Path: path, RawQuery: r.URL.RawQuery}
-	return functionMapEnqueue{payloadLimit: limits.MaxSourceBytesPerInvocation, route: AsyncRouteRequest{
+	return functionMapEnqueue{key: key, payloadLimit: limits.MaxSourceBytesPerInvocation, route: AsyncRouteRequest{
 		AppID: app.ID, AccountID: app.AccountID, Scope: scope, SentByAppID: caller.AppID,
 		DeadlineAt: asyncRouteDeadlineAt(time.Now().UTC(), 0, limits.MaxAsyncInvocationDeadlineSeconds),
 		Method:     http.MethodPost, Path: uri.RequestURI(), Headers: functionMapHeaders(r.Header),
@@ -195,20 +205,23 @@ func functionMapHeaders(in http.Header) map[string]string {
 	return asyncRouteHeaders(h)
 }
 
-func readFunctionMapInputs(r *http.Request) ([]json.RawMessage, *api.Problem) {
+func readFunctionMapInputs(r *http.Request) (string, []json.RawMessage, *api.Problem) {
 	body, problem := readFunctionMapBody(r, api.FunctionMapBatchMaxBytes)
 	if problem != nil {
-		return nil, problem
+		return "", nil, problem
 	}
 	var req api.FunctionMapRequest
 	if err := json.Unmarshal(body, &req); err != nil || len(req.Inputs) == 0 {
-		return nil, api.ErrValidation(`body must be JSON {"inputs": [...]} with at least one input`)
+		return "", nil, api.ErrValidation(`body must be JSON {"inputs": [...]} with at least one input`)
+	}
+	if len(req.Key) > api.FunctionMapKeyMaxBytes {
+		return "", nil, api.ErrValidation("key must be at most " + strconv.Itoa(api.FunctionMapKeyMaxBytes) + " bytes")
 	}
 	if len(req.Inputs) > api.FunctionMapBatchMaxInputs {
-		return nil, api.ErrValidation("one map request takes at most "+strconv.Itoa(api.FunctionMapBatchMaxInputs)+" inputs; the SDK splits longer maps").
+		return "", nil, api.ErrValidation("one map request takes at most "+strconv.Itoa(api.FunctionMapBatchMaxInputs)+" inputs; the SDK splits longer maps").
 			WithLimit(api.FunctionMapBatchMaxInputs, int64(len(req.Inputs)))
 	}
-	return req.Inputs, nil
+	return req.Key, req.Inputs, nil
 }
 
 func readFunctionMapBody(r *http.Request, limit int64) ([]byte, *api.Problem) {
@@ -227,41 +240,121 @@ func readFunctionMapBody(r *http.Request, limit int64) ([]byte, *api.Problem) {
 
 // enqueueFunctionMap admits inputs in order and stops at the first refusal,
 // which it returns beside the ids already admitted.
-func enqueueFunctionMap(ctx context.Context, store FunctionSendStore, req functionMapEnqueue, inputs []json.RawMessage) ([]string, *api.Problem) {
-	var oversized *api.Problem
-	if i := slices.IndexFunc(inputs, func(in json.RawMessage) bool { return len(in) > req.payloadLimit }); i >= 0 {
-		oversized = api.ErrPlanSourceBytes(req.payloadLimit, int64(len(inputs[i])))
-		inputs = inputs[:i]
-	}
+func enqueueFunctionMap(ctx context.Context, store FunctionMapAdmitStore, req functionMapEnqueue, inputs []json.RawMessage) ([]string, *api.Problem) {
+	inputs, refused := admissibleFunctionMapInputs(req, inputs)
 	if len(inputs) == 0 {
-		return []string{}, oversized
+		return []string{}, refused
 	}
 	template, _, err := prepareAsyncRouteInvocation(ctx, store, req.route)
 	if err != nil {
 		return []string{}, functionMapEnqueueProblem(err)
 	}
-	rows, err := enqueueFunctionMapRows(ctx, store, template, inputs)
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
+	var ids []string
+	if req.key == "" {
+		var rows []state.Invocation
+		rows, err = enqueueFunctionMapRows(ctx, store, template, inputs, nil)
+		ids = make([]string, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+	} else {
+		ids, err = enqueueKeyedFunctionMap(ctx, store, req, template, inputs)
 	}
 	if err != nil {
 		return ids, functionMapEnqueueProblem(err)
 	}
-	return ids, oversized
+	return ids, refused
 }
 
-func enqueueFunctionMapRows(ctx context.Context, store FunctionSendStore, template state.Invocation, inputs []json.RawMessage) ([]state.Invocation, error) {
+// admissibleFunctionMapInputs cuts inputs at the first one that could never be
+// stored, and says why: 413 over the plan's size, 422 for text Postgres cannot
+// hold. Both are about that input, not the map.
+func admissibleFunctionMapInputs(req functionMapEnqueue, inputs []json.RawMessage) ([]json.RawMessage, *api.Problem) {
+	for i, input := range inputs {
+		if len(input) > req.payloadLimit {
+			return inputs[:i], api.ErrPlanSourceBytes(req.payloadLimit, int64(len(input)))
+		}
+		if err := safetext.StorableJSON(input); err != nil {
+			return inputs[:i], api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Input cannot be stored", "the input "+err.Error())
+		}
+	}
+	return inputs, nil
+}
+
+var functionMapInvocationNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/function-map-invocation/v1"))
+
+// functionMapInvocationIDs names a keyed batch's invocations. The input is
+// part of the name, so another batch sent under the same key by mistake is new
+// work rather than an answer about the first one.
+func functionMapInvocationIDs(req functionMapEnqueue, inputs []json.RawMessage) []string {
+	batch := strings.Join([]string{req.route.AppID, asyncRouteScopeKey(req.route.Scope), req.route.SentByAppID, req.route.Path, strconv.Itoa(len(req.key)), req.key}, "\x00")
+	ids := make([]string, len(inputs))
+	for i, input := range inputs {
+		ids[i] = uuid.NewSHA1(functionMapInvocationNamespace, append([]byte(batch+"\x00"+strconv.Itoa(i)+"\x00"), input...)).String()
+	}
+	return ids
+}
+
+// enqueueKeyedFunctionMap admits a batch the caller may be repeating. The
+// inputs an earlier request stored are answered with their ids and not checked
+// against the backlog again. That request may still be running, so the stored
+// ones are read again when it could have got there first.
+func enqueueKeyedFunctionMap(ctx context.Context, store FunctionMapAdmitStore, req functionMapEnqueue, template state.Invocation, inputs []json.RawMessage) ([]string, error) {
+	ids := functionMapInvocationIDs(req, inputs)
+	stored := -1
+	var failed error
+	for {
+		n, err := storedFunctionMapInputs(ctx, store, req.route.SentByAppID, ids)
+		if err != nil {
+			return []string{}, err
+		}
+		if n == len(ids) {
+			return ids, nil
+		}
+		if n <= stored {
+			return ids[:n], failed
+		}
+		stored = n
+		rows, err := enqueueFunctionMapRows(ctx, store, template, inputs[n:], ids[n:])
+		if err == nil {
+			return ids, nil
+		}
+		if len(rows) > 0 || !errors.Is(err, state.ErrConflict) && !errors.Is(err, state.ErrQuotaExceeded) {
+			return ids[:n+len(rows)], err
+		}
+		failed = err
+	}
+}
+
+// storedFunctionMapInputs counts the ids, from the first, that sender has sent.
+func storedFunctionMapInputs(ctx context.Context, store FunctionMapAdmitStore, sender string, ids []string) (int, error) {
+	states, err := store.SentInvocationStates(ctx, sender, ids)
+	if err != nil {
+		return 0, err
+	}
+	_, missing := settledInvocations(states, ids)
+	if len(missing) == 0 {
+		return len(ids), nil
+	}
+	return slices.Index(ids, missing[0]), nil
+}
+
+// enqueueFunctionMapRows stores one invocation per input, under ids unless
+// they are nil.
+func enqueueFunctionMapRows(ctx context.Context, store FunctionSendStore, template state.Invocation, inputs []json.RawMessage, ids []string) ([]state.Invocation, error) {
 	if batcher, ok := store.(state.InvocationBatchEnqueuer); ok {
-		rows, err := batcher.EnqueueInvocationBatch(ctx, template, inputs)
+		rows, err := batcher.EnqueueInvocationBatch(ctx, template, inputs, ids)
 		if !errors.Is(err, state.ErrInvocationBatchUnsupported) {
 			return rows, err
 		}
 	}
 	rows := make([]state.Invocation, 0, len(inputs))
-	for _, input := range inputs {
+	for i, input := range inputs {
 		inv := template
 		inv.Payload = input
+		if ids != nil {
+			inv.ID = ids[i]
+		}
 		row, err := store.EnqueueInvocation(ctx, inv)
 		if err != nil {
 			return rows, err

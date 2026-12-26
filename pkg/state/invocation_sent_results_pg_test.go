@@ -18,7 +18,7 @@ func TestPgSentInvocationBatchIsReadableOnlyByItsSender(t *testing.T) {
 	accountID, appID, _ := seedLiveDeploy(t, store, ctx)
 	template := state.Invocation{AppID: appID, AccountID: accountID, Source: state.InvocationAsyncInvoke, SentByAppID: appID,
 		DueAt: time.Now().UTC(), AdmissionMaxPending: 100, AdmissionMaxBacklogBytes: 1 << 30}
-	rows, err := store.EnqueueInvocationBatch(ctx, template, []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`null`), json.RawMessage(`3`)})
+	rows, err := store.EnqueueInvocationBatch(ctx, template, []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`null`), json.RawMessage(`3`)}, nil)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("batch = %d rows, %v", len(rows), err)
 	}

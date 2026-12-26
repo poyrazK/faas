@@ -11,6 +11,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
+	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -311,6 +312,9 @@ func readAsyncRoutePayload(r *http.Request, limit int64) (json.RawMessage, *api.
 	}
 	if !json.Valid(body) {
 		return nil, api.ErrValidation("async routes require a valid JSON request body")
+	}
+	if err := safetext.StorableJSON(body); err != nil {
+		return nil, api.ErrValidation("async routes store the request body, which " + err.Error())
 	}
 	return append(json.RawMessage(nil), body...), nil
 }

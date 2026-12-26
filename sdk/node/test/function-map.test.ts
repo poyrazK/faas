@@ -10,11 +10,14 @@ interface PlatformOptions {
   backlog?: number;
   fail?: number[];
   tooBig?: number;
+  tooBigStatus?: number;
   newestFirst?: boolean;
   /** undefined accepts that send. */
   refuseSends?: (Response | undefined)[];
   gateResults?: boolean;
   dropReads?: number;
+  /** Sends that queue their batch and then lose the answer. */
+  dropSends?: number;
 }
 
 /** The map routes of api.svc.gregale, with a small callee behind them. */
@@ -23,7 +26,16 @@ function platform(options: PlatformOptions = {}) {
   const running = new Set<string>();
   const requests: { url: URL; headers: Headers }[] = [];
   let drops = options.dropReads ?? 0;
-  const map = (inputs: number[]): Response => {
+  let dropSends = options.dropSends ?? 0;
+  const answered = new Map<string, Response>();
+  const map = (key: string, inputs: number[]): Response => {
+    const known = answered.get(key);
+    if (known) return known.clone();
+    const answer = admit(inputs);
+    answered.set(key, answer.clone());
+    return answer;
+  };
+  const admit = (inputs: number[]): Response => {
     assert.ok(inputs.length <= 100);
     const ids: string[] = [];
     for (const value of inputs) {
@@ -31,7 +43,7 @@ function platform(options: PlatformOptions = {}) {
         return Response.json({ invocation_ids: ids, refused: { status: 429, code: 'plan_async_backlog' } }, { status: 202 });
       }
       if (value === options.tooBig) {
-        return Response.json({ invocation_ids: ids, refused: { status: 413, code: 'plan_source_bytes' } }, { status: 202 });
+        return Response.json({ invocation_ids: ids, refused: { status: options.tooBigStatus ?? 413, code: 'plan_source_bytes' } }, { status: 202 });
       }
       const id = `inv-${values.size + 1}`;
       values.set(id, value);
@@ -58,14 +70,18 @@ function platform(options: PlatformOptions = {}) {
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     requests.push({ url, headers: new Headers(init?.headers) });
-    const body = JSON.parse(String(init?.body)) as { inputs: number[]; invocation_ids: string[] };
+    const body = JSON.parse(String(init?.body)) as { key: string; inputs: number[]; invocation_ids: string[] };
     if (url.pathname === '/v1/invocations/results') {
       if (drops-- > 0) throw new TypeError('fetch failed');
       if (options.gateResults) return gated();
       return results(body.invocation_ids);
     }
     assert.equal(url.pathname, '/v1/function-maps/resize');
-    return options.refuseSends?.shift() ?? map(body.inputs);
+    const refusal = options.refuseSends?.shift();
+    if (refusal) return refusal;
+    const answer = map(body.key, body.inputs);
+    if (dropSends-- > 0) throw new TypeError('fetch failed');
+    return answer;
   }) as typeof globalThis.fetch;
   type Fns = { resize: { input: number; output: number } };
   const fns = createFunctions<Fns>({ functions: { resize: 'shop-resize' }, env: {}, fetch });
@@ -162,7 +178,7 @@ test('a stopped map first yields what it has', async () => {
   const seen: number[] = [];
   await assert.rejects(async () => {
     for await (const r of platform({ tooBig: 1, gateResults: true }).resize.map(range(2), { ordered: false })) seen.push(r.index);
-  }, { code: 'plan_feature_gated' });
+  }, (err: Error) => err instanceof FunctionMapSendError && (err.cause as FunctionCallError).code === 'plan_feature_gated');
   assert.deepEqual(seen, [1]);
 });
 
@@ -183,6 +199,61 @@ test('a source that fails while results are read ends the map with its error', {
   const seen: number[] = [];
   await assert.rejects(async () => {
     for await (const r of platform().resize.map(inputs())) seen.push(r.index);
-  }, /source broke/);
+  }, (err: Error) => err instanceof FunctionMapSendError && (err.cause as Error).message === 'source broke');
   assert.deepEqual(seen, [0]);
+});
+
+test('a send whose answer is lost is repeated without queueing it twice', async () => {
+  const p = platform({ dropSends: 2 });
+  assert.deepEqual(valuesOf(await all(p.resize.map(range(250)))), range(250).map((i) => i * 2));
+  assert.equal(p.values.size, 250);
+  const gateway = platform({ refuseSends: [new Response('bad gateway', { status: 502 })] });
+  assert.equal((await gateway.resize.sendMap(range(3))).invocationIds.length, 3);
+});
+
+test('a map that gives up names the inputs it queued', async () => {
+  const p = platform({ refuseSends: [undefined, ...range(9).map(() => Response.json({}, { status: 503 }))] });
+  const error = await all(p.resize.map(range(1500))).then(() => undefined, (e: unknown) => e);
+  assert.ok(error instanceof FunctionMapSendError && error.cause instanceof FunctionCallError && error.cause.status === 503);
+  assert.equal(error.invocationIds.length, 100);
+});
+
+test('an input that cannot be stored fails alone', async () => {
+  const results = await all(platform({ tooBig: 1, tooBigStatus: 422 }).resize.map(range(3)));
+  assert.deepEqual(valuesOf(results), [0, null, 4]);
+});
+
+test('results do not cut a rate limit short', async () => {
+  mapBackoff.ms = 150;
+  try {
+    const limited = Response.json({ code: 'function_send_rate_limited' }, { status: 429, headers: { 'retry-after': '1' } });
+    const p = platform({ refuseSends: [undefined, limited] });
+    const at: number[] = [];
+    const began = Date.now();
+    const sent = (): number => p.requests.filter((r) => r.url.pathname.startsWith('/v1/function-maps/')).length;
+    for await (const r of p.resize.map(range(150), { ordered: false })) {
+      if (r.ok && sent() === 3 && !at.length) at.push(Date.now() - began);
+    }
+    assert.ok((at[0] ?? 0) >= 140, `the third send came after ${at[0]} ms`);
+  } finally {
+    mapBackoff.ms = 10;
+  }
+});
+
+test('a map that ends early closes its source', { timeout: 10_000 }, async () => {
+  let closed = 0;
+  async function* endless() { try { for (let i = 0; ; i++) yield i; } finally { closed++; } }
+  function* endlessSync() { try { for (let i = 0; ; i++) yield i; } finally { closed++; } }
+  for (const source of [endless(), endlessSync()]) {
+    for await (const r of platform().resize.map(source)) if (r.index === 3) break;
+  }
+  assert.equal(closed, 2);
+  await assert.rejects(platform({ refuseSends: [gated()] }).resize.sendMap(endless()), { code: 'plan_feature_gated' });
+  assert.equal(closed, 3);
+});
+
+test('an abort does not wait for a slow source', { timeout: 10_000 }, async () => {
+  async function* stuck() { yield* []; await new Promise(() => {}); }
+  await assert.rejects(all(platform().resize.map(stuck(), { signal: AbortSignal.timeout(20) })), { name: 'TimeoutError' });
+  await assert.rejects(platform().resize.sendMap(stuck(), { signal: AbortSignal.timeout(20) }), { name: 'TimeoutError' });
 });

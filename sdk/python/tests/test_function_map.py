@@ -12,9 +12,10 @@ from gregale.functions_runtime import FunctionCallError, Functions, FunctionMapS
 class Platform:
     """The map routes of api.svc.gregale, with a small callee behind them."""
 
-    def __init__(self, *, backlog=None, fail=(), too_big=None, newest_first=False, refuse_sends=()):
+    def __init__(self, *, backlog=None, fail=(), too_big=None, newest_first=False, refuse_sends=(), drop_sends=0, too_big_status=413):
         self.backlog, self.fail, self.too_big, self.newest_first = backlog, fail, too_big, newest_first
         self.refuse_sends = list(refuse_sends)
+        self.drop_sends, self.too_big_status, self.answered = drop_sends, too_big_status, {}
         self.values, self.running, self.requests, self.next_id = {}, [], [], 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -26,13 +27,22 @@ class Platform:
         assert request.headers["x-gregale-function-call"] == "1"
         if self.refuse_sends and (refusal := self.refuse_sends.pop(0)) is not None:
             return refusal
+        # A repeated key gets the first answer, as the gateway gives it.
+        answer = self.answered.setdefault(body["key"], None) or self._admit(body)
+        self.answered[body["key"]] = answer
+        if self.drop_sends > 0:
+            self.drop_sends -= 1
+            raise httpx.ReadError("reset")
+        return answer
+
+    def _admit(self, body):
         assert len(body["inputs"]) <= 100
         ids = []
         for value in body["inputs"]:
             if self.backlog is not None and len(self.running) >= self.backlog:
                 return httpx.Response(202, json={"invocation_ids": ids, "refused": {"status": 429, "code": "plan_async_backlog"}})
             if value == self.too_big:
-                return httpx.Response(202, json={"invocation_ids": ids, "refused": {"status": 413, "code": "plan_source_bytes"}})
+                return httpx.Response(202, json={"invocation_ids": ids, "refused": {"status": self.too_big_status, "code": "plan_source_bytes"}})
             self.next_id += 1
             invocation_id = f"inv-{self.next_id}"
             self.values[invocation_id] = value
@@ -60,6 +70,8 @@ class Platform:
 @pytest.fixture(autouse=True)
 def fast_backoff(monkeypatch):
     monkeypatch.setattr(_function_map, "_BACKOFF_SECONDS", 0.01)
+    # A busy machine must not split a batch the tests count.
+    monkeypatch.setattr(_function_map, "_BATCH_FILL_SECONDS", 5)
 
 
 def client(platform):
@@ -181,10 +193,11 @@ def test_a_stopped_map_first_yields_what_it_has():
         return plan_gate() if request.url.path.endswith("/results") else platform(request)
 
     seen = []
-    with pytest.raises(FunctionCallError) as err:
+    with pytest.raises(FunctionMapSendError) as err:
         for result in client(gated).map_sync(range(2), ordered=False):
             seen.append(result)
-    assert [r.index for r in seen] == [1] and err.value.code == "plan_feature_gated"
+    assert [r.index for r in seen] == [1] and err.value.__cause__.code == "plan_feature_gated"
+    assert len(err.value.invocation_ids) == 2
 
 
 def test_a_slow_iterable_does_not_hold_back_results(monkeypatch):
@@ -201,3 +214,41 @@ def test_a_slow_iterable_does_not_hold_back_results(monkeypatch):
     assert next(results).value == 0
     assert len(pulled) < 30
     assert len(list(results)) == 29
+
+
+def test_a_send_whose_answer_is_lost_is_repeated_without_queueing_it_twice():
+    platform = Platform(drop_sends=2)
+    assert [r.value for r in client(platform).map_sync(range(250))] == [i * 2 for i in range(250)]
+    assert len(platform.values) == 250
+
+    async def collect(platform):
+        return [r.value async for r in client(platform).map(range(3))]
+
+    platform = Platform(drop_sends=1, refuse_sends=[None, httpx.Response(502)])
+    assert asyncio.run(collect(platform)) == [0, 2, 4]
+    assert len(platform.values) == 3
+
+
+def test_a_map_that_gives_up_names_the_inputs_it_queued():
+    platform = Platform(refuse_sends=[None, *[httpx.Response(503) for _ in range(9)]])
+    with pytest.raises(FunctionMapSendError) as err:
+        list(client(platform).map_sync(range(1500)))
+    assert err.value.__cause__.status == 503 and len(err.value.invocation_ids) == 100
+
+
+def test_an_input_that_cannot_be_stored_fails_alone():
+    assert [r.value for r in client(Platform(too_big=1, too_big_status=422)).map_sync(range(3))] == [0, None, 4]
+
+
+def test_results_do_not_cut_a_rate_limit_short(monkeypatch):
+    monkeypatch.setattr(_function_map, "_BACKOFF_SECONDS", 0.15)
+    limited = httpx.Response(429, json={"code": "function_send_rate_limited"}, headers={"retry-after": "1"})
+    platform, sends = Platform(refuse_sends=[None, limited]), []
+
+    def timed(request):
+        if "/function-maps/" in request.url.path:
+            sends.append(time.monotonic())
+        return platform(request)
+
+    assert len(list(client(timed).map_sync(range(150)))) == 150
+    assert len(sends) == 3 and sends[2] - sends[1] >= 0.14

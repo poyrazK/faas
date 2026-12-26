@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 
 type functionMapCall struct {
 	target  string
+	key     string
 	inputs  []string
 	headers map[string]string
 	caller  ServiceCaller
@@ -45,7 +48,7 @@ func (f functionResultsFixture) functionMap(t *testing.T, call functionMapCall) 
 		}
 	})
 	handler := WithFunctionMapAPI(proxy, func(context.Context, string) (string, error) { return call.caller.AppID, nil }, f.store)
-	body := `{"inputs":[` + strings.Join(call.inputs, ",") + `]}`
+	body := `{"key":` + strconv.Quote(call.key) + `,"inputs":[` + strings.Join(call.inputs, ",") + `]}`
 	r := httptest.NewRequest(http.MethodPost, "http://api.svc.gregale:10081/v1/function-maps/"+call.target, strings.NewReader(body))
 	r.Header.Set(api.FunctionCallHeader, "1")
 	for k, v := range call.headers {
@@ -172,6 +175,17 @@ func TestFunctionMapStopsAtAFullBacklog(t *testing.T) {
 	if len(ids) != 2 || refused == nil || refused.Code != api.CodePlanAsyncBacklog || refused.Status != http.StatusTooManyRequests {
 		t.Fatalf("ids %v, refused %+v; want two admitted and a backlog refusal", ids, refused)
 	}
+	// Repeating a keyed batch answers with what it stored, full backlog or not.
+	keyed := functionMapEnqueue{key: "k", route: route, payloadLimit: 100}
+	keyed.route.MaxPending = 4
+	first, _ := enqueueFunctionMap(t.Context(), f.store, keyed, inputs)
+	again, refused := enqueueFunctionMap(t.Context(), f.store, keyed, inputs)
+	if len(first) != 2 || !slices.Equal(first, again) || refused == nil || refused.Code != api.CodePlanAsyncBacklog {
+		t.Fatalf("keyed batch = %v, repeated %v, refused %+v", first, again, refused)
+	}
+	if all, refused := enqueueFunctionMap(t.Context(), f.store, keyed, inputs[:2]); refused != nil || !slices.Equal(first, all) {
+		t.Fatalf("wholly stored batch = %v, refused %+v", all, refused)
+	}
 }
 
 func TestFunctionResultsReturnOnlyFinishedOwnSends(t *testing.T) {
@@ -253,5 +267,44 @@ func TestSettledInvocationsCutsLargeAnswers(t *testing.T) {
 	}
 	if !invocationTerminal(state.InvocationExpired) {
 		t.Fatal("an expired invocation is never done, so wait() would never end")
+	}
+}
+
+// adr: 20261225120000
+// A caller whose connection broke repeats the batch under its key and gets the
+// first request's invocations, even with the backlog now full.
+func TestFunctionMapRepeatsAKeyedBatch(t *testing.T) {
+	f := newFunctionResultsFixture(t)
+	call := functionMapCall{key: "batch-1", inputs: []string{`1`, `1`, `"\u00e9"`}}
+	_, first := f.functionMap(t, call)
+	_, again := f.functionMap(t, call)
+	if len(first.InvocationIDs) != 3 || first.InvocationIDs[0] == first.InvocationIDs[1] || !slices.Equal(first.InvocationIDs, again.InvocationIDs) {
+		t.Fatalf("repeated batch = %v, then %v", first.InvocationIDs, again.InvocationIDs)
+	}
+	longer := call
+	longer.inputs = append(slices.Clone(call.inputs), `4`)
+	if _, out := f.functionMap(t, longer); len(out.InvocationIDs) != 4 || !slices.Equal(out.InvocationIDs[:3], first.InvocationIDs) {
+		t.Fatalf("batch with stored inputs first = %v, want %v and one more", out.InvocationIDs, first.InvocationIDs)
+	}
+	for name, other := range map[string]functionMapCall{
+		"another key":   {key: "batch-2", inputs: call.inputs},
+		"another input": {key: "batch-1", inputs: []string{`2`}},
+		"another path":  {key: "batch-1", target: "users?path=%2Fother", inputs: call.inputs},
+		"no key":        {inputs: call.inputs},
+	} {
+		if _, out := f.functionMap(t, other); len(out.InvocationIDs) != len(other.inputs) || slices.Contains(first.InvocationIDs, out.InvocationIDs[0]) {
+			t.Errorf("%s = %v, want new invocations", name, out.InvocationIDs)
+		}
+	}
+	if w, _ := f.functionMap(t, functionMapCall{key: strings.Repeat("k", api.FunctionMapKeyMaxBytes+1), inputs: call.inputs}); w.Code != http.StatusBadRequest {
+		t.Errorf("long key = %d", w.Code)
+	}
+}
+
+func TestFunctionMapRefusesOnlyTheInputPostgresCannotStore(t *testing.T) {
+	f := newFunctionResultsFixture(t)
+	w, out := f.functionMap(t, functionMapCall{inputs: []string{`"ok"`, `{"a":"\u0000"}`, `"later"`}})
+	if w.Code != http.StatusAccepted || len(out.InvocationIDs) != 1 || out.Refused == nil || out.Refused.Status != http.StatusUnprocessableEntity || !strings.Contains(out.Refused.Detail, "NUL") {
+		t.Fatalf("map = %d %s", w.Code, w.Body)
 	}
 }

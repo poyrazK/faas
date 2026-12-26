@@ -33,8 +33,11 @@ type FunctionWorkflowRunStatus struct {
 // FunctionMapRequest enqueues one function call per input, at POST
 // http://api.svc.gregale:10081/v1/function-maps/{function}?path=/
 // (ADR-20261225120000), where {function} is a name the calling function may
-// call.
+// call. Key names this batch: sending the same batch again under the same key
+// answers with the invocations the first request made, so a caller whose
+// connection broke can repeat it.
 type FunctionMapRequest struct {
+	Key    string            `json:"key,omitempty"`
 	Inputs []json.RawMessage `json:"inputs"`
 }
 

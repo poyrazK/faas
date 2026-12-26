@@ -3,6 +3,8 @@ package functions
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"iter"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +23,7 @@ const (
 	mapBatchBytes     = 7 << 20
 	mapWindow         = 1000
 	mapWaitSeconds    = 20
-	mapMaxUnavailable = 5
+	mapMaxUnavailable = 5 // failures in a row before a map gives up: about 20 s of them
 )
 
 // mapBackoff is the longest pause before trying again; tests shorten it.
@@ -40,6 +43,23 @@ type MapResult[Out any] struct {
 	Err          error
 }
 
+// MapError ends a map that could not go on after some of its inputs were
+// queued. InvocationIDs are in input order, empty for an input that was
+// refused; they keep running, and MapResults collects them. Inputs after them
+// were not sent, except that the last batch may have been when its answers
+// never arrived. Err is what went wrong.
+type MapError struct {
+	Function      string
+	InvocationIDs []string
+	Err           error
+}
+
+func (e *MapError) Error() string {
+	return fmt.Sprintf("function %s: the map stopped after %d inputs: %v", e.Function, len(e.InvocationIDs), e.Err)
+}
+
+func (e *MapError) Unwrap() error { return e.Err }
+
 // WithUnordered makes a map yield results as they finish instead of in input
 // order.
 func WithUnordered() Option { return func(o *options) { o.unordered = true } }
@@ -48,7 +68,7 @@ func WithUnordered() Option { return func(o *options) { o.unordered = true } }
 // result. Every input is a durable async invocation with the function's
 // retries; one that finally fails has Err set and the rest carry on. A
 // non-nil second value means the map itself could not go on, and ends it;
-// inputs already sent keep running.
+// inputs already sent keep running, and a *MapError names them.
 //
 //	for r, err := range functions.Map[Photo, Thumb](ctx, "resize", photos) {
 //		if err != nil {
@@ -76,7 +96,7 @@ func Map[In, Out any](ctx context.Context, name string, inputs []In, opts ...Opt
 // input order, empty for an input that was refused; save them to collect the
 // results with MapResults, now or from a later request. On an error the ids
 // queued so far are returned with it; inputs after them were not sent, except
-// that a request cut off by a network error may still have queued its batch.
+// that the last batch may have been when its answers never arrived.
 func SendMap[In any](ctx context.Context, name string, inputs []In, opts ...Option) ([]string, error) {
 	o := resolve(opts)
 	if _, err := o.target(name); err != nil {
@@ -89,7 +109,7 @@ func SendMap[In any](ctx context.Context, name string, inputs []In, opts ...Opti
 			err = run.pause(ctx)
 		}
 		if err != nil {
-			return run.ids[:run.next-len(run.unsent)], err
+			return run.queued(), err
 		}
 	}
 	return run.ids, nil
@@ -140,8 +160,13 @@ type mapRun struct {
 	ids      []string
 	running  map[string]int
 	ready    []mapOutcome
+	// pending is the batch being sent, under pendingKey. It stays until it is
+	// answered, so it is repeated under one key.
+	pending    []mapInput
+	pendingKey string
 
 	retryAt     time.Time
+	backlogged  bool // the pause is for a full backlog, which a finished input makes room in
 	unavailable int
 }
 
@@ -154,7 +179,12 @@ func newMapRun(name string, o options, total int, encode func(int) ([]byte, erro
 		saved: saved, ids: make([]string, total), running: map[string]int{}}
 }
 
-func (m *mapRun) sending() bool { return m.next < m.total || len(m.unsent) > 0 }
+func (m *mapRun) sending() bool {
+	return m.next < m.total || len(m.unsent) > 0 || len(m.pending) > 0
+}
+
+// queued is the id of every input the platform has answered for.
+func (m *mapRun) queued() []string { return m.ids[:m.next-len(m.unsent)-len(m.pending)] }
 
 func (m *mapRun) pause(ctx context.Context) error {
 	wait := time.Until(m.retryAt)
@@ -201,23 +231,38 @@ func (m *mapRun) send(ctx context.Context, window int) error {
 	if time.Now().Before(m.retryAt) {
 		return nil
 	}
-	batch, err := m.nextBatch(min(mapBatchInputs, window-len(m.running)))
-	if err != nil || len(batch) == 0 {
-		return err
+	if len(m.pending) == 0 {
+		batch, err := m.nextBatch(min(mapBatchInputs, window-len(m.running)))
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		var key [16]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return fmt.Errorf("function %s: name map batch: %w", m.name, err)
+		}
+		m.pending, m.pendingKey = batch, hex.EncodeToString(key[:])
 	}
+	batch := m.pending
 	raws := make([][]byte, len(batch))
 	for i, in := range batch {
 		raws[i] = in.raw
 	}
-	body := append(append([]byte(`{"inputs":[`), bytes.Join(raws, []byte(","))...), "]}"...)
+	body := append(append([]byte(`{"key":"`+m.pendingKey+`","inputs":[`), bytes.Join(raws, []byte(","))...), "]}"...)
 	path := m.o.path
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
 	res, raw, err := m.post(ctx, m.platform+"/v1/function-maps/"+url.PathEscape(m.name)+"?path="+url.QueryEscape(path), body)
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: %w", ErrPending, ctx.Err())
+	}
 	if err != nil {
-		m.unsent = append(batch, m.unsent...)
-		return fmt.Errorf("function %s: send map: %w", m.name, err)
+		// The batch may be queued already; its key makes repeating it safe.
+		if m.unavailable++; m.unavailable >= mapMaxUnavailable {
+			return fmt.Errorf("function %s: send map: %w", m.name, err)
+		}
+		m.backlogged, m.retryAt = false, time.Now().Add(mapBackoff)
+		return nil
 	}
 	return m.sent(batch, res, raw)
 }
@@ -246,28 +291,41 @@ func (m *mapRun) sent(batch []mapInput, res *http.Response, raw []byte) error {
 	}
 	rest := batch[len(answer.InvocationIDs):]
 	if len(rest) == 0 {
-		m.unavailable = 0
+		m.unavailable, m.pending = 0, nil
 		return nil
 	}
 	var fatal error
 	switch {
-	case refusal.Status == http.StatusTooManyRequests || refusal.Status == http.StatusServiceUnavailable:
+	case mapBusy(refusal.Status):
 		fatal = m.backOff(refusal, res.Header.Get("Retry-After"), len(answer.InvocationIDs) > 0)
-	case refusal.Status == http.StatusRequestEntityTooLarge && (ok || len(rest) == 1):
-		// Only this input is too large; the ones after it were not tried.
+		m.backlogged = ok && refusal.Status == http.StatusTooManyRequests
+		if len(answer.InvocationIDs) == 0 {
+			return fatal
+		}
+	case ok && (refusal.Status == http.StatusRequestEntityTooLarge || refusal.Status == http.StatusUnprocessableEntity),
+		refusal.Status == http.StatusRequestEntityTooLarge && len(rest) == 1:
+		// Only this input is refused; the ones after it were not tried.
 		m.ready = append(m.ready, mapOutcome{index: rest[0].index, err: refusal})
 		rest = rest[1:]
 	default:
 		fatal = refusal
 	}
+	m.pending = nil
 	m.unsent = append(append([]mapInput{}, rest...), m.unsent...)
 	return fatal
+}
+
+// mapBusy reports a platform that is full or did not answer for itself; ask
+// again later.
+func mapBusy(status int) bool {
+	return status == http.StatusTooManyRequests || status >= http.StatusBadGateway && status <= http.StatusGatewayTimeout
 }
 
 // backOff schedules the next try. 429 is the plan's rate or backlog, which
 // drains; 503 may not.
 func (m *mapRun) backOff(refusal *Error, retryAfter string, progress bool) error {
-	if refusal.Status == http.StatusServiceUnavailable {
+	m.backlogged = false
+	if refusal.Status != http.StatusTooManyRequests {
 		if m.unavailable++; progress {
 			m.unavailable = 1
 		}
@@ -317,7 +375,7 @@ func (m *mapRun) collect(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", ErrPending, ctx.Err())
 	}
 	// A read is safe to repeat.
-	if err != nil || res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
+	if err != nil || mapBusy(res.StatusCode) {
 		refusal := &Error{Function: m.name, Status: http.StatusServiceUnavailable, Detail: "map results are unavailable"}
 		if err := m.backOff(refusal, "", false); err != nil {
 			return err
@@ -345,7 +403,7 @@ func (m *mapRun) collect(ctx context.Context) error {
 }
 
 func (m *mapRun) settle(results []Status, missing []string) {
-	if len(results) > 0 {
+	if len(results) > 0 && m.backlogged {
 		m.retryAt = time.Time{}
 	}
 	finish := func(id string, raw json.RawMessage, err error) {
@@ -427,6 +485,9 @@ func driveMap[Out any](ctx context.Context, m *mapRun, yield func(MapResult[Out]
 			}
 		}
 		if err != nil {
+			if queued := m.queued(); slices.ContainsFunc(queued, func(id string) bool { return id != "" }) {
+				err = &MapError{Function: m.name, InvocationIDs: queued, Err: err}
+			}
 			yield(MapResult[Out]{}, err)
 			return
 		}

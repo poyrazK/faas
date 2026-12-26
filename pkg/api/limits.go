@@ -3308,13 +3308,15 @@ const (
 // FunctionMapBatchMaxInputs inputs and FunctionMapBatchMaxBytes of body, and
 // collects results by asking about at most FunctionMapResultsMaxIDs
 // invocations at once; one answer stops adding results past
-// FunctionMapResultsMaxBytes. The plan's payload size, send rate and async
+// FunctionMapResultsMaxBytes. FunctionMapKeyMaxBytes bounds the name a caller
+// gives a request so it can repeat it. The plan's payload size, send rate and async
 // backlog bound the map itself (ADR-20261225120000).
 const (
 	FunctionMapBatchMaxInputs  = 100
 	FunctionMapBatchMaxBytes   = 8 << 20
 	FunctionMapResultsMaxIDs   = 1000
 	FunctionMapResultsMaxBytes = 8 << 20
+	FunctionMapKeyMaxBytes     = 200
 )
 
 // QueueGroupKeyMaxBytes bounds a queue message's group_key
