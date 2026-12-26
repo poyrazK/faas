@@ -138,6 +138,7 @@ gregale_sandbox_browser_type_secret
 gregale_save_workflow_draft
 gregale_start_job
 gregale_start_mission
+gregale_start_sandbox_browser_run
 gregale_start_sandbox_checkpoint
 gregale_start_sandbox_desktop_run
 gregale_start_sandbox_job

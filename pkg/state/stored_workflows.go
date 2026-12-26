@@ -102,6 +102,9 @@ var (
 	ErrStoredWorkflowOwnershipConflict = errors.New("stored workflow: explicit confirmation is required to change YAML ownership")
 	ErrStoredWorkflowInvalid           = errors.New("stored workflow: invalid definition")
 	ErrStoredWorkflowRevisionNotFound  = errors.New("stored workflow: revision not found")
+	// ErrStoredWorkflowNoLiveDeployment refuses to publish a workflow of an app
+	// that has nothing deployed to run it.
+	ErrStoredWorkflowNoLiveDeployment = errors.New("stored workflow: the app has no live deployment")
 	// ErrStoredWorkflowNameInOtherEnvironment refuses a name another
 	// environment of the app holds while name reuse is off
 	// (ADR-20261104120000).
@@ -242,7 +245,7 @@ func mutateStoredWorkflow(appID, name string, mutation StoredWorkflowMutation, p
 			return StoredWorkflow{}, ErrNotFound
 		}
 		if !hasDeployment {
-			return StoredWorkflow{}, ErrWorkflowEventTargetUnavailable
+			return StoredWorkflow{}, ErrStoredWorkflowNoLiveDeployment
 		}
 		if len(names) > plan.WorkflowMaxPerApp() {
 			return StoredWorkflow{}, &StoredWorkflowQuotaError{plan, plan.WorkflowMaxPerApp(), len(names)}
