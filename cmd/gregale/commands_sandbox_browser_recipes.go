@@ -15,7 +15,7 @@ import (
 
 const (
 	sandboxBrowserRecipesUsage    = "usage: gregale sandbox browser recipes <save|list|get|rm> [args]"
-	sandboxBrowserRecipeSaveUsage = "usage: gregale sandbox browser recipes save <name> <sandbox-id> <run-id> [--input K=V]... [--replace]"
+	sandboxBrowserRecipeSaveUsage = "usage: gregale sandbox browser recipes create <name> <sandbox-id> <run-id> [--input K=V]... [--replace]"
 )
 
 func cmdSandboxBrowserRecipes(args []string) int {
@@ -37,7 +37,7 @@ func cmdSandboxBrowserRecipes(args []string) int {
 
 func cmdSandboxBrowserRecipeSave(args []string) int {
 	flags, positional := splitArgsForFlags(args, "replace")
-	fs := newFlagSet("sandbox browser recipes save", flag.ContinueOnError)
+	fs := newFlagSet("sandbox browser recipes create", flag.ContinueOnError)
 	var inputs multiFlag
 	fs.Var(&inputs, "input", "a value that changes from run to run, as the saved run used it: K=V (repeatable)")
 	replace := fs.Bool("replace", false, "save over a recipe with this name")
@@ -95,7 +95,7 @@ func cmdSandboxBrowserRecipeList() int {
 		return jsonOut(writeNDJSON(out.Recipes))
 	}
 	if len(out.Recipes) == 0 {
-		printEmptyResult("browser recipes", "", "gregale sandbox browser recipes save <name> <sandbox-id> <run-id>")
+		printEmptyResult("browser recipes", "", "gregale sandbox browser recipes create <name> <sandbox-id> <run-id>")
 	}
 	for _, r := range out.Recipes {
 		printSandboxBrowserRecipe(r)

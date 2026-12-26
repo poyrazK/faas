@@ -33,7 +33,7 @@ func serveBrowserBatches(t *testing.T) *[]string {
 			"GET /v1/browser-run-batches/batch-1":         `{"id":"batch-1","state":"finished","runs":{"succeeded":2},"items":[{"n":1,"inputs":{"sku":"41"},"state":"succeeded","answer":"first"}],"next_after":1}`,
 			"GET /v1/browser-run-batches/batch-1?after=1": `{"id":"batch-1","state":"finished","runs":{"succeeded":2},"items":[{"n":2,"inputs":{"sku":"77"},"state":"succeeded","answer":"second"}]}`,
 			"PUT /v1/browser-run-schedules/morning":       `{"name":"morning","cron":"0 9 * * 1-5","timezone":"Europe/Istanbul","next_run_at":"2026-12-28T06:00:00Z"}`,
-		}[strings.SplitN(req, " HTTP", 2)[0]]
+		}[strings.TrimSuffix(req, "?state=queued&wait=25")]
 		if r.Method == http.MethodDelete {
 			w.WriteHeader(http.StatusNoContent)
 			return

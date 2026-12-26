@@ -97,7 +97,7 @@ A run that succeeded can be saved as a recipe. A recipe plays the saved steps
 again, which is faster and calls the model only for the answer.
 
 ```sh
-gregale sandbox browser recipes save mug-price <sandbox-id> <run-id> --input colour=blue
+gregale sandbox browser recipes create mug-price <sandbox-id> <run-id> --input colour=blue
 gregale sandbox browser run --recipe mug-price --input colour=red
 ```
 
@@ -113,7 +113,7 @@ each name.
   checks the result.
 - A recipe that signs in needs a `--type-credential` of the same name.
 
-`recipes list`, `get` and `rm` manage them. `recipes save --replace` saves over
+`recipes list`, `get` and `rm` manage them. `recipes create --replace` saves over
 one.
 
 ## Run a list

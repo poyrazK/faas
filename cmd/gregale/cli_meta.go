@@ -7024,7 +7024,7 @@ var cliCommands = []cliCommand{
 					Notes: []string{"Only a run that worked from the page's text saves. Name each value that changes from run to run with --input, exactly as the saved run typed or opened it."},
 					Flags: []cliFlag{{Name: "input", Short: "a value that changes from run to run, as the saved run used it (repeatable)", Value: "K=V"},
 						{Name: "replace", Short: "save over a recipe with this name", Bool: true}},
-					Examples: []string{"gregale sandbox browser recipes save mug-price 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 7d1f3b52-8a6e-4f0c-b1d9-2c5e8a7f4d36 --input colour=blue"}},
+					Examples: []string{"gregale sandbox browser recipes create mug-price 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 7d1f3b52-8a6e-4f0c-b1d9-2c5e8a7f4d36 --input colour=blue"}},
 				{Name: subList, Short: "List the account's recipes"},
 				{Name: subGet, Short: "Show a recipe and, as JSON, its steps", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a recipe", Positionals: []string{"<name>"}},
