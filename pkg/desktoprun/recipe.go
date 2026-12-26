@@ -409,7 +409,9 @@ func wholeWord(s string, from, to int) bool {
 	first, _ := utf8.DecodeRuneInString(s[from:to])
 	last, _ := utf8.DecodeLastRuneInString(s[from:to])
 	after, _ := utf8.DecodeRuneInString(s[to:])
-	return !(from > 0 && word(before) && word(first)) && !(to < len(s) && word(last) && word(after))
+	cutsStart := from > 0 && word(before) && word(first)
+	cutsEnd := to < len(s) && word(last) && word(after)
+	return !cutsStart && !cutsEnd
 }
 
 // render fills s's placeholders. It is one pass, so a value that looks like
