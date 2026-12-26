@@ -37,20 +37,28 @@ func TestSourceChanges(t *testing.T) {
 		want map[string]string
 		code string
 	}{
-		"package edit":    {repo: pkg, edit: map[string]string{"instructions/ui.md": "new\n"}, want: map[string]string{"instructions/ui.md": "new\n"}},
-		"package add":     {repo: pkg, edit: map[string]string{"instructions/corrections.md": "c\n"}, want: map[string]string{"instructions/corrections.md": "c\n"}},
-		"package remove":  {repo: pkg, edit: map[string]string{"knowledge/a.md": "-"}, want: map[string]string{"knowledge/a.md": "-"}},
-		"package hidden":  {repo: pkg, edit: map[string]string{"knowledge/.b.md": "b"}, code: "agent_context_pull_request_unmapped"},
-		"import edit":     {repo: repo, edit: map[string]string{"instructions/rules/ui.md": "new\n"}, want: map[string]string{".cursor/rules/ui.mdc": "new\n"}},
-		"import add":      {repo: repo, edit: map[string]string{"instructions/corrections.md": "c\n"}, want: map[string]string{"AGENTS.md": "agents\n\nc\n"}},
-		"import both":     {repo: repo, edit: map[string]string{"instructions/agents.md": "x\n", "instructions/c.md": "c\n"}, want: map[string]string{"AGENTS.md": "x\n\nc\n"}},
-		"import document": {repo: repo, edit: map[string]string{"knowledge/new.md": "c\n"}, code: "agent_context_pull_request_unmapped"},
-		"no main file":    {repo: map[string]string{".cursor/rules/ui.mdc": "ui\n"}, edit: map[string]string{"instructions/c.md": "c\n"}, code: "agent_context_pull_request_unmapped"},
-		"changed since":   {repo: pkg, base: map[string]string{"instructions/ui.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "new\n"}, code: "agent_context_proposal_stale"},
-		"added since":     {repo: pkg, base: map[string]string{"knowledge/a.md": "-"}, edit: map[string]string{"knowledge/a.md": "mine\n"}, code: "agent_context_proposal_stale"},
-		"removed since":   {repo: pkg, base: map[string]string{"knowledge/b.md": "b\n"}, edit: map[string]string{"knowledge/b.md": "c\n"}, code: "agent_context_proposal_stale"},
-		"another changed": {repo: pkg, base: map[string]string{"knowledge/a.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "new\n"}, want: map[string]string{"instructions/ui.md": "new\n"}},
-		"merged already":  {repo: pkg, base: map[string]string{"instructions/ui.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "ui\n"}, code: "agent_context_proposal_applied"},
+		"package edit":     {repo: pkg, edit: map[string]string{"instructions/ui.md": "new\n"}, want: map[string]string{"instructions/ui.md": "new\n"}},
+		"package add":      {repo: pkg, edit: map[string]string{"instructions/corrections.md": "c\n"}, want: map[string]string{"instructions/corrections.md": "c\n"}},
+		"package remove":   {repo: pkg, edit: map[string]string{"knowledge/a.md": "-"}, want: map[string]string{"knowledge/a.md": "-"}},
+		"package hidden":   {repo: pkg, edit: map[string]string{"knowledge/.b.md": "b"}, code: "agent_context_pull_request_unmapped"},
+		"import edit":      {repo: repo, edit: map[string]string{"instructions/rules/ui.md": "new\n"}, want: map[string]string{".cursor/rules/ui.mdc": "new\n"}},
+		"import add":       {repo: repo, edit: map[string]string{"instructions/corrections.md": "c\n"}, want: map[string]string{"AGENTS.md": "agents\n\nc\n"}},
+		"import both":      {repo: repo, edit: map[string]string{"instructions/agents.md": "x\n", "instructions/c.md": "c\n"}, want: map[string]string{"AGENTS.md": "x\n\nc\n"}},
+		"import add again": {repo: map[string]string{"AGENTS.md": "agents\n\nc\n"}, edit: map[string]string{"instructions/corrections.md": "c\n"}, code: "agent_context_proposal_applied"},
+		// An earlier proposal was promoted: its file is in the base, and on the
+		// branch its text is in AGENTS.md, or not there yet.
+		"import add more": {repo: map[string]string{"AGENTS.md": "agents\n\n## A\n\na\n"}, base: map[string]string{"instructions/c.md": "## A\n\na\n"},
+			edit: map[string]string{"instructions/c.md": "## A\n\na\n\n## B\n\nb\n"}, want: map[string]string{"AGENTS.md": "agents\n\n## A\n\na\n\n## B\n\nb\n"}},
+		"import add unmerged":  {repo: repo, base: map[string]string{"instructions/c.md": "a\n"}, edit: map[string]string{"instructions/c.md": "a\n\nb\n"}, want: map[string]string{"AGENTS.md": "agents\n\nb\n"}},
+		"import add rewritten": {repo: repo, base: map[string]string{"instructions/c.md": "a\n"}, edit: map[string]string{"instructions/c.md": "b\n"}, code: "agent_context_proposal_stale"},
+		"import copies":        {repo: map[string]string{"AGENTS.md": "same\n", "CLAUDE.md": "same\n"}, edit: map[string]string{"instructions/agents.md": "new\n"}, want: map[string]string{"AGENTS.md": "new\n", "CLAUDE.md": "new\n"}},
+		"import document":      {repo: repo, edit: map[string]string{"knowledge/new.md": "c\n"}, code: "agent_context_pull_request_unmapped"},
+		"no main file":         {repo: map[string]string{".cursor/rules/ui.mdc": "ui\n"}, edit: map[string]string{"instructions/c.md": "c\n"}, code: "agent_context_pull_request_unmapped"},
+		"changed since":        {repo: pkg, base: map[string]string{"instructions/ui.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "new\n"}, code: "agent_context_proposal_stale"},
+		"added since":          {repo: pkg, base: map[string]string{"knowledge/a.md": "-"}, edit: map[string]string{"knowledge/a.md": "mine\n"}, code: "agent_context_proposal_stale"},
+		"removed since":        {repo: pkg, base: map[string]string{"knowledge/b.md": "b\n"}, edit: map[string]string{"knowledge/b.md": "c\n"}, code: "agent_context_proposal_stale"},
+		"another changed":      {repo: pkg, base: map[string]string{"knowledge/a.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "new\n"}, want: map[string]string{"instructions/ui.md": "new\n"}},
+		"merged already":       {repo: pkg, base: map[string]string{"instructions/ui.md": "old\n"}, edit: map[string]string{"instructions/ui.md": "ui\n"}, code: "agent_context_proposal_applied"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tree, base := treeOf(t, tc.repo)

@@ -70,7 +70,11 @@ func ReadTree(name string, fsys fs.FS) (Tree, error) {
 		im, err := ImportRepository(fsys, ImportOptions{Name: name})
 		out := Tree{Bundle: im.Bundle, Kind: TreeImport, Reads: im.Reads, Sources: map[string]SourceFile{}}
 		for _, f := range im.Files {
-			out.Sources[f.Path] = SourceFile{Path: f.Source}
+			src := SourceFile{Path: f.Source}
+			for _, p := range im.Copies[f.Source] {
+				src.Copies = append(src.Copies, SourceFile{Path: p})
+			}
+			out.Sources[f.Path] = src
 		}
 		return out, err
 	}

@@ -211,10 +211,14 @@ the same pull request. Answers to your agents' open questions
 
 - The Gregale GitHub App needs write access to Contents and Pull requests.
 - If a file changed on the branch since the proposal was drafted, nothing is
-  opened. Draft a new proposal from the current version.
+  opened. If an earlier proposal changed it, merge that one's pull request
+  first. Otherwise promote the version synced from the branch. Then draft a
+  new proposal.
 - Without a `context.yaml`, a new instruction is added to the end of your main
   agent file (`AGENTS.md`, or `CLAUDE.md` if there is none). A new file
   outside `instructions/` is refused, because the import would not find it.
+  Copies of one file, such as an equal `AGENTS.md` and `CLAUDE.md`, change
+  together.
 - To stop, close the pull request and discard the proposal.
 
 ## Limits

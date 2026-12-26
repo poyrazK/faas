@@ -56,6 +56,7 @@ type Handler struct {
 	// Publisher opens pull requests; nil, or a nil result, where githubd
 	// cannot.
 	Publisher func() *GitPublisher
+	pulls     pullSlots
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {

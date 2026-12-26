@@ -149,7 +149,16 @@ func (x *extractor) locate(sources map[string]agentcontext.SourceFile) {
 			delete(sources, name)
 			continue
 		}
-		sources[name] = agentcontext.SourceFile{Path: p, Executable: x.executable[p]}
+		at := agentcontext.SourceFile{Path: p, Executable: x.executable[p]}
+		seen := map[string]bool{p: true}
+		for _, c := range src.Copies {
+			// Most copies are links to the file itself.
+			if p, ok := x.follow(c.Path); ok && !seen[p] {
+				seen[p] = true
+				at.Copies = append(at.Copies, agentcontext.SourceFile{Path: p, Executable: x.executable[p]})
+			}
+		}
+		sources[name] = at
 	}
 }
 

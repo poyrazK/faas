@@ -19,6 +19,9 @@ import (
 type SourceFile struct {
 	Path       string
 	Executable bool
+	// Copies are other files with the same content, which an import takes
+	// once. They change together, or agents would read two versions.
+	Copies []SourceFile
 }
 
 // SourceChange is one changed repository file.
@@ -51,9 +54,21 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 		if exists == keep && bytes.Equal(now, want) {
 			continue // The repository has this change already.
 		}
+		if had && !exists && keep && tree.Kind == TreeImport {
+			// The version it was drafted from has a file that an earlier
+			// proposal added. On the branch that text is in the main agent
+			// file, or in no file yet, so only what was added goes there.
+			added, ok := bytes.CutPrefix(want, was)
+			if !ok {
+				return nil, stale(p)
+			}
+			if err := addSource(tree, head, changes, p, bytes.TrimLeft(added, "\n")); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if had != exists || !bytes.Equal(was, now) {
-			return nil, problem("agent_context_proposal_stale", p,
-				"%s on the branch is not the one the proposal was drafted from; draft a new proposal from the current version", p)
+			return nil, stale(p)
 		}
 		if !exists {
 			if err := addSource(tree, head, changes, p, want); err != nil {
@@ -75,10 +90,20 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 	}
 	out := make([]SourceChange, 0, len(changes))
 	for _, c := range changes {
+		copies := c.Copies
+		c.Copies = nil
 		out = append(out, c)
+		for _, file := range copies {
+			out = append(out, SourceChange{SourceFile: file, Content: c.Content, Deleted: c.Deleted})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
+}
+
+func stale(p string) error {
+	return problem("agent_context_proposal_stale", p,
+		"%s on the branch is not the one the proposal was drafted from; if an earlier proposal changed it, merge that one's pull request first, otherwise promote the version synced from the branch, then draft a new proposal", p)
 }
 
 // editedPaths are the paths base and draft differ in. New files come last:
@@ -103,7 +128,8 @@ func editedPaths(base, draft map[string][]byte) []string {
 }
 
 // addSource places a file the repository does not have. An import finds
-// files by their name, so a new instruction joins the main agent file.
+// files by their name, so a new instruction joins the main agent file, unless
+// it is there already.
 func addSource(tree Tree, head map[string][]byte, changes map[string]SourceChange, p string, data []byte) error {
 	if tree.Kind == TreePackage {
 		if slices.ContainsFunc(strings.Split(p, "/"), func(s string) bool { return strings.HasPrefix(s, ".") }) {
@@ -126,6 +152,9 @@ func addSource(tree Tree, head map[string][]byte, changes map[string]SourceChang
 		}
 		if c.Deleted {
 			continue
+		}
+		if bytes.Contains(slices.Concat([]byte("\n"), c.Content, []byte("\n")), slices.Concat([]byte("\n"), bytes.TrimSpace(data), []byte("\n"))) {
+			return nil
 		}
 		c.Content = appendText(c.Content, data)
 		changes[src.Path] = c

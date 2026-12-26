@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -51,6 +52,32 @@ const (
 	proposalBranchPrefix = "gregale/agent/context-"
 )
 
+// pullSlots bounds the pull requests being opened, each of which downloads a
+// repository: api.AgentContextPullRequestsMax, and one of each account.
+type pullSlots struct {
+	mu       sync.Mutex
+	accounts map[string]bool
+}
+
+func (s *pullSlots) take(accountID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.accounts[accountID] || len(s.accounts) >= api.AgentContextPullRequestsMax {
+		return false
+	}
+	if s.accounts == nil {
+		s.accounts = map[string]bool{}
+	}
+	s.accounts[accountID] = true
+	return true
+}
+
+func (s *pullSlots) give(accountID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.accounts, accountID)
+}
+
 // OpenProposalPullRequest answers POST …/proposals/{id}/pull-request. Asking
 // again returns the same pull request.
 func (h *Handler) OpenProposalPullRequest(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -71,6 +98,13 @@ func (h *Handler) OpenProposalPullRequest(w http.ResponseWriter, r *http.Request
 		problem(w, http.StatusServiceUnavailable, "agent_contexts_unavailable", "Pull requests are unavailable on this control-plane host")
 		return
 	}
+	if !h.pulls.take(acct.ID) {
+		w.Header().Set("Retry-After", "10")
+		problem(w, http.StatusTooManyRequests, "agent_context_pull_requests_busy",
+			fmt.Sprintf("One proposal of an account becomes a pull request at a time, and %d of all accounts; try again when the other request has ended (docs/agent-context-packages.md)", api.AgentContextPullRequestsMax))
+		return
+	}
+	defer h.pulls.give(acct.ID)
 	ctx, cancel := context.WithTimeout(r.Context(), pullRequestTimeout)
 	defer cancel()
 	p, err := publisher.open(ctx, proposals, acct, name, r.PathValue("id"))
