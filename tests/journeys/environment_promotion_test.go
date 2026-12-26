@@ -46,9 +46,7 @@ func TestEnvironmentPromotion(t *testing.T) {
 		if tg.keep && t.Failed() {
 			return
 		}
-		for _, environment := range []string{"staging", "locked"} {
-			tg.run(t, 2*time.Minute, "environment", "delete", project, environment, "--yes")
-		}
+		tg.run(t, 2*time.Minute, "environment", "delete", project, "staging", "--yes")
 		res := tg.run(t, 2*time.Minute, "project", "delete", project, "--yes")
 		if res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
 			t.Logf("warning: cleanup could not delete project %s (%s)", project, res.problem())
@@ -273,12 +271,13 @@ func TestEnvironmentPromotion(t *testing.T) {
 	})
 
 	s.check("api_key_cannot_unprotect", func(t *testing.T) {
-		tg.ok(t, time.Minute, "environment", "create", project, "locked", "--protected")
+		// Production is protected from the start. A second protected
+		// environment could not be cleaned up by a run that uses an API key.
 		key := tg.scopedKey(t, "envprom-ci", "deploy:write", "apps:read")
-		if res := tg.runAs(t, key, time.Minute, "environment", "unprotect", project, "locked"); res.exit == 0 || res.problemCode() != "forbidden" {
+		if res := tg.runAs(t, key, time.Minute, "environment", "unprotect", project, "production"); res.exit == 0 || res.problemCode() != "insufficient_scope" {
 			t.Fatalf("a deploy:write key unprotected an environment: exit %d, %s", res.exit, res.problem())
 		}
-		if doc := object(t, tg.ok(t, time.Minute, "environment", "get", project, "locked").stdout); field(doc, "protected") != true {
+		if doc := object(t, tg.ok(t, time.Minute, "environment", "get", project, "production").stdout); field(doc, "protected") != true {
 			t.Fatalf("the environment lost its protection: %s", compact(doc))
 		}
 	})
