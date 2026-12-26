@@ -1398,6 +1398,11 @@ type Querier interface {
 	CountOperationChildren(ctx context.Context, db DBTX, parentOperationID pgtype.UUID) (int64, error)
 	CountOperationConcurrencyPolicies(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountOperationsInFlight(ctx context.Context, db DBTX, arg CountOperationsInFlightParams) (int64, error)
+	// The rows an insert would join. Zero when it replaces one: that adds nothing,
+	// also for an app over the cap after a downgrade.
+	CountOtherDataUpstreams(ctx context.Context, db DBTX, arg CountOtherDataUpstreamsParams) (int32, error)
+	// The breakers one more would join. Zero when this one is already on.
+	CountOtherEnabledEgressCircuitBreakers(ctx context.Context, db DBTX, arg CountOtherEnabledEgressCircuitBreakersParams) (int32, error)
 	CountOutstandingManagedPostgresRestoreDrills(ctx context.Context, db DBTX, policySubjectID pgtype.UUID) (int64, error)
 	CountOwnedActiveOperationJobTasksForPurge(ctx context.Context, db DBTX, arg CountOwnedActiveOperationJobTasksForPurgeParams) (int64, error)
 	// A Free organization deleted this UTC month still holds its slot until the
@@ -4139,10 +4144,9 @@ type Querier interface {
 	// data_upstreams_dedupe_uniq on (app_id, scope,
 	// deployment_scope, kind, host, port) per ADR-098 amendment
 	// (issue #954 / 00281_data_upstreams_deployment_scope.sql).
-	// On conflict: bump last_seen_at; refresh last_rtt_ms /
-	// last_probed_at / declared_region / deployment_scope
-	// from EXCLUDED so a re-classification re-stamps the
-	// deployment overlay on the latest observation. id is
+	// On conflict: bump last_seen_at and keep a known
+	// declared_region. last_rtt_ms / last_probed_at belong to
+	// meterd's probe loop, so naming an upstream again keeps them. id is
 	// caller-supplied (uuidv7) so the row identity is stable
 	// across the dedupe-merge.
 	InsertDataUpstream(ctx context.Context, db DBTX, arg InsertDataUpstreamParams) (pgtype.UUID, error)
@@ -5545,6 +5549,8 @@ type Querier interface {
 	// ADR-570: replay actual recent probe history after restart. Keep unprobed
 	// opted-in upstreams as NULL samples so retirement differs from no evidence.
 	// Collapse region verdicts sharing one probe timestamp conservatively.
+	// An upstream the prober never reached has no samples here: see
+	// StampDataUpstreamProbeSuccess.
 	ListEgressCircuitCandidates(ctx context.Context, db DBTX, sampledAt pgtype.Timestamptz) ([]ListEgressCircuitCandidatesRow, error)
 	// A rehearsal-enrolled app's candidate output never leaves for a customer
 	// log destination (ADR-20261019180000). owner is what PgStore checks against
@@ -6341,6 +6347,9 @@ type Querier interface {
 	// Serializes revision numbering and guard bookkeeping for one app scope.
 	LockAppConfigScope(ctx context.Context, db DBTX, arg LockAppConfigScopeParams) error
 	LockAppEnvironmentSecretReferenceScope(ctx context.Context, db DBTX, arg LockAppEnvironmentSecretReferenceScopeParams) (LockAppEnvironmentSecretReferenceScopeRow, error)
+	// Serializes the per-app upstream and breaker counts with the write that
+	// follows them.
+	LockAppForDataUpstreams(ctx context.Context, db DBTX, arg LockAppForDataUpstreamsParams) (pgtype.UUID, error)
 	// ADR-20261203140817: developer-database local logins.
 	// Locks the app row in its own statement, so the count that follows in the
 	// same transaction sees every login a concurrent issue committed.
@@ -8358,16 +8367,8 @@ type Querier interface {
 	PruneCustomerOperationIdempotency(ctx context.Context, db DBTX, arg PruneCustomerOperationIdempotencyParams) (int64, error)
 	PruneCustomerOperationStreams(ctx context.Context, db DBTX, arg PruneCustomerOperationStreamsParams) (int64, error)
 	PruneCustomerOperations(ctx context.Context, db DBTX, arg PruneCustomerOperationsParams) (int64, error)
-	// Retention purge. The meterd cron calls this
-	// hourly with `cutoff = now() - interval '30 days'`
-	// (matches the §12 prom_retention_days:15 floor +
-	// a 2× safety margin). The partition pruning on
-	// sampled_at makes this O(affected partitions),
-	// not O(table size). The PR-C partition creator
-	// DROPs whole partitions for ranges entirely older
-	// than cutoff; this query handles the partial-
-	// partition tail (rows in the default partition or
-	// the current month that are older than cutoff).
+	// Retention purge, hourly from meterd (api.UpstreamProbeRetention). Samples
+	// all live in the default partition: meterd's login has no DDL to add others.
 	PruneDataUpstreamProbesOlderThan(ctx context.Context, db DBTX, sampledAt pgtype.Timestamptz) error
 	PruneDatabaseRestoreDrills(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	PruneDatabaseUsage(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
@@ -11221,6 +11222,11 @@ type Querier interface {
 	StampConfigRestoreRuntimeChange(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	// The placement shares the fenced stamp (ADR-1195); an attempt keeps its first.
 	StampCustomerOperationExecutionAttempt(ctx context.Context, db DBTX, arg StampCustomerOperationExecutionAttemptParams) (int64, error)
+	// The last successful sample, kept on every upstream row naming the target.
+	// An upstream that never had one is not reachable from the prober (a database
+	// that only accepts the app's address, say), so its failures prove nothing
+	// and never open a circuit.
+	StampDataUpstreamProbeSuccess(ctx context.Context, db DBTX, arg StampDataUpstreamProbeSuccessParams) error
 	StampDeadLetterEventReplay(ctx context.Context, db DBTX, arg StampDeadLetterEventReplayParams) error
 	// ADR 20261019104819: finished rows whose producer set no horizon get the
 	// plan default from pkg/api/limits.go. Failed and dead-lettered rows keep at

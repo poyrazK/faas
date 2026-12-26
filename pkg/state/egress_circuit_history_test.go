@@ -37,16 +37,25 @@ func TestPgStoreEgressCircuitReadsDistinctHistoryAndUnmeasuredUpstream(t *testin
 			t.Fatal(err)
 		}
 		enabled := true
-		if err := s.UpdateDataUpstreamCircuitBreaker(t.Context(), state.UpdateDataUpstreamCircuitBreakerParams{ID: id, AppID: uuid.MustParse(appID), Enabled: &enabled}); err != nil {
+		if err := s.UpdateDataUpstreamCircuitBreaker(t.Context(), state.UpdateDataUpstreamCircuitBreakerParams{ID: id, AppID: uuid.MustParse(appID), AccountID: uuid.MustParse(app.AccountID), Enabled: &enabled, EnabledLimit: 5}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	port5432 := pgtype.Int4{Int32: 5432, Valid: true}
+	// The prober reached this upstream once, before the window.
+	if err := s.InsertDataUpstreamProbe(t.Context(), sqlc.InsertDataUpstreamProbeParams{
+		ID: uuidParam(uuid.NewString()), HostRedactedHash: measuredHash, Region: "region_a", Kind: "postgres",
+		SampledAt: pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}, Port: port5432,
+		Ok: true, RttMs: pgtype.Int4{Int32: 5, Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, age := range []time.Duration{180, 90, 60, 30} {
 		if err := s.InsertDataUpstreamProbe(t.Context(), sqlc.InsertDataUpstreamProbeParams{
 			ID: uuidParam(uuid.NewString()), HostRedactedHash: measuredHash, Region: "region_a", Kind: "postgres",
 			SampledAt:  pgtype.Timestamptz{Time: now.Add(-age * time.Second), Valid: true},
-			ErrorClass: pgtype.Text{String: "timeout", Valid: true},
+			ErrorClass: pgtype.Text{String: "timeout", Valid: true}, Port: port5432,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -56,7 +65,7 @@ func TestPgStoreEgressCircuitReadsDistinctHistoryAndUnmeasuredUpstream(t *testin
 	if err := s.InsertDataUpstreamProbe(t.Context(), sqlc.InsertDataUpstreamProbeParams{
 		ID: uuidParam(uuid.NewString()), HostRedactedHash: measuredHash, Region: "region_b", Kind: "postgres",
 		SampledAt: pgtype.Timestamptz{Time: now.Add(-30 * time.Second), Valid: true},
-		Ok:        true, RttMs: pgtype.Int4{Int32: 5, Valid: true},
+		Ok:        true, RttMs: pgtype.Int4{Int32: 5, Valid: true}, Port: port5432,
 	}); err != nil {
 		t.Fatal(err)
 	}
