@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,6 +158,20 @@ func TestApplyBillingEvent(t *testing.T) {
 				t.Fatalf("purchases = %v", store.purchases)
 			}
 		})
+	}
+}
+
+// A payment by a customer no account has is credited to the account its order
+// names, and recorded for a refund when it names none.
+func TestCreditPaidByAnUnknownCustomer(t *testing.T) {
+	const buyer = "7b0fb2c4-7b0e-4d8e-9a53-0a5a5b9e3a11"
+	for named, want := range map[string]string{buyer: "ai_model.credit_purchased", "": aimodels.EventPurchaseUnmatched} {
+		store, host := &fakeStore{purchases: map[string]int64{}}, &fakeHost{}
+		event := billing.Event{Type: billing.EventPaymentSucceeded, ChargeID: "order-1", AICreditPackCents: 1000, AICreditAccountID: named, AmountCents: 1200}
+		done, err := (&Service{Store: store, Host: host}).ApplyBillingEvent(context.Background(), "polar", "", event)
+		if !done || err != nil || !slices.Equal(host.audits, []string{want}) || (len(store.purchases) == 1) != (named != "") {
+			t.Errorf("named %q: done=%t err=%v events=%v purchases=%v", named, done, err, host.audits, store.purchases)
+		}
 	}
 }
 

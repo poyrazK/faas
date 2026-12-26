@@ -4684,6 +4684,69 @@ groups:
           description: "More than half of AI calls returned provider errors for 15m. Check provider status, key pool cooldowns and circuit breaker events before suspecting the gateway."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
 
+      # ADR-20261223123851 amendment 1: one supplier account serves every
+      # customer of its models, so a fault there is Gregale's to fix. A
+      # refused request of the caller's own (outcome "request") never counts.
+      # A counter starts at its first call, which increase() cannot see, so a
+      # series younger than the window counts with its whole value.
+      - alert: FaasAIModelSupplierRefusing
+        expr: sum by (supplier) ((outbound_ai_supplier_calls_total{outcome="refused"} unless outbound_ai_supplier_calls_total{outcome="refused"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome="refused"}[15m])) >= 3
+        labels:
+          severity: page
+          component: outboundd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} refuses Gregale's account"
+          description: "Supplier {{ $labels.supplier }} refused at least three calls in 15m for a reason that is not the customer's: Gregale's key, its balance there, or a model name it no longer serves. Customers get 502 or 503."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierFailing
+        expr: (sum by (supplier) ((outbound_ai_supplier_calls_total{outcome=~"failed|busy"} unless outbound_ai_supplier_calls_total{outcome=~"failed|busy"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome=~"failed|busy"}[15m])) / sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) > 0.2) and sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) >= 10
+        for: 5m
+        labels:
+          severity: warn
+          component: outboundd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} is failing calls"
+          description: "More than a fifth of the calls to supplier {{ $labels.supplier }} failed, timed out or hit its rate limit over 15m. Customers of its models see the errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierNearDailyLimit
+        expr: (max by (supplier) (meterd_ai_model_supplier_daily_spend_ratio) >= 0.8) < 1
+        for: 5m
+        labels:
+          severity: warn
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} is near its daily limit"
+          description: "Supplier {{ $labels.supplier }} has used {{ $value | humanizePercentage }} of its daily cost limit. At 100% its models are paused for every customer until midnight UTC."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierPaused
+        expr: max by (supplier) (meterd_ai_model_supplier_daily_spend_ratio) >= 1
+        for: 2m
+        labels:
+          severity: page
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} reached its daily limit"
+          description: "Supplier {{ $labels.supplier }} reached its daily cost limit, so every call to its models is refused with 503 gregale_model_paused until midnight UTC or until the limit is raised."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelCreditUnmatched
+        expr: max(meterd_ai_model_unmatched_purchases) > 0
+        labels:
+          severity: warn
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "A paid AI credit pack matched no account"
+          description: "{{ $value }} paid AI credit pack(s) of the last 24h were credited to nobody because the account no longer exists or the order is malformed. The customer paid and got nothing: refund the order."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
       # ADR-1340: one canary rolling back is a customer's new model doing
       # worse. Several within half an hour across the platform point at a
       # provider or the gateway's own judgement.

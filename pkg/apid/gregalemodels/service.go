@@ -313,7 +313,7 @@ func (s *Service) GrantCredit(w http.ResponseWriter, r *http.Request, acct state
 // a pack payment, which must not reach subscription handling. A refund goes
 // on to the ordinary refund records. An error leaves the delivery retryable;
 // replays change nothing. accountID is the account of the event's customer,
-// credited when the order names none.
+// credited when the order names none; it is empty when no account has that customer.
 func (s *Service) ApplyBillingEvent(ctx context.Context, provider, accountID string, ev billing.Event) (done bool, err error) {
 	switch {
 	case ev.AICreditPackCents > 0:
@@ -327,12 +327,15 @@ func (s *Service) ApplyBillingEvent(ctx context.Context, provider, accountID str
 			accountID = ev.AICreditAccountID
 		}
 		kind := "ai_model.credit_purchased"
-		err := s.Store.Purchase(ctx, accountID, provider, ev.ChargeID, ev.AICreditPackCents*api.MillicentsPerCent, ev.AmountCents)
+		err := aimodels.ErrInvalid // no account to credit
+		if accountID != "" {
+			err = s.Store.Purchase(ctx, accountID, provider, ev.ChargeID, ev.AICreditPackCents*api.MillicentsPerCent, ev.AmountCents)
+		}
 		if errors.Is(err, aimodels.ErrConflict) || errors.Is(err, aimodels.ErrInvalid) {
 			// The account is gone or the order is malformed: a redelivery
 			// cannot succeed, and repeated failures make the provider disable
 			// the endpoint. An operator refunds it from this record.
-			kind, err = "ai_model.credit_purchase_unmatched", nil
+			kind, err = aimodels.EventPurchaseUnmatched, nil
 		}
 		if err != nil {
 			return true, err

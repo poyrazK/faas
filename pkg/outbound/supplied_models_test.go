@@ -11,9 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -425,6 +428,9 @@ func TestSuppliedModelCacheHidesTheSupplier(t *testing.T) {
 func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
 	f := newSuppliedFixture(t)
 	ctx := context.Background()
+	metrics, err := NewMetrics(prometheus.NewRegistry())
+	f.must(err)
+	f.handler.Metrics = metrics
 	f.grant("g1", 1_000_000)
 	f.exec(`UPDATE outbound_integrations SET max_retries = 0, circuit_breaker_failure_threshold = 1, circuit_breaker_open_seconds = 60 WHERE id = $1`, f.offer.ID)
 	for _, failure := range []struct {
@@ -442,6 +448,81 @@ func TestSuppliedModelFailureStaysWithItsCall(t *testing.T) {
 		f.mu.Unlock()
 		if got := f.call(ctx, f.handler, suppliedCall); got.Code != http.StatusOK {
 			t.Fatalf("after %d = %d %s", failure.status, got.Code, got.Body)
+		}
+	}
+	var supplier string
+	f.must(f.pool.QueryRow(ctx, `SELECT supplier.name FROM ai_model_suppliers supplier JOIN ai_supplied_models model ON model.supplier_id = supplier.id
+		WHERE model.name = 'open-chat' AND supplier.origin = $1`, f.upstream.URL).Scan(&supplier))
+	for outcome, want := range map[string]float64{supplierOK: 2, supplierBusy: 1, supplierFailed: 1, supplierRefused: 0} {
+		if got := testutil.ToFloat64(metrics.supplierCalls.WithLabelValues(supplier, outcome)); got != want {
+			t.Errorf("%s calls = %v, want %v", outcome, got, want)
+		}
+	}
+}
+
+type brokenBody struct{ io.Reader }
+
+func (brokenBody) Close() error { return nil }
+
+// An answer counts by how it ends, and a prompt the supplier's moderation
+// flags is not a refusal of Gregale's account.
+func TestObserveSupplierCall(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	broken := io.MultiReader(strings.NewReader("data: x"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		status int
+		body   io.Reader
+		read   bool
+		want   string
+	}{
+		"complete":            {context.Background(), 200, strings.NewReader("data: x"), true, supplierOK},
+		"broken off":          {context.Background(), 200, broken, true, supplierFailed},
+		"caller left":         {gone, 200, iotest.ErrReader(context.Canceled), true, ""},
+		"closed early":        {context.Background(), 200, strings.NewReader("data: x"), false, supplierOK},
+		"flagged prompt":      {context.Background(), 403, strings.NewReader(`{"error":{"code":"content_policy_violation"}}`), false, supplierRequest},
+		"account not allowed": {context.Background(), 403, strings.NewReader(`{"error":{"message":"Your account is flagged"}}`), false, supplierRefused},
+	} {
+		metrics, err := NewMetrics(prometheus.NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := &http.Response{StatusCode: tc.status, Body: brokenBody{tc.body}}
+		(&Handler{Metrics: metrics}).observeSupplierCall(tc.ctx, "s", resp, nil)
+		if tc.read {
+			_, _ = io.Copy(io.Discard, resp.Body)
+		}
+		_ = resp.Body.Close()
+		for _, outcome := range []string{supplierOK, supplierRequest, supplierBusy, supplierRefused, supplierFailed} {
+			want := 0.0
+			if outcome == tc.want {
+				want = 1
+			}
+			if got := testutil.ToFloat64(metrics.supplierCalls.WithLabelValues("s", outcome)); got != want {
+				t.Errorf("%s: %s = %v, want %v", name, outcome, got, want)
+			}
+		}
+	}
+}
+
+func TestSupplierOutcome(t *testing.T) {
+	live := context.Background()
+	gone, cancel := context.WithCancel(live)
+	cancel()
+	for _, tc := range []struct {
+		ctx    context.Context
+		status int
+		err    error
+		want   string
+	}{
+		{live, 200, nil, supplierOK}, {live, 400, nil, supplierRequest}, {live, 413, nil, supplierRequest}, {live, 422, nil, supplierRequest},
+		{live, 429, nil, supplierBusy}, {live, 302, nil, supplierRefused}, {live, 401, nil, supplierRefused}, {live, 402, nil, supplierRefused},
+		{live, 404, nil, supplierRefused}, {live, 408, nil, supplierFailed}, {live, 503, nil, supplierFailed},
+		{live, 0, context.DeadlineExceeded, supplierFailed}, {live, 0, &http.MaxBytesError{}, ""}, {gone, 0, context.Canceled, ""},
+	} {
+		if got := supplierOutcome(tc.ctx, &http.Response{StatusCode: tc.status}, tc.err); got != tc.want {
+			t.Errorf("%d %v = %q, want %q", tc.status, tc.err, got, tc.want)
 		}
 	}
 }
