@@ -1180,6 +1180,12 @@ const (
 	// once; its poll stays the fallback for a lost one.
 	NotifyAgentRunQueued = "agent_run_queued"
 
+	// NotifyAgentRunCancelRequested carries the id of a started agent run, in
+	// the transaction that asks to cancel it (ADR-20261224213000 amendment
+	// 2). The agentd that drives the run stops it at once; its lease renewal
+	// stays the fallback for a lost one.
+	NotifyAgentRunCancelRequested = "agent_run_cancel_requested"
+
 	// NotifyAgentConversationChanged carries a conversation id, in the
 	// transaction that saves a message or a reply (ADR-20261224213000
 	// amendment 1). It wakes the streams apid has open on the conversation;
