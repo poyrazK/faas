@@ -19,6 +19,27 @@ import (
 // existing entry or silently restoring an incompatible machine shape.
 const CurrentRuntimeSnapshotFormatVersion = 2
 
+// NetworkedRuntimeSnapshotFormatVersion is the same four-object bundle taken
+// from a machine with a network device, for Runs that name hosts
+// (ADR-20261224160000 amendment 1). It is a format of its own because the two
+// machines can never stand in for each other, and because a release from
+// before it reads such a row as valid and never selects it.
+const NetworkedRuntimeSnapshotFormatVersion = 3
+
+// RuntimeSnapshotFormat is the current format of a shape's template.
+func RuntimeSnapshotFormat(shape api.ExecutionSnapshotShape) int {
+	if shape.Networked {
+		return NetworkedRuntimeSnapshotFormatVersion
+	}
+	return CurrentRuntimeSnapshotFormatVersion
+}
+
+// bundledRuntimeSnapshotFormat reports a format whose digest binds the
+// identity and all four native objects.
+func bundledRuntimeSnapshotFormat(version int) bool {
+	return version == CurrentRuntimeSnapshotFormatVersion || version == NetworkedRuntimeSnapshotFormatVersion
+}
+
 var (
 	ErrRuntimeSnapshotNotFound    = errors.New("sched: runtime snapshot not found")
 	ErrRuntimeSnapshotInvalid     = errors.New("sched: runtime snapshot is invalid")
@@ -48,6 +69,11 @@ type RuntimeSnapshotIdentity struct {
 	// so another node can neither verify nor restore them. Empty is the
 	// original fleet-wide scope of a single local-backend node.
 	NodeID string
+}
+
+// Networked is whether the template's machine has a network device.
+func (i RuntimeSnapshotIdentity) Networked() bool {
+	return i.FormatVersion == NetworkedRuntimeSnapshotFormatVersion
 }
 
 // validRuntimeSnapshotNodeID keeps the node scope one plain key segment.
@@ -138,7 +164,7 @@ func (i RuntimeSnapshotIdentity) equal(other RuntimeSnapshotIdentity) bool {
 type RuntimeSnapshot struct {
 	Identity   RuntimeSnapshotIdentity
 	StorageKey string
-	// Format 1 binds the memory/state pair. Format 2 binds the exact identity
+	// Format 1 binds the memory/state pair. Formats 2 and 3 bind the exact identity
 	// and all four native objects, including the frozen drive and backing.
 	SnapshotDigest string
 	MemBytes       int64
@@ -311,7 +337,7 @@ func (c *RuntimeSnapshotCatalog) Resolve(ctx context.Context, request RuntimeSna
 	if c == nil {
 		return RuntimeSnapshotPlan{Mode: RuntimeSnapshotColdBoot, Identity: identity, FallbackReason: RuntimeSnapshotFallbackUnwired}, nil
 	}
-	if identity.FormatVersion != c.formatVersion && (c.formatVersion != 2 || identity.FormatVersion != 1) {
+	if identity.FormatVersion != c.formatVersion && (c.formatVersion != 2 || identity.FormatVersion != 1 && !identity.Networked()) {
 		return RuntimeSnapshotPlan{}, fmt.Errorf("%w: got %d, want %d", ErrRuntimeSnapshotUnsupported, identity.FormatVersion, c.formatVersion)
 	}
 	plan := RuntimeSnapshotPlan{Mode: RuntimeSnapshotColdBoot, Identity: identity}

@@ -16,8 +16,10 @@ import (
 
 // Why an agent run was charged what it was (ADR-20261222164500 §3).
 const (
-	AgentRunChargeSucceeded    = "succeeded"
-	AgentRunChargeIncluded     = "included"
+	AgentRunChargeSucceeded = "succeeded"
+	AgentRunChargeIncluded  = "included"
+	// AgentRunChargeTrial: the run was one of the customer's free ones.
+	AgentRunChargeTrial        = "trial"
 	AgentRunChargeNotSucceeded = "not_succeeded"
 	// AgentRunChargeUnsuccessful: the offer charges what a run used although
 	// it did not succeed.
@@ -120,8 +122,12 @@ func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.Li
 	if run.PricingModel == api.AgentPricingUsage {
 		price := api.AgentUsagePrice{AIMarkupBasisPoints: int64(run.AiMarkupBasisPoints), ComputeMillicentsPerGBHour: run.ComputeMillicentsPerGbHour}
 		used := price.Amount(run.AiCostMillicents, run.ComputeMbMs)
-		charge.AmountMillicents = min(used, run.MaxMillicents)
-		charge.AiCostMillicents, charge.ComputeMbMs, charge.Capped = run.AiCostMillicents, run.ComputeMbMs, used > run.MaxMillicents
+		most := run.MaxMillicents
+		if run.Trial {
+			most = used // it charges nothing, so nothing is cut
+		}
+		charge.AmountMillicents = min(used, most)
+		charge.AiCostMillicents, charge.ComputeMbMs, charge.Capped = run.AiCostMillicents, run.ComputeMbMs, used > most
 	}
 	if !run.Completed {
 		switch {
@@ -133,8 +139,13 @@ func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.Li
 			charge.AmountMillicents, charge.Capped, charge.Reason = 0, false, AgentRunChargeNotSucceeded
 		}
 	}
-	// An included run covers any run that would be charged.
-	if run.Completed || charge.AmountMillicents > 0 {
+	// A trial run was free from its admission on, and leaves the plan's
+	// included runs alone. Either covers any run that would be charged.
+	switch {
+	case !run.Completed && charge.AmountMillicents == 0:
+	case run.Trial:
+		charge.Reason, charge.AmountMillicents, charge.Capped = AgentRunChargeTrial, 0, false
+	default:
 		plan, err := q.AgentRunsIncludedAt(ctx, tx, sqlc.AgentRunsIncludedAtParams{TenantID: run.TenantID, AgentID: run.AgentID, At: run.FinishedAt})
 		if err != nil {
 			return fmt.Errorf("read included runs: %w", err)

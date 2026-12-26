@@ -1,4 +1,4 @@
--- filename: 20261226073721100_ai_model_balance_notices.sql
+-- filename: 20261226105212100_ai_model_balance_notices.sql
 -- migration-compat: expand
 
 -- +goose Up
