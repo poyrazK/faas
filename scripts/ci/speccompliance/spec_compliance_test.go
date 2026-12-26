@@ -680,6 +680,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -775,6 +776,9 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/messages":                                     true,
 	"OPTIONS /v1/agent-chat/stream":                                       true,
 	"OPTIONS /v1/agent-chat/stop":                                         true,
+	"GET /v1/agents/{agent}/rollout":                                      true,
+	"POST /v1/agents/{agent}/rollout":                                     true,
+	"GET /v1/agent-runs/{id}/inputs":                                      true,
 	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
 	"POST /v1/agent-contexts":                                                  true,
 	"GET /v1/agent-contexts":                                                   true,

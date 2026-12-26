@@ -3798,7 +3798,11 @@ type SandboxRunPause struct {
 	// is refused while a call runs: agentd sets it for an account that is held
 	// for abuse, suspended or being deleted (ADR-20261224160500). A schedd or vmmd
 	// that predates it refuses as before.
-	CutCalls      bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	CutCalls bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	// disk_only: capture the session's disk without its memory (filesystem
+	// pause, ADR-20261224185300). A node from before it, or one whose guest
+	// could not sync, captures the memory too; the answer's disk_only tells.
+	DiskOnly      bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3854,6 +3858,13 @@ func (x *SandboxRunPause) GetCutCalls() bool {
 	return false
 }
 
+func (x *SandboxRunPause) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
+}
+
 // SandboxRunResume restores a paused session from its capture
 // (ADR-20261122132055 §2). schedd prefers node_id, where the capture was
 // taken, and places it elsewhere when that node has no room.
@@ -3874,7 +3885,8 @@ type SandboxRunResume struct {
 	// fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
 	ForkedFrom string `protobuf:"bytes,8,opt,name=forked_from,json=forkedFrom,proto3" json:"forked_from,omitempty"`
 	// disk_only: boot the capture's disk without its memory
-	// (ADR-20261218142233 §5). Only with fork.
+	// (ADR-20261218142233 §5), also when the capture has none
+	// (ADR-20261224185300).
 	DiskOnly bool `protobuf:"varint,9,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	// warm_node_ids are nodes that recently started sessions from the same
 	// checkpoint, newest first: their node caches likely hold the capture,
@@ -6843,7 +6855,10 @@ type SandboxRunPaused struct {
 	VolumeBackupId string `protobuf:"bytes,8,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
 	// delta_base_key is the base vmmd handed the capture's memory upload, or
 	// empty when it uploads whole (memory delta amendment).
-	DeltaBaseKey  string `protobuf:"bytes,9,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,9,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// disk_only: the capture holds the disk alone (ADR-20261224185300): its
+	// memory keys name no object and its sizes are zero.
+	DiskOnly      bool `protobuf:"varint,10,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6939,6 +6954,13 @@ func (x *SandboxRunPaused) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *SandboxRunPaused) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 type SandboxRunPauseRefused struct {
@@ -7584,7 +7606,10 @@ type SandboxRunPersistGrant struct {
 	MaxBytes        int64                  `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	ExpiresAtUnixMs int64                  `protobuf:"varint,5,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
 	// refusal is an RFC 7807 problem as JSON.
-	Refusal       []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal []byte `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// seal_recipient is the public age key a recording segment is encrypted
+	// to (ADR-20261201081510 amendment 1); empty stores it as it is.
+	SealRecipient string `protobuf:"bytes,7,opt,name=seal_recipient,json=sealRecipient,proto3" json:"seal_recipient,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7661,6 +7686,13 @@ func (x *SandboxRunPersistGrant) GetRefusal() []byte {
 	return nil
 }
 
+func (x *SandboxRunPersistGrant) GetSealRecipient() string {
+	if x != nil {
+		return x.SealRecipient
+	}
+	return ""
+}
+
 type SandboxRunPersistDone struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	RequestId  string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -7672,6 +7704,8 @@ type SandboxRunPersistDone struct {
 	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
 	// Present for workspace captures that measured the unpacked size.
 	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
+	// sealed says the segment was encrypted to the grant's seal_recipient.
+	Sealed        bool `protobuf:"varint,8,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7753,6 +7787,13 @@ func (x *SandboxRunPersistDone) GetUnpackedBytes() int64 {
 		return *x.UnpackedBytes
 	}
 	return 0
+}
+
+func (x *SandboxRunPersistDone) GetSealed() bool {
+	if x != nil {
+		return x.Sealed
+	}
+	return false
 }
 
 type SandboxRunPersistRecorded struct {
@@ -13715,12 +13756,13 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0eSandboxRunFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"s\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\x90\x01\n" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
 	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
-	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\"\xd1\x02\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\x12\x1b\n" +
+	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\"\xd1\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13997,7 +14039,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xd0\x02\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xed\x02\n" +
 	"\x10SandboxRunPaused\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -14010,7 +14052,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\vhas_backing\x18\a \x01(\bR\n" +
 	"hasBacking\x12(\n" +
 	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12$\n" +
-	"\x0edelta_base_key\x18\t \x01(\tR\fdeltaBaseKey\"0\n" +
+	"\x0edelta_base_key\x18\t \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tdisk_only\x18\n" +
+	" \x01(\bR\bdiskOnly\"0\n" +
 	"\x16SandboxRunPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\\\n" +
 	"\x14SandboxRunWebDomains\x12D\n" +
@@ -14053,7 +14097,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06end_ms\x18\x03 \x01(\x03R\x05endMs\x12\x16\n" +
 	"\x06frames\x18\x04 \x01(\x05R\x06frames\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\x12\x1c\n" +
-	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\xdd\x01\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\x84\x02\n" +
 	"\x16SandboxRunPersistGrant\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -14063,7 +14107,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\x12%\n" +
+	"\x0eseal_recipient\x18\a \x01(\tR\rsealRecipient\"\x93\x02\n" +
 	"\x15SandboxRunPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -14074,7 +14119,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
 	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
-	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01\x12\x16\n" +
+	"\x06sealed\x18\b \x01(\bR\x06sealedB\x11\n" +
 	"\x0f_unpacked_bytes\"V\n" +
 	"\x19SandboxRunPersistRecorded\x12\x1d\n" +
 	"\n" +

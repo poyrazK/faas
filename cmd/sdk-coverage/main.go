@@ -464,6 +464,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":                     true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                            true,
 	"POST /v1/sandboxes/{id}/runs":                                        true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"POST /v1/browser-runs":                                               true, // ADR-20261223230500 §6, dark behind FAAS_SANDBOX_BROWSER_RUNS
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
@@ -518,6 +519,8 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/stream":                           true,
 	"OPTIONS /v1/agent-chat/stop":                             true,
 	"POST /v1/agents/{agent}/adoption":                        true,
+	"GET /v1/agents/{agent}/rollout":                          true,
+	"POST /v1/agents/{agent}/rollout":                         true,
 	"GET /v1/agent-tests/{deployment}":                        true,
 	"POST /v1/agents/{agent}/dev-runs":                        true,
 	"PUT /v1/agents/{agent}/dev-sources/{sha256}":             true,
@@ -529,6 +532,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":      true,
 	"POST /v1/apps/{slug}/issues/{issue_id}/explanations":     true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations/{id}": true,
+	"GET /v1/agent-runs/{id}/inputs":                          true,
 	"GET /v1/agent-runs/{id}/outputs":                         true,
 	"GET /v1/agent-runs/{id}/outputs/files/{name...}":         true,
 	"GET /v1/agent-tools/pipelines/{id}/events":               true, // internal app/workload Agent progress

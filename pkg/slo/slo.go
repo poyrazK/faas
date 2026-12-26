@@ -26,7 +26,8 @@ type PromQL interface {
 // 5xx responses are bad, 4xx and 3xx are outside the SLI, except a 429 the
 // gateway answered for lack of app capacity, which is bad
 // (ADR-20261121190000). Latency counts
-// requests whose duration fell within the threshold bucket.
+// requests whose duration fell within the threshold bucket and that did not
+// fail: a fast 5xx is a bad request (ADR-747 amendment 2026-12-24).
 //
 // Availability reads the request-duration series by status class, the
 // series the error-rate alert reads. The gateway creates an app's class
@@ -57,7 +58,7 @@ func queries(def state.SLO, rng string, at time.Time) (good, total string, err e
 		return sel("gateway_request_duration_seconds_count", `,class="2xx"`), total, nil
 	case state.SLILatency:
 		le := strconv.FormatFloat(float64(def.LatencyThresholdMS)/1000, 'f', -1, 64)
-		return sel("gateway_request_duration_seconds_bucket", fmt.Sprintf(`,le=%q`, le)), sel("gateway_request_duration_seconds_count", ""), nil
+		return sel("gateway_request_duration_seconds_bucket", fmt.Sprintf(`,class!="5xx",le=%q`, le)), sel("gateway_request_duration_seconds_count", ""), nil
 	}
 	return "", "", fmt.Errorf("slo: unknown SLI %q", def.SLI)
 }

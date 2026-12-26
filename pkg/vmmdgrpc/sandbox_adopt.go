@@ -242,11 +242,12 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		act.runAction = func(ctx context.Context, ra *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, ra) }
 	}
 	act.adopt = st
+	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	if !s.detachSandbox(wake, act, vmm, vmmdpb.WakeMethod(st.Method)) {
 		s.endSandboxActivity(wake.Instance, act)
 		s.forgetSandboxActivity(wake.Instance, act.owner)
-		return errors.New("vmmd is stopping")
+		return errors.New("vmmd is stopping or the VM ended")
 	}
 	return nil
 }

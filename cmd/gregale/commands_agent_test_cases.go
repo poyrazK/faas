@@ -133,7 +133,7 @@ func runAgentTestCase(ctx context.Context, runner *agentDevRunner, req api.Creat
 		result.Failures = []string{err.Error()}
 		return result, 0
 	}
-	req.Inputs, req.Test = c.Inputs, &api.AgentDevTest{AllowTools: c.AllowTools}
+	req.Inputs, req.Checkout, req.Test = c.Inputs, c.Checkout, &api.AgentDevTest{AllowTools: c.AllowTools}
 	run, err := runner.start(ctx, req)
 	if err != nil {
 		return failed(err)

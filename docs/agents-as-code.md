@@ -40,6 +40,34 @@ version until the new release has all traffic.
 If the repository has only agents, and no app to serve, add
 `agents_only: true`. Nothing is built, and the app has no URL.
 
+## Choose what an agent can reach
+
+```yaml
+    tools: { web_search: allow, gregale_browse: allow }
+    web_search:
+      provider: tavily
+      integration: search-tavily      # holds the search key; its name starts so
+    connections:
+      - name: billing                 # your own MCP server
+        integration: billing-mcp
+        path: /mcp
+        tools:
+          - { name: lookup, read_only: true }
+          - { name: refund }          # not read-only: each call waits for approval
+      - name: tasks                   # a provider your customers sign in to
+        provider: linear
+        tools: [{ name: save_issue }]
+    sensitive: [billing__lookup]
+    taint_mode: deny                  # refuse, not ask, after untrusted input
+    record_content: true              # keep prompts and answers in the timeline
+    keep_workspace: true              # keep the files, so a run can continue
+```
+
+The agent sees only the connection tools you list. An integration is named, not
+given by ID, and the deploy stops if the account has none or two of that name.
+One for web search must be called `search-<provider>`, or start with
+`search-<provider>-`.
+
 ## Try an agent before you deploy
 
 ```sh
@@ -110,6 +138,24 @@ Start a comment on an open pull request with the agent's name:
 
 An endpoint that starts an agent no longer delivers its events to the app.
 
+### When a scheduled agent stops working
+
+Gregale emails the account's verified address when a scheduled agent first
+fails or misses a time, and again when it works. You do not have to set anything
+up. The failures in between send nothing, and an agent sends at most one "it
+stopped" email every 6 hours.
+
+Only runs that a schedule started decide this. A run you cancel is not a
+failure, but its time counts as missed when no later run succeeds. The email
+names the schedule, the reason and the last success. It never contains a run's
+input or output. Times while the account was suspended do not count as missed.
+
+For an organization's app the email goes to the member who created the app, and
+to the organization's owners and admins once that member has left it.
+
+To be told about runs that something else started, or on Slack or PagerDuty,
+create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).
+
 ## Test a new version before it goes live
 
 ```yaml
@@ -126,13 +172,86 @@ and the live version stays. Use `advisory: true` to report a failure without
 blocking the release.
 
 A test run makes no deliveries. It can use tools that change something only if
-the case lists them in `allow_tools`. Each case is a real run that you pay for,
+the case lists them in `allow_tools`, a connection's tool as
+`<connection>__<tool>`. Each case is a real run that you pay for,
 and it runs once per version.
 
 ```sh
 gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
+
+A case can start from a commit: `checkout: acme/shop@<full commit SHA>`.
+
+### Save a run as a test case
+
+```sh
+gregale agent capture pr-triage --run <run-id> --case missing-tests \
+  --expect /verdict=needs_work
+```
+
+This writes the run's inputs to `agents/tests/pr-triage-missing-tests.json` and
+adds the case to `gregale.yaml`, with the run's checkout. The inputs are real
+data, so read the file before you commit it. A run that had its own prompt, an
+agent context, a pull request or issue, or continued another run cannot be
+saved, nor can a dev run without a checkout.
+
+## Compare a new version with past runs
+
+```sh
+gregale agent replay pr-triage             # the last 3 finished runs
+gregale agent replay pr-triage --last 10   # up to 20
+gregale agent replay pr-triage --run <run-id>
+```
+
+Each past run starts again with your local version, from the same prompt, inputs,
+checkout, and pull request or issue. The command shows how the state, time, model spend and
+`result.json` changed. It fails if a run that had succeeded no longer does. A
+changed result is not a failure, because a model does not answer the same way
+twice; use a test case for what must hold.
+
+Each replay is a real run that you pay for. It makes no deliveries, and can use
+tools that change something only if you add `--allow-tool <tool>`. Web pages,
+databases and connections answer with what they hold now, not at the time of
+the past run. Dev runs and runs that continued another cannot be replayed.
+
+## Roll out a new version gradually
+
+```yaml
+    rollout:
+      share: 20                 # percent of runs the new version takes
+      runs: 10                  # finished runs before it takes all, 5 to 100
+      max_spend_increase: 50    # optional: percent more model spend per run
+```
+
+Without `rollout`, a new version takes all runs when the app's release has all
+traffic. With it, the version takes its share first, starting with the next
+run, and the version before it takes the rest.
+
+The agent goes back to the old version when at least two runs of the new one
+failed, and a larger part of them than of the old version's last 50. With
+`max_spend_increase`, it also goes back when a run of the new version costs
+that much more on average, once both versions have 5 finished runs. You get an
+email. The app's release stays live.
+
+```sh
+gregale agent rollout get pr-triage        # compare both versions
+gregale agent rollout promote pr-triage    # all runs to the new version now
+gregale agent rollout rollback pr-triage   # all runs to the old version
+```
+
+- A version that went back stays back until you change the agent, or promote it.
+- Rolling back the app gives the old version all runs at once.
+- Triggers and their inputs are those of the new release from the start.
+- A run that names a version gets that version, and does not count for the
+  comparison. Nor does a run that continues another, or one of another
+  environment. Of a conversation, only the first turn counts.
+- If one version cannot take a run, for example because its timeout is over your
+  plan's limit, the other version gets it.
+- A run that failed for a reason outside the agent, such as a lost VM, does not
+  count.
+- An agent's first version, and a version that took all runs before, take all
+  runs at once.
 
 ## Check the result
 

@@ -192,6 +192,7 @@ type AgentConversation struct {
 	LastMessageAt          pgtype.Timestamptz
 	ExpiresAt              pgtype.Timestamptz
 	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
 }
 
 type AgentConversationDraft struct {
@@ -835,6 +836,27 @@ type AgentResourceLock struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+type AgentRollout struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AgentID          pgtype.UUID
+	FromVersion      pgtype.Int4
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     pgtype.Int4
+	RunsWanted       pgtype.Int4
+	MaxSpendIncrease pgtype.Int4
+	RunsAdmitted     int64
+	RunsNew          int64
+	Evidence         []byte
+	NextCheckAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	NoticeAt         pgtype.Timestamptz
+	NoticeAttempts   int32
+}
+
 type AgentRun struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -881,6 +903,7 @@ type AgentRun struct {
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
 	RequestedAiBudgetMillicents pgtype.Int8
+	VersionFixed                bool
 	OfferRevision               pgtype.Int4
 	CustomerStarted             bool
 }
@@ -1134,6 +1157,7 @@ type AgentVersion struct {
 	Triggers              []byte
 	Tests                 []byte
 	ResultSchema          []byte
+	Rollout               []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -1551,6 +1575,7 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	Sealed        bool
 }
 
 type SandboxCachePolicy struct {
@@ -1631,6 +1656,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -2037,6 +2064,8 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	Browser                     bool
 	Record                      bool
+	RecordRecipient             pgtype.Text
+	RecordKeySealed             []byte
 	TaskKind                    pgtype.Text
 	TaskUrl                     pgtype.Text
 	TaskMaxChars                pgtype.Int4
@@ -2052,6 +2081,7 @@ type SandboxSession struct {
 	CheckpointDiskOnly          bool
 	CheckpointDiskOnlyBooted    bool
 	PauseRequestedAt            pgtype.Timestamptz
+	PauseDiskOnly               bool
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz
 	Durability                  pgtype.Text
@@ -2129,6 +2159,7 @@ type SandboxSessionCapture struct {
 	CheckedAt         pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	DiskOnly          bool
 }
 
 type SandboxSessionDomain struct {
