@@ -183,7 +183,7 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 }
 
 // heldByPlan reports whether session id never started because the account's
-// other sessions fill its plan's concurrency: agentd leaves it queued. It
+// other sessions fill its plan's concurrency or memory: agentd leaves it queued. It
 // only classifies a failure in the metrics, so a failed read is false.
 func (h *Handler) heldByPlan(ctx context.Context, store ToolStore, accountID, id string) bool {
 	if id == "" {
@@ -193,7 +193,7 @@ func (h *Handler) heldByPlan(ctx context.Context, store ToolStore, accountID, id
 	if err != nil || sb.State != agentstore.SandboxQueued {
 		return false
 	}
-	full, err := store.SandboxConcurrencyFull(ctx, accountID)
+	full, err := store.SandboxCapacityFull(ctx, accountID, sb.RAMMB)
 	return err == nil && full
 }
 
