@@ -17,7 +17,8 @@ type TransferOptions struct {
 	// (default Dir).
 	Dir, ToDir string
 	// OnConflict decides a path changed in both: TransferFail (default,
-	// nothing changes), TransferFrom or TransferTo.
+	// nothing changes), TransferFrom or TransferTo. What merges is merged
+	// first, unless NoMerge is set.
 	OnConflict string
 	// Only takes just these paths; Selected.Version is a TransferChange's.
 	Only []Selected

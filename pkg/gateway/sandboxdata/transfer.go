@@ -28,8 +28,14 @@ const (
 	// transferTimeout ends before api.SandboxDataTimeout, so the caller gets
 	// an answer.
 	transferTimeout = 80 * time.Second
-	// transfersAtOnce bounds the manifests a gateway holds.
-	transfersAtOnce = 4
+	// transfersAtOnce bounds what transfers hold in the gateway's memory:
+	// both manifests and the merged texts. One account runs one of them.
+	transfersAtOnce = 2
+	// transferWait is how long a transfer waits for its turn, and
+	// transfersWaiting how many do, of all accounts and of one.
+	transferWait           = 20 * time.Second
+	transfersWaiting       = 12
+	accountTransferWaiting = 3
 	// transferListed bounds each path list of an answer.
 	transferListed = 1000
 )
@@ -56,20 +62,20 @@ func (h *Handler) fileTransfer(w http.ResponseWriter, r *http.Request) {
 			"from names no session of this account that its token reaches"))
 		return
 	}
-	if !h.transfers.take() {
+	ctx, cancel := context.WithTimeout(r.Context(), transferTimeout)
+	defer cancel()
+	if !h.transfers.take(ctx, c.AccountID, transferWait) {
 		w.Header().Set("Retry-After", "2")
-		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Busy", "too many transfers are running here; retry"))
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Busy", "other transfers are running; retry, or make an account's transfers one after the other"))
 		return
 	}
-	defer h.transfers.release()
+	defer h.transfers.release(c.AccountID)
 
 	calls := &localCalls{routes: h.routes, log: h.Log, fresh: map[string]http.Header{}}
 	client := api.NewClient("http://sandbox.internal", "").WrapTransport(func(http.RoundTripper) http.RoundTripper { return calls })
 	client.SetCompletionCache(nil)
 	o.From.Token, o.To.SandboxID = body.From.Token, c.SandboxID
 	o.To.Token = callStateFrom(r.Context()).token
-	ctx, cancel := context.WithTimeout(r.Context(), transferTimeout)
-	defer cancel()
 	res, err := sandboxtransfer.Run(ctx, client, o)
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	cancel()
@@ -137,25 +143,65 @@ func (h *Handler) transferProblem(ctx context.Context, err error, timedOut bool)
 	return api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Transfer failed", "the files could not be transferred; retry")
 }
 
-// transferSlots counts the running transfers.
+// transferSlots are the running transfers, by account, and those that wait.
 type transferSlots struct {
-	mu sync.Mutex
-	n  int
+	mu      sync.Mutex
+	running map[string]bool
+	waiting map[string]int
+	queued  int
+	// changed closes when a transfer ends.
+	changed chan struct{}
 }
 
-func (s *transferSlots) take() bool {
+// take waits up to wait for account's turn. It answers false when that does
+// not come, or too many wait already.
+func (s *transferSlots) take(ctx context.Context, account string, wait time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.n >= transfersAtOnce {
-		return false
+	if s.running == nil {
+		s.running, s.waiting, s.changed = map[string]bool{}, map[string]int{}, make(chan struct{})
 	}
-	s.n++
+	free := func() bool { return !s.running[account] && len(s.running) < transfersAtOnce }
+	if !free() {
+		if s.queued >= transfersWaiting || s.waiting[account] >= accountTransferWaiting {
+			return false
+		}
+		s.queued++
+		s.waiting[account]++
+		defer func() {
+			s.queued--
+			if s.waiting[account]--; s.waiting[account] == 0 {
+				delete(s.waiting, account)
+			}
+		}()
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		for !free() {
+			changed := s.changed
+			s.mu.Unlock()
+			over := false
+			select {
+			case <-changed:
+			case <-timer.C:
+				over = true
+			case <-ctx.Done():
+				over = true
+			}
+			s.mu.Lock()
+			if over {
+				return false
+			}
+		}
+	}
+	s.running[account] = true
 	return true
 }
 
-func (s *transferSlots) release() {
+func (s *transferSlots) release(account string) {
 	s.mu.Lock()
-	s.n--
+	delete(s.running, account)
+	close(s.changed)
+	s.changed = make(chan struct{})
 	s.mu.Unlock()
 }
 

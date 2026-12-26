@@ -13,7 +13,7 @@ export type TransferOpts = {
   dir?: string;
   /** The directory to change in the target; dir by default. */
   toDir?: string;
-  /** A path changed in both: fail (default: nothing changes), from (take this sandbox's) or to (keep the target's). */
+  /** A path changed in both: fail (default: nothing changes), from (take this sandbox's) or to (keep the target's). What merges is merged first, unless merge is false. */
   onConflict?: 'fail' | 'from' | 'to';
   /** Take only these files or directories; with the version a dry run answered, throw if the file changed since. */
   only?: (string | Selected)[];

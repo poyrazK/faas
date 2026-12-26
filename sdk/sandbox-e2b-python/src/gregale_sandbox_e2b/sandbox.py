@@ -794,7 +794,8 @@ class Sandbox:
         last had the same files are written or deleted, in to_dir (default
         dir). A path changed in both is a conflict: on_conflict fail (default)
         reports it in the result and changes nothing, from takes this
-        sandbox's, to keeps the target's. only, allow_deletes, merge and
+        sandbox's, to keeps the target's; what merges is merged first unless
+        merge is False. only, allow_deletes, merge and
         dry_run are as sync has them.
         """
         # An AsyncSandbox holds the synchronous one that has the connection.

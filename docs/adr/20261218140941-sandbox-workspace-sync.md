@@ -634,7 +634,9 @@ file.
   database for it and keeps no file; the target's fresh token, if it resumed,
   is on the answer.
 - **Bounds.** 50,000 files a side and 256 MiB sent, as an MCP call; 80
-  seconds, under the client's 90; four at once in a gateway, then 503 with
+  seconds, under the client's 90. A gateway runs two at once, since it holds
+  both file lists and the merged texts in memory, and one per account. The
+  next ones wait up to 20 seconds for a turn, then get 503 with
   `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
 - The CLI and MCP tools keep running the transfer themselves: the CLI has
   larger limits, and both work with gateways from before this route.
