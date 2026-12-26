@@ -32,6 +32,9 @@ func TestSandboxJobTriggers(t *testing.T) {
 		sandboxJobsJourney: sandboxJobsJourney{tg: tg, key: tg.slug("sbxtrg")},
 		repo:               repo, branch: "e2ej-trigger-" + tg.runID,
 	}
+	// The first three steps share this branch, so the whole journey owns it.
+	j.base = strings.TrimSpace(gh(t, "api", "repos/"+j.repo+"/git/ref/heads/main", "--jq", ".object.sha"))
+	j.createBranch(t, j.branch)
 	s := newStory(t)
 	if !s.step("push", j.push) {
 		return
@@ -51,8 +54,6 @@ type sandboxJobTriggersJourney struct {
 // push starts every run but the pull request's: one commit on a new branch
 // that the push, matrix and schedule triggers all name.
 func (j *sandboxJobTriggersJourney) push(t *testing.T) {
-	j.base = strings.TrimSpace(gh(t, "api", "repos/"+j.repo+"/git/ref/heads/main", "--jq", ".object.sha"))
-	j.createBranch(t, j.branch)
 	j.setDefinition(t, j.key+"-push", "test", "-f", "version.txt")
 	j.installationID = num(j.setTrigger(t, j.key+"-push", "--no-pull-requests", "--push", j.branch), "installation_id")
 	j.head = ghPutFile(t, j.repo, j.branch, "version.txt", "trigger-1\n", "e2e journeys sandbox triggers "+j.tg.runID)
