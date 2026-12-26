@@ -168,4 +168,14 @@ Warm snapshots are per node, and placement did not look at them: a session went 
 2. **It stays a bias.** A node without room is never chosen for it, and a holder yields to a peer with more than twice its CPU headroom. The session then cold-boots on the peer, which captures the shape when it ends cleanly, so a busy shape still spreads.
 3. **Unchanged:** sessions with volumes, pinned template builds and resumes, which take no warm snapshot. A static egress pin still limits the nodes first.
 
-A template's first session on a node, and every one until a cold session there ends, still cold-boots.
+A template's first session on a node, and every one until a cold session there ends, still cold-boots. Amendment 7 shortens that.
+
+## Amendment 7 (2026-12-26): a shape is captured once its first session has booted
+
+A cold session's shape was captured when the session ended cleanly, so every session of a template that started while the first one ran, however long that was, cold-booted too.
+
+1. **schedd captures the shape as soon as the cold session has booted,** in a second VM under a reservation of its own on the same node. The boot is what proves the shape boots; the capture VM still runs no session data and no template command.
+2. **Only with room to spare.** It takes the prewarm's gate (`SandboxPrewarmMaxResidencyPct`). On a fuller node nothing starts, and the session's end captures the shape as before.
+3. **One capture for one session.** A session whose boot started a capture starts none at its end. One that was offered a snapshot that did not restore leaves the capture to its end, after that snapshot is dropped.
+
+The cost is a second VM of the session's size on the node while the capture runs, next to the customer's session. The first session of a template on a node, and those that start before its capture lands, still cold-boot.
