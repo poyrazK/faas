@@ -153,6 +153,7 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	checkDbNodeQuery(t, h, key, orders.ID)
 	checkDbNodeRestoreDrill(t, h, key, orders.ID, wantPoint)
 	checkDbNodeWakeWithApp(t, h, pool, key, orders.ID, vmID, app.ID)
+	checkDbNodeChanges(t, h, key, fleet, app.Slug, orders.ID, url, migrationURL, proxyAddr)
 
 	// A database with bindings refuses deletion; the bindings go first.
 	for _, id := range []string{restoreBinding, migrationBinding, runtimeBinding} {

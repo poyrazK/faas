@@ -175,6 +175,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s IN SCHEMA %[3]s GRANT USAGE, SELECT ON S
 END $gregale$;
 `, role, dataAPISchema)
 	}
+	if access.Privileges() == managedpostgres.CredentialReadOnly || access.Privileges() == managedpostgres.CredentialReadWrite {
+		b.WriteString(revokeCaptureTablesSQL(role))
+	}
 	if access != managedpostgres.CredentialMigration {
 		fmt.Fprintf(&b, `DO $gregale$ BEGIN
   IF has_database_privilege('%[1]s', '%[2]s', 'CREATE') OR has_database_privilege('%[1]s', '%[2]s', 'TEMPORARY')

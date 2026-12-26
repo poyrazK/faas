@@ -2636,10 +2636,29 @@ are left alone, and schedd refuses one that has used its compute quota. An
 unneeded start costs one idle timeout of compute, as on Neon, and the setting
 stays off by default.
 
-Still not offered on native:
+## Amendment: workers on table changes (2026-12-26)
 
-- **Live queries and data pipelines** need logical replication, which
-  database VMs do not enable (`wal_level`) and pgproxyd does not carry.
-- **Workers on table changes** (ADR-20261112140000) capture with triggers, so
-  they do not need it. They wait only for a native `WithPipelineSQL`, which
-  must not also open data pipelines: both use the same capability today.
+`postgres_changes` (ADR-20261112140000) works on native databases. Capture is
+triggers and an outbox, so it needs no logical replication. It did use
+`WithPipelineSQL`, which also admits data pipelines, and those do need it. The
+driver therefore implements the separate `ChangeCaptureProvider`, and data
+pipelines stay refused.
+
+- **Installing.** The driver issues a migration login for the install and
+  revokes it afterwards. Everything belongs to the schema owner, as on Neon.
+- **The relay's login.** No SQL session may create roles here, so schedd's
+  admin batch creates and drops it, and pgproxyd gets its verifier. The batch
+  accepts only `gregale_changes_<source>` names. The login is made outside the
+  install's transaction, so a failed install drops it again. It may hold four
+  connections and reaches only the outbox.
+- **The outbox stays private.** Every read-only and read-write login is
+  granted all tables in `public`. A login issued after an install would have
+  been able to read, forge and delete change events. The credential batch now
+  takes the capture tables back before it commits.
+
+Polling keeps a database awake as on Neon: `poll_interval` must exceed the
+idle timeout for it to park.
+
+Still not offered on native: **live queries and data pipelines**. They need
+logical replication, which database VMs do not enable (`wal_level`) and
+pgproxyd does not carry.
