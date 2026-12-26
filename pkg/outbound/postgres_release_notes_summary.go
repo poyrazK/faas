@@ -12,13 +12,20 @@ import (
 
 var _ ReleaseNoteSummaryStore = (*PostgresBackend)(nil)
 
-// ClaimReleaseNoteSummary gives up on summaries no worker finished in time,
-// so one that keeps crashing its worker does not loop, then leases the oldest.
+// ClaimReleaseNoteSummary leases the oldest waiting summary. claimed_until is
+// empty until the first claim, so a summary is given up only after it was
+// tried and its lease ended (one that keeps crashing its worker must not
+// loop), or after a long wait in which no worker took it. The latter does not
+// count against the account's daily limit.
 func (b *PostgresBackend) ClaimReleaseNoteSummary(ctx context.Context) (ReleaseNoteSummaryJob, bool, error) {
 	if _, err := b.pool.Exec(ctx, `
 		UPDATE release_note_summaries
-		   SET status = 'failed', error_code = 'release_notes_summary_expired', facts = '', claimed_until = NULL, finished_at = now()
-		 WHERE status = 'writing' AND created_at < now() - make_interval(mins => $1::int)`, api.ReleaseNotesSummaryExpiryMinutes); err != nil {
+		   SET status = 'failed', facts = '', finished_at = now(), claimed_until = NULL,
+		       error_code = CASE WHEN claimed_until IS NULL THEN $3 ELSE 'release_notes_summary_expired' END
+		 WHERE status = 'writing'
+		   AND (claimed_until < now() AND created_at < now() - make_interval(mins => $1::int)
+		     OR claimed_until IS NULL AND created_at < now() - make_interval(mins => $2::int))`,
+		api.ReleaseNotesSummaryExpiryMinutes, api.ReleaseNotesSummaryQueueMinutes, api.ReleaseNotesSummaryNotStarted); err != nil {
 		return ReleaseNoteSummaryJob{}, false, err
 	}
 	var id, accountID, integrationID uuid.UUID

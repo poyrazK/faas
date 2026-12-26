@@ -182,3 +182,7 @@ func markdownAuthor(author string) string {
 	}
 	return " by " + markdownText.Replace(author)
 }
+
+// ReleaseNotesSummaryNotStarted is the error code of a summary that no worker
+// took in time. It does not count against the daily limit.
+const ReleaseNotesSummaryNotStarted = "release_notes_summary_not_started"

@@ -46,6 +46,7 @@ happens only when you ask, and needs permission to deploy.
   one-line list of changes. It gets no code, variable names, secrets or author
   names.
 - **Limits:** 5, 20, 100 or 500 summaries a day on Free, Hobby, Pro or Scale.
+  A summary that could not be started within an hour fails and does not count.
 
 The summary is kept with the release. `--regenerate` writes a new one. It is
 written by AI, so read it before you publish it.

@@ -8,8 +8,10 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: CountReleaseNoteSummariesSince :one
+-- A summary no worker started cost nothing and does not count.
 SELECT count(*) FROM release_note_summaries
-WHERE account_id = sqlc.arg(account_id) AND created_at >= sqlc.arg(since)::timestamptz;
+WHERE account_id = sqlc.arg(account_id) AND created_at >= sqlc.arg(since)::timestamptz
+  AND error_code <> 'release_notes_summary_not_started';
 
 -- name: InsertReleaseNoteSummary :one
 INSERT INTO release_note_summaries (account_id, deployment_id, baseline_id, integration_id, model, facts)

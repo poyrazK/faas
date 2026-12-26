@@ -15174,12 +15174,15 @@ const (
 	ReleaseNotesCompareTimeoutSecs   = 10
 	ReleaseNotesSummaryInputMaxBytes = 24 << 10
 	// The AI summary: its size, the model's output cap, the call's timeout,
-	// the worker's lease and when an unfinished summary is given up.
+	// the workers and their lease, how long after its request a summary may be
+	// tried again, and how long one may wait for its first try.
 	ReleaseNotesSummaryMaxBytes        = 4 << 10
 	ReleaseNotesSummaryOutputMaxTokens = 2048
 	ReleaseNotesSummaryCallTimeoutSecs = 60
 	ReleaseNotesSummaryLeaseSecs       = 120
 	ReleaseNotesSummaryExpiryMinutes   = 15
+	ReleaseNotesSummaryQueueMinutes    = 60
+	ReleaseNotesSummaryWorkers         = 4
 	// Replay evaluations (ADR-20261218233807 §7.1): turns replayed per
 	// evaluation, evaluations an account may start per day, and how long
 	// finished ones are kept. Calls follow the route evaluation's timeout

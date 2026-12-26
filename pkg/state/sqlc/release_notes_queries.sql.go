@@ -14,6 +14,7 @@ import (
 const countReleaseNoteSummariesSince = `-- name: CountReleaseNoteSummariesSince :one
 SELECT count(*) FROM release_note_summaries
 WHERE account_id = $1 AND created_at >= $2::timestamptz
+  AND error_code <> 'release_notes_summary_not_started'
 `
 
 type CountReleaseNoteSummariesSinceParams struct {
@@ -21,6 +22,7 @@ type CountReleaseNoteSummariesSinceParams struct {
 	Since     pgtype.Timestamptz
 }
 
+// A summary no worker started cost nothing and does not count.
 func (q *Queries) CountReleaseNoteSummariesSince(ctx context.Context, db DBTX, arg CountReleaseNoteSummariesSinceParams) (int64, error) {
 	row := db.QueryRow(ctx, countReleaseNoteSummariesSince, arg.AccountID, arg.Since)
 	var count int64

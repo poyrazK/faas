@@ -381,7 +381,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	go draftWorker.Run(ctx)
 	// ADR-20261225190000: AI summaries of a release's commits.
 	summaryWorker := &outbound.ReleaseNoteSummaryWorker{Store: backend, Handler: handler, Log: log}
-	go summaryWorker.Run(ctx)
+	for range api.ReleaseNotesSummaryWorkers {
+		go summaryWorker.Run(ctx)
+	}
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)
