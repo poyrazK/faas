@@ -1145,6 +1145,7 @@ var routeExclude = map[string]bool{
 
 	// Sandbox workflows remain under the internal agents capability.
 	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"POST /v1/sandboxes/{id}/folders":                              true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
 	"GET /v1/sandbox-job-definitions":                              true,

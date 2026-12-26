@@ -397,6 +397,8 @@ await desktop.kill();
 
 Upload a tar.gz of an existing workspace with `POST /v1/sandboxes/{id}/workspace:hydrate`, or `hydrateWorkspace` in either client. To keep a workspace between sessions, persist it (`workspace:persist`, `createSnapshot()` or `persistSnapshot()`) and create the next session with its `snapshot_id`.
 
+To save one folder and place it in other sessions, see [Share a folder between sandbox sessions](sandbox-folders.md).
+
 ## Start from your own image
 
 Create a session with `image` in place of `preset` to boot any OCI image as the session's root filesystem:

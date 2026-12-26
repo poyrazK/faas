@@ -142,6 +142,7 @@
     {"path": "sandbox-beta", "source": "docs/sandbox-beta.md"},
     {"path": "sandbox-agent-frameworks", "source": "docs/sandbox-agent-frameworks.md"},
     {"path": "sandbox-checkpoints-volumes", "source": "docs/sandbox-checkpoints-volumes.md"},
+    {"path": "sandbox-folders", "source": "docs/sandbox-folders.md"},
     {"path": "sandbox-tools", "source": "docs/sandbox-tools.md", "unpublished": "off until FAAS_SANDBOX_CHECKPOINTS and FAAS_SANDBOX_TOOLS (ADR-20261218142233); published when they turn on"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},
     {"path": "service-bindings-inventory", "source": "docs/service-bindings-inventory.md"},

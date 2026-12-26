@@ -4551,6 +4551,8 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090013 step 7: persisted workspaces.
 	mux.HandleFunc("POST /v1/sandbox-snapshots/source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).UploadSource))))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots/source/lookup", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).LookupSource))))))
+	// ADR-20261225190000: a snapshot unpacked into a running session.
+	mux.HandleFunc("POST /v1/sandboxes/{id}/folders", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).MountFolder))))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListSnapshots)))))
 	mux.HandleFunc("GET /v1/sandbox-snapshots/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetSnapshot)))))
 	mux.HandleFunc("POST /v1/sandbox-snapshots/{id}/archive-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateArchiveLink)))))

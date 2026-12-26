@@ -5272,6 +5272,12 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_directory_not_empty`
+
+The response's `title` and `detail` describe the failure.
+
+See [Share a folder between sandbox sessions](sandbox-folders.md).
+
 ### `sandbox_docker_unavailable`
 
 HTTP 409 Conflict · Docker unavailable

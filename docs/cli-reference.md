@@ -6467,6 +6467,44 @@ Examples:
 gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory
 ```
 
+#### sandbox session folder
+
+Save a workspace folder and mount copies of it in other sessions
+
+`gregale sandbox session folder <save|mount>`
+
+##### sandbox session folder save
+
+Save one workspace folder as a snapshot
+
+`gregale sandbox session folder save <id> <path>`
+
+Examples:
+
+```sh
+gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules
+```
+
+Prints the snapshot ID. Snapshots expire after the plan&#39;s retention and count toward its snapshot storage.
+
+##### sandbox session folder mount
+
+Unpack a saved folder into a running session
+
+`gregale sandbox session folder mount --to <PATH> <id> <snapshot-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <PATH>` | new or empty directory inside the sandbox workspace | required |
+
+Examples:
+
+```sh
+gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules
+```
+
+The session gets its own writable copy. Its changes never reach the snapshot or another session.
+
 #### sandbox session list
 
 List sandbox sessions, newest first

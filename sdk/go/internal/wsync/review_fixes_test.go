@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pullApply writes the remote entries at puts as a stream, as the sandbox
@@ -149,6 +150,10 @@ func TestIsSyncState(t *testing.T) {
 		StagingPrefix + "0B0E5BD2-6A43-4A43-9C5E-7F3B5A9D1C2E": false,
 		StagingPrefix + "0b0e5bd2x6a43-4a43-9c5e-7f3b5a9d1c2e": false,
 		"src": false,
+		FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"):          true,
+		"src/" + FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"): false, // unpacked at the workspace root only
+		".gregale-folder-notes":                                  false,
+		".gregale-folder-x-0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e": false,
 	} {
 		if got := IsSyncState(name); got != want {
 			t.Errorf("IsSyncState(%q) = %v, want %v", name, got, want)

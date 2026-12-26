@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestMatcherGitignoreGrammar(t *testing.T) {
@@ -40,6 +41,8 @@ func TestMatcherGitignoreGrammar(t *testing.T) {
 		{"sub/.git/config", false, true},
 		{StagingPrefix + "abc", true, true},
 		{"sub/" + StagingPrefix + "abc", true, false}, // only at the root
+		{FolderStageName(time.Unix(1766750000, 0), "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"), true, true},
+		{".gregale-folder-notes", true, false},
 		{"src/main.go", false, false},
 	} {
 		if got := m.Ignored(tc.path, tc.isDir); got != tc.want {
