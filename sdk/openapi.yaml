@@ -8465,6 +8465,88 @@ paths:
               schema: {$ref: '#/components/schemas/AccountRateLimitsResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/account/traces/{trace_id}/selected-apps:
+    get:
+      tags: [account]
+      operationId: getSelectedAppTrace
+      summary: Look up trace metadata for explicitly selected app IDs.
+      description: |
+        Requires one to five distinct canonical app IDs owned by the authenticated
+        account. Both request and invocation SQL queries filter account and selected
+        app IDs before ordering and limiting. No account-wide fallback, log reads,
+        spans, payloads, arbitrary headers or queue names. Request metadata is
+        oldest-first within plan telemetry retention; durable invocation lifecycle
+        history has an independent oldest-first bound and no request-window filter.
+        Returns per-source status and truncation, including empty or unavailable
+        sources. No pagination, automatic follow-up or causal-edge inference.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: trace_id
+          in: path
+          required: true
+          description: Exact nonzero W3C trace identifier.
+          schema: {type: string, pattern: '^[a-f0-9]{32}$'}
+        - name: app_id
+          in: query
+          required: true
+          style: form
+          explode: true
+          description: Explicit app IDs, repeated as app_id parameters. All must belong to the account; an empty selection never widens to the account.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 5
+            uniqueItems: true
+            items: {type: string, format: uuid}
+        - name: limit
+          in: query
+          description: Independent oldest-first row limit for each source, after app filtering. A one-row sentinel detects truncation.
+          schema: {type: integer, minimum: 1, maximum: 20, default: 10}
+      responses:
+        '200':
+          description: Selected-app metadata, including explicit per-source partial or empty results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SelectedTraceLookupResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/account/traces/{trace_id}:
+    get:
+      tags: [account]
+      operationId: getAccountTrace
+      summary: Look up one distributed trace across the account.
+      description: |
+        Returns retained request telemetry, bounded span evidence, and
+        durable invocation lifecycle rows linked by the platform trace id. Request
+        payloads and arbitrary invocation headers are never returned.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: trace_id
+          in: path
+          required: true
+          description: Canonical 32-character lowercase W3C trace identifier.
+          schema: {type: string, pattern: '^[a-f0-9]{32}$'}
+        - name: limit
+          in: query
+          required: false
+          description: Maximum durable invocation rows to include in the lookup.
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: Account-scoped trace correlation result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountTraceLookupResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/account/plan:
     patch:
       tags: [account]
@@ -8551,6 +8633,65 @@ paths:
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/account/slo:
+    get:
+      tags: [account]
+      operationId: getAccountSLO
+      summary: Account-wide SLO rollup.
+      description: |
+        Flat scalar SLO rollup for the authenticated account. The
+        same wire shape as the per-app endpoint without the
+        `app_id` / `app_slug` fields — the rollup is sum-based
+        across every app the account owns. `instance_hours` and
+        `gb_hours` are summed from `usage_minutes` over the
+        window; the per-app equivalent is the explicit
+        `/v1/apps/{slug}/slo` endpoint.
+
+        `window` is the same closed vocabulary as the per-app
+        endpoint: `1h` | `24h` (default) | `7d`. Auth chain:
+        `usage:read` scope + MFA. The SLO rollup is a Hobby+
+        observability surface; Free accounts receive 402.
+
+        On Prometheus failure the endpoint returns 200 with
+        zeroed fields and `source: "degraded: <reason>"`. When
+        Postgres is down but the PromQL pass succeeded, only
+        `instance_hours` / `gb_hours` are zeroed and `source` is
+        `"degraded: postgres unavailable"`.
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [1h, 24h, 7d]
+            default: 24h
+          description: Window for the account-wide SLO rollup. Default `24h`.
+      responses:
+        '200':
+          description: The account-wide SLO rollup.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountSLOResponse'
+              example:
+                window: "24h"
+                source: "prometheus"
+                as_of: "2026-08-07T15:30:00Z"
+                request_duration:
+                  p50_ms: 22.1
+                  p95_ms: 91.0
+                  p99_ms: 410.0
+                error_rate_pct: 0.55
+                cold_boot_rate_pct: 4.20
+                instance_hours: 12.0
+                gb_hours: 3.0
+                wake_queue_p95_ms: null
+                wake_queue_sample_status: unavailable
+                requests_total: 12000
+                throttled_total: 23
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanPerAppMetricsNotAllowed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/account/health:
     get:
@@ -12574,6 +12715,178 @@ paths:
               schema: {$ref: '#/components/schemas/TestNotificationChannelResponse'}
         '402': {$ref: '#/components/responses/PaymentRequired'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /v1/apps/{slug}/slos:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listSLOs
+      summary: List the app's customer-defined SLOs
+      description: "Returns every SLO defined on the app, name-ordered. Distinct from GET /v1/apps/{slug}/slo, which reports the fixed 99.5% availability panel."
+      tags: [apps]
+      responses:
+        '200':
+          description: The app's SLO definitions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SLOResponse'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: createSLO
+      summary: Define an SLO on the app
+      description: "Creates an availability or latency SLO with an objective between 90% and 99.99% over a rolling 7- or 30-day window. Latency thresholds are limited to the gateway histogram bucket bounds so attainment is exact. An app can hold at most 10 SLOs."
+      tags: [apps]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSLORequest'}
+      responses:
+        '201':
+          description: The SLO was created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SLOResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The app already has an SLO with this name.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: The app is at its SLO cap; the problem carries limit and observed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/slos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: "SLO identifier returned when the SLO was created."
+        schema: {type: string, format: uuid}
+    get:
+      operationId: getSLO
+      summary: Get one customer-defined SLO and its error budget
+      description: "Returns one SLO definition with its status: attainment and budget remaining over the window from hourly history, and live 1h/6h burn rates. An id belonging to another app returns 404."
+      tags: [apps]
+      responses:
+        '200':
+          description: The SLO definition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SLOResponse'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      operationId: deleteSLO
+      summary: Delete a customer-defined SLO
+      description: "Removes the SLO and frees a slot against the per-app cap."
+      tags: [apps]
+      responses:
+        '204':
+          description: The SLO was deleted.
+  /v1/apps/{slug}/synthetics:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listSyntheticChecks
+      summary: List the app's synthetic checks
+      description: "Returns every scheduled HTTP check defined on the app, name-ordered."
+      tags: [apps]
+      responses:
+        '200':
+          description: The app's synthetic checks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SyntheticCheckResponse'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: createSyntheticCheck
+      summary: Define a synthetic check on the app
+      description: "Schedules a GET or HEAD request to a path on the app's own hostname every 5, 15, or 60 minutes, through the public edge. A probe that wakes a parked app is billed like any request. An app can have at most 5 checks."
+      tags: [apps]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSyntheticCheckRequest'}
+      responses:
+        '201':
+          description: The check was created and will run within one interval.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyntheticCheckResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The app already has a synthetic check with this name.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: The app is at its synthetic check cap; the problem carries limit and observed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/synthetics/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: "Synthetic check identifier returned when the check was created."
+        schema: {type: string, format: uuid}
+    get:
+      operationId: getSyntheticCheck
+      summary: Get one synthetic check and its recent results
+      description: "Returns one check definition with 24-hour and 7-day uptime, 24-hour p95 latency, and the last 20 runs. An id belonging to another app returns 404."
+      tags: [apps]
+      responses:
+        '200':
+          description: The check definition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyntheticCheckResponse'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      operationId: updateSyntheticCheck
+      summary: Pause or resume a synthetic check
+      description: "Sets whether the check runs. To change its path, schedule or expectations, delete and recreate it."
+      tags: [apps]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSyntheticCheckRequest'}
+      responses:
+        '200':
+          description: The updated check.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyntheticCheckResponse'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      operationId: deleteSyntheticCheck
+      summary: Delete a synthetic check
+      description: "Removes the check and its run history."
+      tags: [apps]
+      responses:
+        '204':
+          description: The check was deleted.
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/pre-auth-observations:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -13744,6 +14057,77 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/slo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppSLO
+      summary: Per-app customer-facing SLO panel.
+      description: |
+        Closed-set windowed SLO panel for one app — the
+        customer-facing equivalent of AWS CloudWatch
+        per-function / GCP Cloud Run per-service. Distinct from
+        `GET /v1/apps/{slug}/metrics` which
+        is the 5m-window dashboard panel. The /slo surface is the
+        "yesterday's SLO" / "this week's SLO" summary, with the
+        customer-facing SLO signals co-located with the
+        billing-derivable `instance_hours` / `gb_hours` fields.
+
+        The `window` parameter is a closed vocabulary, a strict
+        subset of the /metrics range vocabulary:
+
+          `1h` | `24h` (default) | `7d`
+
+        `wake_queue_p95_ms` is null and `wake_queue_sample_status` is
+        `unavailable` while the wake-queue histogram lacks tenant labels. On
+        Prometheus failure the endpoint returns 200 with zeroed
+        fields and `source: "degraded: <reason>"`, matching the
+        public status page contract. When Postgres is down but
+        the PromQL pass succeeded, only `instance_hours` /
+        `gb_hours` are zeroed and `source` is
+        `"degraded: postgres unavailable"`.
+
+        This is a Hobby+ per-app observability surface. Free
+        accounts receive 402 before the app slug is resolved.
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [1h, 24h, 7d]
+            default: 24h
+          description: Window for the per-app SLO panel. Default `24h`.
+      responses:
+        '200':
+          description: The SLO panel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSLOResponse'
+              example:
+                app_id: "0123456789abcdef0123456789abcdef"
+                app_slug: "my-app"
+                window: "24h"
+                source: "prometheus"
+                as_of: "2026-08-07T15:30:00Z"
+                request_duration:
+                  p50_ms: 14.2
+                  p95_ms: 87.0
+                  p99_ms: 312.5
+                error_rate_pct: 0.41
+                cold_boot_rate_pct: 3.10
+                instance_hours: 0.0
+                gb_hours: 0.0
+                wake_queue_p95_ms: null
+                wake_queue_sample_status: unavailable
+                requests_total: 4321
+                throttled_total: 0
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanPerAppMetricsNotAllowed'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/issue-events/otlp/{signal}:
     post:
       operationId: ingestIssueOTLP
@@ -14905,6 +15289,381 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/requests:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppDebugRequests
+      summary: Per-app request telemetry.
+      description: |
+        Recent request telemetry rows for an app — status, latency_ms, route,
+        method, deployment_id, cold_boot, trace_id, received_at, and the
+        number of original requests represented by each collapsed row. Rows
+        are split by bounded latency bucket so aggregate percentiles retain
+        distribution signal; `latency_ms` is that bucket's inclusive upper
+        bound (and can therefore be slightly conservative).
+        The endpoint is plan-gated by
+        `DebugTelemetryEnabled` (Free off; Hobby/Pro/Scale on).
+        The window is clamped to `DebugTelemetryRetentionDays`
+        (Hobby 3d, Pro 7d, Scale 14d). When the clamp fires, the
+        effective `since` is returned in the response so the
+        dashboard can render a "you widened past the cap" tile. Results are
+        cursor-paginated in `(received_at DESC, id DESC)` order. The opaque
+        cursor pins the effective window, route, and every supplied filter, so callers can safely
+        walk pages while new telemetry arrives. `complete` is true only when
+        every retained row in that bounded window is present in the page.
+        Filters are applied before pagination and echoed in `filters` so an
+        incident link can be reproduced exactly.
+        Returns 200 with `requests: []` when no rows exist in the
+        window — never 404. Cross-account slug is 404 (IDOR-safe;
+        byte-identical to "no such app").
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+          description: "Inclusive start of a fixed window. Supply with until and without since."
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+          description: "Exclusive end of a fixed window, at or before now."
+        - name: method
+          in: query
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+          description: "Normalized HTTP method. With a method, route is matched as an exact telemetry label."
+        - name: min_status
+          in: query
+          schema: {type: integer, minimum: 100, maximum: 599}
+          description: "Inclusive minimum HTTP response status."
+        - name: since
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Duration or 'Nd' alias. Defaults to `24h`. Clamped to plan's `DebugTelemetryRetentionDays`."
+        - name: limit
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 1, maximum: 200, default: 20}
+          description: "Page size, default 20, max 200."
+        - name: exact_route
+          in: query
+          schema: {type: boolean, default: false}
+          description: Match only the supplied route label. Requires route.
+        - name: warm_only
+          in: query
+          schema: {type: boolean, default: false}
+          description: Use the rollout comparison cohort. Excludes cold starts, platform refusals, pinned traffic, and long-lived streams.
+        - name: route
+          in: query
+          required: false
+          schema: {type: [string, 'null'], maxLength: 256}
+          description: "Exact route-template filter."
+        - name: deployment_id
+          in: query
+          required: false
+          schema: {type: [string, 'null'], format: uuid}
+          description: "Exact deployment UUID filter."
+        - name: status
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 100, maximum: 599}
+          description: "Exact HTTP status filter."
+        - name: cold_boot
+          in: query
+          required: false
+          schema: {type: [boolean, 'null']}
+          description: "Filter cold-start requests when true, or warm requests when false."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: {type: [string, 'null'], maxLength: 64}
+          description: "Consumer UUID, or __anonymous__ for requests without a stable consumer identity."
+        - name: min_latency_ms
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 0, maximum: 86400001}
+          description: "Minimum inclusive latency bucket bound in milliseconds."
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: [string, 'null'], maxLength: 8192}
+          description: "Opaque next_cursor from a previous response. The cursor must be reused with the same app and filters."
+      responses:
+        '200':
+          description: Page of recent request telemetry rows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugTelemetryListResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/requests/export:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: exportAppDebugRequests
+      summary: Export retained request telemetry.
+      description: |
+        Downloads a bounded, metadata-only request-log artifact for the app.
+        The default format is newline-delimited JSON (`ndjson`); `csv` is
+        available for spreadsheet and support workflows. The export uses the
+        same plan retention boundary as the debugger list, never includes
+        request bodies, headers, source IPs, or raw span attributes, and is
+        capped at 10,000 rows. It takes the request list's filters.
+        `X-Faas-Request-Log-Window` and `X-Faas-Request-Log-Retention-Clamped`
+        describe the effective window applied to the artifact, and
+        `X-Faas-Request-Log-Truncated` says whether the row limit cut it short.
+        In CSV, a value that would start a spreadsheet formula is written
+        with a leading apostrophe.
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+          description: "Include exported rows at or after this instant. Supply both export bounds instead of since."
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+          description: "Only export rows received before this instant, which must be at or before now."
+        - name: method
+          in: query
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+          description: "Export this normalized HTTP method. A supplied route must match its full telemetry label."
+        - name: min_status
+          in: query
+          schema: {type: integer, minimum: 100, maximum: 599}
+          description: "Only export rows whose HTTP status meets or exceeds this value."
+        - name: since
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Lookback duration (for example `24h` or `3d`). Defaults to `24h` and is clamped to plan retention."
+        - name: exact_route
+          in: query
+          schema: {type: boolean, default: false}
+          description: Export only exact matches for the route label supplied in route.
+        - name: warm_only
+          in: query
+          schema: {type: boolean, default: false}
+          description: Export the rollout comparison cohort, excluding cold starts, platform refusals, pinned traffic, and long-lived streams.
+        - name: route
+          in: query
+          required: false
+          schema: {type: [string, 'null'], maxLength: 256}
+          description: "Filter the exported rows by exact route template."
+        - name: format
+          in: query
+          required: false
+          schema: {type: string, enum: [ndjson, csv], default: ndjson}
+          description: "Export encoding."
+        - name: limit
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 1, maximum: 10000, default: 10000}
+          description: "Maximum number of retained rows to export."
+        - name: deployment_id
+          in: query
+          required: false
+          schema: {type: [string, 'null'], format: uuid}
+          description: "Export only rows served by this deployment UUID."
+        - name: status
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 100, maximum: 599}
+          description: "Export only rows with this HTTP status."
+        - name: cold_boot
+          in: query
+          required: false
+          schema: {type: [boolean, 'null']}
+          description: "Export only cold-start rows when true, or only warm rows when false."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: {type: [string, 'null'], maxLength: 64}
+          description: "Export only one consumer's rows (UUID), or __anonymous__ for rows without a stable consumer identity."
+        - name: min_latency_ms
+          in: query
+          required: false
+          schema: {type: [integer, 'null'], minimum: 0, maximum: 86400001}
+          description: "Export only rows whose latency bucket bound is at least this many milliseconds."
+      responses:
+        '200':
+          description: Metadata-only request telemetry export.
+          content:
+            application/x-ndjson:
+              schema: {type: string, format: binary}
+            text/csv:
+              schema: {type: string, format: binary}
+          headers:
+            X-Faas-Request-Log-Window:
+              schema: {type: string}
+              description: Effective lookback window after retention clamping.
+            X-Faas-Request-Log-Retention-Clamped:
+              schema: {type: boolean}
+              description: Whether the requested window exceeded plan retention.
+            X-Faas-Request-Log-Truncated:
+              schema: {type: boolean}
+              description: Whether more rows matched than the row limit exported.
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/requests/route-recovery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugRouteRecovery
+      summary: Read observed request counts for an exact route.
+      description: |
+        By default, reads a five-minute window of passive request telemetry for
+        the selected app, environment, and currently serving deployments.
+        Extended windows require complete coverage and one release serving
+        at full traffic throughout the interval. Counts include the request
+        weight of retained rows and exclude platform refusals and
+        deployment-pinned traffic. Coverage reports whether the window can be
+        used. The optional example points to a retained 5xx. Failure samples
+        include up to five of the latest retained 5xx rows with weight one.
+        An optional comparison reads the full route windows before and after
+        the current release's recorded rollout within the past hour.
+        The latency signal can include an individual request at or above p95
+        from the same window, preferring HTTP 2xx.
+        It includes warm and cold-start request counts and the weighted p95
+        of each group when at least 100 requests were observed in that group.
+        With startup_group, it can also include an individual request closest
+        to that group's p95, regardless of the group's recovery verdict.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]}
+          description: Exact telemetry method.
+        - name: path
+          in: query
+          required: true
+          schema: {type: string, maxLength: 240}
+          description: Exact normalized telemetry path without a query, fragment, or wildcard.
+        - name: until
+          in: query
+          required: true
+          schema: {type: string, format: date-time}
+          description: Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+        - name: window_minutes
+          in: query
+          schema: {type: integer, minimum: 5, maximum: 30, multipleOf: 5}
+          description: Observation length in minutes. Omit for five minutes.
+        - name: compare_rollout
+          in: query
+          schema: {type: boolean, default: false}
+          description: Include observed rollout windows and any reason they cannot be compared.
+        - name: include_runtime
+          in: query
+          schema: {type: boolean, default: false}
+          description: Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
+        - name: compare_success
+          in: query
+          schema: {type: boolean, default: false}
+          description: Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
+        - name: signal
+          in: query
+          schema: {type: string, enum: [errors, latency], default: errors}
+          description: Select 5xx evidence or the exact route's count-weighted p95. Latency requires an unambiguous serving release and a window without telemetry gaps.
+        - name: startup_group
+          in: query
+          schema: {$ref: '#/components/schemas/DebugRouteStartupGroup'}
+          description: With signal=latency, select the startup group for the retained request nearest its p95.
+        - name: environment
+          in: query
+          schema: {type: string}
+          description: Registered environment slug. Omit for the default scope.
+      responses:
+        '200':
+          description: Route recovery observation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DebugRouteRecoveryEvidence'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/debug/requests/route-discovery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugRouteDiscovery
+      summary: Find serving routes with recurring 5xx or a latency regression.
+      description: |
+        Reads one closed five-minute window for the selected app, environment
+        and currently serving deployments. Counts use retained request weights
+        and exclude platform refusals and deployment-pinned traffic. Up to ten
+        findings are returned with confirmed failures first, ordered by 5xx
+        count. Sparse or unattributed traffic can make a finding inconclusive.
+        With signal=latency, returns the largest verified count-weighted p95
+        increase across comparable windows and a retained slow request when available.
+        A faster sample, when available, is an individual 2xx below the current
+        p95 with the same route, release, window, and cold-start status.
+        The matched windows include request counts and p95 by cold-start status
+        when enough requests were observed in a group.
+        A cold-start sample can identify one individual request with a recorded
+        wake from the same route, release, and current window.
+        Supply method and path with signal=latency to compare one route across
+        those windows, including when its p95 stayed within the baseline range.
+        Supply startup_group with signal=latency to select a slow sample at or
+        above the group's current p95 and a faster 2xx below it. With method
+        and path, the group applies to that route. Without them, routes rank by
+        the largest p95 increase in the group, with at least 100 group requests
+        in each window. Both overall and startup-group measurements are returned.
+        A verified startup-group regression can also include a retained
+        baseline request closest to that group's baseline p95.
+      parameters:
+        - name: until
+          in: query
+          required: true
+          schema: {type: string, format: date-time}
+          description: End of the discovery window at a minute boundary at least 30 seconds ago.
+        - name: environment
+          in: query
+          schema: {type: string}
+          description: Environment whose serving routes are ranked. Omit to rank the default scope.
+        - name: signal
+          in: query
+          schema: {type: string, enum: [errors, latency], default: errors}
+          description: Select recurring 5xx or compare p95 latency.
+        - name: startup_group
+          in: query
+          schema: {$ref: '#/components/schemas/DebugRouteStartupGroup'}
+          description: Use this startup group with signal=latency for request samples and route ranking. Supply method and path to compare an exact route.
+        - name: method
+          in: query
+          schema: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]}
+          description: Exact telemetry method. Supply with path and signal=latency.
+        - name: path
+          in: query
+          schema: {type: string, maxLength: 240}
+          description: Exact normalized telemetry path without a query, fragment, or wildcard. Supply with method and signal=latency.
+      responses:
+        '200':
+          description: Scoped route findings and evidence coverage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DebugRouteDiscovery'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/debug/coverage:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -14976,6 +15735,43 @@ paths:
         '402': {$ref: '#/components/responses/PaymentRequired'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/critical-paths:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugCriticalPaths
+      summary: Historical critical-path regressions.
+      description: |
+        Returns bounded canonical critical paths reconstructed from retained,
+        redacted span summaries. The result compares the newer and older
+        halves of the selected window to flag a path regression. Raw span
+        attributes, destinations, request bodies, and credentials are never
+        returned. Each path includes up to three representative request
+        identifiers (current slowest, baseline slowest, and an error sample
+        when available) plus the largest uncovered segment attribution. Span
+        evidence is sampled and the response marks row, path-cardinality, and
+        incomplete-parent coverage explicitly.
+        Plan-gated by `DebugTelemetryEnabled` and clamped to
+        `DebugTelemetryRetentionDays`.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Optional critical-path lookback; defaults to the recent 24-hour window and is bounded by plan retention."
+      responses:
+        '200':
+          description: Historical critical-path aggregates.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugCriticalPathHistoryResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/debug/running:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -15014,6 +15810,171 @@ paths:
         '402': {$ref: '#/components/responses/PaymentRequired'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugStatus
+      summary: Summarize an app's health, release, regressions, and recent failures.
+      description: |
+        One answer to "is this app healthy, and if not where do I look?": the
+        serving deployments' requests, server errors, and p95 over the window,
+        the canary rollout in flight or rolled back inside the window (with
+        its request evidence), open debugger regressions, the newest
+        server-error requests, and a verdict (`failing`, `rolled_back`,
+        `degraded`, `releasing`, `healthy`, or `idle`) with a one-line
+        headline. Plan-gated by `DebugTelemetryEnabled`; the window is clamped
+        to `DebugTelemetryRetentionDays`.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Optional lookback window (e.g. 30m, 1h, 24h); defaults to 1h and is clamped by plan retention."
+      responses:
+        '200':
+          description: The app's debug status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugStatusResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/rollout:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppDebugRollout
+      summary: Explain why a release was rolled back or is held.
+      description: |
+        Explains the app's newest canary rollout, or `deployment_id`, with
+        request evidence: the safe-release decision that rolled it back, holds
+        it, or advanced it; the candidate's routes compared with the stable
+        deployment over the decision window, worst first; example requests
+        that show the problem; and the candidate's open regressions. The
+        evidence is read from request telemetry at request time and is not
+        stored with the decision. `state` is `none` when no recent deployment
+        had a canary rollout. Plan-gated by `DebugTelemetryEnabled`; the
+        window is clamped to `DebugTelemetryRetentionDays`.
+      parameters:
+        - name: deployment_id
+          in: query
+          required: false
+          schema: {type: [string, 'null'], format: uuid}
+          description: "Deployment to explain; defaults to the newest of the app's recent deployments with a canary rollout."
+      responses:
+        '200':
+          description: The rollout explanation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugRolloutExplanation'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/requests/{req_id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: req_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+        description: "Public x-faas-request-id from the response, or the internal telemetry row UUID for compatibility."
+    get:
+      tags: [apps]
+      operationId: getAppDebugRequest
+      summary: Get one request telemetry record.
+      description: |
+        Resolves an exact public x-faas-request-id through the durable,
+        app-scoped request-ID journal, then enriches it from detailed request
+        telemetry when that sampled row exists. If only the identity mapping
+        remains, the response sets `evidence_status` to `request_id_only` and
+        includes the W3C `trace_id` separately when available. Internal
+        telemetry row UUIDs remain accepted for compatibility. The lookup is
+        scoped to the app resolved from `slug`, so an ID belonging to another
+        app is returned as not found. This direct lookup is not limited to the
+        first page of recent requests. Plan-gated by `DebugTelemetryEnabled`.
+      responses:
+        '200':
+          description: Request telemetry record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugTelemetryRequestItem'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/debug/requests/{req_id}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: req_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+        description: "Public x-faas-request-id whose evidence should be retrieved; internal telemetry row UUIDs remain accepted for compatibility."
+    get:
+      tags: [apps]
+      operationId: getAppDebugRequestEvidence
+      summary: Get request evidence and explanation.
+      description: |
+        Returns a deterministic request/wake timeline plus bounded,
+        redacted span evidence for one request and links it to a matching
+        active regression observation when one exists. Database statements are sanitized fingerprints; raw
+        attributes, status messages, request bodies, and headers are
+        never returned. The explanation is deterministic and suitable
+        as input to a future asynchronous synthesis layer. Plan-gated
+        by DebugTelemetryEnabled.
+      responses:
+        '200':
+          description: Request evidence and deterministic explanation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugRequestEvidenceResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/DebuggerRegressionUnavailable'}
+  /v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: req_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+        description: Public request ID or internal telemetry row UUID.
+    get:
+      tags: [apps, deployments]
+      operationId: getDebugAPISandboxScenarioDraft
+      summary: Draft an API sandbox scenario from a retained request.
+      description: Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.
+      responses:
+        '200':
+          description: Starting metadata for a private scenario draft.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APISandboxScenarioDraft'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '403':
+          description: The caller may not access the source app.
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Request evidence or scenario storage is unavailable.
   /v1/apps/{slug}/debug/regressions:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -15159,6 +16120,60 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/DebuggerRegressionUnavailable'}
+  /v1/apps/{slug}/debug/compare:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: compareAppDebugDeployments
+      summary: Per-route latency compare.
+      description: |
+        Compares two deployments' per-route latency distributions and returns
+        p50/p95/p99, represented request counts, 5xx counts, and slow counts for the same samples.
+        Request trace_breakdown with one exact route label to inspect a bounded
+        sample for database and outbound HTTP patterns on retained critical paths.
+        The default is a shared one-hour window.
+        Set an empty before_after object to compare the 30 minutes on each side
+        of a verified full traffic handoff. Set both before_after end timestamps
+        to select two manual windows of equal requested length. since overrides
+        the duration in either mode. until applies only to a shared window.
+        Use rollout_stage to list recorded traffic stages for the pair or to
+        compare both releases over the same complete minutes of one stage.
+        Rollout stage selection replaces since, until, and before_after.
+        Set windows to replay the exact effective intervals of a saved comparison.
+        A saved rollout also requires its recorded stage ID. The server validates
+        the original handoff or stage and returns a conflict if a saved interval
+        has fallen outside retention.
+        Returns the effective UTC bounds, with retention and settling flags
+        for each before/after window.
+        Invalid lookbacks, invalid/future until values, and windows wholly
+        outside current plan retention are rejected. Reads retained telemetry
+        without replaying requests or writing platform state. Plan-gated by
+        DebugTelemetryEnabled.
+      x-since: 2026-08
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebugCompareRequest'
+      responses:
+        '200':
+          description: Per-route compare stats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugCompareResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '409':
+          description: The recorded handoff is unavailable, target telemetry is still settling, or the saved window has expired.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/release-performance-snapshots:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -15245,6 +16260,83 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /v1/apps/{slug}/debug/requests/{req_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: req_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+        description: "Public x-faas-request-id to replay; internal telemetry row UUIDs remain accepted for compatibility."
+    post:
+      tags: [apps]
+      operationId: replayAppDebugRequest
+      summary: Replay a retained request through its mirror rule.
+      description: |
+        Reissues the retained request metadata through the enabled mirror
+        rule for the deployment that served it. Raw request bodies and
+        credentials are not retained, so the mirror receives an empty body
+        and platform-owned replay metadata only. The returned invocation ID
+        can be polled for the comparison result. Plan-gated by
+        DebugTelemetryEnabled; requires ScopesDeployWriteSurface.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebugReplayRequest'
+      x-since: 2026-08
+      responses:
+        '202':
+          description: Replay invocation queued for mirror execution.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugReplayResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: |
+            No enabled mirror rule targets the deployment that served the
+            retained request. Returns `debug_replay_unsupported`.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/otel/v1/traces:
+    post:
+      tags: [telemetry]
+      operationId: ingestOtlpSpans
+      summary: OTel spans writer.
+      description: |
+        Standard OTLP/HTTP endpoint for the OTel spans sidecar
+        protocol (POST ExportTraceServiceRequest). Auth via
+        Authorization: Bearer <api-key>. Plan-gated by
+        DebugTelemetryEnabled; rate-capped by
+        DebugTelemetryRequestsPerMinute; span-capped by
+        DebugTelemetrySpansPerTrace. Body shape is defined by
+        the OpenTelemetry proto — the spec documents the
+        endpoint metadata only. The SDK does not model this
+        route (routeExclude on sdk-coverage + spec_compliance);
+        OTel SDKs speak OTLP/HTTP directly. Supports application/json
+        (OTLP hexadecimal trace/span IDs) and application/x-protobuf,
+        optional gzip compression, empty exports, and multi-trace batches.
+        Responses use ExportTraceServiceResponse; per-trace ownership
+        rejection returns partialSuccess with rejectedSpans. Error bodies
+        use google.rpc.Status in the request encoding. Missing Content-Type
+        retains the legacy ordinary-protobuf JSON input decoder. Acceptance
+        stages an in-memory diagnostic summary; it is not durable raw-span storage.
+      x-since: 2026-08
+      responses:
+        '200':
+          description: Spans accepted (truncated summary staged in flush accumulator).
+        '400': {description: Invalid OTLP payload; google.rpc.Status in the request encoding.}
+        '401': {description: Missing or invalid bearer; google.rpc.Status in the request encoding.}
+        '402': {description: Telemetry is unavailable on the account plan; google.rpc.Status in the request encoding.}
+        '415': {description: Unsupported media type or content encoding.}
+        '429': {description: Request rate limit exceeded; google.rpc.Status with Retry-After.}
   /v1/apps/{slug}/deployment-aliases:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -17047,6 +18139,53 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/alert-rollbacks:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [alert_rules]
+      operationId: listAlertRollbacks
+      summary: List recent automatic canary rollbacks.
+      description: Read-only, bounded to the 32 most recently updated production alert rollback actions for this owned app. Alert fires pin the exact active canary and serving predecessor. Binding blockers retry fresh evidence after APID restarts; deployment changes fail without retargeting.
+      responses:
+        '200':
+          description: Recent alert rollback receipts, newest update first.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 32
+                items: {$ref: '#/components/schemas/AlertRollback'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/alert-rollbacks/{fire}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: fire
+        in: path
+        required: true
+        description: UUID of the production alert delivery that captured this rollback.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [alert_rules]
+      operationId: getAlertRollback
+      summary: Read one automatic canary rollback.
+      description: Read-only status for an immutable alert fire and deployment pair. Complete includes the audit committed with traffic restoration; blocked is pending recovery rather than completion. A failed target selection has no eligible pair and never selects one later.
+      responses:
+        '200':
+          description: Durable alert rollback receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlertRollback'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/rollbacks/{operation}:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -30407,6 +31546,58 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402': {$ref: '#/components/responses/AlertRuleInvalid'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  # Dashboard form-POST sibling of the debugger replay API. The page uses a
+  # named CSRF envelope and redirects back to the selected request so the
+  # browser can inspect the durable mirror invocation by id.
+  /dashboard/apps/{slug}/debug/requests/{req_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: req_id
+        in: path
+        required: true
+        description: Public x-faas-request-id, or the internal telemetry row UUID for compatibility.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      tags: [debugger]
+      operationId: dashboardReplayAppDebugRequest
+      security: [{cookieAuth: []}]
+      summary: Queue a debugger replay from the dashboard.
+      description: |
+        Accepts the server-rendered dashboard form payload and queues the
+        same metadata-only replay as POST /v1/apps/{slug}/debug/requests/{req_id}/replay.
+        The response redirects to the request detail with a replay_id query
+        parameter; request bodies, credentials, and customer headers are
+        never replayed.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                csrf_token: {type: string}
+                since: {type: string}
+                route: {type: string, maxLength: 256}
+              required: [csrf_token]
+      responses:
+        '303':
+          description: Redirect to the request detail and replay status.
+        '400':
+          description: Invalid dashboard CSRF token or form payload.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '402': {$ref: '#/components/responses/PaymentRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: No enabled mirror rule targets the serving deployment.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   # Issue #1233 / ADR-123 PR-C commit 2 — "Send test alert"
   # (test-fire the customer's instantiated preset against their
@@ -52570,6 +53761,20 @@ components:
             source_request_id:
               type: string
               description: Private retained request identifier from a Debugger draft for this app. Accepted on creation.
+    APISandboxScenarioDraft:
+      description: Safe scenario starting point derived from a retained request.
+      type: object
+      required: [deployment_id, source_request_id, expected_revision, method]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        source_request_id: {type: string, format: uuid}
+        expected_revision:
+          type: string
+          description: Current scenario revision or an empty string when the release has no saved scenario.
+        method: {type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE]}
+        route_template:
+          type: string
+          description: The matching declared route or stored OpenAPI path, when available. Replace placeholders with synthetic values before saving.
     APISandboxScenario:
       description: Saved scenario definition and revision metadata.
       allOf:
@@ -52733,6 +53938,71 @@ components:
           type: integer
           format: int64
           minimum: 0
+    SelectedTraceApp:
+      description: App identity pinned to an explicit selected-app trace lookup.
+      type: object
+      required: [id, slug]
+      properties:
+        id: {type: string, format: uuid}
+        slug: {type: string}
+    SelectedTraceRequest:
+      type: object
+      description: Retained metadata only; no spans, headers, payloads or infrastructure fields.
+      required: [app_id, id, route, method, status, latency_ms, count, cold_boot, received_at]
+      properties:
+        app_id: {type: string, format: uuid}
+        id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        route: {type: string}
+        method: {type: string}
+        status: {type: integer}
+        latency_ms: {type: integer}
+        count: {type: integer, minimum: 1}
+        cold_boot: {type: boolean}
+        received_at: {type: string, format: date-time}
+    SelectedTraceInvocation:
+      type: object
+      description: Durable lifecycle metadata only. started_at is the latest claim, not the first attempt; no headers, traceparent, queue name, payload or result.
+      required: [app_id, id, source, state, attempts, created_at]
+      properties:
+        app_id: {type: string, format: uuid}
+        id: {type: string, format: uuid}
+        source: {type: string}
+        state: {type: string}
+        attempts: {type: integer, minimum: 0}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+    SelectedTraceLookupResponse:
+      type: object
+      description: Independent selected-app source reads, not an atomic snapshot or a complete trace. Empty retained results do not establish health. Both unavailable sources still return an explicit partial response.
+      required: [selection, trace_id, apps, generated_at, limit, request_window_start, request_window_end, request_retention_days, requests, requests_status, requests_truncated, invocations, invocations_status, invocations_truncated, partial]
+      properties:
+        selection: {type: string, enum: [explicit_app_ids_v1]}
+        trace_id: {type: string}
+        apps:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/SelectedTraceApp'}
+        generated_at: {type: string, format: date-time}
+        limit: {type: integer, minimum: 1, maximum: 20}
+        request_window_start: {type: string, format: date-time}
+        request_window_end: {type: string, format: date-time}
+        request_retention_days: {type: integer, minimum: 1}
+        requests:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/SelectedTraceRequest'}
+        requests_status: {type: string, enum: [ok, unavailable]}
+        requests_truncated: {type: boolean}
+        invocations:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/SelectedTraceInvocation'}
+        invocations_status: {type: string, enum: [ok, unavailable]}
+        invocations_truncated: {type: boolean}
+        partial: {type: boolean}
     EventAcknowledgmentHistoryQuery:
       type: object
       description: Scope-bound page options selecting coalesced groups by first occurrence.
@@ -67927,6 +69197,191 @@ components:
       properties:
         delivered: {type: boolean, description: 'Whether the destination accepted the test.'}
         error: {type: string, description: 'Why delivery failed, when it did.'}
+    CreateSLORequest:
+      description: 'Defines a customer SLO on an app.'
+      type: object
+      required: [name, sli, objective_pct, window_days]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,62}$'
+          description: 'Unique per app; lowercase letters, digits, dashes and underscores.'
+          example: checkout-latency
+        sli:
+          type: string
+          enum: [availability, latency]
+          description: 'availability counts non-5xx responses among 2xx and 5xx; latency counts requests completing within latency_threshold_ms.'
+        latency_threshold_ms:
+          type: integer
+          enum: [5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000, 10000]
+          description: 'Required for the latency SLI and rejected otherwise; one of the gateway histogram bucket bounds.'
+        objective_pct:
+          type: number
+          format: double
+          minimum: 90
+          maximum: 99.99
+          description: 'Target share of good requests, as a percentage with at most two decimals.'
+          example: 99.9
+        window_days:
+          type: integer
+          enum: [7, 30]
+          description: 'Rolling window over which the error budget is measured.'
+    SLOResponse:
+      description: 'One customer-defined SLO.'
+      type: object
+      required: [id, name, sli, objective_pct, window_days, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, example: checkout-latency}
+        sli: {type: string, enum: [availability, latency]}
+        latency_threshold_ms:
+          type: integer
+          description: 'Threshold for a latency SLO; absent for availability.'
+        objective_pct: {type: number, format: double, example: 99.9}
+        window_days: {type: integer, enum: [7, 30]}
+        created_at: {type: string, format: date-time}
+        status:
+          $ref: '#/components/schemas/SLOStatus'
+    SLOStatus:
+      description: 'Error-budget position of one SLO, returned by GET /v1/apps/{slug}/slos/{id}.'
+      type: object
+      required: [window_start, hours_recorded, hours_expected, good, total, attainment_pct, budget_remaining_pct, burn_rate_1h, burn_rate_6h, source]
+      properties:
+        window_start:
+          type: string
+          format: date-time
+          description: 'Start of the rolling window: the later of window_days ago and the hour the SLO was created.'
+        hours_recorded:
+          type: integer
+          description: 'Completed hours the metering service has recorded in the window.'
+        hours_expected:
+          type: integer
+          description: 'Completed hours in the window; fewer recorded hours means history is still being backfilled or was lost.'
+        good: {type: integer, format: int64, description: 'Requests that met the SLI in the recorded hours.'}
+        total: {type: integer, format: int64, description: 'Requests the SLI counted in the recorded hours.'}
+        attainment_pct:
+          type: [number, 'null']
+          format: double
+          description: 'good / total as a percentage; null when the window had no requests.'
+        budget_remaining_pct:
+          type: [number, 'null']
+          format: double
+          description: 'Share of the error budget left: 100 when nothing failed, 0 when it is spent, negative once the objective is missed.'
+        burn_rate_1h:
+          type: [number, 'null']
+          format: double
+          description: 'Budget burn over the last hour, live from Prometheus: 1 spends exactly the budget over the window.'
+        burn_rate_6h:
+          type: [number, 'null']
+          format: double
+          description: 'Budget burn over the last six hours, live from Prometheus.'
+        source:
+          type: string
+          description: 'prometheus, or degraded: <reason> when budget history or burn rates are unavailable.'
+    CreateSyntheticCheckRequest:
+      description: 'Defines a scheduled HTTP check against the app.'
+      type: object
+      required: [name, path, interval_seconds]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,62}$'
+          description: 'Unique per app.'
+          example: health
+        method:
+          type: string
+          enum: [GET, HEAD]
+          default: GET
+          description: 'HTTP method of the probe.'
+        path:
+          type: string
+          maxLength: 512
+          pattern: '^/([^/\s\\][^\s\\]*)?$'
+          description: "Origin-relative path, query string allowed. The host is always the app's own default hostname."
+          example: /healthz
+        expected_status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: 'Exact status that counts as success; omit to accept any 2xx. Redirects are not followed.'
+        timeout_ms:
+          type: integer
+          minimum: 1000
+          maximum: 30000
+          default: 10000
+          description: 'Whole-request timeout, including any wake of a parked app.'
+        interval_seconds:
+          type: integer
+          enum: [300, 900, 3600]
+          description: 'How often the check runs. Five minutes is the floor so a check never keeps an app permanently awake.'
+    UpdateSyntheticCheckRequest:
+      description: 'Pauses or resumes a synthetic check.'
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean, description: 'false pauses the check; true resumes it.'}
+    SyntheticCheckResponse:
+      description: 'One synthetic check definition.'
+      type: object
+      required: [id, name, method, path, url, timeout_ms, interval_seconds, enabled, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, example: health}
+        method: {type: string, enum: [GET, HEAD]}
+        path: {type: string, example: /healthz}
+        url:
+          type: string
+          format: uri
+          description: 'The full URL each probe requests.'
+        expected_status:
+          type: integer
+          description: 'Exact expected status; absent means any 2xx.'
+        timeout_ms: {type: integer}
+        interval_seconds: {type: integer, enum: [300, 900, 3600]}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+        warning:
+          type: string
+          description: Why the check cannot pass as configured, e.g. the app's platform auth refuses the credential-less probe.
+        results:
+          $ref: '#/components/schemas/SyntheticCheckResults'
+    SyntheticCheckResults:
+      description: 'Recent outcomes of one synthetic check, returned by GET /v1/apps/{slug}/synthetics/{id}.'
+      type: object
+      required: [uptime_24h_pct, uptime_7d_pct, runs_24h, p95_latency_ms_24h, recent]
+      properties:
+        uptime_24h_pct:
+          type: [number, 'null']
+          format: double
+          description: 'Share of runs in the last 24 hours that succeeded; null when none ran.'
+        uptime_7d_pct:
+          type: [number, 'null']
+          format: double
+          description: 'Share of runs in the last 7 days that succeeded; null when none ran.'
+        runs_24h: {type: integer, format: int64, description: 'Runs in the last 24 hours.'}
+        p95_latency_ms_24h:
+          type: number
+          format: double
+          description: '95th-percentile latency of successful runs in the last 24 hours, including any wake; 0 when none succeeded.'
+        recent:
+          type: array
+          description: 'The most recent runs, newest first (at most 20).'
+          items: {$ref: '#/components/schemas/SyntheticCheckRun'}
+    SyntheticCheckRun:
+      description: 'One synthetic check probe.'
+      type: object
+      required: [started_at, ok, latency_ms]
+      properties:
+        started_at: {type: string, format: date-time}
+        ok: {type: boolean}
+        status_code:
+          type: integer
+          description: 'HTTP status received; absent when no response arrived.'
+        latency_ms: {type: integer}
+        error_class:
+          type: string
+          enum: [status, timeout, dns, connect, tls, other]
+          description: 'Why the run failed; absent on success. status means a response arrived with an unexpected code.'
     CustomMetricResponse:
       description: "One stored gauge."
       type: object
@@ -70134,6 +71589,63 @@ components:
           type: string
           description: "The deployment_audit row id, stringified for SDK portability."
           example: "42"
+    AlertRollback:
+      type: object
+      description: Durable exact canary, active service, or opt-in completed-release rollback captured atomically with one production alert fire. Historical actions link one checked rollback operation and complete only after readiness, checked routing and service handoff barriers. Service actions pin the retained predecessor and complete only after the matching abort handoff finishes. Binding evidence is never reusable. Unavailable or ambiguous selections fail closed. Deleting the alert rule deletes its delivery and action ledger.
+      required: [id, rule_id, account_id, app_id, scope, status, reason, observed_value, fired_at, updated_at]
+      properties:
+        deployment_evidence: {$ref: '#/components/schemas/AlertRollbackDeploymentEvidence'}
+        historical: {type: boolean}
+        rollback_operation_id: {type: string, format: uuid}
+        rollback_phase: {type: string, enum: [preparing, ready, blocked, routing, complete, failed]}
+        rollback_routing_audit_id: {type: string}
+        id: {type: string, format: uuid}
+        rule_id: {type: string, format: uuid}
+        account_id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        candidate_deployment_id: {type: string, format: uuid}
+        predecessor_deployment_id: {type: string, format: uuid}
+        status: {type: string, enum: [pending, blocked, complete, failed]}
+        reason: {type: string}
+        code: {type: string}
+        blockers:
+          type: array
+          maxItems: 4
+          items: {$ref: '#/components/schemas/BindingCheckFinding'}
+        observed_value: {type: number, format: double}
+        fired_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        completed_at: {type: [string, "null"], format: date-time}
+        audit_id: {type: string}
+        service: {type: boolean}
+        service_request_id: {type: string, format: uuid}
+        service_phase: {type: string, enum: [pending, routing, draining, complete]}
+        service_routing_audit_id: {type: string}
+    AlertRollbackDeploymentEvidence:
+      type: object
+      description: Exact deployment request evidence for post-deploy rollback. Windows contain only complete minutes after cutover and before the fire with 30 seconds of ingestion lag. Requests counts only 2xx and 5xx responses, weighted by telemetry publisher counts. At least 20 requests, one server error, and a sample within two minutes of the window end are required. Only error_rate_pct or boot_failures with gt or gte comparisons qualifies. A boot_failures rule is judged on the deployment's own boots from cutover (or the rule window, if later) to the fire. A failed VM boot counts only on a node that completed a boot of another deployment in the window. Those failures must meet the rule and the deployment must have no completed boot or restore in that window; requests, server_errors, minimum_requests and error_rate_pct are then 0. Boot evidence is PostgreSQL-only, and a boot_failures rule never rolls back an in-flight canary or service rollout. Unaccepted fires expire after two minutes. Accepted evidence is immutable and included in intent and completion audits; existing accepted operations continue without requalification.
+      required: [version, deployment_id, metric, comparison, threshold, window_spec, cutover_at, window_start, window_end, requests, server_errors, minimum_requests, error_rate_pct, status]
+      properties:
+        version: {type: integer, enum: [1]}
+        deployment_id: {type: string, format: uuid}
+        metric: {type: string}
+        comparison: {type: string}
+        threshold: {type: number, format: double}
+        window_spec: {type: string}
+        cutover_at: {type: string, format: date-time}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        checked_at: {type: string, format: date-time}
+        last_sample_at: {type: string, format: date-time}
+        requests: {type: integer, format: int64, minimum: 0}
+        server_errors: {type: integer, format: int64, minimum: 0}
+        minimum_requests: {type: integer, format: int64, minimum: 0, description: '20 for error_rate_pct evidence; 0 for boot_failures evidence.'}
+        error_rate_pct: {type: number, format: double, minimum: 0, maximum: 100}
+        boot_failures: {type: integer, format: int64, minimum: 0, description: "The deployment's failed VM boots in the window on nodes that started another deployment in it (boot_failures evidence only)."}
+        boot_successes: {type: integer, format: int64, minimum: 0, description: "The deployment's completed boots or restores in the window (boot_failures evidence only)."}
+        status: {type: string, enum: [pending, breached, healthy, insufficient, unavailable, unsupported, stale, expired]}
+        code: {type: string}
     RollbackPreCutoverHealth:
       type: object
       description: Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh evidence for every saved path.
@@ -91236,6 +92748,20 @@ components:
           additionalProperties: {$ref: '#/components/schemas/AppMetricsResponse'}
           x-since: "2026-07"
           x-issue: "393"
+    SLODuration:
+      description: |
+        Shared latency sub-shape used by `AppSLOResponse` and
+        `AccountSLOResponse`. Three percentiles over the SLO
+        window (2xx class only); NaN/Inf from `histogram_quantile`
+        on an empty window is coerced to 0 by the handler.
+      type: object
+      required: [p50_ms, p95_ms, p99_ms]
+      properties:
+        p50_ms: {type: number, description: "p50 latency in milliseconds."}
+        p95_ms: {type: number, description: "p95 latency in milliseconds."}
+        p99_ms: {type: number, description: "p99 latency in milliseconds."}
+      x-since: "2026-08"
+      x-issue: "696"
     WakeTimelineApp:
       description: |
         Slim per-app identification embedded in `AppWakeTimelineResponse`.
@@ -92185,6 +93711,51 @@ components:
           type: array
           description: "Why requests in the series window may be missing. Empty or absent when the window is complete."
           items: {$ref: '#/components/schemas/RequestAnalyticsTelemetryGap'}
+    AppSLOResponse:
+      description: |
+        Per-app SLO panel returned by `GET /v1/apps/{slug}/slo?window=`. Distinct from `AppMetricsResponse`: the SLO surface is a fixed-window
+        (1h/24h/7d) summary of the customer-facing SLO signals,
+        not a 5m slice for the dashboard. The fields overlap only
+        on latency percentiles, error rate, and cold-boot rate — the
+        remaining fields (`throttled_total`, `instance_hours`,
+        `gb_hours`) are net-new per the issue. `wake_queue_p95_ms` is
+        nullable and paired with `wake_queue_sample_status`; the value is
+        unavailable until the underlying histogram has a tenant label.
+
+        On Prometheus failure the endpoint returns 200 with
+        zeroed fields and `source: "degraded: <reason>"`. When
+        Postgres is down but the PromQL pass succeeded, only
+        `instance_hours` / `gb_hours` are zeroed and `source` is
+        `"degraded: postgres unavailable"`.
+      type: object
+      required: [app_id, app_slug, window, source, as_of, request_duration, error_rate_pct, cold_boot_rate_pct, instance_hours, gb_hours, wake_queue_p95_ms, wake_queue_sample_status, requests_total, throttled_total]
+      properties:
+        app_id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
+        app_slug: {type: string}
+        window:
+          type: string
+          enum: [1h, 24h, 7d]
+          description: "Echoed SLO window, e.g. `24h`."
+        source:
+          type: string
+          description: '"prometheus" on success; "degraded: <reason>" otherwise. Per-app shape: when Postgres fails only instance_hours/gb_hours are zeroed.'
+        as_of: {type: string, format: date-time, description: "RFC3339Nano UTC stamp at which the SLO panel was assembled."}
+        request_duration: {$ref: '#/components/schemas/SLODuration'}
+        error_rate_pct: {type: number, description: "Share of 5xx requests in the window for this app. Client-caused 4xx responses do not consume availability budget."}
+        cold_boot_rate_pct: {type: number, description: "Share of requests that triggered a cold boot."}
+        instance_hours: {type: number, description: "Sum of instance × minute / 60 over the window (from `usage_minutes`)."}
+        gb_hours: {type: number, description: "Sum of mb_seconds / 3600 / 1024 over the window (from `usage_minutes`)."}
+        wake_queue_p95_ms:
+          type: [number, "null"]
+          description: "Tenant-scoped wake-queue p95, or null when the source is unavailable or has no sample."
+        wake_queue_sample_status:
+          type: string
+          enum: [available, no_sample, unavailable]
+          description: "Availability of wake_queue_p95_ms. unavailable means tenant-scoped telemetry is not emitted."
+        requests_total: {type: integer, format: int64}
+        throttled_total: {type: integer, format: int64, description: "Per-app rate-limit count over the window."}
+      x-since: "2026-08"
+      x-issue: "696"
     AppErrorsSummaryResponse:
       description: |
         Grouped error summary returned by `GET /v1/apps/{slug}/errors/summary`. One row per fingerprint over the
@@ -92315,6 +93886,37 @@ components:
           description: "Names of the redactor patterns that fired (e.g. `email`, `card`, `bearer`)."
       x-since: "2026-08"
       x-issue: "ADR-096"
+    AccountSLOResponse:
+      description: |
+        Flat account-wide SLO rollup returned by
+        `GET /v1/account/slo?window=`.
+        Mirrors `AppSLOResponse` field-for-field except for
+        `app_id` / `app_slug` (the rollup is account-wide). The
+        fields are scalar sums/rates across the account; per-app
+        drill-down is served by the existing `/v1/apps/metrics`
+        endpoint.
+
+        `source` follows the same `"degraded: <reason>"` contract
+        as the per-app endpoint.
+      type: object
+      required: [window, source, as_of, request_duration, error_rate_pct, cold_boot_rate_pct, instance_hours, gb_hours, wake_queue_p95_ms, wake_queue_sample_status, requests_total, throttled_total]
+      properties:
+        window:
+          type: string
+          enum: [1h, 24h, 7d]
+        source: {type: string, description: '"prometheus" on success; "degraded: <reason>" otherwise. Account-wide shape: when Postgres fails only instance_hours/gb_hours are zeroed.'}
+        as_of: {type: string, format: date-time}
+        request_duration: {$ref: '#/components/schemas/SLODuration'}
+        error_rate_pct: {type: number}
+        cold_boot_rate_pct: {type: number}
+        instance_hours: {type: number, description: "Sum of instance-minutes / 60 across all apps for the account."}
+        gb_hours: {type: number, description: "Sum of mb_seconds / 3600 / 1024 across all apps for the account."}
+        wake_queue_p95_ms: {type: [number, "null"], description: "Account-scoped wake-queue p95, or null when the source is unavailable or has no sample."}
+        wake_queue_sample_status: {type: string, enum: [available, no_sample, unavailable], description: "Availability of the account wake-queue p95. unavailable means account-scoped telemetry is not emitted."}
+        requests_total: {type: integer, format: int64}
+        throttled_total: {type: integer, format: int64}
+      x-since: "2026-08"
+      x-issue: "696"
     DailyUsagePoint:
       description: "One day in the account's trailing 30 UTC calendar day usage trend."
       type: object
@@ -92547,6 +94149,34 @@ components:
         failed:
           type: array
           items: {$ref: '#/components/schemas/QueueLeaseReceiptFailure'}
+    AccountTraceLookupResponse:
+      type: object
+      description: "Tenant-scoped distributed-trace correlation envelope."
+      required: [trace_id, generated_at, limit, matches, invocations, logs, logs_truncated, spans, spans_truncated]
+      properties:
+        trace_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        generated_at: {type: string, format: date-time}
+        limit: {type: integer, minimum: 1, maximum: 500}
+        matches:
+          type: array
+          items: {$ref: '#/components/schemas/AccountTraceMatch'}
+        invocations:
+          type: array
+          items: {$ref: '#/components/schemas/AccountTraceInvocation'}
+        logs:
+          type: array
+          maxItems: 200
+          items: {$ref: '#/components/schemas/LogQueryEvent'}
+        logs_truncated: {type: boolean}
+        spans:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/DebugTelemetrySpan'}
+        spans_truncated: {type: boolean}
+        partial: {type: boolean}
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/AccountTraceLookupError'}
     PromotionRepairPatchRequest:
       description: "A proposed source edit to validate against a recorded promotion failure."
       type: object
@@ -92649,6 +94279,70 @@ components:
           required: [repository]
           properties:
             repository: {type: string, description: The GitHub repository of the failing release.}
+    LogQueryEvent:
+      type: object
+      description: "Safe source-neutral log query event; trace lookup returns the HTTP access-log projection."
+      required: [id, timestamp, source, message]
+      properties:
+        id: {type: string, format: uuid}
+        app: {type: string}
+        timestamp: {type: string, format: date-time}
+        source: {type: string, enum: [runtime, http]}
+        deployment_id: {type: string, format: uuid}
+        instance_id: {type: string}
+        request_id: {type: string}
+        trace_id: {type: string}
+        route: {type: string}
+        method: {type: string}
+        status: {type: integer, minimum: 100, maximum: 599}
+        level: {type: string, enum: [trace, debug, info, warn, error, fatal]}
+        stream: {type: string, enum: [stdout, stderr, system, access]}
+        message: {type: string, minLength: 1, maxLength: 16384}
+        latency_ms: {type: integer, minimum: 0}
+        count: {type: integer, minimum: 1}
+        cold_boot: {type: boolean}
+    AccountTraceMatch:
+      type: object
+      description: "One retained request-telemetry match for the trace."
+      required: [app, request]
+      properties:
+        app: {type: string}
+        request: {$ref: '#/components/schemas/DebugTelemetryRequestItem'}
+        wake: {$ref: '#/components/schemas/AccountTraceWake'}
+    AccountTraceWake:
+      type: object
+      description: "How a matched request's app was woken, when its wake history is still retained. Omitted for warm requests."
+      required: [wake_id]
+      properties:
+        wake_id: {type: string}
+        method: {type: string, description: "How the instance started, for example restore or cold_boot. A planned restore that fell back to a cold boot reads cold_boot."}
+        ready_in_ms: {type: integer, format: int32, minimum: 0, description: "Milliseconds from boot start to ready; omitted until the wake completed."}
+        planned_method: {type: string, description: "What the scheduler planned for this wake when it differs from method, such as restore for a restore that fell back to a cold boot."}
+        restore_fallback_reason: {type: string, enum: [after_restore_failed], description: "Closed reason for a restore that fell back to a cold boot, when one is reported."}
+        thawed: {type: boolean, description: "True when the request resumed this wake's frozen instance instead of waiting for its boot. A thaw keeps the instance's original wake ID; method and ready_in_ms, which describe the original boot, are then omitted."}
+        thaw_ms: {type: integer, format: int32, minimum: 0, description: "Milliseconds the thaw took from the wake request to the answer, when thawed."}
+    AccountTraceInvocation:
+      type: object
+      description: "Safe durable invocation lifecycle projection linked to the trace."
+      required: [app, id, source, state, attempts, created_at]
+      properties:
+        app: {type: string}
+        id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        source: {type: string}
+        queue_name: {type: string}
+        state: {type: string}
+        attempts: {type: integer, minimum: 0}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time, description: "Most recent claim/delivery time; updated on retry and omitted before the first claim."}
+        completed_at: {type: string, format: date-time}
+        traceparent: {type: string}
+    AccountTraceLookupError:
+      type: object
+      description: "Non-fatal enrichment error for one app in the lookup."
+      required: [app, detail]
+      properties:
+        app: {type: string}
+        detail: {type: string}
     QueueStateResponse:
       description: "200 — queue depth / in-flight / oldest-pending stats. Read-only."
       type: object
@@ -97384,6 +99078,292 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DebugRunningObservation'}
         history_truncated: {type: boolean}
+    DebugRolloutExplanation:
+      type: object
+      description: |
+        Why a release was rolled back or is held, with the request evidence
+        behind the safe-release decision.
+      required: [state, traffic_percent, headline, routes, examples, regressions, generated_at]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        stable_deployment_id: {type: string, format: uuid}
+        state:
+          type: string
+          enum: [aborted, held, rolling_out, complete, none]
+        traffic_percent: {type: integer, minimum: 0, maximum: 100}
+        decision: {$ref: '#/components/schemas/RolloutDecision'}
+        aborted_reason: {type: string, description: "Reason recorded by an abort that has no safe-release decision (route monitor, alert rollback, profile gate)."}
+        headline: {type: string, description: "Deterministic one-line explanation."}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        retention_clamped: {type: boolean}
+        routes:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DebugRolloutRoute'}
+        examples:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/DebugTelemetryRequestItem'}
+        regressions:
+          type: array
+          items: {$ref: '#/components/schemas/DebugRegressionItem'}
+        generated_at: {type: string, format: date-time}
+    DebugRolloutRoute:
+      type: object
+      description: "One route's candidate-vs-stable comparison over the rollout window; counts are represented requests."
+      required: [route, candidate_requests, candidate_server_errors, candidate_p95_ms, stable_requests, stable_server_errors, stable_p95_ms]
+      properties:
+        route: {type: string}
+        candidate_requests: {type: integer, format: int64, minimum: 0}
+        candidate_server_errors: {type: integer, format: int64, minimum: 0}
+        candidate_p95_ms: {type: integer, minimum: 0}
+        stable_requests: {type: integer, format: int64, minimum: 0}
+        stable_server_errors: {type: integer, format: int64, minimum: 0}
+        stable_p95_ms: {type: integer, minimum: 0}
+    DebugStatusResponse:
+      type: object
+      description: "One summary of an app's health, release, regressions, and recent failures over `since`."
+      required: [verdict, headline, since, window_start, window_end, health, deployments, regressions, regressions_total, recent_failures, tracing_enabled, generated_at]
+      properties:
+        verdict:
+          type: string
+          enum: [failing, rolled_back, degraded, releasing, healthy, idle]
+        headline: {type: string}
+        since: {type: string}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        health: {$ref: '#/components/schemas/DebugStatusHealth'}
+        deployments:
+          type: array
+          items: {$ref: '#/components/schemas/DebugStatusDeployment'}
+        rollout: {$ref: '#/components/schemas/DebugRolloutExplanation'}
+        regressions:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DebugRegressionItem'}
+        regressions_total: {type: integer, minimum: 0}
+        recent_failures:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DebugTelemetryRequestItem'}
+        oom_kills:
+          type: array
+          maxItems: 5
+          description: "Out-of-memory kills of the app's instances in the window, newest first."
+          items: {$ref: '#/components/schemas/DebugStatusOOMKill'}
+        oom_kills_total: {type: integer, minimum: 0}
+        oom_fix:
+          type: string
+          description: "The remedy for the newest out-of-memory kill, one suggestion per line."
+        memory_pressure:
+          $ref: '#/components/schemas/DebugStatusMemory'
+        memory_size:
+          $ref: '#/components/schemas/DebugStatusMemorySize'
+        awake:
+          $ref: '#/components/schemas/DebugStatusAwake'
+        tracing_enabled: {type: boolean}
+        generated_at: {type: string, format: date-time}
+    DebugStatusMemory:
+      type: object
+      description: "Present when the app's guests ran short of memory in the last day: the low point and the RAM that would have kept 30% of the guest's memory free. Shown where Gregale has released memory warnings to the account."
+      required: [episodes, lowest_available_mb, total_mb, peak_anon_mb, last_at, current_mb, suggested_mb, plan, plan_mb, fits_plan, advice]
+      properties:
+        episodes: {type: integer, minimum: 0}
+        lowest_available_mb: {type: integer, minimum: 0}
+        total_mb: {type: integer, minimum: 0}
+        peak_anon_mb: {type: integer, minimum: 0}
+        last_at: {type: string, format: date-time}
+        current_mb: {type: integer, minimum: 0, description: "The app's ram_mb."}
+        suggested_mb: {type: integer, minimum: 0, description: "RAM that would have kept 30% free, in 64 MB steps; always above current_mb."}
+        plan: {type: string}
+        plan_mb: {type: integer, minimum: 0, description: "The most RAM the account's plan allows."}
+        fits_plan: {type: boolean}
+        upgrade_plan: {type: string, description: "The smallest plan that allows suggested_mb, when fits_plan is false; absent when no plan does."}
+        upgrade_mb: {type: integer, minimum: 0}
+        advice: {type: string, description: "The same suggestion the app health memory check gives."}
+    DebugStatusMemorySize:
+      type: object
+      description: "Present when the app's guest memory peak over the last 7 days, measured for at least a day at its current size, fits a smaller ram_mb with room for twice that peak. Advice only. Shown where Gregale has released memory warnings to the account."
+      required: [current_mb, suggested_mb, peak_mb, window_hours, saving_percent, advice]
+      properties:
+        current_mb: {type: integer, minimum: 0, description: "The app's ram_mb today, which the suggestion would lower."}
+        suggested_mb: {type: integer, minimum: 0, description: "The smaller ram_mb, in 64 MB steps; never below 256 MB."}
+        peak_mb: {type: integer, minimum: 0, description: "The highest app memory measured in the window."}
+        window_hours: {type: integer, minimum: 0, description: "How much of the 7-day window was measured at the current size."}
+        saving_percent: {type: integer, minimum: 0, maximum: 100, description: "How much less a running second bills at suggested_mb (billing charges ram_mb + 8 MB)."}
+        advice: {type: string, description: "The same suggestion the app health memory_size check gives."}
+    DebugStatusAwake:
+      type: object
+      description: "How much of the last day the app had an instance awake (running, not paused, frozen or parked), from per-second guest samples. Present once the measurements cover the whole window. Shown where Gregale has released memory warnings to the account."
+      required: [percent, window_hours]
+      properties:
+        percent: {type: integer, minimum: 0, maximum: 100}
+        window_hours: {type: integer, minimum: 0}
+        reasons:
+          type: object
+          description: "Instance awake seconds by why the app was awake, each instance counted on its own: requests, cpu (its own CPU kept it from pausing), net (its own traffic did), pausable (idle and pausing), not_paused (its pause setting keeps it running)."
+          additionalProperties: {type: integer, minimum: 0}
+        reason:
+          type: string
+          enum: [requests, cpu, net, not_paused]
+          description: "What kept the app awake, when it was awake at least 90% of the window for a reason other than pausing. Absent for workers."
+        advice: {type: string, description: "What would let the app sleep; the same text the app health sleep check gives."}
+    DebugStatusOOMKill:
+      type: object
+      description: "One out-of-memory kill of an app instance. A deployment that was not yet live fails; a live release keeps serving on a new instance."
+      required: [at, deployment_id, peak_mb, plan_mb, deployment_failed]
+      properties:
+        at: {type: string, format: date-time}
+        deployment_id: {type: string, format: uuid}
+        peak_mb: {type: integer, minimum: 0}
+        plan_mb: {type: integer, minimum: 0}
+        deployment_failed: {type: boolean}
+    DebugStatusHealth:
+      type: object
+      description: "The serving deployments' traffic over the window."
+      required: [requests, server_errors, p95_ms]
+      properties:
+        requests: {type: integer, format: int64, minimum: 0}
+        server_errors: {type: integer, format: int64, minimum: 0}
+        p95_ms: {type: integer, minimum: 0}
+    DebugStatusDeployment:
+      type: object
+      description: "One deployment currently serving traffic."
+      required: [id, traffic_percent, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        traffic_percent: {type: integer, minimum: 0, maximum: 100}
+        rollout_state: {type: string}
+        commit_sha: {type: string}
+        created_at: {type: string, format: date-time}
+    DebugTelemetryListResponse:
+      type: object
+      description: |
+        Response from GET /v1/apps/{slug}/debug/requests.
+        `since` echoes the effective window used (after the plan's
+        `DebugTelemetryRetentionDays` clamp) so the dashboard can
+        surface a "you widened past the cap" tile.
+      required: [requests, since, window_start, window_end, retention_clamped, complete, filters]
+      properties:
+        since: {type: string, description: "Effective window applied (e.g. '24h', '72h')."}
+        window_start: {type: string, format: date-time, description: "Inclusive start of the pinned retention window."}
+        window_end: {type: string, format: date-time, description: "Exclusive end of the pinned retention window."}
+        retention_clamped: {type: boolean, description: "True when the requested lookback exceeded the plan retention cap."}
+        complete: {type: boolean, description: "True when this page contains every retained row in the pinned window."}
+        next_cursor: {type: string, description: "Opaque cursor for the next page; omitted when complete is true."}
+        filters: {$ref: '#/components/schemas/DebugTelemetryListFilters'}
+        requests:
+          type: array
+          items: {$ref: '#/components/schemas/DebugTelemetryRequestItem'}
+    DebugTelemetryListFilters:
+      type: object
+      description: "Normalized server-side filters echoed by a request telemetry page."
+      properties:
+        route: {type: string, description: Requested route label.}
+        exact_route: {type: boolean}
+        warm_only: {type: boolean}
+        deployment_id: {type: string, format: uuid}
+        status: {type: integer, minimum: 100, maximum: 599}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, OTHER]}
+        min_status: {type: integer, minimum: 100, maximum: 599}
+        cold_boot: {type: boolean}
+        consumer_id: {type: string, description: "Consumer UUID, or __anonymous__ for anonymous traffic."}
+        min_latency_ms: {type: integer, minimum: 0, maximum: 86400001}
+    DebugTelemetryRequestItem:
+      type: object
+      description: "A retained request-ID mapping, optionally enriched with a bounded telemetry row when detailed evidence is available."
+      required: [received_at, cold_boot]
+      properties:
+        id: {type: string, format: uuid, description: "Internal telemetry row UUID when detailed telemetry is available."}
+        request_id: {type: string, maxLength: 128, description: "Exact public x-faas-request-id supplied by the caller or generated by the gateway."}
+        evidence_status:
+          type: string
+          enum: [request_id_only, summary_only]
+          description: A request-ID mapping without detailed telemetry or a summary without verified individual request evidence.
+        deployment_id: {type: string, format: uuid}
+        route: {type: string, description: "Route template (NOT expanded URL)."}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]}
+        status: {type: integer, minimum: 100, maximum: 599}
+        latency_ms: {type: integer, minimum: 0, description: "Inclusive upper bound of the bounded latency bucket represented by this row."}
+        count: {type: integer, minimum: 1, description: "Number of original requests represented by this collapsed telemetry row."}
+        cold_boot: {type: boolean}
+        trace_id: {type: [string, 'null'], description: "W3C distributed-tracing identifier (32 hex chars), separate from request_id."}
+        trace_inferred: {type: boolean, description: "True when Gregale linked this service call to its caller's trace because the caller sent no traceparent and was serving exactly one request: the trace id is inferred, not propagated."}
+        received_at: {type: string, format: date-time}
+        wake_id: {type: string, description: "Opaque wake identifier when this request admitted a wake; omitted for warm requests."}
+        instance_id: {type: string, description: "Opaque instance identifier that served the request; omitted when no target was reached."}
+        consumer_id: {type: string, format: uuid, description: "Stable API consumer identity; omitted for anonymous or legacy traffic."}
+        node_id: {type: string, description: "Compute node that served the request."}
+        region: {type: string, description: "Region associated with the deployment target."}
+        commit_sha: {type: string, description: "Source revision associated with the deployment."}
+        deployment_tag: {type: string, description: "Deployment tag associated with the request."}
+        deployment_created_at: {type: string, description: "Deployment creation timestamp supplied by the platform."}
+        image_digest: {type: string, description: "Immutable image/artifact digest associated with the deployment."}
+        guest:
+          $ref: '#/components/schemas/DebugGuestExecutionEvidence'
+        profile_capture_id: {type: string, format: uuid, description: "Stack snapshot taken while this request was in flight (slow_request capture), when one exists."}
+    DebugGuestExecutionEvidence:
+      type: object
+      description: "Bounded, platform-owned runtime execution evidence. Omitted when the runner signal was unavailable."
+      required: [runtime, duration_ms, outcome]
+      properties:
+        runtime: {type: string, enum: [node22, node24, python312, python313, go124]}
+        duration_ms: {type: integer, minimum: 0, maximum: 86400000}
+        outcome: {type: string, enum: [ok, http_error, handler_error, timeout, canceled]}
+        error_class: {type: string, enum: [http_5xx, handler_exec, handler_protocol, timeout, canceled]}
+    DebugTelemetrySpan:
+      type: object
+      description: "Bounded, redacted span evidence. DB statements are sanitized fingerprints."
+      required: [trace_id, span_id, name, kind, duration_nanos]
+      properties:
+        trace_id: {type: string, maxLength: 256}
+        span_id: {type: string, maxLength: 256}
+        parent_span_id: {type: string, maxLength: 256}
+        name: {type: string, maxLength: 256}
+        kind: {type: string, maxLength: 256}
+        start_time: {type: string, format: date-time, description: "Redacted span start time used for the request waterfall."}
+        end_time: {type: string, format: date-time, description: "Redacted span end time used for the request waterfall."}
+        duration_nanos: {type: integer, format: int64, minimum: 0}
+        status: {type: string, maxLength: 256}
+        db_statement: {type: string, maxLength: 512, description: "SQL fingerprint with literals redacted."}
+        dependency_type: {type: string, enum: [managed_binding, outbound_integration, guest_transport, platform_internal, app_dependency], description: "Allowlisted platform-owned dependency classification."}
+        dependency_kind: {type: string, maxLength: 64, pattern: '^[a-z0-9_.-]+$', description: "Allowlisted platform-owned dependency kind; raw span attributes are never returned."}
+        dependency_name: {type: string, maxLength: 96, description: "Grouping identity of an app_dependency span: database operation and table, HTTP host, RPC method or messaging destination. Never contains literals, paths, query strings or credentials."}
+        error_type: {type: string, maxLength: 96, pattern: '^[A-Za-z0-9._:$/-]+$', description: "Failure class of an error span, from the error.type attribute or the first recorded exception.type (for example QueryTimeout or 503). Exception messages and stack traces are never retained."}
+    DebugCriticalPathSpan:
+      type: object
+      description: "One redacted span on the selected causal path. Exclusive time excludes overlapping direct children."
+      required: [span_id, name, kind, start_time, end_time, duration_ms, exclusive_ms]
+      properties:
+        span_id: {type: string, maxLength: 256}
+        parent_span_id: {type: string, maxLength: 256}
+        name: {type: string, maxLength: 256}
+        kind: {type: string, maxLength: 256}
+        dependency_type: {type: string, enum: [managed_binding, outbound_integration, guest_transport, platform_internal, app_dependency]}
+        dependency_kind: {type: string, maxLength: 64, pattern: '^[a-z0-9_.-]+$'}
+        dependency_name: {type: string, maxLength: 96}
+        status: {type: string, maxLength: 256}
+        start_time: {type: string, format: date-time}
+        end_time: {type: string, format: date-time}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        exclusive_ms: {type: integer, format: int64, minimum: 0, description: "Wall time not covered by overlapping direct child spans."}
+    DebugRequestCriticalPath:
+      type: object
+      description: "Bounded causal path reconstructed from retained span timing and parent links."
+      required: [duration_ms, complete, span_count, spans]
+      properties:
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        complete: {type: boolean, description: "True only when all retained spans have valid timing and parent links within the sample."}
+        span_count: {type: integer, minimum: 1, maximum: 32}
+        slowest_span_id: {type: string, maxLength: 256}
+        slowest_span_name: {type: string, maxLength: 256}
+        slowest_exclusive_ms: {type: integer, format: int64, minimum: 0}
+        spans:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: {$ref: '#/components/schemas/DebugCriticalPathSpan'}
     DebugDependencyLatencyItem:
       type: object
       description: "Bounded historical dependency aggregate. Percentiles are weighted by collapsed request-row counts and derived from sampled redacted spans."
@@ -97531,6 +99511,422 @@ components:
         type: {type: string, enum: [application, managed_binding, outbound_integration, guest_transport, platform_internal, app_dependency]}
         kind: {type: string, maxLength: 64, pattern: '^[a-z0-9_.-]+$'}
         name: {type: string, maxLength: 256}
+    DebugCriticalPathHistoryItem:
+      type: object
+      description: "Bounded historical critical-path aggregate. Percentiles are weighted by collapsed request-row counts and derived from sampled redacted spans."
+      required: [signature, segments, exemplars, calls, error_calls, error_rate_pct, p50_ms, p95_ms, p99_ms, baseline_calls, current_calls, baseline_p95_ms, current_p95_ms, p95_delta_ms, regression_factor, regression, baseline_error_rate_pct, current_error_rate_pct, error_rate_delta_pct]
+      properties:
+        signature: {type: string, maxLength: 8192}
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: {$ref: '#/components/schemas/DebugCriticalPathSegment'}
+        dominant_segment:
+          $ref: '#/components/schemas/DebugCriticalPathSegment'
+        dominant_segment_exclusive_ms: {type: integer, format: int64, minimum: 0}
+        exemplars:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/DebugCriticalPathExemplar'}
+        calls: {type: integer, format: int64, minimum: 1}
+        error_calls: {type: integer, format: int64, minimum: 0}
+        error_rate_pct: {type: number, minimum: 0, maximum: 100}
+        p50_ms: {type: integer, format: int64, minimum: 0}
+        p95_ms: {type: integer, format: int64, minimum: 0}
+        p99_ms: {type: integer, format: int64, minimum: 0}
+        baseline_calls: {type: integer, format: int64, minimum: 0}
+        current_calls: {type: integer, format: int64, minimum: 0}
+        baseline_p95_ms: {type: integer, format: int64, minimum: 0}
+        current_p95_ms: {type: integer, format: int64, minimum: 0}
+        p95_delta_ms: {type: integer, format: int64}
+        regression_factor: {type: number, minimum: 0}
+        regression: {type: boolean, description: "True when both path samples meet the minimum threshold and the newer p95 exceeds the older p95 by the configured factor and delta."}
+        baseline_error_rate_pct: {type: number, minimum: 0, maximum: 100}
+        current_error_rate_pct: {type: number, minimum: 0, maximum: 100}
+        error_rate_delta_pct: {type: number}
+    DebugCriticalPathExemplar:
+      type: object
+      description: "Bounded representative request for a historical critical path. Request identifiers resolve only to retained redacted debugger evidence."
+      required: [request_id, window, received_at, duration_ms, http_status, error, count]
+      properties:
+        request_id: {type: string, maxLength: 128}
+        trace_id: {type: string, maxLength: 128}
+        window: {type: string, enum: [baseline, current]}
+        received_at: {type: string, format: date-time}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        http_status: {type: integer, minimum: 0, maximum: 999}
+        error: {type: boolean}
+        count: {type: integer, format: int64, minimum: 1}
+        dominant_segment:
+          $ref: '#/components/schemas/DebugCriticalPathSegment'
+        dominant_segment_exclusive_ms: {type: integer, format: int64, minimum: 0}
+    DebugCriticalPathHistoryResponse:
+      type: object
+      description: "Historical critical-path aggregates for one app. Raw span attributes and destinations are never exposed."
+      required: [app_id, since, window_start, window_end, retention_clamped, complete, truncated, telemetry_rows, represented_requests, path_samples, critical_paths]
+      properties:
+        app_id: {type: string, format: uuid}
+        since: {type: string}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        retention_clamped: {type: boolean}
+        complete: {type: boolean, description: "True only when the row, path-cardinality, span-timing, and parent-link caps were not reached."}
+        truncated: {type: boolean}
+        telemetry_rows: {type: integer, format: int64, minimum: 0}
+        represented_requests: {type: integer, format: int64, minimum: 0}
+        path_samples: {type: integer, format: int64, minimum: 0}
+        critical_paths:
+          type: array
+          maxItems: 25
+          items: {$ref: '#/components/schemas/DebugCriticalPathHistoryItem'}
+    DebugRequestDependencyLatency:
+      type: object
+      description: "Bounded latency aggregate for one retained dependency span group. Total duration may include overlapping child spans and is not a critical-path sum."
+      required: [type, name, calls, total_duration_ms, max_duration_ms]
+      properties:
+        type: {type: string, enum: [application, managed_binding, outbound_integration, guest_transport, platform_internal, app_dependency]}
+        kind: {type: string, maxLength: 64, pattern: '^[a-z0-9_.-]+$'}
+        name: {type: string, maxLength: 256}
+        calls: {type: integer, minimum: 1, maximum: 100}
+        errors: {type: integer, minimum: 0, maximum: 100}
+        total_duration_ms: {type: integer, format: int64, minimum: 0}
+        max_duration_ms: {type: integer, format: int64, minimum: 0}
+    DebugEvidenceExplanation:
+      type: object
+      description: "Bounded root-cause synthesis generated from the safe evidence payload."
+      required: [status, headline]
+      properties:
+        status: {type: string, enum: [regression_detected, unobserved, regression_unavailable]}
+        headline: {type: string}
+        diagnosis: {type: string, enum: [dependency_failure, request_failure, dependency_regression, error_regression, performance_regression, cold_start, slow_path, insufficient_evidence, no_issue_observed]}
+        confidence: {type: string, enum: [high, medium, low]}
+        primary_span:
+          oneOf:
+            - $ref: '#/components/schemas/DebugTelemetrySpan'
+            - type: "null"
+        findings:
+          type: array
+          maxItems: 8
+          items: {$ref: '#/components/schemas/DebugEvidenceFinding'}
+        recommendations:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DebugEvidenceRecommendation'}
+        evidence_refs:
+          type: array
+          maxItems: 8
+          items: {$ref: '#/components/schemas/DebugEvidenceRef'}
+        generated_by: {type: string, enum: [rules-v1]}
+    DebugEvidenceFinding:
+      type: object
+      description: "One bounded, evidence-backed debugger finding."
+      required: [code, title, detail, confidence]
+      properties:
+        code: {type: string, maxLength: 64}
+        title: {type: string, maxLength: 128}
+        detail: {type: string, maxLength: 512}
+        confidence: {type: string, enum: [high, medium, low]}
+        evidence_refs:
+          type: array
+          maxItems: 4
+          items: {type: string, maxLength: 64}
+    DebugEvidenceRecommendation:
+      type: object
+      description: "One safe next action suggested by the debugger."
+      required: [action, detail]
+      properties:
+        action: {type: string, maxLength: 64}
+        detail: {type: string, maxLength: 512}
+    DebugEvidenceRef:
+      type: object
+      description: "A stable label for the bounded signal supporting a finding."
+      required: [kind, label, value]
+      properties:
+        kind: {type: string, maxLength: 64}
+        label: {type: string, maxLength: 128}
+        value: {type: string, maxLength: 64}
+    DebugTimelineEvent:
+      type: object
+      description: "Deterministic, bounded request and wake lifecycle marker. Raw event payloads are not returned."
+      required: [at, phase, kind, summary]
+      properties:
+        at: {type: string, format: date-time}
+        phase: {type: string, enum: [request, wake, guest, error, regression]}
+        kind: {type: string, maxLength: 128}
+        actor: {type: string, maxLength: 128}
+        summary: {type: string, maxLength: 256}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        status: {type: integer, minimum: 100, maximum: 599}
+        approximate: {type: boolean, description: "True when the marker is derived from a collapsed minute bucket rather than an exact request timestamp."}
+    DebugRequestCorrelationStage:
+      type: object
+      description: "One bounded edge-to-billing request stage. Missing and partial signals are explicit and are never rendered as zero latency."
+      required: [phase, status]
+      properties:
+        phase: {type: string, enum: [edge, queue, wake, guest, downstream, billing]}
+        status: {type: string, enum: [observed, partial, missing, not_applicable]}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        evidence_count: {type: integer, minimum: 0}
+        reason: {type: string, maxLength: 256}
+        approximate: {type: boolean, description: "True when the stage is derived from a collapsed request bucket rather than an exact request timestamp."}
+    DebugRequestCorrelation:
+      type: object
+      description: "Fixed-shape edge-to-billing correlation for a retained request. Every stage is present so unavailable telemetry is visible."
+      required: [stages, complete]
+      properties:
+        stages:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items: {$ref: '#/components/schemas/DebugRequestCorrelationStage'}
+        complete: {type: boolean, description: "True only when every applicable stage has complete retained evidence."}
+    DebugRouteSelector:
+      type: object
+      description: An HTTP method and exact normalized telemetry path.
+      required: [method, path]
+      properties:
+        method: {type: string}
+        path: {type: string}
+    DebugRouteRecoveryExample:
+      type: object
+      description: A retained 5xx request record from the route window.
+      required: [request_id, deployment_id, status, received_at]
+      properties:
+        request_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        status: {type: integer, minimum: 500, maximum: 599}
+        received_at: {type: string, format: date-time}
+    DebugRouteRuntimeEvent:
+      type: object
+      description: Terminal scheduler observation for an instance in the route sample. Excludes the event body.
+      required: [at, kind, app_id, deployment_id, instance_id]
+      properties:
+        at: {type: string, format: date-time}
+        kind: {type: string, enum: [instances.workload_oom_failed, instances.liveness_failed]}
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        instance_id: {type: string}
+        peak_mb: {type: integer}
+        plan_mb: {type: integer}
+    DebugRouteRecoveryEvidence:
+      type: object
+      description: Request counts and retained evidence for one route and window.
+      required: [app_id, scope, route, window_start, window_end, serving_deployment_ids, coverage, request_count, server_errors]
+      properties:
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        project_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        route: {$ref: '#/components/schemas/DebugRouteSelector'}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        serving_deployment_ids:
+          type: array
+          items: {type: string, format: uuid}
+        coverage: {type: string, enum: [observed_only, unavailable]}
+        reason: {type: string, description: Stable explanation when coverage is unavailable.}
+        request_count: {type: integer, format: int64, minimum: 0}
+        server_errors: {type: integer, format: int64, minimum: 0}
+        example: {$ref: '#/components/schemas/DebugRouteRecoveryExample'}
+        failure_samples:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/DebugRouteRecoveryExample'}
+        rollout_comparison: {$ref: '#/components/schemas/DebugRouteRolloutComparison'}
+        successful_sample: {$ref: '#/components/schemas/DebugRouteSuccessfulSample'}
+        runtime_events:
+          type: array
+          maxItems: 6
+          description: Matching terminal events, newest first. Omitted when unavailable or incomplete.
+          items: {$ref: '#/components/schemas/DebugRouteRuntimeEvent'}
+        runtime_events_unavailable:
+          type: boolean
+          description: True when runtime events were requested but could not be read. An omitted runtime_events list then does not mean no events.
+        latency: {$ref: '#/components/schemas/DebugRouteLatencyWindow'}
+        latency_sample: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        startup_breakdown: {$ref: '#/components/schemas/DebugRouteLatencyStartupWindow'}
+        startup_samples: {$ref: '#/components/schemas/DebugRouteLatencyStartupSamples'}
+        startup_group:
+          description: Selected startup group when the window has verified coverage.
+          allOf:
+            - $ref: '#/components/schemas/DebugRouteStartupGroup'
+        startup_comparison_sample:
+          description: An individual retained request from the selected group closest to its weighted p95, when available.
+          allOf:
+            - $ref: '#/components/schemas/DebugRouteLatencySample'
+    DebugRouteSuccessfulSample:
+      type: object
+      description: A retained 2xx request paired with a 5xx from the same release.
+      required: [failure_request_id, request_id, deployment_id, status, received_at]
+      properties:
+        failure_request_id: {type: string, format: uuid}
+        request_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        status: {type: integer, minimum: 200, maximum: 299}
+        received_at: {type: string, format: date-time}
+    DebugRouteRolloutComparison:
+      type: object
+      description: Recorded rollout boundaries and available route telemetry for the adjacent full windows.
+      properties:
+        reason: {type: string, description: Stable reason a comparison window is unavailable.}
+        started_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+        deployment_id: {type: string, format: uuid}
+        before: {$ref: '#/components/schemas/DebugRouteRolloutWindow'}
+        after: {$ref: '#/components/schemas/DebugRouteRolloutWindow'}
+    DebugRouteRolloutWindow:
+      type: object
+      description: Observed route request and 5xx counts on one side of a rollout.
+      required: [window_start, window_end, request_count, server_errors]
+      properties:
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        deployment_id: {type: string, format: uuid, description: Release associated with the observed route window when known.}
+        request_count: {type: integer, format: int64, minimum: 0}
+        server_errors: {type: integer, format: int64, minimum: 0}
+    DebugRouteFinding:
+      type: object
+      description: Observed route failures and their confidence classification.
+      required: [route, request_count, server_errors, reason]
+      properties:
+        route: {$ref: '#/components/schemas/DebugRouteSelector'}
+        request_count: {type: integer, format: int64, minimum: 1}
+        server_errors: {type: integer, format: int64, minimum: 0}
+        reason: {type: string, enum: [http_5xx_threshold_met, insufficient_traffic, insufficient_error_samples, route_attribution_incomplete]}
+    DebugRouteDiscovery:
+      type: object
+      description: Ranked route findings and attribution status for a closed window.
+      required: [app_id, scope, window_start, window_end, serving_deployment_ids, coverage, attribution_incomplete, findings, truncated]
+      properties:
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        project_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        serving_deployment_ids:
+          type: array
+          items: {type: string, format: uuid}
+        coverage: {type: string, enum: [observed_only, unavailable]}
+        reason: {type: string, description: Stable explanation when coverage or attributed traffic is unavailable.}
+        attribution_incomplete: {type: boolean, description: Some observed request traffic lacks an exact route label.}
+        findings:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/DebugRouteFinding'}
+        truncated: {type: boolean, description: More routes had findings than fit in this response.}
+        latency: {$ref: '#/components/schemas/DebugRouteLatencyFinding'}
+        startup_group: {$ref: '#/components/schemas/DebugRouteStartupGroup'}
+    DebugRouteStartupGroup:
+      type: string
+      enum: [warm, cold-start]
+      description: Startup group selected for latency samples and route ranking.
+    DebugRouteLatencyFinding:
+      type: object
+      description: The baseline and current latency observations for one route.
+      required: [route, baseline_basis, baseline, current]
+      properties:
+        route: {$ref: '#/components/schemas/DebugRouteSelector'}
+        baseline_basis: {type: string, enum: [preceding_window, before_rollout]}
+        baseline: {$ref: '#/components/schemas/DebugRouteLatencyWindow'}
+        current: {$ref: '#/components/schemas/DebugRouteLatencyWindow'}
+        sample: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        faster_sample: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        baseline_sample: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        cold_start_sample: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        startup_breakdown: {$ref: '#/components/schemas/DebugRouteLatencyStartupBreakdown'}
+    DebugRouteLatencyStartupBreakdown:
+      type: object
+      description: Baseline and current latency grouped by startup type.
+      required: [warm, cold_start]
+      properties:
+        warm: {$ref: '#/components/schemas/DebugRouteLatencyCohort'}
+        cold_start: {$ref: '#/components/schemas/DebugRouteLatencyCohort'}
+    DebugRouteLatencyStartupWindow:
+      type: object
+      description: Warm and cold-start latency measurements in one window.
+      required: [warm, cold_start]
+      properties:
+        warm: {$ref: '#/components/schemas/DebugRouteLatencyCohortWindow'}
+        cold_start: {$ref: '#/components/schemas/DebugRouteLatencyCohortWindow'}
+    DebugRouteLatencyStartupSamples:
+      type: object
+      description: Individual retained requests at or above their startup group's p95 in the observed window. An empty object means no eligible individual requests were retained.
+      properties:
+        warm: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+        cold_start: {$ref: '#/components/schemas/DebugRouteLatencySample'}
+    DebugRouteLatencyCohort:
+      type: object
+      description: The baseline and current measurements for one startup group.
+      required: [baseline, current]
+      properties:
+        baseline: {$ref: '#/components/schemas/DebugRouteLatencyCohortWindow'}
+        current: {$ref: '#/components/schemas/DebugRouteLatencyCohortWindow'}
+    DebugRouteLatencyCohortWindow:
+      type: object
+      description: Request count and available p95 for one startup group and window.
+      required: [request_count]
+      properties:
+        request_count: {type: integer, format: int64, minimum: 0}
+        p95_ms: {type: integer, minimum: 0, description: Count-weighted p95. Present when the group contains at least 100 observed requests in this window.}
+    DebugRouteLatencyWindow:
+      type: object
+      description: Count-weighted latency for a route on one release and window.
+      required: [window_start, window_end, deployment_id, request_count, p95_ms]
+      properties:
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        deployment_id: {type: string, format: uuid}
+        request_count: {type: integer, format: int64, minimum: 0}
+        p95_ms: {type: integer, minimum: 0, description: Weighted p95 in milliseconds. A zero request count indicates an empty window.}
+    DebugRouteLatencySample:
+      type: object
+      description: One retained request with its deployment and measured latency.
+      required: [request_id, deployment_id, status, received_at, latency_ms]
+      properties:
+        request_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        status: {type: integer, minimum: 100, maximum: 599}
+        received_at: {type: string, format: date-time}
+        latency_ms: {type: integer, minimum: 1}
+    DebugRequestEvidenceResponse:
+      type: object
+      description: "Request metadata, deterministic wake/request timeline, bounded span evidence, the request's own log lines, matching regression, and explanation."
+      required: [request, timeline, correlation, dependency_latency, dependency_latency_truncated, spans, spans_truncated, logs, logs_truncated, explanation, generated_at]
+      properties:
+        request: {$ref: '#/components/schemas/DebugTelemetryRequestItem'}
+        regression:
+          oneOf:
+            - $ref: '#/components/schemas/DebugRegressionItem'
+            - type: "null"
+        timeline:
+          type: array
+          maxItems: 200
+          items: {$ref: '#/components/schemas/DebugTimelineEvent'}
+        correlation: {$ref: '#/components/schemas/DebugRequestCorrelation'}
+        critical_path: {$ref: '#/components/schemas/DebugRequestCriticalPath'}
+        dependency_latency:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/DebugRequestDependencyLatency'}
+        dependency_latency_truncated: {type: boolean, description: "True when more than 16 dependency groups were retained."}
+        dependency_comparison: {$ref: '#/components/schemas/DebugDependencyDeploymentComparison'}
+        spans:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/DebugTelemetrySpan'}
+        spans_truncated: {type: boolean}
+        logs:
+          type: array
+          maxItems: 20
+          description: "Log lines the app emitted for this request: OTel log records carrying its trace ID, forwarded by the in-guest bridge when tracing is enabled (runtime source; HTTP access lines are not repeated). Chronological; redacted and bounded. Empty without a trace ID or when the app exports no OTel logs."
+          items: {$ref: '#/components/schemas/DebugEvidenceLogLine'}
+        logs_truncated: {type: boolean, description: "True when the request logged more than 20 lines; logs then holds its last 20."}
+        explanation: {$ref: '#/components/schemas/DebugEvidenceExplanation'}
+        generated_at: {type: string, format: date-time}
     DebugEvidenceLogLine:
       type: object
       description: "One log line attached to request evidence. The message is bounded to 512 bytes; structured log fields are not included."
@@ -97633,6 +100029,22 @@ components:
       properties:
         regression: {$ref: '#/components/schemas/DebugRegressionItem'}
         review: {$ref: '#/components/schemas/DebugRegressionReview'}
+    DebugCompareRequest:
+      type: object
+      description: "POST body for /v1/apps/{slug}/debug/compare."
+      required: [source, mirror]
+      properties:
+        source: {type: string, format: uuid, description: "Source deployment id."}
+        mirror: {type: string, format: uuid, description: "Mirror deployment id."}
+        route: {type: [string, 'null'], description: "Optional exact-match route filter."}
+        since: {type: [string, 'null'], description: "Lookback duration (e.g. '24h'). Defaults to 1h for a shared window or 30m per side with before_after."}
+        until: {type: [string, 'null'], description: "Window end (RFC3339). Defaults to the settled telemetry cutoff for a shared window."}
+        before_after: {$ref: '#/components/schemas/DebugCompareBeforeAfterRequest'}
+        rollout_stage: {$ref: '#/components/schemas/DebugCompareRolloutStageRequest'}
+        windows: {$ref: '#/components/schemas/DebugCompareSavedWindows'}
+        trace_breakdown:
+          type: boolean
+          description: Include the slow-request trace breakdown for one exact route. Requires route and a comparison window.
     DebugCompareResponse:
       type: object
       description: "POST response from /v1/apps/{slug}/debug/compare."
@@ -97817,6 +100229,12 @@ components:
       properties:
         traces: {type: integer, minimum: 0, description: Usable traces with this kind on the recorded critical path. A trace may match more than one kind.}
         example_request_id: {type: string, format: uuid, description: One inspected request for opening the request evidence.}
+    DebugCompareBeforeAfterRequest:
+      type: object
+      description: Supply both RFC3339 ends for manual windows or leave both empty to use a recorded full handoff.
+      properties:
+        baseline_until: {type: string, format: date-time}
+        target_until: {type: string, format: date-time}
     DebugCompareBeforeAfter:
       type: object
       description: Two effective UTC windows for the selected release pair.
@@ -97826,6 +100244,22 @@ components:
         cutover_at: {type: string, format: date-time, description: Recorded full traffic handoff or promotion for automatic windows.}
         baseline_window: {$ref: '#/components/schemas/DebugCompareWindow'}
         target_window: {$ref: '#/components/schemas/DebugCompareWindow'}
+    DebugCompareSavedWindows:
+      type: object
+      description: Exact effective windows from an earlier comparison. Replaces since and until.
+      required: [baseline]
+      properties:
+        baseline: {$ref: '#/components/schemas/DebugCompareInterval'}
+        target:
+          description: Required for before/after comparisons. Shared and rollout comparisons use the baseline interval for both sides.
+          $ref: '#/components/schemas/DebugCompareInterval'
+    DebugCompareInterval:
+      description: The start and exclusive end of a telemetry interval.
+      type: object
+      required: [start, end]
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time, description: Exclusive interval end.}
     DebugCompareWindow:
       description: The effective comparison window and any retention or settlement adjustments.
       type: object
@@ -97835,6 +100269,13 @@ components:
         end: {type: string, format: date-time, description: Exclusive window end.}
         retention_clamped: {type: boolean, description: Plan retention shortened the start.}
         settling_clamped: {type: boolean, description: The automatic target window ends at the latest settled minute.}
+    DebugCompareRolloutStageRequest:
+      type: object
+      description: List recorded stages, select an exact stage ID, select the latest occurrence of a step, or use an empty object for the latest recorded stage.
+      properties:
+        list: {type: boolean}
+        id: {type: string, format: uuid}
+        step: {type: integer, minimum: 1, maximum: 2147483647, description: One-based rollout step.}
     DebugCompareRolloutStage:
       description: A recorded canary step with its target traffic share and times.
       type: object
@@ -97881,6 +100322,21 @@ components:
         mirror_count: {type: [integer, 'null'], format: int64}
         mirror_server_errors: {type: integer, format: int64, minimum: 0, description: Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence.}
         mirror_slow_requests: {type: integer, format: int64, minimum: 0, description: Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples.}
+    DebugReplayResponse:
+      type: object
+      description: "POST response from /v1/apps/{slug}/debug/requests/{req_id}/replay."
+      required: [status]
+      properties:
+        mirror_invocation_id: {type: [string, 'null'], format: uuid, description: "Durable invocation ID for polling replay status and comparison results."}
+        status: {type: string, enum: [queued, running, completed, failed]}
+        source_deployment_id: {type: [string, 'null'], format: uuid, description: "Deployment that served the retained request."}
+        mirror_deployment_id: {type: [string, 'null'], format: uuid, description: "Enabled mirror target selected for this replay."}
+    DebugReplayRequest:
+      type: object
+      additionalProperties: false
+      description: "Optional target selection for a metadata-only debugger replay. Empty body preserves the default mirror rule selected for the retained request's serving deployment."
+      properties:
+        mirror_deployment_id: {type: [string, 'null'], format: uuid, description: "Enabled mirror target deployment for the retained request's serving deployment."}
     DebugReplayComparison:
       type: object
       description: "Safe metadata-only comparison written to a completed debugger replay invocation."
