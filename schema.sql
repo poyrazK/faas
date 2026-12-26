@@ -70230,7 +70230,7 @@ CREATE TABLE public.platform_alert_notices (
     last_error text DEFAULT ''::text NOT NULL,
     CONSTRAINT platform_alert_notices_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT platform_alert_notices_detail_check CHECK ((jsonb_typeof(detail) = 'object'::text)),
-    CONSTRAINT platform_alert_notices_kind_v2_check CHECK ((kind = ANY (ARRAY['app_outage'::text, 'cron_failing_paused'::text, 'check_failing'::text, 'slo_burn'::text]))),
+    CONSTRAINT platform_alert_notices_kind_v3_check CHECK ((kind = ANY (ARRAY['app_outage'::text, 'cron_failing_paused'::text, 'check_failing'::text, 'slo_burn'::text, 'rollback_failed'::text]))),
     CONSTRAINT platform_alert_notices_last_error_check CHECK ((length(last_error) <= 512)),
     CONSTRAINT platform_alert_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT platform_alert_notices_subject_id_check CHECK (((subject_id <> ''::text) AND (length(subject_id) <= 128)))

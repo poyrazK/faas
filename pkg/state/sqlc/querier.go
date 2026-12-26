@@ -6103,6 +6103,7 @@ type Querier interface {
 	// type. (commit 6 of the issue #757 mega-PR.)
 	ListTriggersForApp(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListTriggersForAppRow, error)
 	ListUDPListenersForApp(ctx context.Context, db DBTX, appID string) ([]AppUdpListener, error)
+	ListUnfinishedAlertRollbacks(ctx context.Context, db DBTX, arg ListUnfinishedAlertRollbacksParams) ([][]byte, error)
 	// An organization's unlifted freezes that have not ended.
 	ListUnliftedOrgReleaseFreezes(ctx context.Context, db DBTX, arg ListUnliftedOrgReleaseFreezesParams) ([]ReleaseFreeze, error)
 	// An account's unlifted freezes that have not ended: active and upcoming

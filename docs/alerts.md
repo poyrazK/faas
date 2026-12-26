@@ -661,6 +661,31 @@ it ranks, it records nothing; a check older than two hours reads as no data,
 so the rule is degraded rather than quiet. The preset "Customer margin
 negative" creates the rule with `gt 0` over an hour and a daily cooldown.
 
+## When a rollback alert fires
+
+What `--action rollback` does depends on the release:
+
+- **While a release is rolling out** (a canary or a service rollout), the
+  alert stops it and returns traffic to the release it was replacing. The
+  numbers are the whole app's, not only the new release's: errors from the old
+  release can also stop a rollout.
+- **After a release finished**, only within the rule's
+  `--post-deploy-rollback-window`, and only when the release's own requests
+  show the problem. Quiet apps often lack enough requests for that.
+
+Gregale rolls back at most once in a row: a release that is itself the result
+of a rollback stays.
+
+`gregale alert actions --app APP` lists every attempt with its reason. When a
+rollback fails, or is still blocked after 10 minutes, Gregale emails the
+account owner the reason and the commands to finish it by hand. You get no
+email when there was nothing to undo: the release had already changed, its own
+requests were healthy, or the alert fired after the window.
+
+A failed rollback is not retried on its own. If the alert is still firing when
+the rule's cooldown ends, it fires again and tries again; use a short
+`--cooldown-minutes` on rollback rules.
+
 ## SLO alerts
 
 `slo_budget_burn` and `slo_budget_remaining_pct` watch one of the app's own
