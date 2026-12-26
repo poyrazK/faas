@@ -83,7 +83,9 @@ type SyntheticCheckRun struct {
 // A request with a cookie is never answered from the edge cache (ADR-122
 // D3), so a probe reaches the app even on a path the edge caches, and a
 // stale copy served because the app failed cannot pass a check
-// (ADR-20261104142830).
+// (ADR-20261104142830). The gateway also never answers a request carrying it
+// from the edge health path or a parked app's HEAD / (ADR-748 amendment
+// 2026-12-24).
 const SyntheticProbeCookieName = "gregale_synthetic_probe"
 
 // NormalizeCreateSyntheticCheck applies defaults and checks the request

@@ -271,6 +271,13 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 		// adr: 20261218142233 §5 — a tool version's clean boot takes the
 		// capture's disk, never its memory.
 		{"a disk-only fork", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom, s.DiskOnly = snap(own), "sbx-src", true }, true, "sbx-src"},
+		// adr: 20261224185300 — a resume of a filesystem pause, whose capture
+		// has no memory size; a memory restore still needs one.
+		{"a filesystem pause's resume", func(s *vmmdpb.RunSandboxStart) {
+			s.Snapshot, s.DiskOnly = snap(own), true
+			s.Snapshot.MemBytes = 0
+		}, true, ""},
+		{"a memory restore without a size", func(s *vmmdpb.RunSandboxStart) { s.Snapshot = snap(own); s.Snapshot.MemBytes = 0 }, false, ""},
 		{"disk only without a capture", func(s *vmmdpb.RunSandboxStart) { s.SessionCapture, s.DiskOnly = false, true }, false, ""},
 		{"a fork of itself", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "sbx-1" }, false, ""},
 		{"a bad fork source", func(s *vmmdpb.RunSandboxStart) { s.Snapshot, s.ForkedFrom = snap(own), "../x" }, false, ""},
