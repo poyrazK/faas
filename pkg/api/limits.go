@@ -14783,6 +14783,12 @@ const (
 	SandboxStatsSampleSec = 5
 	SandboxStatsHistory   = 720
 	SandboxStatsDiskSec   = 30
+	// SandboxGuestProbeMisses and SandboxGuestDeadSec are when vmmd takes a
+	// session's guest for dead: this many disk readings in a row that an
+	// awake guest did not answer, the first of them at least this long ago.
+	// A frozen or quiet-paused guest is never asked, so never counted.
+	SandboxGuestProbeMisses = 3
+	SandboxGuestDeadSec     = 60
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.

@@ -2304,6 +2304,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
 		WithSandboxFreezeDropCaches(cfg.SandboxFreezeDropCaches).
+		WithSandboxDeadGuestKill(cfg.SandboxDeadGuestKill).
 		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
