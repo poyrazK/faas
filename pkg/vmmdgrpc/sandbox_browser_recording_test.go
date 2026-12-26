@@ -4,10 +4,16 @@
 package vmmdgrpc_test
 
 import (
+	"context"
+	"io"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
@@ -62,6 +68,77 @@ func TestDesktopRecorder(t *testing.T) {
 	} {
 		if got := vmmdgrpc.WithActionID(slices.Clone(tc.argv), id, tc.desktop); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// recordingVMM's guest has one closed segment.
+type recordingVMM struct {
+	*profileVMM
+	acked bool
+}
+
+func (v *recordingVMM) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, d time.Duration, n int64) (fcvm.SandboxTaskResult, error) {
+	res, err := v.profileVMM.RunSandboxTask(ctx, instance, sandboxID, argv, d, n)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	switch {
+	case slices.Contains(argv, "recording-ack"):
+		v.acked = true
+	case slices.Contains(argv, "recording-take") && !v.acked:
+		res.Output = []byte(`{"recording":false,"segments":[{"n":1,"start_ms":0,"end_ms":10000,"frames":4,"bytes":64}]}`)
+	}
+	return res, err
+}
+
+// adr: 20261201081510 amendment 1 — a segment whose grant names a key is
+// stored only encrypted to it, and reported so; without one it is stored
+// as it is, as an older agentd expects.
+func TestRecordingSegmentIsEncryptedToTheGrantsKey(t *testing.T) {
+	identity, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recipient := range []string{"", identity.Recipient().String()} {
+		store := &memStorage{blob: map[string][]byte{}}
+		cli := newWorkspaceClient(t, &recordingVMM{profileVMM: newProfileVMM(t)}, store)
+		start := sandboxRunStart()
+		start.GetStart().Browser = true
+		start.GetStart().Recording = &vmmdpb.RunSandboxRecording{MaxBytes: 1 << 20}
+		stream, ev, err := openProfileSession(t, cli, start)
+		if err != nil || ev.GetBooted() == nil {
+			t.Fatalf("first event = %v, %v", ev, err)
+		}
+		if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Close{Close: &vmmdpb.RunSandboxClose{}}}); err != nil {
+			t.Fatal(err)
+		}
+		key := "agents/browser-recordings/acct-1/sbx-1/000001.seg"
+		var d *vmmdpb.RunSandboxPersistDone
+		select {
+		case d = <-agentdSide(t, stream, &vmmdpb.RunSandboxPersistGrant{SnapshotId: "rec-1", StorageKey: key, MaxBytes: 1 << 20, SealRecipient: recipient}, true):
+		case <-time.After(10 * time.Second):
+			t.Fatal("the close uploaded no segment")
+		}
+		if d.GetFailed() || d.GetBytes() != int64(len(workspaceArchive)) || d.GetSealed() != (recipient != "") {
+			t.Fatalf("recipient %q: record %+v", recipient, d)
+		}
+		keys := store.keys()
+		if recipient == "" {
+			if len(keys) != 1 || keys[key] != workspaceArchive {
+				t.Fatalf("stored %v", keys)
+			}
+			continue
+		}
+		if _, plain := keys[key]; plain || len(keys) != 1 || strings.Contains(keys[key+crashcrypt.Suffix], workspaceArchive) {
+			t.Fatalf("stored %v; want only the encrypted segment", keys)
+		}
+		r, err := crashcrypt.Backend{Inner: store, Identity: identity}.Get(context.Background(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || string(got) != workspaceArchive {
+			t.Fatalf("segment opens to %q, %v", got, err)
 		}
 	}
 }
