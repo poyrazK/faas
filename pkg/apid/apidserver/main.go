@@ -2573,6 +2573,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//      deployments.
 	//   3. FAIL — boot refuses, as for the recovery-code key below. A
 	//      zero key would make every audit email hash reversible.
+	if path := deps.getenv("FAAS_HOST_HASH_SALT_PATH"); path != "" {
+		secretbox.SetHostHashSaltPath(path)
+	}
 	auditHMACKey, err := loadOrGenerateAuditHMACKey(deps.getenv, log)
 	if err != nil {
 		return fmt.Errorf("apid: load or generate audit HMAC key: %w", err)
