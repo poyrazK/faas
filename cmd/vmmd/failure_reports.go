@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +61,9 @@ func wireFailureReports(sourceNodeID string, mgr *fcvm.Manager, cfg *Config, dep
 		return nil, fmt.Errorf("vmmd: open failure outbox: %w", err)
 	}
 	enqueue := func(r failureoutbox.Report) {
+		if !hasInstanceRow(r.InstanceID) {
+			return
+		}
 		r.SourceNodeID = sourceNodeID
 		if err := outbox.Enqueue(r); err != nil {
 			log.Error("vmmd: failure report persistence pending", "instance_id", r.InstanceID, "kind", r.Kind, "err", err)
@@ -169,17 +173,22 @@ func clampMB(v int) uint32 {
 	return uint32(v)
 }
 
+// hasInstanceRow reports whether schedd keeps an instances row for the VM. It
+// keeps none for agent runs and sandbox sessions (sched.AgentRunInstanceID,
+// sched.SandboxInstanceID): their owner sees the loss on its own stream, and
+// schedd can never apply a report about one, so it would be retried forever.
+func hasInstanceRow(instanceID string) bool {
+	return !strings.HasPrefix(instanceID, "agent-") && !fcvm.IsSandboxSessionInstance(instanceID)
+}
+
 // Remember reconciliation for this Manager lifetime: after a confirmed destroy
 // an acknowledgement can be lost, and the next retry must still reach schedd.
 // A fresh Manager never inherits this permission from an old daemon's spool.
 func ownedFailureReportSender(mgr *fcvm.Manager, target string, tlsConfig func() *tls.Config) failureoutbox.Sender {
 	var reconciled sync.Map
 	return func(ctx context.Context, r failureoutbox.Report) error {
-		// schedd keeps no instance row for a sandbox session and refuses the
-		// report for ever; the session's own stream tells its owner. Reports
-		// an older vmmd spooled end here.
-		if fcvm.IsSandboxSessionInstance(r.InstanceID) {
-			return nil
+		if !hasInstanceRow(r.InstanceID) {
+			return nil // spooled by an older vmmd; done, so the outbox drops it
 		}
 		if r.Recovered {
 			if _, ok := reconciled.Load(r.InstanceID); !ok {
