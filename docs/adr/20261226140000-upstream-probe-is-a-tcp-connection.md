@@ -46,6 +46,8 @@ databases, and that turning it on would affect every app on a node:
    parallel.
 6. **An address a healthy upstream of the app uses is never rejected.** Rows
    naming one host and port share one circuit, with the policy slowest to open.
+   The failure window grows with `min_samples`: the 120 s default holds four
+   30 s probes, so a circuit asking for five or more could never open.
 7. **The breaker never stops an app.** A guest whose policy cannot be read
    boots with the set vmmd remembers, and the next reconcile corrects it. This
    replaces ADR-570's refusal: the breaker shortens a wait, it is not a security

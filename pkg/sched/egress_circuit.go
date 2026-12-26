@@ -84,6 +84,9 @@ type egressCircuitGroup struct {
 	group  *circuit.Group
 }
 
+// egressProbeInterval is how often meterd probes an upstream (ADR-098).
+const egressProbeInterval = 30 * time.Second
+
 func egressUpstreamConfig(up EgressUpstream) circuit.Config {
 	cfg := circuit.EgressConfig()
 	if up.FailureThreshold != nil {
@@ -92,6 +95,11 @@ func egressUpstreamConfig(up EgressUpstream) circuit.Config {
 	if up.MinSamples != nil {
 		cfg.MinRequests = *up.MinSamples
 	}
+	// The default window holds four probes. An upstream asking for more needs
+	// a window that can hold them, or its circuit could never open. The extra
+	// quarter tolerates a missed probe and the coarseness of the window's ten
+	// buckets.
+	cfg.Window = max(cfg.Window, time.Duration(cfg.MinRequests)*egressProbeInterval*5/4)
 	if up.OpenSeconds != nil {
 		cfg.OpenDuration = time.Duration(*up.OpenSeconds) * time.Second
 	}

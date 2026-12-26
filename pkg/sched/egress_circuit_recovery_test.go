@@ -258,6 +258,27 @@ func TestEgressLoopOpensWhenTwoScopesHaveDifferentPolicies(t *testing.T) {
 	}
 }
 
+func TestEgressLoopOpensWhenMoreSamplesAreAskedForThanTheDefaultWindowHolds(t *testing.T) {
+	for _, samples := range []int{1, 3, 4, 5, 10, 60, 200} {
+		up := testUpstream()
+		up.MinSamples = &samples
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		var history []sched.EgressCircuitCandidate
+		l, _, applier, clock := loopFixture(t, func(context.Context) ([]sched.EgressCircuitCandidate, error) { return history, nil })
+		for n := 1; n <= samples; n++ {
+			now = now.Add(30 * time.Second)
+			*clock = now
+			history = append(history, sched.EgressCircuitCandidate{Upstream: up, Sampled: now})
+			if err := l.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if open := len(applier.last()) == 1; open != (n == samples) {
+				t.Fatalf("min_samples %d: open = %v after %d failed probes", samples, open, n)
+			}
+		}
+	}
+}
+
 func TestEgressLoopBoundsASilentNameServer(t *testing.T) {
 	dead := sched.EgressUpstream{AppID: "app-a", Hash: "aaaa", Host: "silent.example", Port: 5432}
 	other := sched.EgressUpstream{AppID: "app-b", Hash: "bbbb", Host: "db.example", Port: 5432}
