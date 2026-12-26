@@ -15386,6 +15386,32 @@ const (
 	AgentContextPullRequestsMax      = 4
 	AgentContextGitSyncRetentionDays = 30
 
+	// Search by meaning (ADR-20261218233807 amendment 13): the size of a
+	// chunk, the chunks in one provider call and the response it may have,
+	// the files and bytes of a resolution that are embedded, how many files a
+	// worker claims at once and for how long, how often it tries, when a
+	// failed text is asked for again, how long a search waits for its query's
+	// vector, how long an unused vector is kept, how many of the nearest
+	// chunks a search adds, how long the call for a query may take, and how
+	// many accounts' files and queries an outboundd embeds at once.
+	AgentContextEmbedChunkBytes         = 1500
+	AgentContextEmbedBatchChunks        = 16
+	AgentContextEmbedResponseMaxBytes   = 4 << 20
+	AgentContextEmbedBytesMax           = 4 << 20
+	AgentContextEmbedClaimFiles         = 16
+	AgentContextEmbedLeaseSeconds       = 600
+	AgentContextEmbedCallTimeoutSeconds = 30
+	AgentContextEmbedAttemptsMax        = 3
+	AgentContextEmbedFileRetrySeconds   = 3600
+	AgentContextEmbedQueryRetrySeconds  = 60
+	AgentContextEmbedQueryWaitMS        = 2500
+	AgentContextEmbedFileRetentionDays  = 30
+	AgentContextEmbedQueryRetentionDays = 7
+	AgentContextSearchSemanticHitsMax   = 10
+	AgentContextEmbedQueryCallTimeoutS  = 5
+	AgentContextEmbedFileWorkers        = 4
+	AgentContextEmbedQueryWorkers       = 16
+
 	// Agent contexts (ADR-20261027090019 §2, §5): a build gets the ADR-791
 	// build VM limit, a node's context cache stays within this share of its
 	// data disk, and an account's build history is listed and kept this far.
@@ -24261,10 +24287,13 @@ const (
 // Pipeline health webhooks have one encrypted destination per pipeline. The
 // independent catalog worker debounces incidents and recovery before delivery.
 const (
-	DataPipelineAlertDebounce            = 2 * time.Minute
-	DataPipelineAlertRecoveryDebounce    = 30 * time.Second
-	DataPipelineAlertCheckInterval       = 15 * time.Second
-	DataPipelineAlertWorkerInterval      = time.Second
+	DataPipelineAlertDebounce         = 2 * time.Minute
+	DataPipelineAlertRecoveryDebounce = 30 * time.Second
+	DataPipelineAlertCheckInterval    = 15 * time.Second
+	DataPipelineAlertWorkerInterval   = time.Second
+	// DataPipelineAlertScopeGrace is how long monitoring keeps the last account
+	// scope while the operator's configuration cannot be read.
+	DataPipelineAlertScopeGrace          = 10 * time.Minute
 	DataPipelineAlertBatch               = 32
 	DataPipelineAlertDeliveryConcurrency = 8
 	DataPipelineAlertHistoryMax          = 100
@@ -24344,6 +24373,7 @@ const (
 	DataRepairCheckNameMaxBytes        = 64
 	DataRepairActorMaxBytes            = 256
 	DataRepairMaxSnapshotBytes         = 64 << 20
+	DataRepairMaxExcludedTables        = 256
 	DataRepairPlanTTLSeconds           = 15 * 60
 	DataRepairTimeoutSeconds           = 120
 	DataRepairSandboxMemoryMB          = 512

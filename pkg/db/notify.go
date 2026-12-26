@@ -1156,6 +1156,12 @@ const (
 	NotifySandboxExtractionCreated = "sandbox_extraction_created"
 	NotifySandboxExtractionDone    = "sandbox_extraction_done"
 
+	// NotifyAgentContextEmbedding nudges outboundd's embedding workers after
+	// apid asks for vectors (ADR-20261218233807 amendment 13); the payload is
+	// file or query. The workers' poll of agent_context_embeddings stays the
+	// fallback for a lost one.
+	NotifyAgentContextEmbedding = "agent_context_embedding"
+
 	// NotifySandboxDesktopRunChanged carries a session id whenever one of its
 	// desktop runs changes hands (ADR-20261215080439 §2): queued or back to
 	// thinking wakes outboundd's run worker, acting the agentd replica that
