@@ -60,7 +60,8 @@ func (f *fakeStore) UpdateSandboxNetwork(_ context.Context, accountID, id string
 	}
 	sb.EgressAllow, sb.EgressDeny = c.EgressAllow, c.EgressDeny
 	if c.ReplaceCredentials {
-		sb.Credentials = c.Credentials
+		sb.Credentials, sb.NetworkRules = c.Credentials, c.NetworkRules
+		f.sealed = c.CredentialsSealed
 	}
 	n.Revision++
 	if f.networkApplies {

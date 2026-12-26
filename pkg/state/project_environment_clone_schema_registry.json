@@ -21808,6 +21808,7 @@
       "network_live_lease",
       "network_live_update",
       "network_mode",
+      "network_request_rules",
       "network_revision",
       "node_id",
       "outcome_code",

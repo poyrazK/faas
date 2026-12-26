@@ -263,6 +263,17 @@ without its preview token it answers 404; with
 `?gregale_preview_token=<token>` it sets a host-only cookie and redirects
 (303) to the same URL, which then answers the directory listing.
 
+#### Request rules
+
+`faas_sandbox_request_rules` renders apid's `FAAS_SANDBOX_REQUEST_RULES`
+(ADR-20261226014200): `network.request_rules` on a session. Turn it on only once
+every vmmd and agentproxyd run a release that enforces the rules. An older vmmd
+or agentproxyd refuses a session with rules rather than run it without them, so
+a rollback fails those sessions' starts and resumes. To test, start a session
+with a rule that blocks `POST` to a host and check that a `POST` answers 403
+with `Gregale-Request-Rule`. The gateway's connection log counts such requests
+in `blocked_requests`.
+
 #### IP allowlists on ports
 
 `faas_sandbox_preview_allowlist` renders apid's

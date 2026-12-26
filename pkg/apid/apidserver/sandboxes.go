@@ -163,6 +163,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261224140700 §6 rollout: IP allowlists on ports are on once
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
+		// ADR-20261226014200 §4 rollout: request rules are on once every vmmd
+		// and agentproxyd enforces them.
+		NetworkRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_REQUEST_RULES")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.

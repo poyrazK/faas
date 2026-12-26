@@ -69,6 +69,8 @@ type BrokerSpec struct {
 	CACertPEM   string             `json:"ca_cert_pem"`
 	CAKeyPEM    string             `json:"ca_key_pem"`
 	Credentials []BrokerCredential `json:"credentials"`
+	// Rules are the session's request rules (ADR-20261226014200).
+	Rules []api.SandboxRequestRule `json:"rules,omitempty"`
 }
 
 // Broker is a registration's parsed broker.
@@ -76,6 +78,7 @@ type Broker struct {
 	ca    *x509.Certificate
 	caKey crypto.Signer
 	creds []BrokerCredential
+	rules []api.SandboxRequestRule
 
 	now func() time.Time
 
@@ -104,8 +107,11 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if now == nil {
 		now = time.Now
 	}
-	if len(spec.Credentials) == 0 || len(spec.Credentials) > BrokerCredentialsMax {
-		return nil, fmt.Errorf("%w: 1 to %d credentials", ErrBadBroker, BrokerCredentialsMax)
+	if len(spec.Credentials)+len(spec.Rules) == 0 || len(spec.Credentials) > BrokerCredentialsMax {
+		return nil, fmt.Errorf("%w: 1 to %d credentials, or request rules", ErrBadBroker, BrokerCredentialsMax)
+	}
+	if prob := api.ValidateSandboxRequestRules(spec.Rules, slices.Max(api.SandboxRequestRulesMax[:])); prob != nil {
+		return nil, fmt.Errorf("%w: %s", ErrBadBroker, prob.Detail)
 	}
 	seen := map[string]bool{}
 	creds := make([]BrokerCredential, 0, len(spec.Credentials))
@@ -157,7 +163,7 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
+	return &Broker{ca: ca, caKey: key, creds: creds, rules: slices.Clone(spec.Rules), now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
 }
 
 func parseBrokerCA(certPEM, keyPEM string) (*x509.Certificate, crypto.Signer, error) {
@@ -216,9 +222,11 @@ func (b *Broker) credentialsFor(host string) []BrokerCredential {
 	return out
 }
 
-// Brokers reports whether any credential may go to host: only then is a
-// connection to it terminated.
-func (b *Broker) Brokers(host string) bool { return b != nil && len(b.credentialsFor(host)) > 0 }
+// Brokers reports whether any credential may go to host or a request rule
+// names it: only then is a connection to it terminated.
+func (b *Broker) Brokers(host string) bool {
+	return b != nil && (len(b.credentialsFor(host)) > 0 || b.rulesFor(host))
+}
 
 // leaf is host's certificate from the session's CA, cached until an hour
 // before it expires.

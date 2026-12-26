@@ -446,6 +446,7 @@ CREATE TABLE sandbox_sessions (
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
+ network_request_rules jsonb CHECK (network_request_rules IS NULL OR jsonb_typeof(network_request_rules) = 'array'),
  docker boolean NOT NULL DEFAULT false,
  created_by_key_id uuid,
  created_by_run_token_id uuid,

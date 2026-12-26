@@ -7,7 +7,6 @@ package agents
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -36,6 +35,9 @@ type SandboxNetworkChange struct {
 	CredentialsSealed  []byte
 	CredentialsSet     string
 	Credentials        []api.SandboxCredentialView
+	// NetworkRules are the request rules sealed in CredentialsSealed,
+	// written with them (ADR-20261226014200).
+	NetworkRules []api.SandboxRequestRule
 }
 
 // SandboxNetworkState is what apid waits on after a change.
@@ -79,11 +81,18 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
 		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0}
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
-		views, err := json.Marshal(c.Credentials)
+		views, err := credentialViewsParam(c.Credentials)
 		if err != nil {
 			return 0, "", fmt.Errorf("encode sandbox credentials: %w", err)
 		}
 		params.CredentialsSealed, params.CredentialsSet, params.Credentials = c.CredentialsSealed, optText(c.CredentialsSet), views
+	}
+	if c.ReplaceCredentials {
+		rules, err := networkRulesParam(c.NetworkRules, c.CredentialsSealed)
+		if err != nil {
+			return 0, "", err
+		}
+		params.NetworkRequestRules = rules
 	}
 	row, err := s.q.UpdateSandboxSessionNetwork(ctx, s.pool, params)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -541,7 +541,7 @@ trust and the key scope it needs.
 
 ## Change a running session's network
 
-A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
+A session's domain rules, request rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
 
 ```sh
 gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org
@@ -598,6 +598,35 @@ gregale sandbox egress policy clear    # each session's own rules decide again
 ```
 
 `set` replaces the whole policy; running sessions keep the one they started with.
+
+## Control requests to a host
+
+On a paid plan, request rules decide what a session may ask of the hosts you name: which methods and paths pass, and which headers are added (ADR-20261226014200). They hold for every program in the session, and are enforced outside it:
+
+```sh
+cat > rules.json <<'JSON'
+[
+  {"hosts": ["api.github.com"], "path": "/repos/acme/*/issues", "methods": ["POST"], "action": "allow"},
+  {"hosts": ["api.github.com"], "methods": ["GET", "HEAD"], "action": "allow", "set_headers": {"X-Agent": "ci"}},
+  {"hosts": ["api.github.com"], "action": "block"}
+]
+JSON
+gregale sandbox session create --network-rules rules.json
+gregale sandbox session network $SANDBOX_ID --network-rules rules.json
+```
+
+The API is `network.request_rules` on `POST /v1/sandboxes` and `PATCH /v1/sandboxes/{id}/network`.
+
+- **Order.** The first rule that matches a request decides it. A request to a named host that no rule matches is allowed, so end with a bare `block` to allow only what you list. Hosts no rule names are not affected.
+- **Hosts.** `api.example.com` matches that name only. `*.example.com` matches every name below `example.com`. With an egress allow list, rule hosts are added to it.
+- **Paths.** A path matches whole, without the query. `*` is one part and a final `/**` is everything below. When a rule for a host has a path, a request whose path servers could read in two ways (an encoded slash or dot, `..`, `//`, `;`) is blocked.
+- **Headers.** `set_headers` replaces the request's headers of those names. The API shows the values back, so put secrets in [brokered credentials](#brokered-credentials) instead; the two work together.
+- **Blocked requests** get a 403 with code `sandbox_request_blocked`. The `Gregale-Request-Rule` header is the rule's position in your list, counted from 0.
+- **Encryption.** Gregale decrypts connections to the hosts you name, and only those, with a certificate authority made for the session. The session trusts it already. A program that ignores the system's trusted certificates, or pins its own, cannot reach a named host.
+- **Bounds.** Rules cover ports 80 and 443. If you also open another port or an address range of that host, traffic there is not checked. A rule limits requests; it does not stop a session from sending your data to a host you allow. Use it with an allow list: some CDNs serve one site under another site's name.
+- **Changes.** New rules replace the session's rules whole, and open connections to the hosts they name are cut. `--clear-network-rules`, or `"request_rules": []`, removes them. A session that has credentials must send them again with its new rules.
+- **Limits.** 20 rules a session on Hobby, 50 on Pro, 100 on Scale. Not on Free.
+- **Tools.** A session with request rules cannot be published as a sandbox tool.
 
 ## Leave from a fixed address
 

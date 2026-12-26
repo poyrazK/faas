@@ -13973,6 +13973,15 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxRequestRulesMax bounds a session's request rules by plan
+	// (ADR-20261226014200 §1); SandboxRequestRulesMaxBytes all of them as JSON,
+	// so the registration that carries them stays small, and the rest one
+	// rule's parts.
+	SandboxRequestRulesMax                = [4]int{0, 20, 50, 100}
+	SandboxRequestRulesMaxBytes           = 32 << 10
+	SandboxRequestRuleMethodsMax          = 10
+	SandboxRequestRulePathMaxBytes        = 512
+	SandboxRequestRuleHeaderValueMaxBytes = 1024
 	// SandboxRegistryCredentialsMax bounds the project registry
 	// credentials one Docker session brokers (ADR-20261207161113 §12);
 	// they count toward SandboxCredentialsMax too.
@@ -14012,8 +14021,9 @@ var (
 	// AgentEgressRegistrationMaxBytes bounds a registration agentproxyd
 	// takes from vmmd: the broker's CA and values (printable ASCII, encoded
 	// without HTML escaping, so at most twice their length: 160 KiB) with
-	// their hosts and field names (ADR-20261208174206 §6).
-	AgentEgressRegistrationMaxBytes = 256 << 10
+	// their hosts and field names (ADR-20261208174206 §6), and up to
+	// SandboxRequestRulesMaxBytes of request rules.
+	AgentEgressRegistrationMaxBytes = 320 << 10
 	// SandboxEgressProxiesMax bounds the customer egress proxies an account
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}

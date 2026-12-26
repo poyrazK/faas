@@ -12653,6 +12653,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(network_request_rules, '[]'::jsonb)::jsonb AS network_request_rules,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
@@ -12730,6 +12731,7 @@ type GetSandboxSessionRow struct {
 	BrowserRequestRulesApplied  int64
 	RequiresAppRead             bool
 	Credentials                 []byte
+	NetworkRequestRules         []byte
 	CreatedByKeyID              string
 	StaticEgress                string
 	Record                      bool
@@ -12800,6 +12802,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.BrowserRequestRulesApplied,
 		&i.RequiresAppRead,
 		&i.Credentials,
+		&i.NetworkRequestRules,
 		&i.CreatedByKeyID,
 		&i.StaticEgress,
 		&i.Record,
@@ -16522,7 +16525,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,network_request_rules,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -16532,7 +16535,7 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
-  src.credentials_sealed,src.credentials_set,src.credentials,
+  src.credentials_sealed,src.credentials_set,src.credentials,src.network_request_rules,
   $5::text::uuid, $6::text::uuid
  FROM sandbox_sessions src WHERE src.id=$7::text::uuid AND src.account_id=$8::text::uuid
 RETURNING id::text AS id
@@ -16577,7 +16580,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
+  credentials_sealed,credentials_set,credentials,network_request_rules,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -16591,7 +16594,8 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   -- to the source after the publish was checked.
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
-  CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,
+  CASE WHEN k.tool_version_id IS NULL THEN src.network_request_rules END,$8::text::uuid,
   $9::text::uuid, $10::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
  WHERE src.id=$11::text::uuid AND src.account_id=$12::text::uuid
@@ -16811,7 +16815,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
+  credentials_sealed,credentials_set,credentials,network_request_rules,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -16830,8 +16834,8 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $45::text,$46::integer,$47::text,
   $48::text::uuid,$49::text,
   $50::text,$51::integer,
-  $52::bytea,$53::text::uuid,$54::jsonb,
-  $55::text::uuid,$56::text::uuid,$57::integer,$58::text)
+  $52::bytea,$53::text::uuid,$54::jsonb,$55::jsonb,
+  $56::text::uuid,$57::text::uuid,$58::integer,$59::text)
 RETURNING id::text AS id
 `
 
@@ -16890,6 +16894,7 @@ type InsertSandboxSessionParams struct {
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.Text
 	Credentials                 []byte
+	NetworkRequestRules         []byte
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
 	LifetimeSec                 pgtype.Int4
@@ -16952,6 +16957,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CredentialsSealed,
 		arg.CredentialsSet,
 		arg.Credentials,
+		arg.NetworkRequestRules,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.LifetimeSec,
@@ -20612,6 +20618,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(network_request_rules, '[]'::jsonb)::jsonb AS network_request_rules,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
@@ -20698,6 +20705,7 @@ type ListSandboxSessionsRow struct {
 	BrowserRequestRulesApplied  int64
 	RequiresAppRead             bool
 	Credentials                 []byte
+	NetworkRequestRules         []byte
 	CreatedByKeyID              string
 	StaticEgress                string
 	Record                      bool
@@ -20782,6 +20790,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.BrowserRequestRulesApplied,
 			&i.RequiresAppRead,
 			&i.Credentials,
+			&i.NetworkRequestRules,
 			&i.CreatedByKeyID,
 			&i.StaticEgress,
 			&i.Record,
@@ -33237,27 +33246,29 @@ UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   credentials_sealed=CASE WHEN $3::boolean THEN $4::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN $3::boolean THEN $5::text::uuid ELSE credentials_set END,
   credentials=CASE WHEN $3::boolean THEN $6::jsonb ELSE credentials END,
+  network_request_rules=CASE WHEN $3::boolean THEN $7::jsonb ELSE network_request_rules END,
   network_revision=network_revision+1, updated_at=now()
- WHERE id=$7::text::uuid AND account_id=$8::text::uuid
+ WHERE id=$8::text::uuid AND account_id=$9::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
  AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
- AND network_revision=$9::bigint
- AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+ AND network_revision=$10::bigint
+ AND (NOT $11::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
    OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state
 `
 
 type UpdateSandboxSessionNetworkParams struct {
-	EgressAllow        []string
-	EgressDeny         []string
-	ReplaceCredentials bool
-	CredentialsSealed  []byte
-	CredentialsSet     pgtype.Text
-	Credentials        []byte
-	SessionID          string
-	AccountID          string
-	ExpectedRevision   int64
-	AddsCredentials    bool
+	EgressAllow         []string
+	EgressDeny          []string
+	ReplaceCredentials  bool
+	CredentialsSealed   []byte
+	CredentialsSet      pgtype.Text
+	Credentials         []byte
+	NetworkRequestRules []byte
+	SessionID           string
+	AccountID           string
+	ExpectedRevision    int64
+	AddsCredentials     bool
 }
 
 type UpdateSandboxSessionNetworkRow struct {
@@ -33283,6 +33294,7 @@ func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg 
 		arg.CredentialsSealed,
 		arg.CredentialsSet,
 		arg.Credentials,
+		arg.NetworkRequestRules,
 		arg.SessionID,
 		arg.AccountID,
 		arg.ExpectedRevision,

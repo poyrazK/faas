@@ -6291,6 +6291,7 @@ var cliCommands = []cliCommand{
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
 				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
+				{Name: "network-rules", Short: "request rules for named hosts, for every program in the session: a JSON file, - for stdin; uses web unless --network says registries", Value: "FILE"},
 				{Name: "block", Short: "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)", Value: "TYPES"},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "registry-credentials", Short: "with --docker: docker pull with the project's stored registry credentials, brokered: the guest sees placeholders",
@@ -6496,10 +6497,12 @@ var cliCommands = []cliCommand{
 				{Name: "dry-run", Short: "print what would change without changing anything", Bool: true},
 			}, Notes: []string{"Only files that changed in the first session since the two last had the same files are written or deleted; the second session's own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session's .gitignore files name are skipped, and so are empty directories."},
 				Examples: []string{"gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run", "gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src"}},
-			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
+			{Name: "network", Short: "Change a running session's domain rules, request rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "network-rules", Short: "request rules for named hosts: a JSON file, - for stdin; they replace the session's", Value: "FILE"},
+				{Name: "clear-network-rules", Short: "remove every request rule", Bool: true},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},

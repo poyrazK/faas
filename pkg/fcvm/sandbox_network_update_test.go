@@ -92,6 +92,34 @@ func TestPlanSandboxNetworkCutsChangedCredentialHosts(t *testing.T) {
 	}
 }
 
+// adr: 20261226014200 §2 — a connection opened before its host had a rule
+// is cut wherever it may be hidden: behind a port 443 rule, among names not
+// kept, or in grants from before a vmmd restart.
+func TestPlanSandboxNetworkCutsNewlyRuledHosts(t *testing.T) {
+	now := time.Now()
+	hosts := []string{"api.example.com"}
+	inst := sbnWebInstance()
+	pair := netip.MustParseAddr("192.0.2.1")
+	recordSandboxGrantNames(inst, "api.example.com", []netip.Addr{pair})
+	inst.sandboxRulePairs = map[databaseEgressKey]time.Time{{pair, 443}: now.Add(time.Minute)}
+	if plan := planSandboxNetwork(inst, []string{"api.example.com:443"}, nil, hosts, nil, nil, now); !slices.Equal(plan.cut, sbnAddrs("192.0.2.1")) {
+		t.Errorf("port rule: cut %v", plan.cut)
+	}
+
+	inst = sbnWebInstance()
+	sbnGrant(inst, sandboxGrantNamesOverflow, "192.0.2.2")
+	if plan := planSandboxNetwork(inst, nil, nil, hosts, nil, nil, now); !slices.Equal(plan.cut, sbnAddrs("192.0.2.2")) {
+		t.Errorf("overflowed names: cut %v", plan.cut)
+	}
+
+	inst = sbnWebInstance()
+	inst.sandboxGrantNamesUnknown = true
+	inst.resolvedEgress[netip.MustParseAddr("192.0.2.3")] = now.Add(time.Minute)
+	if plan := planSandboxNetwork(inst, nil, nil, hosts, nil, nil, now); !slices.Equal(plan.cut, sbnAddrs("192.0.2.3")) {
+		t.Errorf("unnamed grants: cut %v", plan.cut)
+	}
+}
+
 func TestPlanSandboxNetworkSkipsExpiredAddresses(t *testing.T) {
 	inst := sbnWebInstance()
 	sbnGrant(inst, "evil.example", "192.0.2.2")

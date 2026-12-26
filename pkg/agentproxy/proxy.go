@@ -157,7 +157,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 		rec.Egress = reg.Egress
 	}
-	if dst.Port() == 443 && reg.Broker.Brokers(host) {
+	// Plain HTTP to a host with request rules is judged too, or http://
+	// would be the way round them; credentials never go on port 80.
+	if (dst.Port() == 443 && reg.Broker.Brokers(host)) || (dst.Port() == 80 && reg.Broker.RulesFor(host)) {
 		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
 	}
 	var upstream net.Conn

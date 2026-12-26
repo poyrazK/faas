@@ -32,6 +32,7 @@ type ConnRecord struct {
 	// (ADR-20261208174206 §3); Swaps is how many placeholders it swapped.
 	Brokered  bool
 	Swaps     int64
+	Blocked   int64 // requests its request rules refused
 	BytesUp   int64 // VM to destination
 	BytesDown int64 // destination to VM
 	Outcome   string
@@ -62,7 +63,7 @@ func logConn(ctx context.Context, log *slog.Logger, rec *ConnRecord, end time.Ti
 		attrs = append(attrs, slog.String("via_proxy", rec.Via))
 	}
 	if rec.Brokered {
-		attrs = append(attrs, slog.Bool("brokered", true), slog.Int64("swaps", rec.Swaps))
+		attrs = append(attrs, slog.Bool("brokered", true), slog.Int64("swaps", rec.Swaps), slog.Int64("blocked_requests", rec.Blocked))
 	}
 	if rec.ProxyStatus != 0 {
 		attrs = append(attrs, slog.Int("proxy_status", rec.ProxyStatus))

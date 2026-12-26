@@ -127,6 +127,13 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 			"the session has brokered credentials and a version must carry none; publish from a session without them"))
 		return
 	}
+	if len(sb.NetworkRules) > 0 {
+		// Like credentials, rules do not pass to a version, and calls must
+		// not reach more than the session did.
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxToolInvalid, "Sandbox tool would lose request rules",
+			"the session has network.request_rules, which a version does not keep; publish from a session without them"))
+		return
+	}
 	if prob := h.syncToolSource(r.Context(), acct, sb); prob != nil {
 		api.WriteProblem(w, prob)
 		return

@@ -110,15 +110,15 @@ type sandboxNetworkPlan struct {
 }
 
 // planSandboxNetwork swaps the instance's domain policy and names the
-// addresses to revoke and cut. oldHosts are the hosts of credentials the
-// update changes or removes; ranges and deny are the new policy's range
-// sets. Caller holds m.mu.
-func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges []netns.SandboxEgressRuleRange,
+// addresses to revoke and cut. cutHosts are the hosts of credentials
+// and request rules the update changes, whose open flows end; ranges and
+// deny are the new policy's range sets. Caller holds m.mu.
+func planSandboxNetwork(inst *Instance, allow, deny, cutHosts []string, ranges []netns.SandboxEgressRuleRange,
 	denied []netip.Prefix, now time.Time) sandboxNetworkPlan {
 	policyChanged := !slices.Equal(inst.webAllow, allow) || !slices.Equal(inst.webDeny, deny)
 	inst.webAllow, inst.webDeny = slices.Clone(allow), slices.Clone(deny)
 	var credRules []string
-	for _, h := range oldHosts {
+	for _, h := range cutHosts {
 		credRules = append(credRules, api.SandboxCredentialHostRule(h))
 	}
 	plan := sandboxNetworkPlan{addPairs: map[databaseEgressKey]time.Time{}, addResolved: map[netip.Addr]time.Time{}, ranges: ranges, deny: denied}
@@ -133,7 +133,8 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 		var ports []uint16
 		for n := range names {
 			if n == sandboxGrantNamesOverflow {
-				overflow = true
+				// Any host may be among the names not kept.
+				overflow, credential = true, len(credRules) > 0
 				continue
 			}
 			if len(credRules) > 0 && api.SandboxEgressAllows(credRules, nil, n) {
@@ -163,7 +164,7 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 			plan.revoke = append(plan.revoke, a)
 			plan.cut = append(plan.cut, a)
 			cutWhole[a] = true
-		case credential && held:
+		case credential && (held || slices.Contains(pairsByAddr[a], 443) || slices.Contains(pairsByAddr[a], 80)):
 			plan.cut = append(plan.cut, a)
 			cutWhole[a] = true
 		}
@@ -196,10 +197,10 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 		}
 	}
 	// An adopted session's grants from before the restart have no names, so
-	// a policy change cannot tell which a refused name holds: revoke them
+	// a change cannot tell which a refused or cut name holds: revoke them
 	// all, and flush its port pairs, which have none either; the guest's
 	// next lookup grants again what is still allowed.
-	if inst.sandboxGrantNamesUnknown && policyChanged && inst.Net.SandboxWeb {
+	if inst.sandboxGrantNamesUnknown && (policyChanged || len(cutHosts) > 0) && inst.Net.SandboxWeb {
 		for a := range inst.resolvedEgress {
 			if _, named := inst.sandboxGrantNames[a]; !named {
 				plan.revoke = append(plan.revoke, a)
@@ -271,6 +272,7 @@ func brokerHosts(b *agentproxy.BrokerSpec) []string {
 	for _, c := range b.Credentials {
 		hosts = append(hosts, c.Hosts...)
 	}
+	hosts = append(hosts, api.SandboxRequestRuleHosts(b.Rules)...)
 	return hosts
 }
 
@@ -386,9 +388,14 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 		}
 	}
 	credsChanged := !sameBroker(reg.broker, broker)
-	var oldHosts []string
+	var cutHosts []string
 	if credsChanged {
-		oldHosts = brokerHosts(reg.broker)
+		cutHosts = brokerHosts(reg.broker)
+		if broker != nil {
+			// A connection opened before a host had a request rule passes
+			// through encrypted, unjudged (ADR-20261226014200 §2).
+			cutHosts = append(cutHosts, api.SandboxRequestRuleHosts(broker.Rules)...)
+		}
 	}
 
 	defer func() {
@@ -445,7 +452,7 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	}
 	now := time.Now()
 	pruneTimedGrants(inst.sandboxRulePairs, now)
-	plan := planSandboxNetwork(inst, u.EgressAllow, u.EgressDeny, oldHosts, ranges, denied, now)
+	plan := planSandboxNetwork(inst, u.EgressAllow, u.EgressDeny, cutHosts, ranges, denied, now)
 	for _, a := range plan.revoke {
 		delete(inst.resolvedEgress, a)
 	}

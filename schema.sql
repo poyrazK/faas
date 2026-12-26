@@ -81370,6 +81370,7 @@ CREATE TABLE public.sandbox_sessions (
     lifetime_sec integer,
     identity_name text,
     pause_disk_only boolean DEFAULT false NOT NULL,
+    network_request_rules jsonb,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -81394,6 +81395,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_locale_check CHECK (((locale IS NULL) OR (locale ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'::text))),
     CONSTRAINT sandbox_sessions_max_actions_check CHECK (((max_actions IS NULL) OR (max_actions > 0))),
     CONSTRAINT sandbox_sessions_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_sessions_network_request_rules_check CHECK (((network_request_rules IS NULL) OR (jsonb_typeof(network_request_rules) = 'array'::text))),
     CONSTRAINT sandbox_sessions_network_revision_check CHECK (((network_revision >= 0) AND (network_applied_revision >= 0) AND (network_applied_revision <= network_revision))),
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
@@ -81598,6 +81600,13 @@ COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only_booted IS 'ADR-20
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.pause_disk_only IS 'ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_request_rules; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_request_rules IS 'ADR-20261226014200 network.request_rules as GET shows them; the enforced copy is sealed in credentials_sealed.';
 
 
 --

@@ -86,6 +86,28 @@ type SandboxCredentialsSealed struct {
 	// Typed are the session's typed credentials (ADR-20261124075005
 	// amendment 27 §2); vmmd opens one when a type_secret action asks.
 	Typed []SandboxTypedCredential `json:"typed,omitempty"`
+	// RequestRules are the session's request rules (ADR-20261226014200 §3).
+	RequestRules []SandboxRequestRule `json:"request_rules,omitempty"`
+	// V2 holds everything instead of the fields above when there are
+	// request rules: a vmmd that would ignore the rules finds no
+	// credentials and refuses the session (§4).
+	V2 *SandboxCredentialsSealed `json:"v2,omitempty"`
+}
+
+// Envelope is what apid seals.
+func (s SandboxCredentialsSealed) Envelope() SandboxCredentialsSealed {
+	if len(s.RequestRules) == 0 {
+		return s
+	}
+	return SandboxCredentialsSealed{Credentials: []SandboxSealedCredential{}, V2: &s}
+}
+
+// Unwrap is what an envelope holds.
+func (s SandboxCredentialsSealed) Unwrap() SandboxCredentialsSealed {
+	if s.V2 != nil {
+		return *s.V2
+	}
+	return s
 }
 
 // SandboxTypedCredential is one typed credential inside the sealed blob.

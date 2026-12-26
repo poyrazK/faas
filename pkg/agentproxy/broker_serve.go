@@ -27,27 +27,23 @@ const brokerHandshakeTimeout = 10 * time.Second
 // (ADR-20261208174206 §3): it terminates the VM's TLS with host's leaf from
 // the session's CA, swaps placeholders in each request, and sends it on
 // over TLS verified for host, to the address the VM dialed or through the
-// customer's proxy.
+// customer's proxy. A port 80 connection to a host with request rules
+// (ADR-20261226014200 §2) takes the same path without TLS or swaps.
 func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte, host string, dst netip.AddrPort,
 	reg Registration, rec *ConnRecord) string {
 	rec.Brokered = true
 	done := make(chan struct{})
 	counted := &countingConn{Conn: conn, r: io.MultiReader(bytes.NewReader(prefix), conn), done: done}
-	tc := tls.Server(counted, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"h2", "http/1.1"},
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return reg.Broker.leaf(host)
-		},
-	})
-	hsCtx, cancel := context.WithTimeout(ctx, brokerHandshakeTimeout)
-	err := tc.HandshakeContext(hsCtx)
-	cancel()
-	if err != nil {
-		rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
-		return OutcomeBrokerTLS
+	plain := dst.Port() != 443
+	served, scheme := net.Conn(counted), "http"
+	if !plain {
+		tc, ok := terminateTLS(ctx, counted, reg.Broker, host)
+		if !ok {
+			rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
+			return OutcomeBrokerTLS
+		}
+		served, scheme = tc, "https"
 	}
-
 	var outcome atomic.Value
 	outcome.Store(OutcomeAccepted)
 	// The transport dials on its own goroutines, some after this returns:
@@ -90,13 +86,14 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 	defer transport.CloseIdleConnections()
 
-	var swaps atomic.Int64
+	var swaps, blocked atomic.Int64
 	rp := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme = "https"
+			pr.Out.URL.Scheme = scheme
 			pr.Out.URL.Host = host
 			pr.Out.Host = host
+			setRuleHeaders(pr.Out)
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if used, ok := resp.Request.Context().Value(brokerUsedKey{}).([]scrubPair); ok {
@@ -111,9 +108,22 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sameHost(r.Host, host) {
+		if !sameHost(r.Host, host, dst.Port()) {
 			// Domain fronting: a swap goes only to the host the VM named.
 			http.Error(w, "the request's host is not the connection's", http.StatusMisdirectedRequest)
+			return
+		}
+		headers, refused := reg.Broker.judge(r, host)
+		if refused != nil {
+			blocked.Add(1)
+			refused.write(w)
+			return
+		}
+		if len(headers) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), ruleHeadersKey{}, headers))
+		}
+		if plain {
+			rp.ServeHTTP(w, r)
 			return
 		}
 		n, used := reg.Broker.rewrite(r, host)
@@ -137,7 +147,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 	// The server must see the *tls.Conn itself to negotiate HTTP/2; done
 	// closes when it, or a hijacking upgrade, closes the connection.
-	ln := &oneConnListener{conn: tc, closed: make(chan struct{})}
+	ln := &oneConnListener{conn: served, closed: make(chan struct{})}
 	go func() { _ = srv.Serve(ln) }()
 	if p.Metrics != nil {
 		p.Metrics.active.Inc()
@@ -148,7 +158,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	case <-ctx.Done():
 	}
 	_ = srv.Close()
-	rec.Swaps = swaps.Load()
+	rec.Swaps, rec.Blocked = swaps.Load(), blocked.Load()
 	rec.ProxyStatus = int(proxyStatus.Load())
 	rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
 	return outcome.Load().(string)
@@ -156,12 +166,25 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 
 type brokerUsedKey struct{}
 
-// sameHost compares a request's Host or :authority, with any port 443, to
-// the connection's name.
-func sameHost(reqHost, host string) bool {
+// terminateTLS answers the VM's handshake with host's leaf; false when it
+// failed.
+func terminateTLS(ctx context.Context, conn net.Conn, b *Broker, host string) (*tls.Conn, bool) {
+	tc := tls.Server(conn, &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		NextProtos:     []string{"h2", "http/1.1"},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return b.leaf(host) },
+	})
+	hsCtx, cancel := context.WithTimeout(ctx, brokerHandshakeTimeout)
+	defer cancel()
+	return tc, tc.HandshakeContext(hsCtx) == nil
+}
+
+// sameHost compares a request's Host or :authority, with the connection's
+// port if any, to the connection's name.
+func sameHost(reqHost, host string, port uint16) bool {
 	h := strings.ToLower(reqHost)
-	if hh, port, err := net.SplitHostPort(h); err == nil {
-		if port != "443" {
+	if hh, p, err := net.SplitHostPort(h); err == nil {
+		if p != strconv.Itoa(int(port)) {
 			return false
 		}
 		h = hh

@@ -2083,6 +2083,7 @@ type SandboxSession struct {
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.UUID
 	Credentials                 []byte
+	NetworkRequestRules         []byte
 	Docker                      bool
 	CreatedByKeyID              pgtype.UUID
 	CreatedByRunTokenID         pgtype.UUID

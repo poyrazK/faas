@@ -66,7 +66,8 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	if err := json.Unmarshal(plain, &sealed); err != nil {
 		return nil, fmt.Errorf("%w: decode the credentials: %w", ErrCredentialBrokerUnsupported, err)
 	}
-	if len(sealed.Credentials) == 0 {
+	sealed = sealed.Unwrap()
+	if len(sealed.Credentials)+len(sealed.RequestRules) == 0 {
 		// Only typed credentials (ADR-20261124075005 amendment 27 §2): no
 		// broker, no CA, nothing for the guest until a type_secret action.
 		if len(sealed.Typed) == 0 {
@@ -74,7 +75,7 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 		}
 		return nil, nil
 	}
-	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM}
+	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM, Rules: sealed.RequestRules}
 	env := make(map[string]string, len(sealed.Credentials))
 	var dockerAuths []sandboxproto.DockerAuth
 	for _, c := range sealed.Credentials {
@@ -168,6 +169,7 @@ func (m *Manager) SandboxTypedCredential(req SandboxWakeRequest, name string, no
 	if err := json.Unmarshal(plain, &sealed); err != nil {
 		return "", nil, false, fmt.Errorf("%w: decode the credentials: %w", ErrCredentialBrokerUnsupported, err)
 	}
+	sealed = sealed.Unwrap()
 	for _, c := range sealed.Typed {
 		if c.Name != name {
 			continue

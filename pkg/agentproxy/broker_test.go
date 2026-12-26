@@ -138,7 +138,13 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 // testBrokerSpec, in front of an HTTPS upstream that answers what it saw.
 func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
 	t.Helper()
-	spec := testBrokerSpec(t)
+	return brokerHarnessFor(t, testBrokerSpec(t), 443)
+}
+
+// brokerHarnessFor is brokerHarness for one spec and destination port; on
+// port 80 the upstream speaks plain HTTP.
+func brokerHarnessFor(t *testing.T, spec BrokerSpec, port uint16) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+	t.Helper()
 	broker, err := NewBroker(spec, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -157,13 +163,18 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 		w.Header().Set("X-Echo", r.Header.Get("Authorization"))
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
-			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto})
+			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto, "agent": r.Header.Get("X-Agent"),
+			"override": r.Header.Get("X-Http-Method-Override"), "upgrade": r.Header.Get("Upgrade")})
 		// A trailer echoes it too, after the body.
 		w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 	}))
 	upstream.EnableHTTP2 = true
 	upstream.TLS = &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return upCA.leaf(h.ServerName) }}
-	upstream.StartTLS()
+	if port == 443 {
+		upstream.StartTLS()
+	} else {
+		upstream.Start()
+	}
 	t.Cleanup(upstream.Close)
 	upRoots := x509.NewCertPool()
 	upRoots.AppendCertsFromPEM([]byte(upCertPEM))
@@ -178,7 +189,9 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 	logBuf := &lockedBuffer{}
 	upAddr := upstream.Listener.Addr().String()
 	p := &Proxy{Registry: registry, Blocklist: &Blocklist{}, Addresses: []netip.Addr{vm},
-		OriginalDestination: func(net.Conn) (netip.AddrPort, error) { return netip.MustParseAddrPort("93.184.216.34:443"), nil },
+		OriginalDestination: func(net.Conn) (netip.AddrPort, error) {
+			return netip.AddrPortFrom(netip.MustParseAddr("93.184.216.34"), port), nil
+		},
 		Dial: func(ctx context.Context, _ netip.Addr, _ netip.AddrPort) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upAddr)

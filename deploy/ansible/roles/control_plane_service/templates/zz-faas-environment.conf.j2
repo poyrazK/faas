@@ -141,6 +141,11 @@ Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default
 Environment=FAAS_SANDBOX_PREVIEW_ALLOWLIST=1
 {% endif %}
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_request_rules | default(false) | bool) %}
+# ADR-20261226014200 §4: network.request_rules
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_REQUEST_RULES=1
+{% endif %}
 # ADR-20261027090016 amendment 4: a preset agent's default run tools
 # (group_vars/control_plane/agent_runs.yml); empty means no default.
 Environment=FAAS_AGENT_PRESET_DEFAULT_TOOLS={{ faas_agent_preset_default_tools | default('') }}

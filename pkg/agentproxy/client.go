@@ -46,8 +46,9 @@ func NewClient(base string, hc *http.Client) (*Client, error) {
 var ErrUpstreamIgnored = errors.New("agent proxy registered the VM without its egress proxy")
 
 // ErrBrokerIgnored is a gateway that registered a VM without its
-// credential broker: one from before ADR-20261208174206.
-var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its credential broker")
+// credential broker or its request rules: one from before
+// ADR-20261208174206 or ADR-20261226014200.
+var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its credential broker or request rules")
 
 // ErrEgressIgnored is a gateway that registered a VM without its dedicated
 // egress address (one from before ADR-20261220090000): the VM would leave
@@ -76,7 +77,7 @@ func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandb
 	switch {
 	case upstream != "" && (err != nil || got.Upstream == ""):
 		err = ErrUpstreamIgnored
-	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
+	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials) || got.Rules != len(broker.Rules)):
 		err = ErrBrokerIgnored
 	case egress.IsValid() && (err != nil || got.Egress != egress.String()):
 		err = ErrEgressIgnored

@@ -298,6 +298,10 @@ const (
 	// or the session closes (ADR-20261210094342 §2).
 	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
+	// CodeSandboxRequestBlocked: a session's request rule refused a request
+	// it made (ADR-20261226014200 §1). The egress proxy answers it, not the API.
+	CodeSandboxRequestBlocked = "sandbox_request_blocked"
+
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
@@ -758,6 +762,12 @@ type SandboxNetwork struct {
 	// SandboxStaticEgressDedicated (the account's own). The session then runs
 	// only on the nodes holding that address. Empty leaves from any node.
 	StaticEgress string `json:"static_egress,omitempty"`
+	// RequestRules decide what the session may ask of the hosts they name,
+	// by method and path (ADR-20261226014200). Only connections to those hosts are
+	// decrypted, at Gregale's egress proxy. In a network update, left out
+	// keeps the rules and [] removes them.
+	// Nil is absent; an empty list, in an update, removes the rules.
+	RequestRules []SandboxRequestRule `json:"request_rules,omitzero"`
 }
 
 // The static egress a session may ask for (ADR-20261220090000 §1).

@@ -22822,6 +22822,8 @@ type SandboxSession struct {
 	IdentityName             pgtype.Text
 	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
 	PauseDiskOnly bool
+	// ADR-20261226014200 network.request_rules as GET shows them; the enforced copy is sealed in credentials_sealed.
+	NetworkRequestRules []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

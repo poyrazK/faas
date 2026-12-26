@@ -8,8 +8,10 @@ package agents_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
@@ -172,5 +174,62 @@ func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
 	}
 	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"pypi.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
 		t.Fatalf("update of a pausing session without live updates = %v", err)
+	}
+}
+
+// adr: 20261226014200 §3 — request rules live and die with the sealed blob
+// that enforces them, and a fork keeps both.
+func TestSandboxNetworkRequestRules(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	const set = "55555555-5555-5555-5555-555555555555"
+	rules := []api.SandboxRequestRule{{Hosts: []string{"api.example.com"}, Methods: []string{"GET"}, Path: "/a/**", Action: "allow",
+		SetHeaders: map[string]string{"X-A": "1"}}, {Hosts: []string{"api.example.com"}, Action: "block"}}
+	if _, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{NetworkMode: "web", NetworkRules: rules})); err == nil {
+		t.Fatal("unsealed rules were stored")
+	}
+	sb, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{NetworkMode: "web", NetworkRules: rules,
+		CredentialsSealed: []byte("sealed"), CredentialsSet: set}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() []api.SandboxRequestRule {
+		t.Helper()
+		got, err := s.Sandbox(ctx, account, sb.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.NetworkRules
+	}
+	if got := read(); !reflect.DeepEqual(got, rules) {
+		t.Fatalf("rules = %+v", got)
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	forks, err := s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: sb.ID, Count: 1, Kind: sb.Kind,
+		QueuedMax: 10, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil || len(forks) != 1 || !reflect.DeepEqual(forks[0].NetworkRules, rules) {
+		t.Fatalf("fork = %+v, %v", forks, err)
+	}
+	if got := read(); !reflect.DeepEqual(got, rules) {
+		t.Fatalf("rules after a domain change = %+v", got)
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1, ReplaceCredentials: true,
+		NetworkRules: rules}); err == nil {
+		t.Fatal("an update stored unsealed rules")
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1, ReplaceCredentials: true,
+		NetworkRules: rules[1:], CredentialsSealed: []byte("sealed2"), CredentialsSet: set}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !reflect.DeepEqual(got, rules[1:]) {
+		t.Fatalf("replaced rules = %+v", got)
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 2, ReplaceCredentials: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("cleared rules = %+v", got)
 	}
 }

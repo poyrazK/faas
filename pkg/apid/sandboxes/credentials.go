@@ -74,14 +74,16 @@ func newCredentialPlaceholder() (string, error) {
 func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, caller credentialCaller,
 	a *agentstore.SandboxAdmission) *api.Problem {
 	modelChosen := caller.ModelChosen
-	if len(creds) == 0 && caller.Registry == nil {
+	if len(creds) == 0 && caller.Registry == nil && len(a.NetworkRules) == 0 {
 		return nil
 	}
-	if !api.SandboxBrokeredCredentials[acct.Plan.PlanIndex()] {
-		return api.ErrAgentLimit(acct.Plan, "SandboxBrokeredCredentials", 0, 1)
-	}
-	if !h.Credentials || h.SealCredentials == nil {
-		return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
+	if len(creds) > 0 || caller.Registry != nil {
+		if !api.SandboxBrokeredCredentials[acct.Plan.PlanIndex()] {
+			return api.ErrAgentLimit(acct.Plan, "SandboxBrokeredCredentials", 0, 1)
+		}
+		if !h.Credentials || h.SealCredentials == nil {
+			return api.ErrSandboxUnsupported("credentials", "brokered credentials are not on for this control plane yet")
+		}
 	}
 	if prob := api.ValidateSandboxCredentials(creds); prob != nil {
 		return prob
@@ -119,7 +121,16 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			}
 		}
 	}
-	hosts := slices.Clone(registryHosts)
+	ruleHosts := api.SandboxRequestRuleHosts(a.NetworkRules)
+	if a.NetworkMode == api.SandboxNetworkRegistries {
+		for _, h := range ruleHosts {
+			if !api.SandboxRegistryHost(strings.TrimPrefix(h, "*.")) {
+				return api.ErrValidation(fmt.Sprintf("request rule host %q is not a registry or git host, which is all network.mode "+
+					"registries reaches; use network.mode web", h))
+			}
+		}
+	}
+	hosts := append(slices.Clone(registryHosts), ruleHosts...)
 	for _, c := range creds {
 		hosts = append(hosts, c.Hosts...)
 	}
@@ -141,10 +152,10 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	set := uuid.NewString()
 	namespace := api.SandboxCredentialsNamespace(set)
-	sealed := api.SandboxCredentialsSealed{}
+	sealed := api.SandboxCredentialsSealed{RequestRules: a.NetworkRules}
 	// The broker CA vouches only for brokered hosts, and only a session
 	// with one needs it (ADR-20261124075005 amendment 27 §2).
-	if brokerHosts := brokeredHosts(creds, registryHosts); len(brokerHosts) > 0 {
+	if brokerHosts := brokeredHosts(creds, append(slices.Clone(registryHosts), ruleHosts...)); len(brokerHosts) > 0 {
 		caCert, caKey, err := agentproxy.NewSessionCA(set, brokerHosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
 		if err != nil {
 			return api.ErrValidation("credentials: " + err.Error())
@@ -195,7 +206,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(sealed); err != nil {
+	if err := enc.Encode(sealed.Envelope()); err != nil {
 		return api.ErrCapacity("could not encode the credentials")
 	}
 	plain := buf.Bytes()

@@ -5496,15 +5496,17 @@ Prints the resolved commit SHA and the new workspace directory. The imported arc
 
 #### sandbox session network
 
-Change a running session&#39;s domain rules and brokered credentials
+Change a running session&#39;s domain rules, request rules and brokered credentials
 
-`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--network-rules <FILE>] [--clear-network-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
 | `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
+| `--network-rules <FILE>` | request rules for named hosts: a JSON file, - for stdin; they replace the session&#39;s |  |
+| `--clear-network-rules` | remove every request rule |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--clear-credentials` | remove every brokered credential |  |
@@ -5520,15 +5522,17 @@ A running session applies the change before the command returns: connections to 
 
 ##### sandbox session network update
 
-Change a running session&#39;s domain rules and brokered credentials
+Change a running session&#39;s domain rules, request rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--network-rules <FILE>] [--clear-network-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session&#39;s |  |
 | `--deny <RULE>` | deny a domain or a public range on every port (repeatable); the rules replace the session&#39;s |  |
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
+| `--network-rules <FILE>` | request rules for named hosts: a JSON file, - for stdin; they replace the session&#39;s |  |
+| `--clear-network-rules` | remove every request rule |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--clear-credentials` | remove every brokered credential |  |
@@ -5734,7 +5738,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--network-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5772,6 +5776,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--allow-payment-frames` | let agents type into payment providers&#39; frames (Stripe, Adyen, PayPal...); without it they only read them |  |
 | `--dialogs <POLICY>` | how the browser answers pages&#39; JavaScript dialogs (default: OK alerts, cancel questions) | one of `accept` · `dismiss` · `leave` |
 | `--request-rules <FILE>` | the browser&#39;s request rules from its first page: a JSON file (see sandbox browser rules) |  |
+| `--network-rules <FILE>` | request rules for named hosts, for every program in the session: a JSON file, - for stdin; uses web unless --network says registries |  |
 | `--block <TYPES>` | the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font) |  |
 | `--docker` | start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset) |  |
 | `--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>` | with --docker: docker pull with the project&#39;s stored registry credentials, brokered: the guest sees placeholders |  |

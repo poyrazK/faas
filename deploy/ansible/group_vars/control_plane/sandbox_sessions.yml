@@ -163,6 +163,11 @@ faas_sandbox_previews: true
 # release that enforces them: an older gateway ignores the list and serves
 # the port to anyone.
 faas_sandbox_preview_allowlist: false
+# ADR-20261226014200 §4: network.request_rules, which allow or block a
+# session's requests by method and path. Turn this on only once every vmmd and
+# agentproxyd run a release that enforces them: an older one refuses the
+# session.
+faas_sandbox_request_rules: false
 
 # ADR-20261223130000 §5: private.apps (sandboxes call internal apps that list
 # the environment in sandbox_caller_environments) and private.group (sandboxes

@@ -109,7 +109,7 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: a.EgressAllow, Deny: a.EgressDeny}, Credentials: sb.Credentials}
+		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: a.EgressAllow, Deny: a.EgressDeny, RequestRules: a.NetworkRules}, Credentials: sb.Credentials}
 	if change.ReplaceCredentials {
 		out.Credentials = a.Credentials
 	}
@@ -180,7 +180,11 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	agentstore.SandboxNetworkChange, agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, EgressAllow: slices.Clone(sb.EgressAllow),
-		EgressDeny: slices.Clone(sb.EgressDeny)}
+		EgressDeny: slices.Clone(sb.EgressDeny), NetworkRules: slices.Clone(sb.NetworkRules)}
+	newRules, prob := h.networkRulesChange(acct, sb, body, &a)
+	if prob != nil {
+		return agentstore.SandboxNetworkChange{}, a, prob
+	}
 	if n := body.Network; n != nil {
 		if n.Mode != "" && n.Mode != sb.NetworkMode {
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.mode cannot change on a running session; start a new one")
@@ -188,9 +192,12 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		if n.EgressProxy != "" {
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.egress_proxy cannot change on a running session; start a new one")
 		}
-		a.EgressAllow, a.EgressDeny = nil, nil
-		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
-			return agentstore.SandboxNetworkChange{}, a, prob
+		// A change of the rules alone leaves the domain policy as it is.
+		if !newRules || n.Allow != nil || n.Deny != nil {
+			a.EgressAllow, a.EgressDeny = nil, nil
+			if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
+				return agentstore.SandboxNetworkChange{}, a, prob
+			}
 		}
 		if prob := h.addressRules(acct, a.EgressAllow, a.EgressDeny, cur.EgressProxied); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
@@ -211,18 +218,24 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		// (ADR-20261207161113 §12).
 		return change, a, api.ErrValidation("this session's registry credentials are set when it is created; " +
 			"a network update cannot change its credentials")
-	case body.Credentials != nil && len(*body.Credentials) > 0:
+	case (body.Credentials != nil && len(*body.Credentials) > 0) || ((newRules || body.Credentials != nil) && len(a.NetworkRules) > 0):
+		// The rules are sealed again beside new credentials, or alone
+		// (ADR-20261226014200 §3).
+		var creds []api.SandboxCredential
+		if body.Credentials != nil {
+			creds = *body.Credentials
+		}
 		caller := credentialCaller{By: sessionCreator(r, acct), Groups: h.groupCredentialAccess(r)}
-		if prob := h.credentials(ctx, acct, *body.Credentials, caller, &a); prob != nil {
+		if prob := h.credentials(ctx, acct, creds, caller, &a); prob != nil {
 			return change, a, prob
 		}
 		change.ReplaceCredentials = true
 		change.CredentialsSealed, change.CredentialsSet, change.Credentials = a.CredentialsSealed, a.CredentialsSet, a.Credentials
-	case body.Credentials != nil:
+	case body.Credentials != nil || newRules:
 		change.ReplaceCredentials = true
-	case body.Network != nil && len(sb.Credentials) > 0:
-		// Kept credentials keep their hosts on a new allow list.
-		var hosts []string
+	case body.Network != nil && len(sb.Credentials)+len(sb.NetworkRules) > 0:
+		// Kept credentials and rules keep their hosts on a new allow list.
+		hosts := api.SandboxRequestRuleHosts(sb.NetworkRules)
 		for _, c := range sb.Credentials {
 			hosts = append(hosts, c.Hosts...)
 		}
@@ -236,8 +249,24 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return change, a, prob
 		}
 	}
-	change.EgressAllow, change.EgressDeny = a.EgressAllow, a.EgressDeny
+	change.EgressAllow, change.EgressDeny, change.NetworkRules = a.EgressAllow, a.EgressDeny, a.NetworkRules
 	return change, a, nil
+}
+
+// networkRulesChange reads a change of the request rules into a and reports
+// whether there is one. apid cannot open sealed credentials to seal them
+// again with new rules, so a session that has some must send them too.
+func (h *Handler) networkRulesChange(acct state.Account, sb agentstore.Sandbox, body api.UpdateSandboxNetworkRequest,
+	a *agentstore.SandboxAdmission) (bool, *api.Problem) {
+	if body.Network == nil || body.Network.RequestRules == nil {
+		return false, nil
+	}
+	if len(sb.Credentials) > 0 && body.Credentials == nil {
+		return false, api.ErrValidation("the session has credentials, which are sealed with its request rules; send credentials with " +
+			"network.request_rules, or credentials: [] to remove them")
+	}
+	a.NetworkRules = nil
+	return true, h.applyNetworkRules(acct, a, body.Network)
 }
 
 // staleCredentialHostRules refuses a credentials-only change when the allow
@@ -309,7 +338,7 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 		return
 	}
 	fields := map[string]any{"sandbox_id": sb.ID, "revision": rev, "allow": len(c.EgressAllow), "deny": len(c.EgressDeny),
-		"credentials_replaced": c.ReplaceCredentials, "by": by}
+		"credentials_replaced": c.ReplaceCredentials, "request_rules": len(c.NetworkRules), "by": by}
 	if c.ReplaceCredentials {
 		creds := make([]map[string]any, 0, len(c.Credentials))
 		for _, v := range c.Credentials {

@@ -3,6 +3,7 @@ package sandboxreport
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -128,5 +129,6 @@ func sameNetwork(before, after *api.SandboxNetwork) bool {
 		return before == after
 	}
 	return before.Mode == after.Mode && before.EgressProxy == after.EgressProxy &&
-		slices.Equal(before.Allow, after.Allow) && slices.Equal(before.Deny, after.Deny)
+		slices.Equal(before.Allow, after.Allow) && slices.Equal(before.Deny, after.Deny) &&
+		(len(before.RequestRules)+len(after.RequestRules) == 0 || reflect.DeepEqual(before.RequestRules, after.RequestRules))
 }

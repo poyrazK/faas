@@ -148,6 +148,9 @@ type Sandbox struct {
 	// Credentials are the session's brokered credentials as GET shows
 	// them, never a value (ADR-20261208174206 §1).
 	Credentials []api.SandboxCredentialView
+	// NetworkRules are network.request_rules (ADR-20261226014200); RequestRules
+	// are a browser's own.
+	NetworkRules []api.SandboxRequestRule
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
 	// Private is what the session may reach privately (ADR-20261223130000
@@ -221,6 +224,9 @@ type SandboxAdmission struct {
 	CredentialsSealed []byte
 	CredentialsSet    string
 	Credentials       []api.SandboxCredentialView
+	// NetworkRules are network.request_rules (ADR-20261226014200), sealed in
+	// CredentialsSealed too, which is what enforces them.
+	NetworkRules []api.SandboxRequestRule
 	// Docker starts a Docker Engine in the session (ADR-20261207161113 §1).
 	Docker         bool
 	AccountID      string
@@ -443,8 +449,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 		params.BrowserRequestRules = rules
 	}
+	rules, err := networkRulesParam(a.NetworkRules, a.CredentialsSealed)
+	if err != nil {
+		return "", err
+	}
+	params.NetworkRequestRules = rules
 	if len(a.CredentialsSealed) > 0 {
-		views, err := json.Marshal(a.Credentials)
+		views, err := credentialViewsParam(a.Credentials)
 		if err != nil {
 			return "", fmt.Errorf("encode sandbox credentials: %w", err)
 		}
@@ -823,7 +834,37 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 			return Sandbox{}, fmt.Errorf("decode sandbox credentials: %w", err)
 		}
 	}
+	if len(row.NetworkRequestRules) > 0 && string(row.NetworkRequestRules) != "[]" {
+		if err := json.Unmarshal(row.NetworkRequestRules, &sb.NetworkRules); err != nil {
+			return Sandbox{}, fmt.Errorf("decode sandbox network request rules: %w", err)
+		}
+	}
 	return sb, nil
+}
+
+// credentialViewsParam encodes views for their column, an empty list for a
+// session whose sealed blob holds only request rules.
+func credentialViewsParam(views []api.SandboxCredentialView) ([]byte, error) {
+	if views == nil {
+		views = []api.SandboxCredentialView{}
+	}
+	return json.Marshal(views)
+}
+
+// networkRulesParam encodes rules for their column, NULL for none. Rules that
+// were not sealed would be shown but not enforced, so they are refused.
+func networkRulesParam(rules []api.SandboxRequestRule, sealed []byte) ([]byte, error) {
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	if len(sealed) == 0 {
+		return nil, errors.New("sandbox request rules are not sealed")
+	}
+	out, err := json.Marshal(rules)
+	if err != nil {
+		return nil, fmt.Errorf("encode sandbox network request rules: %w", err)
+	}
+	return out, nil
 }
 
 func nonNilLabels(labels map[string]string) map[string]string {
