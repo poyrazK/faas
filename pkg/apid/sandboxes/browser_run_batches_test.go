@@ -180,6 +180,7 @@ func TestCreateBrowserRunBatch(t *testing.T) {
 		"a placeholder unset":   {`{"run":{` + batchRun + `},"inputs":[{}]}`, api.CodeValidation, nil},
 		"inputs on the run":     {`{"run":{` + batchRun + `,"inputs":{"product":"mug"}},"inputs":[{"product":"mug"}]}`, api.CodeValidation, nil},
 		"an unknown recipe":     {`{"run":{"recipe":"none"},"inputs":[{"product":"mug"}]}`, api.CodeBrowserRecipeNotFound, nil},
+		"a credential's value":  {`{"run":{` + batchRun + `,"credentials":[{"use":"type","name":"shop","hosts":["shop.example.com"],"value":"hunter2"}]},"inputs":[{"product":"mug"}]}`, api.CodeValidation, nil},
 		"a run's own token":     {`{"run":{` + batchRun + `},"inputs":[{"product":"mug"}]}`, api.CodeForbidden, &state.APIKey{ID: "callback"}},
 		"a keyless CI token":    {`{"run":{` + batchRun + `},"inputs":[{"product":"mug"}]}`, api.CodeForbidden, &state.APIKey{ID: batchKeyID, AgentRunTokenID: "t"}},
 		"a page that is no URL": {`{"run":{"goal":"Read {{u}}","start_url":"{{u}}","integration_id":"` + recipeIntegration + `","model":"m"},"inputs":[{"u":"shop"}]}`, api.CodeValidation, nil},

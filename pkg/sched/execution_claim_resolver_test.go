@@ -104,8 +104,8 @@ func TestExecutionClaimResolverBuildsPayloadFreeRestoreEnvelope(t *testing.T) {
 		t.Fatal("claim payload was mutated while resolving machine metadata")
 	}
 
-	// adr: 20261224160000 — the same shape with an allowlist cold boots with
-	// its names: a template has no network device to restore.
+	// adr: 20261224160000 — the same shape with an allowlist never takes the
+	// networkless template; it cold boots with its names.
 	claim.NetworkMode, claim.NetworkAllow = api.ExecutionNetworkAllowlist, []string{"api.example.com"}
 	got, err = resolver.ResolveExecutionClaim(ctx, claim)
 	if err != nil {
@@ -113,6 +113,26 @@ func TestExecutionClaimResolverBuildsPayloadFreeRestoreEnvelope(t *testing.T) {
 	}
 	if got.Snapshot != (SnapshotRef{}) || got.NetworkMode != api.ExecutionNetworkAllowlist || len(got.NetworkAllow) != 1 || got.NetworkAllow[0] != "api.example.com" {
 		t.Fatalf("allowlist = %+v, names %v, snapshot %+v; want its names and a cold boot", got.NetworkMode, got.NetworkAllow, got.Snapshot)
+	}
+	// Amendment 1: with a networked template published, only the allowlist
+	// Run takes it.
+	networked := identity
+	networked.FormatVersion = NetworkedRuntimeSnapshotFormatVersion
+	if err := index.Publish(RuntimeSnapshot{
+		Identity: networked, StorageKey: "execution-snapshots/node22-amd64-net/mem", SnapshotDigest: strings.Repeat("e", 64),
+		MemBytes: 128 << 20, VMStateBytes: 4096, Sanitized: true, PayloadFree: true,
+		State: RuntimeSnapshotReady, CreatedAt: admitted,
+	}); err != nil {
+		t.Fatalf("Publish(networked): %v", err)
+	}
+	got, err = resolver.ResolveExecutionClaim(ctx, claim)
+	if err != nil || got.Snapshot.Networkless || got.Snapshot.StorageKey != "execution-snapshots/node22-amd64-net/mem" {
+		t.Fatalf("allowlist with a networked template = %+v, %v", got.Snapshot, err)
+	}
+	plain := claim
+	plain.NetworkMode, plain.NetworkAllow = api.ExecutionNetworkNone, nil
+	if got, err := resolver.ResolveExecutionClaim(ctx, plain); err != nil || !got.Snapshot.Networkless || got.Snapshot.StorageKey != "execution-snapshots/node22-amd64/mem" {
+		t.Fatalf("plain Run beside a networked template = %+v, %v", got.Snapshot, err)
 	}
 	claim.NetworkMode = api.ExecutionNetworkNone
 	if _, err := resolver.ResolveExecutionClaim(ctx, claim); !errors.Is(err, ErrExecutionClaimInvalid) {

@@ -88,6 +88,11 @@ func browserRunKey(ctx context.Context) (agentstore.BrowserRunKey, *api.Problem)
 // run, and returns it as the batch or schedule keeps it.
 func (h *Handler) storedBrowserRun(r *http.Request, store RunStore, acct state.Account, body api.SandboxBrowserRunRequest,
 	inputs map[string]string) (json.RawMessage, *api.Problem) {
+	for _, c := range body.Credentials {
+		if c.Value != "" {
+			return nil, api.ErrValidation("a batch or schedule stores its run, so its credentials name a secret group's value with secret, not value")
+		}
+	}
 	raw, err := json.Marshal(body)
 	if err != nil || len(raw) > runRequestMaxBytes {
 		return nil, api.ErrValidation("run must be at most " + strconv.Itoa(runRequestMaxBytes>>10) + " KB")

@@ -234,3 +234,37 @@ func TestRunShowsHowItsRecipeWent(t *testing.T) {
 		t.Errorf("a run of no recipe = %+v", got)
 	}
 }
+
+// §2: a recipe that signs in says with which credential, and runs only where
+// the session has one of that name.
+func TestRecipeThatSignsIn(t *testing.T) {
+	f, store := recipesFixture(t)
+	f.h.Credentials, f.h.BrowserTypeSecret = true, true
+	f.h.SealCredentials = func(ns string, plain []byte) ([]byte, error) { return append([]byte(ns+"|"), plain...), nil }
+	store.steps[1].Content = json.RawMessage(`[{"type":"tool_use","id":"t2","name":"type_secret","input":{"ref":1,"name":"shop","submit":true}}]`)
+	w := f.recipe((*sandboxes.Handler).SaveBrowserRecipe, http.MethodPost, "", `{"name":"signin","sandbox_id":"sbx-web","run_id":"run-done"}`)
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"credentials":["shop"]`) {
+		t.Fatalf("save = %d %s", w.Code, w.Body)
+	}
+	start := func(credentials string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		f.h.CreateBrowserRun(w, httptest.NewRequest(http.MethodPost, "/v1/browser-runs", strings.NewReader(`{"recipe":"signin"`+credentials+`}`)), pro())
+		return w
+	}
+	const shop = `,"credentials":[{"use":"type","name":"shop","hosts":["shop.example.com"],"value":"hunter2-value"}]`
+	if w := start(shop); w.Code != http.StatusAccepted || len(store.typed) != 1 {
+		t.Errorf("with the credential = %d %s", w.Code, w.Body)
+	}
+	for name, given := range map[string]string{"without one": "", "with another": strings.Replace(shop, `"name":"shop"`, `"name":"mail"`, 1)} {
+		if w := start(given); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "typed credential shop") {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes/sbx-web/runs", strings.NewReader(`{"recipe":"signin"}`))
+	r.SetPathValue("id", "sbx-web")
+	r.Header.Set("Idempotency-Key", "k-1")
+	w = httptest.NewRecorder()
+	if f.h.CreateRun(w, r, pro()); w.Code != http.StatusBadRequest || len(store.created) != 1 {
+		t.Errorf("on a session without it = %d %s", w.Code, w.Body)
+	}
+}

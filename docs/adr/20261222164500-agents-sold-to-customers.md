@@ -587,3 +587,89 @@ sign-in that opens the customer's page.
 one customer each. It calls no model, so it does not cover model cost, the
 markup or a customer's model key. It needs a release with `agent-offers` on for
 the test account and has not run yet.
+
+## Amendment 8 (2026-12-25): connected accounts, schedules, free runs, branding
+
+Four additions to what a customer gets. All of them belong to `agent-offers`
+and stay off with it.
+
+**Free runs.** An offer has `trial_runs` (at most
+`AgentOfferTrialRunsMax`): how many charged runs each customer gets free, once
+per agent and for life. A new price or a new revision gives no new ones.
+
+- A run is a free one from its admission on: `agent_run_charge_queue.trial`,
+  with a maximum of 0, so it does not count toward the monthly limit. Runs
+  admitted at the same time cannot all take the last place.
+- When it finishes and would be charged, the charge reads `trial`, 0. It uses
+  no included run. A run that would not be charged gives its place back.
+- The agent must still be in the customer's plan. To offer a trial without a
+  paid plan, list the agent in the free plan.
+- A meterd from before this amendment does not read `trial` and would charge
+  such a run. No release with `agent-offers` on has run one, so turn it on for
+  an account only once every meterd runs a release with this amendment.
+
+**Connected accounts.** An offer names the accounts its agent works on:
+`connections: [{provider, scopes}]`, at most `AgentOfferConnectionsMax`, and
+only providers the version's capability policy uses. The customer signs in
+through the seller's OAuth client (ADR-20261027090017) from its page.
+
+- A customer cannot start the agent before each account is connected with those
+  scopes (`agent_connection_required`). The seller's own starts for a customer
+  are not held back; the run's tool call then fails as before.
+- A tenant has one connection per provider, so the page asks once for what all
+  of the customer's agents need there. An offer whose scopes cannot be combined
+  with another offer's is refused.
+- Connecting needs a browser, so only the page can do it, with the new scope
+  `platform_tenant:agents:connect`. A tenant token cannot have that scope.
+- A sign-in started from the page returns to the page, so the client need not
+  list the page's origin in `return_origins`.
+
+**Schedules.** A customer runs an agent at planned times: a five-field cron
+expression, at most hourly, a time zone, and inputs fixed when it is saved. At
+most `AgentCustomerSchedulesMax` per customer. A scheduled run is a run the
+customer starts, so every limit of §4 applies.
+
+- apid looks for due schedules every 30 seconds. It leases a schedule before it
+  starts the run, and the run's dedupe key names the planned time, so a time
+  runs once however many apids there are.
+- A refusal that may pass within minutes (the agent is busy, the last run has
+  not finished) is tried again every 10 minutes for an hour. One that passes by
+  itself later (daily or monthly limit, starts paused, spending on hold) skips
+  that time. Any other counts, and three in a row pause the schedule
+  (`refused`). Five failed runs in a row pause it too (`failing`).
+- After an outage a late schedule runs once, not once for each time it missed.
+- The seller can list and delete a customer's schedules.
+
+**Emails.** A customer can hear by email that a run finished: scheduled runs
+only, or every run it starts. Gregale sends the emails and names the seller in
+them.
+
+- One address per customer. It gets a confirmation, and nothing else until its
+  owner confirms it. Every later email has a link that stops them.
+- Both links put their secret in the fragment and wait for a button, so a mail
+  scanner that opens links confirms and stops nothing.
+- An email has the agent's title, how the run ended and a link. It never has
+  the result: the agent wrote that, and it can be private.
+- Limits per UTC day: `AgentCustomerEmailsPerDay` for one customer, and for
+  confirmations `AgentCustomerEmailConfirmsPerDay` and
+  `AgentCustomerEmailConfirmsPerSellerDay`, so the page cannot be used to send
+  mail to strangers.
+
+**Branding.** `PUT /v1/account/agent-page` sets the seller's name, its own page
+(where customers get a new link), a button color, a logo and a domain. The logo
+is a PNG or JPEG that must decode; SVG is refused because it can hold scripts.
+
+- The domain is a verified custom domain of one of the seller's apps. While it
+  is set, the edge gives the **whole host** to the page and the app does not
+  answer on it, `/.well-known/` included. If the app served anything there, a
+  script of the app would have the page's origin and could act as the
+  signed-in customer. So the seller needs a hostname only for the page, such as
+  `agents.example.com`.
+- The edge drops all cookies on such a host except the page's session, in both
+  directions. A session works on Gregale's host and on its own seller's domain,
+  and on no other host.
+- The edge keeps the list of these hosts in memory and reads it again every 30
+  seconds, so requests to apps never wait for it. A new domain works within
+  that time.
+
+**Not built.** Chat with a sold agent; it waits for hosted chat.

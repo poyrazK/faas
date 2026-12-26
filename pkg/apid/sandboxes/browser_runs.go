@@ -53,7 +53,8 @@ func (h *Handler) startBrowserRun(r *http.Request, store RunStore, acct state.Ac
 	}
 	admission.BrowserRunItem = item
 	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{Browser: true})
-	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest, body.StartURL, maxActive)
+	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest,
+		runTypedCredentials(admission.Credentials), body.StartURL, maxActive)
 	if errors.Is(err, agentstore.ErrBrowserRunItemGone) {
 		return sb, "", false, api.NewProblem(http.StatusConflict, codeBrowserRunItemGone, "Run already started or cancelled", err.Error())
 	}
@@ -93,6 +94,9 @@ func (h *Handler) prepareBrowserRun(r *http.Request, store RunStore, acct state.
 	}
 	create := browserRunSession(acct, *body)
 	admission, p := h.createAdmission(r, acct, &create)
+	if p == nil {
+		p = replayCredentialRefusal(body.SandboxDesktopRunRequest, runTypedCredentials(admission.Credentials))
+	}
 	// The session is driven by its run, not over a preview.
 	admission.Ports = nil
 	return admission, p
@@ -109,5 +113,6 @@ func browserRunSession(acct state.Account, body api.SandboxBrowserRunRequest) cr
 	return createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0], Browser: true,
 		BrowserProfile: body.BrowserProfile, Network: body.Network, Device: body.Device, Locale: body.Locale, Timezone: body.Timezone,
 		RequestRules: body.RequestRules, BlockResourceTypes: body.BlockResourceTypes, Record: body.Record,
-		IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels}}
+		IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels,
+		Credentials: body.Credentials}}
 }

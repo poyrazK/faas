@@ -44,7 +44,7 @@ func TestBrowserRunBatches(t *testing.T) {
 		_, _, err := s.CreateSandboxWithRun(ctx, sandboxAdmission(agents.SandboxAdmission{Preset: "codex", RAMMB: 2048, NetworkMode: "web", Browser: true,
 			BrowserRunItem: &agents.BrowserRunItem{BatchID: id, N: n}}),
 			api.SandboxDesktopRunRequest{Goal: "Find a", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "m", MaxSteps: 5, View: "text", Confirm: "ask"},
-			"https://shop.test/", maxActive)
+			nil, "https://shop.test/", maxActive)
 		return err
 	}
 	if err := start(1, 5); err != nil {

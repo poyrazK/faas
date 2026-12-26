@@ -42,7 +42,9 @@ A step is the tool call without its ref, which is good for one page only. A
 step on a control keeps what a person sees of it: the site, the role, the name
 and which of the page's controls with that role and name it was. Calls that
 failed and calls that only read the page are left out. A credential is stored
-by name, as the run's trace has it.
+by name, as the run's trace has it. The recipe lists those names, and a run of
+it is refused unless its session has typed credentials of the same names, so a
+sign-in never falls to the model for want of one.
 
 ### 3. Running one
 

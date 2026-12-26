@@ -1,6 +1,8 @@
 package agentoffers
 
 import (
+	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -42,7 +44,7 @@ const (
 	// host and without Secure.
 	pageCookie     = "__Host-gregale_agents"
 	pageCSRFHeader = "X-Gregale-CSRF"
-	pageCSP        = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; " +
+	pageCSP        = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; " +
 		"base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
 	pageLimiterCap = 10_000
 )
@@ -71,6 +73,19 @@ var pageRoutes = []pageRoute{
 	{http.MethodGet, "/agent-model-keys", api.ScopePlatformTenantAgentKeysManage, (*Service).ListSelfModelKeys},
 	{http.MethodPut, "/agent-model-keys/{provider}", api.ScopePlatformTenantAgentKeysManage, (*Service).PutSelfModelKey},
 	{http.MethodDelete, "/agent-model-keys/{provider}", api.ScopePlatformTenantAgentKeysManage, (*Service).DeleteSelfModelKey},
+	{http.MethodGet, "/agent-schedules", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfSchedules},
+	{http.MethodPost, "/agents/{agent}/schedules", api.ScopePlatformTenantAgentsRun, (*Service).CreateSelfSchedule},
+	{http.MethodPut, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).UpdateSelfSchedule},
+	{http.MethodDelete, "/agent-schedules/{id}", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfSchedule},
+	// What follows needs a browser or this page, so a tenant token has none
+	// of it.
+	{http.MethodGet, "/agent-connections", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfConnections},
+	{http.MethodPost, "/agent-connections/{provider}", api.ScopePlatformTenantAgentsConnect, (*Service).StartSelfConnection},
+	{http.MethodDelete, "/agent-connections/{provider}", api.ScopePlatformTenantAgentsConnect, (*Service).EndSelfConnection},
+	{http.MethodGet, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfEmail},
+	{http.MethodPut, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfEmail},
+	{http.MethodDelete, "/agent-email", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfEmail},
+	{http.MethodGet, "/logo", api.ScopePlatformTenantAgentsRead, (*Service).SelfLogo},
 }
 
 // pages is the page's per-process state; its zero value is ready.
@@ -79,6 +94,8 @@ type pages struct {
 	calls *http.ServeMux
 	opens pageLimiter
 	turns pageLimiter
+	// connects counts sign-ins at providers per tenant.
+	connects pageLimiter
 }
 
 // pageLimiter limits link opens per client address, and calls per session.
@@ -149,20 +166,27 @@ func (s *Service) MintPageLink(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	s.Host.Audit(r.Context(), "agent_page_link.created", acct.ID, map[string]any{"tenant_id": tenant.ID, "scopes": scopes})
 	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusCreated, api.AgentPageLink{URL: s.Host.PublicOrigin() + PagePath + "#link=" + secret, Scopes: scopes, ExpiresAt: expires})
+	httpkit.WriteJSON(w, http.StatusCreated, api.AgentPageLink{URL: s.sellerPageURL(r.Context(), acct.ID) + "#link=" + secret, Scopes: scopes, ExpiresAt: expires})
+}
+
+func pageSellerName(name string) *api.Problem {
+	if !utf8.ValidString(name) || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > api.AgentCustomerPageSellerNameMaxChars ||
+		strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return api.ErrValidation(fmt.Sprintf("seller_name must be at most %d printable characters; your customer reads it on the page", api.AgentCustomerPageSellerNameMaxChars))
+	}
+	return nil
 }
 
 // pageScopes checks a link request and returns the scopes it grants.
 func pageScopes(body api.AgentPageLinkRequest) ([]string, *api.Problem) {
-	if name := body.SellerName; !utf8.ValidString(name) || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > api.AgentCustomerPageSellerNameMaxChars ||
-		strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return nil, api.ErrValidation(fmt.Sprintf("seller_name must be at most %d printable characters; your customer reads it on the page", api.AgentCustomerPageSellerNameMaxChars))
+	if prob := pageSellerName(body.SellerName); prob != nil {
+		return nil, prob
 	}
 	scopes := []string{api.ScopePlatformTenantAgentsRead}
 	for _, scope := range body.Scopes {
-		if !api.PlatformTenantAgentScope(scope) {
-			return nil, api.ErrValidation(fmt.Sprintf("scopes may hold %s, %s, %s and %s", api.ScopePlatformTenantAgentsRead, api.ScopePlatformTenantAgentsRun,
-				api.ScopePlatformTenantAgentsApprove, api.ScopePlatformTenantAgentKeysManage))
+		if !api.AgentPageScope(scope) {
+			return nil, api.ErrValidation(fmt.Sprintf("scopes may hold %s, %s, %s, %s and %s", api.ScopePlatformTenantAgentsRead, api.ScopePlatformTenantAgentsRun,
+				api.ScopePlatformTenantAgentsApprove, api.ScopePlatformTenantAgentKeysManage, api.ScopePlatformTenantAgentsConnect))
 		}
 		if !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
@@ -211,6 +235,11 @@ func pageForgery(w http.ResponseWriter) {
 	api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentPageForgery, "Request refused", "reload the page and try again"))
 }
 
+func pageTooMany(w http.ResponseWriter) {
+	api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests", "too many requests from this address; wait a minute").
+		WithHeader("Retry-After", busyRetrySec))
+}
+
 func pageEnded(w http.ResponseWriter, detail string) {
 	api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeAgentPageSession, "Not signed in", detail))
 }
@@ -223,21 +252,24 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.pages.opens.allow(s.Host.ClientIP(r), api.AgentCustomerPageOpensPerIPPerMinute) {
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests", "too many requests from this address; wait a minute").
-			WithHeader("Retry-After", busyRetrySec))
+		pageTooMany(w)
 		return
 	}
 	var body api.OpenAgentPageRequest
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
+	owner, ok := s.hostOwner(w, r)
+	if !ok {
+		return
+	}
 	secret := pageSecret()
 	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
 	if validPageSecret(body.Link) {
-		session, err = store.OpenPageLink(r.Context(), body.Link, secret, api.AgentCustomerSessionTTLSec*time.Second)
+		session, err = store.OpenPageLink(r.Context(), body.Link, secret, owner, api.AgentCustomerSessionTTLSec*time.Second)
 	}
 	if errors.Is(err, agentstore.ErrPageSession) {
-		pageEnded(w, "this link was already used or has expired; ask for a new one where you got it")
+		pageEnded(w, "this link was already used, has expired, or belongs to another page; open it as you got it, or ask for a new one")
 		return
 	}
 	if err != nil {
@@ -247,7 +279,7 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 	s.Host.Audit(r.Context(), "agent_page.opened", session.AccountID, map[string]any{"tenant_id": session.TenantID, "session_id": session.ID,
 		"scopes": session.Scopes, "by": "tenant"})
 	setPageCookie(w, secret, api.AgentCustomerSessionTTLSec)
-	httpkit.WriteJSON(w, http.StatusCreated, pageSessionJSON(session, secret))
+	httpkit.WriteJSON(w, http.StatusCreated, s.pageSessionJSON(r.Context(), session, secret))
 }
 
 func (s *Service) pageFailed(w http.ResponseWriter, operation string, err error) {
@@ -258,8 +290,10 @@ func setPageCookie(w http.ResponseWriter, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: pageCookie, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 
-func pageSessionJSON(p agentstore.PageSession, secret string) api.AgentPageSession {
-	return api.AgentPageSession{SellerName: p.SellerName, CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
+func (s *Service) pageSessionJSON(ctx context.Context, p agentstore.PageSession, secret string) api.AgentPageSession {
+	look := s.look(ctx, p.AccountID)
+	return api.AgentPageSession{SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
+		CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
 }
 
 // pageSession authenticates the page's cookie, and on a write its CSRF
@@ -280,7 +314,14 @@ func (s *Service) pageSession(w http.ResponseWriter, r *http.Request) (agentstor
 		pageForgery(w)
 		return agentstore.PageSession{}, "", false
 	}
+	owner, ok := s.hostOwner(w, r)
+	if !ok {
+		return agentstore.PageSession{}, "", false
+	}
 	session, err := store.PageSession(r.Context(), cookie.Value)
+	if err == nil && owner != "" && owner != session.AccountID {
+		err = agentstore.ErrPageSession
+	}
 	if errors.Is(err, agentstore.ErrPageSession) {
 		setPageCookie(w, "", -1)
 		pageEnded(w, ended)
@@ -296,7 +337,7 @@ func (s *Service) pageSession(w http.ResponseWriter, r *http.Request) (agentstor
 // GetPageSession handles GET /v1/customer-agents/session.
 func (s *Service) GetPageSession(w http.ResponseWriter, r *http.Request) {
 	if session, secret, ok := s.pageSession(w, r); ok {
-		httpkit.WriteJSON(w, http.StatusOK, pageSessionJSON(session, secret))
+		httpkit.WriteJSON(w, http.StatusOK, s.pageSessionJSON(r.Context(), session, secret))
 	}
 }
 

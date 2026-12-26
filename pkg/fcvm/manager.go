@@ -4674,8 +4674,10 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		req.VcpuCount <= 0 || req.MemSizeMiB <= 0 || req.CPUMillicores <= 0 {
 		return nil, errors.New("fcvm: incomplete execution wake machine shape")
 	}
-	if req.Snapshot != nil && !req.Snapshot.Networkless {
-		return nil, errors.New("fcvm: execution restore requires a networkless snapshot")
+	// Firecracker cannot add or drop a network device on restore, and a Run
+	// without names must never get a guest that has one.
+	if req.Snapshot != nil && req.Snapshot.Networkless == (len(req.EgressAllow) > 0) {
+		return nil, errors.New("fcvm: the execution snapshot's network device does not match the execution's network")
 	}
 	network := ""
 	if len(req.EgressAllow) > 0 {

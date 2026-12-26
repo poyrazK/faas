@@ -1,4 +1,4 @@
--- filename: 20261226082742505_sandbox_browser_recipes.sql
+-- filename: 20261226121709100_sandbox_browser_recipes.sql
 -- migration-compat: expand
 
 -- +goose Up

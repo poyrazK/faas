@@ -69,6 +69,27 @@ func TestNewRecipeKeepsWhatWorked(t *testing.T) {
 	}
 }
 
+func TestRecipeSignsIn(t *testing.T) {
+	form := shopPage(shop+"login", "textbox|Email", "textbox|Password", "button|Sign in")
+	steps, err := NewRecipe([]Step{
+		ran("t1", "navigate", map[string]any{"url": shop + "login"}, form, false),
+		ran("t2", ToolTypeSecret, map[string]any{"ref": 2, "name": "shop", "submit": true}, shopPage(shop+"account", "link|Orders"), false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RecipeCredentials(steps); !slices.Equal(got, []string{"shop"}) {
+		t.Errorf("credentials = %v", got)
+	}
+	u, stop := NextReplay(steps, []Step{ran("recipe_1_run", "navigate", nil, shopPage(shop+"login", "link|Help", "textbox|Email", "textbox|Password"), false)})
+	if stop != nil {
+		t.Fatalf("stopped: %+v", stop)
+	}
+	if c, refusal := BrowserAction(u.Name, u.Input); refusal != "" || c.Kind != api.SandboxBrowserActionTypeSecret || c.Ref != 3 || c.Text != "shop" || !c.Submit {
+		t.Errorf("repeat types %+v, %q", c, refusal)
+	}
+}
+
 func TestNewRecipeRefusesWhatItCannotRepeat(t *testing.T) {
 	point := Step{Content: json.RawMessage(`[{"type":"tool_use","id":"t1","name":"left_click","toolset_name":"computer","input":{"coordinate":[1,2]}}]`),
 		Results: []Result{{ToolUseID: "t1", Toolset: "computer", Text: "OK"}}}

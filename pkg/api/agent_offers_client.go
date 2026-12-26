@@ -123,3 +123,34 @@ func (c *Client) ListTenantAgentModelKeys(ctx context.Context, tenantID string) 
 func (c *Client) DeleteTenantAgentModelKey(ctx context.Context, tenantID, provider string) error {
 	return c.do(ctx, "DELETE", tenantAgentPath(tenantID, "/agent-model-keys/"+url.PathEscape(provider)), nil, nil)
 }
+
+// GetAgentSellerPage reads how the account's customers see their agents page.
+func (c *Client) GetAgentSellerPage(ctx context.Context) (AgentSellerPage, error) {
+	var out AgentSellerPage
+	return out, c.do(ctx, "GET", "/v1/account/agent-page", nil, &out)
+}
+
+// PutAgentSellerPage replaces everything but the logo.
+func (c *Client) PutAgentSellerPage(ctx context.Context, req AgentSellerPageRequest) (AgentSellerPage, error) {
+	var out AgentSellerPage
+	return out, c.do(ctx, "PUT", "/v1/account/agent-page", req, &out)
+}
+
+// PutAgentSellerPageLogo stores a PNG or JPEG image.
+func (c *Client) PutAgentSellerPageLogo(ctx context.Context, image []byte) error {
+	return c.do(ctx, "PUT", "/v1/account/agent-page/logo", AgentSellerPageLogoRequest{Image: image}, nil)
+}
+
+func (c *Client) DeleteAgentSellerPageLogo(ctx context.Context) error {
+	return c.do(ctx, "DELETE", "/v1/account/agent-page/logo", nil, nil)
+}
+
+// ListTenantAgentSchedules lists the runs the tenant planned.
+func (c *Client) ListTenantAgentSchedules(ctx context.Context, tenantID string) (CustomerAgentScheduleList, error) {
+	var out CustomerAgentScheduleList
+	return out, c.do(ctx, "GET", tenantAgentPath(tenantID, "/agent-schedules"), nil, &out)
+}
+
+func (c *Client) DeleteTenantAgentSchedule(ctx context.Context, tenantID, scheduleID string) error {
+	return c.do(ctx, "DELETE", tenantAgentPath(tenantID, "/agent-schedules/"+url.PathEscape(scheduleID)), nil, nil)
+}

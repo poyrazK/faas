@@ -211,7 +211,7 @@ func (q *Queries) LinkStatementAgentRuns(ctx context.Context, db DBTX, arg LinkS
 
 const listChargeableAgentRuns = `-- name: ListChargeableAgentRuns :many
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial,
        COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
        (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
        COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
@@ -240,6 +240,7 @@ type ListChargeableAgentRunsRow struct {
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
 	MaxMillicents              int64
+	Trial                      bool
 	OutcomeCode                string
 	Reported                   bool
 	AiCostMillicents           int64
@@ -274,6 +275,7 @@ func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows 
 			&i.ComputeMillicentsPerGbHour,
 			&i.ChargeFailedRuns,
 			&i.MaxMillicents,
+			&i.Trial,
 			&i.OutcomeCode,
 			&i.Reported,
 			&i.AiCostMillicents,

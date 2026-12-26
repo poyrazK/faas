@@ -1,4 +1,4 @@
--- filename: 20261226085911317_sandbox_browser_run_batches.sql
+-- filename: 20261226121709200_sandbox_browser_run_batches.sql
 -- migration-compat: expand
 
 -- +goose Up

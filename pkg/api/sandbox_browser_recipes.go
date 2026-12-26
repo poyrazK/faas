@@ -42,6 +42,9 @@ type SandboxBrowserRecipe struct {
 	Confirm       string          `json:"confirm"`
 	Inputs        []string        `json:"inputs"`
 	StepCount     int             `json:"step_count"`
+	// Credentials are the typed credentials the steps sign in with: a run
+	// needs ones of these names.
+	Credentials []string `json:"credentials,omitempty"`
 	// Steps are left out of a list.
 	Steps       json.RawMessage `json:"steps,omitempty"`
 	SourceRunID string          `json:"source_run_id"`

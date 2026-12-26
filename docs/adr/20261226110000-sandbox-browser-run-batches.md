@@ -66,8 +66,9 @@ keyless CI token) cannot start runs for later, or it would outlive its limits.
 
 ### 4. What is stored
 
-The run's body and the inputs, as a run's goal already is. The body has no field
-for a secret's value. One added later must be refused here, or go by name.
+The run's body and the inputs, as a run's goal already is. No secret's value:
+the run's `credentials` must name a secret group's value (`secret`), which is
+read again as each run starts, and one given as `value` is refused.
 
 ### 5. Limits
 

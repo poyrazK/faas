@@ -195,10 +195,10 @@ func (h *Handler) DeleteBrowserRecipe(w http.ResponseWriter, r *http.Request, ac
 }
 
 func recipeView(r agentstore.BrowserRecipe, steps bool) api.SandboxBrowserRecipe {
-	var list []json.RawMessage
+	var list []desktoprun.RecipeStep
 	_ = json.Unmarshal(r.Steps, &list)
 	out := api.SandboxBrowserRecipe{Name: r.Name, Revision: r.Revision, Goal: r.Goal, StartURL: r.StartURL, IntegrationID: r.IntegrationID,
-		Model: r.Model, Schema: r.Schema, Confirm: r.Confirm, Inputs: append([]string{}, r.Inputs...), StepCount: len(list),
+		Model: r.Model, Schema: r.Schema, Confirm: r.Confirm, Inputs: append([]string{}, r.Inputs...), StepCount: len(list), Credentials: desktoprun.RecipeCredentials(list),
 		SourceRunID: r.SourceRunID, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 	if steps {
 		out.Steps = r.Steps
@@ -261,6 +261,24 @@ func (h *Handler) applyRecipe(ctx context.Context, acct state.Account, body *api
 		return "", api.ErrValidation(fmt.Sprintf("max_steps must be more than the recipe's %d steps, or omitted", len(run.Steps)))
 	}
 	return run.StartURL, nil
+}
+
+// replayCredentialRefusal refuses a repeat whose steps sign in with a typed
+// credential the session does not have, or nil.
+func replayCredentialRefusal(body api.SandboxDesktopRunRequest, typed []agentstore.SandboxDesktopRunTypedCredential) *api.Problem {
+	if body.Recipe == "" {
+		return nil
+	}
+	var steps []desktoprun.RecipeStep
+	if json.Unmarshal(body.Replay, &steps) != nil {
+		return api.ErrCapacity("the recipe could not be read; retry")
+	}
+	for _, name := range desktoprun.RecipeCredentials(steps) {
+		if !slices.ContainsFunc(typed, func(c agentstore.SandboxDesktopRunTypedCredential) bool { return c.Name == name }) {
+			return api.ErrValidation("recipe " + body.Recipe + " signs in with typed credential " + name + "; give the session a credential of that name")
+		}
+	}
+	return nil
 }
 
 // runRecipeView is a run's repeat of a recipe as the API shows it (§4).

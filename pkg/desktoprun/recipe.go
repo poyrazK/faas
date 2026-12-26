@@ -212,7 +212,18 @@ func NewRecipe(steps []Step) ([]RecipeStep, error) {
 }
 
 func browserToolNamed(name string) bool {
-	return slices.ContainsFunc(browserTools, func(t browserTool) bool { return t.name == name })
+	return name == ToolTypeSecret || slices.ContainsFunc(browserTools, func(t browserTool) bool { return t.name == name })
+}
+
+// RecipeCredentials is the sorted names of the typed credentials steps enter.
+func RecipeCredentials(steps []RecipeStep) []string {
+	names := map[string]bool{}
+	for _, st := range steps {
+		if name, _ := st.Input["name"].(string); st.Tool == ToolTypeSecret && name != "" {
+			names[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
 }
 
 // ReplayStop is where a repeat ends: Done after its last step, or at the
