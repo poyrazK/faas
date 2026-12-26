@@ -115,10 +115,19 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	exec(`UPDATE pg_temp.sandbox_desktop_runs SET state = 'failed', error_code = 'sandbox_desktop_run_step_limit',
 		error_detail = 'secret detail', answer = 'secret answer' WHERE id = $1`, run) // sandbox.run.finished
 	setState("sandbox_desktop_runs", run, "cancelled") // already ended: nothing
+	// The other ends publish too, without an error code.
+	runEnds := map[string]string{run.String(): "failed"}
+	for _, end := range []string{"succeeded", "cancelled"} {
+		id := uuid.New()
+		runEnds[id.String()] = end
+		exec(`INSERT INTO pg_temp.sandbox_desktop_runs (id, session_id, account_id, state, goal, steps) VALUES ($1, $2, $3, 'thinking', 'secret goal', 4)`,
+			id, box, acct.ID)
+		setState("sandbox_desktop_runs", id, end)
+	}
 
 	works := state.Store(s).(state.PublishedEventWorkStore)
 	var types []string
-	ids := map[string]string{}
+	ids := map[string]string{} // event id to type
 	for {
 		work, err := works.ClaimDuePublishedEvent(ctx, time.Now().Add(24*time.Hour))
 		if errors.Is(err, state.ErrNotFound) {
@@ -157,9 +166,14 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 				t.Fatalf("job event carries a signal it never had: %s", work.Payload)
 			}
 		case api.SandboxEventRunFinished:
-			if data["run_id"] != run.String() || data["state"] != "failed" || data["error_code"] != "sandbox_desktop_run_step_limit" ||
-				data["steps"] != float64(4) || data["result_url"] != "/v1/sandboxes/"+box.String()+"/runs/"+run.String() {
+			id, _ := data["run_id"].(string)
+			end, ok := runEnds[id]
+			if !ok || data["state"] != end || data["steps"] != float64(4) || data["result_url"] != "/v1/sandboxes/"+box.String()+"/runs/"+id {
 				t.Fatalf("run event facts: %s", work.Payload)
+			}
+			delete(runEnds, id) // Each run publishes once.
+			if code, has := data["error_code"]; has != (end == "failed") || (has && code != "sandbox_desktop_run_step_limit") {
+				t.Fatalf("run event error code: %s", work.Payload)
 			}
 		case api.SandboxEventEnded:
 			if data["state"] != "expired" || data["outcome_code"] != "ttl_elapsed" {
@@ -167,12 +181,13 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 			}
 		}
 		types = append(types, envelope.Type)
-		ids[envelope.Type] = envelope.ID
+		ids[envelope.ID] = envelope.Type
 	}
 	sort.Strings(types)
 	want := []string{
 		"sandbox.action.finished", "sandbox.ended", "sandbox.job.finished", "sandbox.paused",
-		"sandbox.ready", "sandbox.ready", "sandbox.recording.finished", "sandbox.resumed", "sandbox.run.finished",
+		"sandbox.ready", "sandbox.ready", "sandbox.recording.finished", "sandbox.resumed",
+		"sandbox.run.finished", "sandbox.run.finished", "sandbox.run.finished",
 	}
 	if strings.Join(types, ",") != strings.Join(want, ",") {
 		t.Fatalf("sandbox events =\n%s\nwant\n%s", strings.Join(types, ","), strings.Join(want, ","))
@@ -198,15 +213,15 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 		if err = json.Unmarshal([]byte(payload), &body); err != nil {
 			t.Fatalf("delivery %s payload %s: %v", event, payload, err)
 		}
-		if source != ids[event] || body.EventID != ids[event] || body.SandboxID == "" || strings.Contains(payload, "secret") {
-			t.Fatalf("delivery %s: source_event_id %s, payload event_id %s, bus id %s, payload %s", event, source, body.EventID, ids[event], payload)
+		if ids[source] != event || body.EventID != source || body.SandboxID == "" || strings.Contains(payload, "secret") {
+			t.Fatalf("delivery %s: source_event_id %s, payload event_id %s, bus type %q, payload %s", event, source, body.EventID, ids[source], payload)
 		}
 		delivered = append(delivered, event)
 	}
 	if err = rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(delivered, ",") != "sandbox.ended,sandbox.job.finished,sandbox.run.finished" {
-		t.Fatalf("deliveries = %v, want the receiver's three types once each", delivered)
+	if strings.Join(delivered, ",") != "sandbox.ended,sandbox.job.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished" {
+		t.Fatalf("deliveries = %v, want one for each event of the receiver's three types", delivered)
 	}
 }
