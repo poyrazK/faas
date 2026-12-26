@@ -61,6 +61,22 @@ func gitArchive(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
+type checkFake struct {
+	asked     []store.PullRequestPackage
+	commit    string
+	cancelled bool
+}
+
+func (f *checkFake) RequestCheck(_ context.Context, w store.GitSyncWork, p store.PullRequestPackage) error {
+	f.asked, f.commit = append(f.asked, p), w.Commit
+	return nil
+}
+
+func (f *checkFake) CancelPullRequestChecks(context.Context, store.GitSyncWork) error {
+	f.cancelled = true
+	return nil
+}
+
 type gitWorkFake struct {
 	work     *store.GitSyncWork
 	finished *store.GitSyncResult
@@ -270,7 +286,8 @@ func (tc gitCase) run(t *testing.T) {
 		f.work.PullRequest, f.work.Commit = 12, sha2
 	}
 	comment := ""
-	w := &agentcontexts.GitWorker{Store: f, TempDir: t.TempDir(), Allowed: func(context.Context, string) (bool, error) { return !tc.denied, nil }}
+	checks := &checkFake{}
+	w := &agentcontexts.GitWorker{Store: f, Checks: checks, TempDir: t.TempDir(), Allowed: func(context.Context, string) (bool, error) { return !tc.denied, nil }}
 	w.Repos = agentcontexts.GitRepositories{
 		Head: func(context.Context, string, int64, string, string) (string, bool, error) {
 			return sha2, tc.head != "-", tc.headErr
@@ -331,6 +348,16 @@ func (tc gitCase) run(t *testing.T) {
 	}
 	if paths != tc.push || tc.push != "" && (f.note != "acme/shop@222222222222") {
 		t.Errorf("pushed %q (note %q), want %q", paths, f.note, tc.push)
+	}
+	// Every pull request that gets a comment gets a check of both sides, and
+	// one that is closed or retargeted loses the check it has.
+	if comment != "" != (len(checks.asked) == 1) || checks.cancelled != (tc.pr && got.ErrorCode == "" && (tc.closed || tc.into != "")) {
+		t.Errorf("checks = %+v for comment %q", checks, comment)
+	}
+	if len(checks.asked) == 1 {
+		if p := checks.asked[0]; checks.commit != sha3 || (p.After == nil) != (p.Problem != nil) || (p.Problem != nil) != strings.Contains(comment, "would not store") {
+			t.Errorf("check at %s = %+v", checks.commit, p)
+		}
 	}
 	if tc.comment == "" && comment != "" || !strings.Contains(comment, tc.comment) {
 		t.Errorf("comment = %q, want %q", comment, tc.comment)

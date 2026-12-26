@@ -985,11 +985,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		).WithAppLister(store.ListAppEgressCircuitAppIDs).WithAppAllowed(engine.EgressCircuitAllowed)
 		// One pass before the first tick so a schedd restart re-derives
 		// breaker state from the probe history instead of starting blind
-		// with every circuit closed.
-		if err := egressLoop.Tick(ctx); err != nil {
-			log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
-		}
-		go egressLoop.Run(ctx)
+		// with every circuit closed. It looks names up, so it must not hold
+		// up the daemon's start.
+		go func() {
+			if err := egressLoop.Tick(ctx); err != nil {
+				log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
+			}
+			egressLoop.Run(ctx)
+		}()
 		log.Info("schedd: egress circuit breaker enabled", "interval", egressLoop.Interval())
 	}
 
