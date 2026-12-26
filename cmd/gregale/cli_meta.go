@@ -7355,6 +7355,18 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "export", Short: "Write an agent's test cases as Harbor tasks", Positionals: []string{"<name>"},
+				Notes: []string{
+					"Each task has the case's prompt, inputs and checkout, and gives the reward 1 when its checks pass. Any Harbor agent can run it.",
+					"It needs no login. The code of a checkout comes from the local repository, or from GitHub with your Git credentials.",
+				},
+				Flags: []cliFlag{
+					{Name: "case", Short: "export only this case", Value: "NAME"},
+					{Name: "path", Short: "directory with gregale.yaml (default .)", Value: "DIR"},
+					{Name: "output", Short: "directory for the tasks (default harbor-tasks)", Value: "DIR"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
