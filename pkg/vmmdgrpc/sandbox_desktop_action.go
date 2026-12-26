@@ -29,11 +29,15 @@ var (
 )
 
 // sessionActionCommand builds an action's command for the session it runs
-// in: desktop kinds only on a desktop, browser kinds only on a browser.
+// in: desktop kinds on a desktop, browser kinds on a browser, and on a
+// browser too the desktop kinds that act at a point or on the focus.
 func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeRequest) ([]string, time.Duration, int64, string) {
 	desktop := storagekey.IsSandboxDesktopBase(wake.BaseKey)
 	switch {
 	case slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()):
+		if wake.Browser && !desktop {
+			return browserPointCommand(a, wake.Plan)
+		}
 		if !desktop {
 			return nil, 0, 0, "this session takes no desktop actions"
 		}
@@ -42,6 +46,75 @@ func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 		return nil, 0, 0, "this session takes no browser actions"
 	}
 	return sandboxActionCommand(a, wake.Plan, wake.Network)
+}
+
+// browserPointKinds are the desktop kinds a hosted run's screenshots view
+// acts with in a browser (ADR-20261223230500 §2), as gregale-browser act's
+// kinds. The run takes its screenshots with snapshot.
+var browserPointKinds = map[string]string{"desktop_click": "click_at", "desktop_move": "move_to", "desktop_drag": "drag_to",
+	"desktop_mouse_down": "mouse_down", "desktop_mouse_up": "mouse_up", "desktop_scroll": "scroll_at", "desktop_type": "type_text",
+	"desktop_key": "keys"}
+
+// browserPointCommand is gregale-browser act for a desktop kind on a
+// browser session, checked as a desktop's is.
+func browserPointCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
+	kind, d := browserPointKinds[a.GetKind()], a.GetDesktop()
+	if kind == "" || a.GetScreenshot() {
+		return nil, 0, 0, "a browser session takes no " + a.GetKind()
+	}
+	if _, timeout, maxOutput, problem = sandboxDesktopActionCommand(a, plan); problem != "" {
+		return nil, 0, 0, problem
+	}
+	point := func(x, y int32) string { return strconv.Itoa(int(x)) + "," + strconv.Itoa(int(y)) }
+	argv = []string{sandboxBrowserCmd, "act", kind, "--max-chars", "1", "--timeout", strconv.Itoa(int(timeout.Seconds()))}
+	var values []string
+	switch kind {
+	case "click_at":
+		if !d.GetHasPoint() {
+			return nil, 0, 0, "a click in a browser needs x and y"
+		}
+		argv = append(argv, "--at", point(d.GetX(), d.GetY()))
+		if b := d.GetButton(); b != "" {
+			argv = append(argv, "--button", b)
+		}
+		switch {
+		case d.GetTriple():
+			argv = append(argv, "--clicks", "3")
+		case d.GetDouble():
+			argv = append(argv, "--clicks", "2")
+		}
+		if answer := a.GetDialog(); answer != nil {
+			dialog := api.SandboxBrowserDialogAnswer{Accept: answer.GetAccept(), Text: answer.GetText()}
+			if problem := api.ValidateSandboxBrowserDialogAnswer("click", &dialog); problem != "" {
+				return nil, 0, 0, problem
+			}
+			argv = append(argv, sandboxDialogFlags(dialog)...)
+		}
+	case "move_to":
+		argv = append(argv, "--at", point(d.GetX(), d.GetY()))
+	case "drag_to":
+		argv = append(argv, "--at", point(d.GetX(), d.GetY()), "--to-at", point(d.GetToX(), d.GetToY()))
+	case "mouse_down", "mouse_up":
+		if d.GetHasPoint() || (d.GetButton() != "" && d.GetButton() != "left") {
+			return nil, 0, 0, "a browser presses its left button where the pointer is"
+		}
+	case "scroll_at":
+		argv = append(argv, "--direction", a.GetDirection())
+		if n := d.GetAmount(); n > 0 {
+			argv = append(argv, "--amount", strconv.Itoa(int(n)))
+		}
+		if d.GetHasPoint() {
+			argv = append(argv, "--at", point(d.GetX(), d.GetY()))
+		}
+	case "type_text":
+		values = []string{a.GetText()}
+	case "keys":
+		values = d.GetKeys()
+	}
+	if len(values) > 0 {
+		argv = append(append(argv, "--"), values...)
+	}
+	return argv, timeout, maxOutput, ""
 }
 
 // sandboxDesktopActionCommand is gregale-desktop act for a desktop action,

@@ -29559,7 +29559,7 @@ func (q *Queries) SandboxDesktopRunSteps(ctx context.Context, db DBTX, runID str
 
 const sandboxDesktopRunsToAct = `-- name: SandboxDesktopRunsToAct :many
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY($1::text[]::uuid[])
@@ -29576,6 +29576,7 @@ type SandboxDesktopRunsToActRow struct {
 	MaxSteps    int32
 	HelpReason  string
 	HelpAskedAt pgtype.Timestamptz
+	View        string
 	Content     []byte
 	Results     []byte
 }
@@ -29600,6 +29601,7 @@ func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionI
 			&i.MaxSteps,
 			&i.HelpReason,
 			&i.HelpAskedAt,
+			&i.View,
 			&i.Content,
 			&i.Results,
 		); err != nil {
