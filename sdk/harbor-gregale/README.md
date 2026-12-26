@@ -15,7 +15,8 @@ harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 \
 ## What a task needs
 
 - **A prebuilt image:** `[environment].docker_image` in `task.toml`, on a public registry. Sessions from an image need the Hobby plan or higher. The image needs `bash` and `tar`; tasks that run as another user also need `su`.
-- **Or a template.** A task with only a `Dockerfile` is refused, because a trial does not build. Build it once with `gregale sandbox template publish path/to/task/environment` and pass its name: `--ek template=my-template`. In a dataset, `--ek 'template=tb-{name}'` uses each task's environment name.
+- **Or a `Dockerfile`.** Pass `--ek build=true`. The first trial of a task builds a template from its `environment/` folder, and later trials and runs reuse it; a changed folder is built again. It needs the `gregale` CLI, logged in with the account of your API key. Your plan limits how many templates you keep (Hobby 3, Pro 20, Scale 100), and a task uses one: list them with `gregale sandbox template list` and remove those named `harbor-…` with `gregale sandbox template delete`.
+- **Or a template you built** with `gregale sandbox template publish path/to/task/environment`: `--ek template=my-template`. In a dataset, `--ek 'template=tb-{name}'` uses each task's environment name.
 - **One container.** Tasks that need Docker Compose, a GPU or Windows are refused before a session starts.
 
 ## Options
@@ -25,6 +26,7 @@ Pass these with `--ek name=value`.
 | Option | Default | |
 |---|---|---|
 | `template` | — | Start from this template, not the task's image |
+| `build` | `false` | Build a template for a task that has only a `Dockerfile` |
 | `workdir` | `/` | Working directory when neither the task nor its `Dockerfile` sets one |
 | `vcpu` | the plan's | vCPUs per session, where your account may choose them |
 | `lifetime_sec` | the plan's maximum | Longest a session may live |
