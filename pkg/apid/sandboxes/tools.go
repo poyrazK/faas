@@ -109,6 +109,17 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", err))
 		return
 	}
+	if RepairSession(sb) {
+		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", agentstore.ErrNotFound))
+		return
+	}
+	// The session ID is in the body, so the route's path gate for a job's
+	// session never saw it: a version is a checkpoint of the session's
+	// disk, which a job that uses secrets must not hand out.
+	if prob := h.CheckJobSandboxAccess(r.Context(), acct.ID, sb.ID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
 		// The version would run with the linked app's access, as a
 		// checkpoint of the session would.
