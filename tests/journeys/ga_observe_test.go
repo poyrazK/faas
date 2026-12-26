@@ -86,6 +86,8 @@ func TestTailAnalyticsAndMetrics(t *testing.T) {
 func TestRequestAnalyticsCountsExactly(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
+	// A minute before the app exists, so before any of its requests.
+	beforeApp := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
 	slug, base := tg.deployProbe(t, "counts")
 	const (
 		n       = 30
@@ -106,8 +108,6 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 		if r := get(base + "/"); r.status != http.StatusOK {
 			t.Fatalf("warm-up GET /: %s", r)
 		}
-		// Analytics cover the app from its first request, so a window that
-		// starts in this minute is covered.
 		first = time.Now().UTC().Truncate(time.Minute)
 		for i := range n {
 			start := time.Now()
@@ -203,9 +203,12 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 		}
 	})
 	// The window right after the traffic is quiet, and its previous period
-	// holds all of it.
+	// holds all of it. That period starts before the app existed: analytics
+	// leave out a comparison that starts in the first minutes of an app's own
+	// traffic, because they cannot rule out a request they missed there.
 	s.check("previous_period_and_completeness", func(t *testing.T) {
-		from, until := first.Add(span), first.Add(2*span)
+		from := first.Add(span)
+		until := from.Add(from.Sub(beforeApp))
 		if wait := time.Until(until.Add(5 * time.Second)); wait > 0 {
 			time.Sleep(wait)
 		}
