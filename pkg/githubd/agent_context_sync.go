@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
@@ -20,7 +22,7 @@ import (
 // builds of the contexts that read it.
 type AgentContextSyncs interface {
 	RequestGitSyncs(ctx context.Context, change agentcontexts.GitChange) (int64, error)
-	RequestPushBuilds(ctx context.Context, change agentcontexts.GitChange) (int64, error)
+	RequestPushBuilds(ctx context.Context, change agentcontexts.GitChange, allowed func(accountID string, plan api.Plan) bool) (int64, error)
 }
 
 // AgentContextInstallations moves packages to an account's new installation.
@@ -38,7 +40,12 @@ func (s *Service) syncAgentContextsForPush(ctx context.Context, ev PushEvent) er
 	if err := s.requestAgentContextSyncs(ctx, change); err != nil {
 		return err
 	}
-	if _, err := s.AgentContexts.RequestPushBuilds(ctx, change); err != nil {
+	// apid decides again before it syncs a package. Nothing does before a
+	// context is built, so an account without the capability asks for none.
+	allowed := func(accountID string, plan api.Plan) bool {
+		return s.capabilityAllowed(CapabilityAgentContexts, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
+	if _, err := s.AgentContexts.RequestPushBuilds(ctx, change, allowed); err != nil {
 		return fmt.Errorf("githubd: %w", err)
 	}
 	return nil

@@ -265,7 +265,7 @@ func TestPushBuilds(t *testing.T) {
 	exec(`UPDATE agent_context_builds SET state = 'resolved', finished_at = now() WHERE state = 'pending'`)
 
 	push := agentcontexts.GitChange{InstallationID: 7, Repository: "Acme/Shop", Branch: "main"}
-	if n, err := s.RequestPushBuilds(ctx, push); err != nil || n != 2 {
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 2 {
 		t.Fatalf("push: %d contexts, %v; want shop and named", n, err)
 	}
 	for _, name := range []string{"shop", "named"} {
@@ -273,8 +273,15 @@ func TestPushBuilds(t *testing.T) {
 			t.Fatalf("%s = %+v, %v", name, c.LastBuild, err)
 		}
 	}
+	exec(`UPDATE agent_context_builds SET state = 'resolved', finished_at = now() WHERE state = 'pending'`)
+	if n, err := s.RequestPushBuilds(ctx, push, func(string, api.Plan) bool { return false }); err != nil || n != 0 {
+		t.Fatalf("account without the capability: %d, %v", n, err)
+	}
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 2 {
+		t.Fatalf("push again: %d, %v", n, err)
+	}
 	exec(`UPDATE accounts SET status = 'suspended' WHERE id = $1`, acct)
-	if n, err := s.RequestPushBuilds(ctx, push); err != nil || n != 0 {
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 0 {
 		t.Fatalf("suspended account: %d, %v", n, err)
 	}
 	exec(`UPDATE accounts SET status = 'active' WHERE id = $1`, acct)
@@ -288,7 +295,7 @@ func TestPushBuilds(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
-	if n, err := s.RequestPushBuilds(ctx, push); err != nil || n != 1 {
+	if n, err := s.RequestPushBuilds(ctx, push, everyone); err != nil || n != 1 {
 		t.Fatalf("push while resolving: %d, %v", n, err)
 	}
 	if _, _, err := s.ResolveBuild(ctx, old, "replica-a", revisions(ctxCommit), "base@sha256:1"); !errors.Is(err, agentcontexts.ErrBuildLost) {
@@ -320,7 +327,7 @@ func TestPushVersionReplacesWaitingOnes(t *testing.T) {
 	}
 	push := func(version int) {
 		t.Helper()
-		if n, err := s.RequestPushBuilds(ctx, agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main"}); err != nil || n != 1 {
+		if n, err := s.RequestPushBuilds(ctx, agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main"}, everyone); err != nil || n != 1 {
 			t.Fatalf("push: %d, %v", n, err)
 		}
 		resolve(version)
@@ -355,4 +362,18 @@ func TestPushVersionReplacesWaitingOnes(t *testing.T) {
 	if v, err := s.ContextVersions(ctx, acct, "shop"); err != nil || v[1].Version != 4 || v[1].Status != building {
 		t.Fatalf("versions = %+v, %v", v, err)
 	}
+	// So does someone whose request joins the open build of a push.
+	if _, err := s.RequestPushBuilds(ctx, agentcontexts.GitChange{InstallationID: 7, Repository: "acme/shop", Branch: "main"}, everyone); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.RequestBuild(ctx, acct, "shop"); err != nil || b.Reason != api.AgentContextBuildManual {
+		t.Fatalf("joined build = %+v, %v", b, err)
+	}
+	resolve(6)
+	push(7)
+	if v, err := s.ContextVersions(ctx, acct, "shop"); err != nil || v[1].Version != 6 || v[1].Status != building || v[2].Status != retired {
+		t.Fatalf("versions = %+v, %v", v, err)
+	}
 }
+
+func everyone(string, api.Plan) bool { return true }
