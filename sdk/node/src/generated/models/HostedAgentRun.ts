@@ -40,6 +40,10 @@ export type HostedAgentRun = {
   cancel_requested_at?: string;
   finished_at?: string;
   outcome?: HostedAgentOutcome;
+  /**
+   * The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply.
+   */
+  no_result?: boolean;
   usage?: HostedAgentRunUsage;
   /**
    * The finished run this run continues.

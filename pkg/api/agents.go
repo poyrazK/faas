@@ -624,6 +624,7 @@ type AgentRunFinishedWebhookPayload struct {
 	ExitCode      *int               `json:"exit_code,omitempty"`
 	Result        json.RawMessage    `json:"result,omitempty"`
 	ResultOmitted bool               `json:"result_omitted,omitempty"`
+	NoResult      bool               `json:"no_result,omitempty"`
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
@@ -673,10 +674,13 @@ type AgentRun struct {
 	Attempt           int                `json:"attempt"`
 	CancelRequestedAt *time.Time         `json:"cancel_requested_at,omitempty"`
 	Outcome           *AgentRunOutcome   `json:"outcome,omitempty"`
-	QueuedAt          time.Time          `json:"queued_at"`
-	StartedAt         *time.Time         `json:"started_at,omitempty"`
-	RunningAt         *time.Time         `json:"running_at,omitempty"`
-	FinishedAt        *time.Time         `json:"finished_at,omitempty"`
+	// NoResult: the run succeeded but wrote no result.json and no output
+	// file. A conversation turn never sets it: its answer is its reply.
+	NoResult   bool       `json:"no_result,omitempty"`
+	QueuedAt   time.Time  `json:"queued_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	RunningAt  *time.Time `json:"running_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`

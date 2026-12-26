@@ -1205,6 +1205,9 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeReleaseIngressMismatch means a canary or traffic split would serve
+	// two releases whose public traffic enters through different workloads.
+	CodeReleaseIngressMismatch = "release_ingress_mismatch"
 	// CodeReleaseApprovalSelf means the deployer tried to approve their own
 	// release while the policy does not allow self-approval.
 	CodeReleaseApprovalSelf = "release_approval_self"
