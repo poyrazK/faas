@@ -4820,6 +4820,14 @@ A platform problem stopped the release task; your release command did not cause 
 
 See [Deploys](deploys.md), [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
+### `release_ingress_mismatch`
+
+HTTP 409 Conflict · Releases use different public proxies
+
+To change the proxy, move all traffic at once: deploy with `--rollout immediate`, or give a waiting release 100% of the traffic. To keep the canary, deploy the same primary_ingress companion and port as the serving release.
+
+See [Application companions](companions.md#changing-the-proxy).
+
 ### `release_not_parked`
 
 HTTP 409 Conflict · Release cannot be scheduled
@@ -5271,6 +5279,12 @@ HTTP 404 Not Found · No retained runtime logs
 ### `safe_release_unavailable`
 
 HTTP 503 Service Unavailable · Safe release unavailable
+
+### `sandbox_directory_not_empty`
+
+The response's `title` and `detail` describe the failure.
+
+See [Share a folder between sandbox sessions](sandbox-folders.md).
 
 ### `sandbox_docker_unavailable`
 

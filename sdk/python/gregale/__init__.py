@@ -35,6 +35,7 @@ Public surface:
 """
 
 from ._async_request import RequestOptions, RequestTimeoutError, ResponseInfo, ResponseObserver, RetryPolicy
+from ._function_batch import batched
 from ._pagination import AsyncPagination, PaginationError, PaginationOptions, PaginationPage
 from ._project_inspection import (
     ProjectBuild,
@@ -255,6 +256,7 @@ __all__ = (
     "ProjectWorkloadOutcome",
     "ProjectWorkloadStatus",
     "load_project_application_state",
+    "batched",
     "function",
     "FunctionHookContext",
     "FaaSClient",

@@ -241,6 +241,13 @@ func TestExecutionCoordinatorDispatchFenceAndTeardownBeforeCompletion(t *testing
 	}
 }
 
+// coldBootClaimResolver resolves every claim to a cold boot.
+type coldBootClaimResolver struct{}
+
+func (coldBootClaimResolver) ResolveExecutionClaim(_ context.Context, claim state.ExecutionClaim) (ExecutionRestoreRequest, error) {
+	return ExecutionRestoreRequest{ID: claim.ID, AccountID: claim.AccountID, Runtime: claim.Runtime, Limits: claim.Limits, DeadlineAt: claim.DeadlineAt}, nil
+}
+
 func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	store, account, executions, _ := newExecutionCoordinatorFixture(t, 1, 2000)
 	ops := wire.NewOpsMetrics("schedd")
@@ -257,7 +264,7 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	})
 	config := executionCoordinatorTestConfig()
 	config.Metrics = ops
-	coordinator := NewExecutionCoordinator(store, backend, config, nil)
+	coordinator := NewExecutionCoordinator(store, backend, config, nil).WithClaimResolver(coldBootClaimResolver{})
 	coordinator.observeQueuePressure(context.Background())
 	if got := executionMetricValue(t, ops, "schedd_execution_queue_depth", nil); got != 1 {
 		t.Fatalf("queue depth = %v, want 1", got)
@@ -278,7 +285,7 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	if got := executionMetricValue(t, ops, "schedd_execution_output_bytes_total", map[string]string{"runtime": "node22"}); got != float64(len(`{"ok":true}`)+len("ok\n")+len("warning\n")) {
 		t.Fatalf("output bytes = %v, want %d", got, len(`{"ok":true}`)+len("ok\n")+len("warning\n"))
 	}
-	for _, phase := range []string{"restore", "execute", "teardown", "finalize"} {
+	for _, phase := range []string{"resolve", "restore", "execute", "teardown", "finalize"} {
 		if got := executionMetricHistogramCount(t, ops, "schedd_execution_phase_duration_seconds", map[string]string{"runtime": "node22", "phase": phase}); got != 1 {
 			t.Fatalf("%s phase observations = %d, want 1", phase, got)
 		}

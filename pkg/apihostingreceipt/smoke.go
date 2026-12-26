@@ -70,8 +70,12 @@ const (
 )
 
 const (
-	PlatformSmokeHeader           = "X-Gregale-Platform-Smoke"
-	PlatformSmokeTokenHeader      = "X-Faas-Platform-Smoke-Token"
+	PlatformSmokeHeader      = "X-Gregale-Platform-Smoke"
+	PlatformSmokeTokenHeader = "X-Faas-Platform-Smoke-Token"
+	// PlatformMCPContractHeader marks a candidate request of the listing's
+	// tool contract gate that carries no client credential. The gateway reads
+	// it only next to a valid smoke token.
+	PlatformMCPContractHeader     = "X-Faas-Platform-Mcp-Contract"
 	PlatformSmokeDeploymentHeader = "X-Faas-Platform-Smoke-Deployment"
 	ServedDeploymentHeader        = "X-Faas-Deployment-Id"
 	// ServedResponseHeader is gateway-authored only after an upstream response.
