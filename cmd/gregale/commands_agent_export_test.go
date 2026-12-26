@@ -130,12 +130,7 @@ func TestAgentExportCheckout(t *testing.T) {
 	if got := exportRead(t, task, "environment/Dockerfile"); !strings.Contains(got, "ADD repo.tar.gz /input/repo/\n") || !strings.HasSuffix(got, "WORKDIR /input/repo\n") {
 		t.Fatalf("Dockerfile %s", got)
 	}
-	f, err := os.Open(filepath.Join(task, "environment/repo.tar.gz"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	unzipped, err := gzip.NewReader(f)
+	unzipped, err := gzip.NewReader(strings.NewReader(exportRead(t, task, "environment/repo.tar.gz")))
 	if err != nil {
 		t.Fatal(err)
 	}
