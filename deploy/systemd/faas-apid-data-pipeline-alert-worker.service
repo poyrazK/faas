@@ -3,8 +3,9 @@ Description=Gregale private pipeline health notification worker (ADR-1591)
 Documentation=https://gregale.dev/docs/ops/apid
 After=network.target postgresql.service faas-cp.slice
 Wants=faas-cp.slice postgresql.service
-StartLimitIntervalSec=60s
-StartLimitBurst=5
+# Keep trying: while the worker is down it records no incident. An unreadable
+# configuration restarts it often enough for FaasRepeatedRestart to fire.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -12,7 +13,7 @@ User=faas-apid
 Group=faas
 ExecStart=/opt/faas/current/bin/apid --data-pipeline-alert-worker --config /etc/faas/apid.toml
 Restart=on-failure
-RestartSec=2s
+RestartSec=30s
 Slice=faas-cp.slice
 MemoryHigh=768M
 MemoryMax=1073741824

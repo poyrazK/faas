@@ -24182,6 +24182,9 @@ const (
 	DataPipelineAlertRecoveryDebounce    = 30 * time.Second
 	DataPipelineAlertCheckInterval       = 15 * time.Second
 	DataPipelineAlertWorkerInterval      = time.Second
+	// DataPipelineAlertScopeGrace is how long monitoring keeps the last account
+	// scope while the operator's configuration cannot be read.
+	DataPipelineAlertScopeGrace          = 10 * time.Minute
 	DataPipelineAlertBatch               = 32
 	DataPipelineAlertDeliveryConcurrency = 8
 	DataPipelineAlertHistoryMax          = 100
