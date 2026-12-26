@@ -129,6 +129,10 @@ type Poller struct {
 	// SandboxEgressAbuseHandler is EgressAbuseHandler for sandbox VMs, which
 	// have no instances row (sandbox_egress.go).
 	SandboxEgressAbuseHandler EgressAbuseHandler
+	// SandboxEgressUsageHandler records sandbox VMs' transmitted bytes
+	// (ADR-20261214155209 amendment 5); nil records nothing.
+	SandboxEgressUsageHandler SandboxEgressUsageHandler
+	sandboxEgressUsage        sandboxEgressUsageState
 	// enforce runs enforcement actions off the tick (offloop.go); nil runs
 	// them inline.
 	enforce EnforcementDispatch
@@ -445,6 +449,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 		p.enforceDiskPressure(ctx, rows)
 		p.enforceEgressAbuse(ctx, rows)
 		p.enforceSandboxEgressAbuse(ctx, sandboxEgressRowsFromTelemetry(telemetrySnapshot))
+		p.recordSandboxEgressUsage(ctx, sandboxEgressUsageFromTelemetry(telemetrySnapshot), p.now())
 		p.watchCPUSaturation(ctx, rows)
 		p.watchCPUAbuse(ctx, rows)
 		if p.Metrics != nil {
@@ -458,6 +463,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 	pressure := make(map[string]sched.NodeCPUPressure)
 	var vms []vmSample
 	var sandboxRows []InstanceStat
+	var sandboxUsage []SandboxEgressUsage
 	for _, node := range nodes {
 		nodeRows, nodeRolled, snap := p.tickNode(ctx, node, byNode[node.ID], sidecarByDeploy)
 		rows = append(rows, nodeRows...)
@@ -468,6 +474,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 		snapshotCPUPressure(pressure, node.ID, snap)
 		vms = append(vms, vmSamplesFromStats(node.ID, snap)...)
 		sandboxRows = append(sandboxRows, sandboxEgressRowsFromStats(node.ID, snap)...)
+		sandboxUsage = append(sandboxUsage, sandboxEgressUsageFromStats(node.ID, snap)...)
 	}
 	// Replace is atomic; readers see either the previous snapshot
 	// or the next, never a torn mix.
@@ -481,6 +488,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 	p.enforceDiskPressure(ctx, rows)
 	p.enforceEgressAbuse(ctx, rows)
 	p.enforceSandboxEgressAbuse(ctx, sandboxRows)
+	p.recordSandboxEgressUsage(ctx, sandboxUsage, p.now())
 	p.watchCPUSaturation(ctx, rows)
 	p.watchCPUAbuse(ctx, rows)
 	// Metrics rollup: max CPU / sum RSS / sum inflight per

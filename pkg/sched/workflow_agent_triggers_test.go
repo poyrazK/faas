@@ -161,6 +161,18 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	comment, err := api.NewAgentCommentTrigger("triage", 1, "octo/api", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A request that looks like a template reaches the agent as written.
+	const request = "fix {{input.id}}\n\"quoted\""
+	commentData, err := json.Marshal(api.GitHubPullRequestCommentEvent{InstallationID: 7, Repository: api.GitHubEventRepository{FullName: "octo/api"},
+		PullRequest: api.GitHubEventPullRequest{Number: 42, State: "open", Head: api.GitHubEventRef{Ref: "fix", SHA: head},
+			Base: api.GitHubEventRef{Ref: "main", SHA: strings.Repeat("d", 40)}}, Comment: api.GitHubEventComment{ID: 9, Author: "ada", Agent: "triage", Request: request}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -173,10 +185,13 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	}{
 		{pull, api.GitHubEventSource, "pull_request.opened", pullData, map[string]any{"action": "opened", "repository": "octo/api", "number": 42.0,
 			"title": "", "draft": false, "head_ref": "fix", "head_sha": head, "base_ref": "main", "base_sha": strings.Repeat("d", 40)}},
+		{comment, api.GitHubEventSource, api.GitHubPullRequestCommentEventType, commentData, map[string]any{"action": "commented", "repository": "octo/api", "number": 42.0,
+			"title": "", "draft": false, "head_ref": "fix", "head_sha": head, "base_ref": "main", "base_sha": strings.Repeat("d", 40),
+			"comment": map[string]any{"id": 9.0, "author": "ada", "request": request}}},
 		{webhook, "gregale.inbound.generic.x", "deal.won", json.RawMessage(`{"deal":{"id":7}}`), map[string]any{"event_id": "evt-1", "event_type": "deal.won",
 			"data": map[string]any{"deal": map[string]any{"id": 7.0}}}},
 	} {
-		t.Run(tc.trigger.Kind, func(t *testing.T) {
+		t.Run(tc.kind, func(t *testing.T) {
 			store := state.NewMemStore()
 			workflow, err := json.Marshal(tc.trigger.Workflow)
 			if err != nil {
@@ -198,6 +213,10 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 			}
 			if a.Agent != "triage" || !a.InputUntrusted {
 				t.Fatalf("admission %+v", a)
+			}
+			if asked := tc.kind == api.GitHubPullRequestCommentEventType; a.FollowUp != asked || asked && (a.Prompt == nil ||
+				*a.Prompt != "@ada asked this in a comment on the pull request:\n\n"+request) {
+				t.Fatalf("follow up %v, prompt %v", a.FollowUp, a.Prompt)
 			}
 			if github := tc.trigger.Kind == api.AgentTriggerGitHub; github != (a.GitHub != nil) || github && (a.GitHub.Number != 42 || a.Checkout.Commit != head) {
 				t.Fatalf("github %+v checkout %+v", a.GitHub, a.Checkout)

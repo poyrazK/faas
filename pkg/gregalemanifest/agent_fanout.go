@@ -52,7 +52,7 @@ func (a *AgentConfig) validFanout(plan api.Plan) error {
 	if f == nil || err != nil {
 		return err
 	}
-	normal, err := agentfanout.Normalize(*f, plan)
+	normal, err := agentfanout.Normalize(*f, api.AgentFanoutRunsMax[plan.PlanIndex()])
 	if err != nil {
 		return err
 	}

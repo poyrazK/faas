@@ -219,3 +219,42 @@ PR 4 as the operator-visible artifact.
   a cron's misses would undo releases for reasons outside the release.
 - **Preset.** `cron_missed`: `gte 3`, 60-minute cooldown, Hobby and up
   (Free has no crons).
+
+## Amendment 3 (2026-12-25): hosted agents
+
+ADR-20261225110748 §5 adds two metrics for hosted agents, both behind the
+`agents` capability.
+
+- **`agent_run_failures`** counts agent runs that ended `failed`, `timed_out` or
+  `out_of_memory` in the window, whatever started them, except `dev` and `test`
+  runs. Agents belong to an account and may have no app, but a rule is on an
+  app. So a rule counts the agents its app declares and the account's agents
+  that no app declares. On an organization's app it leaves the latter out:
+  members read the rule, and those agents are its creator's own.
+- **`agent_missed_runs`** counts, per schedule, the times since that schedule's
+  last successful run, as `cron_missed_runs` does per cron, and reports the
+  worst. It reads `workflow_schedule_cursors`, which outlive a lost release, and
+  the runs of the generated workflow. The count starts at `schedule_since`,
+  which moves only when the schedule's times change, or at the oldest run kept
+  (30 days). A time is missed after `CronMissedRunGrace` plus the version's
+  timeout, unless its run is still going.
+- **A removed schedule is not watched.** The rule skips a cursor whose schedule
+  the live release does not declare, and schedd deletes such a cursor after
+  `AgentScheduleCursorIdle`, so adding the schedule again later does not count
+  the gap. Without a live release the cursor stays: the app has stopped.
+- **`agent_name`** narrows both to one agent (`alert_rules_agent_name_chk`). It
+  is a name, not an id, because a deploy may delete an agent and declare it
+  again. A rule whose agent is gone degrades.
+- **Shape.** `alert_rules_agent_metrics_chk`: webhook action, an app, no
+  environment, `gt` or `gte`.
+- **No presets.** The preset catalog is the same for every account, and the
+  capability is not.
+- **The email without a rule** is not an alert rule. meterd keeps one row per
+  agent in `agent_schedule_health` and emails the account on a change. It looks
+  only at runs a schedule started, so requests from an API or a customer never
+  make it flip, and spaces the "stopped" emails of one agent by
+  `AgentScheduleEmailSpacing`.
+  An organization's app emails the member who created it and, once they have
+  left, its owners and admins (`pkg/noticerecipients`, as for agent approvals).
+- **Times an account could not run its schedules are not missed.** schedd moves
+  `schedule_since` along while the account is suspended or on a hold.

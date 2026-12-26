@@ -40,7 +40,9 @@ type RunOverride struct {
 	Preset string
 	// TestCommand makes the run a shell command without models or tools.
 	TestCommand string
-	// KeepWorkspace keeps the run's files whatever its version says.
+	// KeepWorkspace keeps the run's files for the fan-out's test, although
+	// its version keeps none. Until the run wins they do not count as one of
+	// the account's kept workspaces; the losers' expire with the decision.
 	KeepWorkspace bool
 	// ModelsOnly takes the version's tools away.
 	ModelsOnly bool
@@ -82,22 +84,74 @@ func decodeFanout(raw []byte) (*api.AgentFanout, error) {
 	return &f, nil
 }
 
-// fanout is how a fans out, or nil for one run. A follow-up run goes on
-// from one candidate's files, so its version's fan-out does not apply. Nor
-// does one with a test command to a run with a context, which keeps no files
-// to test.
-func (a Admission) fanout(v Version) *api.AgentFanout {
-	f := a.Fanout
-	if f == nil && a.ContinueFrom == "" {
-		f = v.Fanout
-		if f != nil && f.Test != "" && a.Context != nil {
-			f = nil
+// FanoutError is a run's fan-out that its version or plan does not allow. It
+// wraps an *agentfanout.LimitError when the plan is the reason.
+type FanoutError struct{ Err error }
+
+func (e *FanoutError) Error() string { return e.Err.Error() }
+func (e *FanoutError) Unwrap() error { return e.Err }
+
+// WithRunFanout sets who the fan-outs that agent versions declare apply to
+// (the agent_run_fanout platform flag). Without it, their runs run once.
+func (s *Store) WithRunFanout(enabled func(accountID string, plan api.Plan) bool) *Store {
+	s.runFanout = enabled
+	return s
+}
+
+// admissionFanout is how a run of version v fans out, or nil for one run.
+func (s *Store) admissionFanout(ctx context.Context, tx pgx.Tx, a Admission, v Version, offer Offer) (*api.AgentFanout, error) {
+	if a.Fanout != nil {
+		f, err := a.requestedFanout(v)
+		if err != nil {
+			return nil, &FanoutError{Err: err}
 		}
+		if f.Count < 2 {
+			return nil, nil
+		}
+		if offer.Revision != 0 {
+			return nil, ErrFanoutSold
+		}
+		return &f, nil
 	}
-	if f == nil || f.Count < 2 || a.member != nil {
-		return nil
+	f := v.Fanout
+	switch {
+	case f == nil || f.Count < 2 || s.runFanout == nil:
+		return nil, nil
+	case offer.Revision != 0:
+		// An offer promises the price and the most of one run
+		// (ADR-20261224162000 §5).
+		return nil, nil
+	case a.ContinueFrom != "":
+		return nil, nil // it goes on from one candidate's files
+	case f.Test != "" && a.Context != nil:
+		return nil, nil // it keeps no files to test
 	}
-	return f
+	plan, err := s.q.AgentRunAccountPlan(ctx, tx, a.AccountID)
+	if err != nil {
+		return nil, fmt.Errorf("read plan: %w", err)
+	}
+	if !s.runFanout(a.AccountID, api.Plan(plan)) {
+		return nil, nil
+	}
+	return f, nil
+}
+
+// requestedFanout checks the fan-out a run asks for against the version it
+// runs, which only its admission knows: a released, pinned or offered version
+// need not be the latest.
+func (a Admission) requestedFanout(v Version) (api.AgentFanout, error) {
+	f := *a.Fanout
+	if f.Extend {
+		f = agentfanout.Extend(f, v.Fanout)
+	}
+	f, err := agentfanout.Normalize(f, a.Limits.FanoutMax)
+	if err != nil || f.Count < 2 {
+		return f, err
+	}
+	if f.Test != "" && a.Context != nil {
+		return f, errors.New("fanout.test needs the run's files, and a run with a context keeps none; use a checkout, or checks")
+	}
+	return f, agentfanout.Fits(f, v.Harness.Preset, v.Integrations)
 }
 
 // fanOut turns the admitted run id into a fan-out and queues its candidates
@@ -107,8 +161,11 @@ func (s *Store) fanOut(ctx context.Context, tx pgx.Tx, a Admission, agentID stri
 	if err != nil {
 		return err
 	}
-	if err := s.q.InsertAgentRunFanout(ctx, tx, sqlc.InsertAgentRunFanoutParams{RunID: id, AccountID: a.AccountID, Spec: raw,
-		AiBudgetMillicents: optInt8(f.AIBudgetMillicents)}); err != nil {
+	row := sqlc.InsertAgentRunFanoutParams{RunID: id, AccountID: a.AccountID, Spec: raw, AiBudgetMillicents: optInt8(f.AIBudgetMillicents)}
+	if a.Workflow != nil {
+		row.WorkflowEvent = optText(a.Workflow.Event)
+	}
+	if err := s.q.InsertAgentRunFanout(ctx, tx, row); err != nil {
 		return fmt.Errorf("insert fan-out: %w", err)
 	}
 	if err := s.q.StartAgentRunFanout(ctx, tx, id); err != nil {
@@ -119,7 +176,7 @@ func (s *Store) fanOut(ctx context.Context, tx pgx.Tx, a Admission, agentID stri
 		c := a
 		c.DedupeKey, c.Workflow, c.Callback, c.Issue, c.Fanout = "", nil, nil, nil, nil
 		c.member = &fanoutMember{fanoutRunID: id, role: api.AgentFanoutCandidate, ordinal: i + 1,
-			override: RunOverride{Preset: agentfanout.Variant(f, i), KeepWorkspace: f.Test != ""}}
+			override: RunOverride{Preset: agentfanout.Variant(f, i), KeepWorkspace: f.Test != "" && !version.KeepWorkspace}}
 		if _, err := s.insertLinkedRun(ctx, tx, c, agentID, version, Offer{}); err != nil {
 			return fmt.Errorf("fan-out candidate %d: %w", i+1, err)
 		}
@@ -306,7 +363,8 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 		return nil, err
 	}
 	// Members of an admitted fan-out are not refused by the queue's limits.
-	base := Admission{AccountID: accountID, TenantID: f.TenantID, Trigger: f.Trigger, Inputs: json.RawMessage(`{}`)}
+	base := Admission{AccountID: accountID, TenantID: f.TenantID, Trigger: f.Trigger, Inputs: json.RawMessage(`{}`),
+		AIBudgetMillicents: f.AiBudgetMillicents.Int64}
 	for _, ordinal := range step.Test {
 		if err := s.startTest(ctx, tx, base, f.AgentID, version, runID, *spec, candidates, ordinal); err != nil {
 			return nil, err
@@ -403,6 +461,9 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	}
 	if n, err := s.q.DecideAgentRunFanout(ctx, tx, decision); err != nil || n != 1 {
 		return nil, fmt.Errorf("decide fan-out: %w", fenced(n, err, "decide"))
+	}
+	if err := s.q.ExpireFanoutTestWorkspaces(ctx, tx, runID); err != nil {
+		return nil, fmt.Errorf("expire the workspaces of the test: %w", err)
 	}
 	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {

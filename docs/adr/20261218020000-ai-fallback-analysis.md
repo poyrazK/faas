@@ -34,4 +34,4 @@ The task canary review script includes aggregate task and pass counts and record
 
 ## Verification
 
-Use `TestFallbackDistribution` and `TestFallbackEvidence` for the synthetic example and missing evidence. Run `TestRolloutJourney` against disposable PostgreSQL for retries, cache hits, multiple targets, assignment scope and promotion. Check `TestAIGatewayFeaturesDefaultOff`, `TestRolloutFallbackVisibility` and `TestRolloutSpecHidden` for visibility. The dashboard tests in `fallback-analysis.test.tsx` cover both gates, shared prices, exact parity and unavailable estimates.
+Use `TestFallbackDistribution` and `TestFallbackEvidence` for the synthetic example and missing evidence. Run `TestRolloutJourney` against disposable PostgreSQL for retries, cache hits, multiple targets, assignment scope and promotion. Check `TestAIEvaluationBetaDefaults`, `TestRolloutFallbackVisibility` and `TestRolloutSpecHidden` for visibility. The dashboard tests in `fallback-analysis.test.tsx` cover both gates, shared prices, exact parity and unavailable estimates.

@@ -2,7 +2,6 @@
 package agents
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
@@ -17,48 +16,35 @@ func validFanout(in *api.AgentFanout, plan api.Plan, preset string, integrations
 	if in == nil {
 		return nil, nil
 	}
-	f, err := agentfanout.Normalize(*in, plan)
+	f, err := agentfanout.Normalize(*in, api.AgentFanoutRunsMax[plan.PlanIndex()])
 	if err == nil {
 		err = agentfanout.Fits(f, preset, integrations)
 	}
-	var limit *agentfanout.LimitError
-	if errors.As(err, &limit) {
-		return nil, api.ErrAgentLimit(plan, "AgentFanoutRunsMax", limit.Max, limit.Observed)
-	}
 	if err != nil {
-		return nil, api.ErrValidation(err.Error())
+		return nil, invalidFanout(err, plan)
 	}
 	return &f, nil
 }
 
-// runFanout puts the request's fan-out on the admission, checked against the
-// version the run will use.
-func (h *Handler) runFanout(ctx context.Context, acct state.Account, in *api.AgentFanout, a *agentstore.Admission) *api.Problem {
-	if in == nil {
-		return nil
+func invalidFanout(err error, plan api.Plan) *api.Problem {
+	var limit *agentfanout.LimitError
+	if errors.As(err, &limit) {
+		return api.ErrAgentLimit(plan, "AgentFanoutRunsMax", limit.Max, limit.Observed)
 	}
-	_, version, err := h.Store.Agent(ctx, acct.ID, a.Agent)
-	if err == nil && a.Version > 0 {
-		version, err = h.Store.Version(ctx, acct.ID, a.Agent, a.Version)
-	}
-	if err != nil {
-		return h.problem(acct, "agent_run.create", err)
-	}
-	f, prob := validFanout(in, acct.Plan, version.Harness.Preset, version.Integrations)
-	if prob == nil {
-		prob = h.fanoutProblem(acct, f)
-	}
-	if prob == nil && f.Test != "" && a.Context != nil {
-		prob = api.ErrValidation("fanout.test needs the run's files, and a run with a context keeps none; use a checkout, or checks")
-	}
-	a.Fanout = f
-	return prob
+	return api.ErrValidation(err.Error())
+}
+
+// runFanout puts the request's fan-out on the admission, which checks it
+// against the version the run will use.
+func (h *Handler) runFanout(acct state.Account, in *api.AgentFanout, a *agentstore.Admission) *api.Problem {
+	a.Fanout = in
+	return h.fanoutProblem(acct, in)
 }
 
 // fanoutProblem refuses a fan-out while it is not released, and a test
-// command while runs keep no workspaces. One run is never a fan-out.
+// command while runs keep no workspaces. A count of 1 is no fan-out.
 func (h *Handler) fanoutProblem(acct state.Account, f *api.AgentFanout) *api.Problem {
-	if f == nil || f.Count < 2 {
+	if f == nil || f.Count == 1 {
 		return nil
 	}
 	if h.RunFanoutEnabled == nil || !h.RunFanoutEnabled(acct) {

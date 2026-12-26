@@ -47,7 +47,8 @@ func TestPrepare(t *testing.T) {
 	}
 	claude := claim
 	claude.Harness = agentstore.Harness{Preset: "claude-code"}
-	if _, req, err := prepare(claude); err != nil || req.Env["DISABLE_AUTOUPDATER"] != "1" || req.Command[0] != "claude" {
+	if _, req, err := prepare(claude); err != nil || req.Env["DISABLE_AUTOUPDATER"] != "1" ||
+		req.Env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] != "1" || req.Command[0] != "claude" {
 		t.Fatalf("preset defaults: %+v %v", req, err)
 	}
 	image := claim

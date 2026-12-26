@@ -4,11 +4,14 @@ package runlifecycle_test
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 // networkProbeSource reports, for each target, whether the guest reached it.
@@ -31,12 +34,36 @@ export default async input => {
   return got;
 };`
 
+// loadHostFirewall installs the host table vmmd renders for this host. The
+// fixture's vmmd has no node ID, so it first loads that table when a guest is
+// torn down; until then the first guest gets whatever an earlier session left,
+// such as a masquerade rule for a network card this host does not have.
+func loadHostFirewall(t *testing.T) {
+	t.Helper()
+	policy := netns.DefaultHostPolicy
+	policy.PublicIface = os.Getenv("FAAS_PUBLIC_IFACE")
+	if policy.PublicIface == "" {
+		t.Fatal("FAAS_PUBLIC_IFACE is unset; the acceptance runner resolves it")
+	}
+	// Only this table: the rendered flush would drop other tools' rules too.
+	_, table, found := strings.Cut(policy.Render(), "flush ruleset\n")
+	if !found {
+		t.Fatal("the host policy has no flush; check how this test replaces it")
+	}
+	cmd := exec.CommandContext(t.Context(), "nft", "-f", "-")
+	cmd.Stdin = strings.NewReader("table inet faas\ndelete table inet faas\n" + table)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("load the host firewall: %v\n%s", err, out)
+	}
+}
+
 // TestSourceNetworkAllowlistMetal is ADR-20261224160000's native check: a real
 // guest reaches the host its Run named, and nothing else. It needs the
 // acceptance host to reach the public internet. Targets are IANA's example
 // names, which exist for this use.
 func TestSourceNetworkAllowlistMetal(t *testing.T) {
 	const switchOn = "FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED=1"
+	loadHostFirewall(t)
 	// Templates are on, so a plain Run of this shape restores one: the
 	// allowlist Run's cold boot below is its own decision, not a missing
 	// template.

@@ -237,13 +237,16 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 		reflect.DeepEqual(have.Harness.Run, want.Harness.Run) && reflect.DeepEqual(have.Harness.Models, want.Harness.Models) &&
 		have.PromptTemplate == want.PromptTemplate && have.RAMMB == want.RAMMB && have.TimeoutSec == want.TimeoutSec &&
 		reflect.DeepEqual(have.Integrations, want.Integrations) && have.AIBudgetMillicents == want.AIBudgetMillicents &&
-		have.NoModelWaitPause == want.NoModelWaitPause
+		have.NoModelWaitPause == want.NoModelWaitPause &&
+		reflect.DeepEqual(have.Fanout, want.Fanout)
 }
 
 func explanationAdmission(acct state.Account, issue IssueToExplain, source bool) (agentstore.Admission, error) {
 	input := issue.Input
 	a := agentstore.Admission{AccountID: acct.ID, Trigger: "api", InputUntrusted: true, Limits: agentstore.PlanLimits(acct.Plan),
-		Issue: &agentstore.IssueLink{AppID: issue.AppID, IssueID: input.ID, PerDay: api.IssueExplanationsPerDay[acct.Plan.PlanIndex()]}}
+		// The day's limit and the answer are those of one run.
+		Fanout: &api.AgentFanout{Count: 1},
+		Issue:  &agentstore.IssueLink{AppID: issue.AppID, IssueID: input.ID, PerDay: api.IssueExplanationsPerDay[acct.Plan.PlanIndex()]}}
 	if input.Latest != nil {
 		a.Issue.DeploymentID = input.Latest.DeploymentID
 	}

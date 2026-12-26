@@ -39,6 +39,9 @@ import (
 //     published port through a preview URL, and keep pulled images across a
 //     persistent session's pause and resume (ADR-20261207161113; skipped
 //     where Docker is off);
+//   - sync a local directory with the workspace, run a program in the same
+//     call, review the sandbox's changes before taking them, and bring a
+//     fork's work back into its source (ADR-20261218140941);
 //   - checkpoint a running session and start two sessions from it with its
 //     memory and disk; share a named volume from one writer with readers,
 //     copy it from a version and fork a reader (ADR-20261209094558;
@@ -117,6 +120,9 @@ func TestSandboxes(t *testing.T) {
 	s.check("file_links", j.fileLinks)
 	s.check("workspace_sync", j.workspaceSync)
 	s.check("workspace_sync_safety", j.workspaceSyncSafety)
+	s.check("workspace_sync_run", j.workspaceSyncRun)
+	s.check("workspace_sync_review", j.workspaceSyncReview)
+	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("cli_port_forward", j.portForward)
 	s.check("public_tcp_port", j.publicTCP)

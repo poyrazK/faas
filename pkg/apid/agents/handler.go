@@ -59,11 +59,28 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// Conversations holds conversations, and ConversationsEnabled says
+	// whether an account may start and continue them (conversations.go).
+	Conversations        ConversationStore
+	ConversationsEnabled func(acct state.Account) bool
+	// ConversationTokens holds the browser tokens of conversations (chat.go).
+	ConversationTokens ConversationTokenStore
+	// ChatAccount returns the account a browser token acts for, or
+	// state.ErrNotFound when conversations are not released to it: the
+	// capability gate sees only requests that carry an account's key.
+	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
+	conversationStreams streamCounter
+	conversationWakes   conversationWakes
+	chatStreams         streamCounter
+	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// InProductionRelease reports whether that app's buckets are in the
+	// production scope (ADR-20261223170000).
+	InProductionRelease func(ctx context.Context, app state.App) (bool, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
 	Account func(ctx context.Context, id string) (state.Account, error)
@@ -418,7 +435,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
 	admission.Limits = agentstore.PlanLimits(acct.Plan)
-	if prob := h.runFanout(r.Context(), acct, body.Fanout, &admission); prob != nil {
+	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -626,7 +643,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
 	var spendCap *agentstore.SpendCapError
-	if p := deployProblem(err); p != nil {
+	var fanout *agentstore.FanoutError
+	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
 	switch {
@@ -662,6 +680,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.As(err, &fanout):
+		return invalidFanout(fanout.Err, acct.Plan)
 	case errors.Is(err, agentstore.ErrFanoutSold):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunFanoutUnavailable, "Sold runs do not fan out",
 			"the agent is offered to platform tenants, and a run charged to one runs once; omit fanout")

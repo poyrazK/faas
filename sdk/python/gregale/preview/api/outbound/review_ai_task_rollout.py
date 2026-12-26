@@ -91,7 +91,7 @@ def sync_detailed(
 ) -> Response[AITaskRolloutReview | Problem]:
     """Review a task canary decision and live evidence.
 
-     Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.
+     Review a task canary decision and live evidence. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -125,7 +125,7 @@ def sync(
 ) -> AITaskRolloutReview | Problem | None:
     """Review a task canary decision and live evidence.
 
-     Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.
+     Review a task canary decision and live evidence. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -154,7 +154,7 @@ async def asyncio_detailed(
 ) -> Response[AITaskRolloutReview | Problem]:
     """Review a task canary decision and live evidence.
 
-     Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.
+     Review a task canary decision and live evidence. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -186,7 +186,7 @@ async def asyncio(
 ) -> AITaskRolloutReview | Problem | None:
     """Review a task canary decision and live evidence.
 
-     Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.
+     Review a task canary decision and live evidence. Requires MFA and read scope.
 
     Args:
         slug (str):

@@ -80,8 +80,9 @@ their own, even in `allow` mode:
 
 - it can still read: snapshots, screenshots, scrolling, files in a sandbox,
   `web_fetch` and `gregale_browse`;
-- a call that acts, such as a click, typed text, a navigation or a sandbox
-  command, waits for your approval.
+- a call that acts, such as a click, typed text, a navigation, a sandbox
+  command, or opening a browser session that accepts every dialog, waits for
+  your approval.
 
 A run counts as having read outside content after any web, browser or
 desktop result, or after it opens a sandbox with `network: web`. A run
@@ -181,6 +182,23 @@ Content is deleted after 7 days, even when the timeline stays longer. Each side
 of an event is shortened to 32 KiB, and one run keeps 4 MiB. Past a limit the
 events continue without content, and `content_dropped` counts them.
 
+## When a run's machine is lost
+
+If the machine under a run fails, Gregale starts the run again from the beginning,
+once, after about 30 seconds and on another machine when there is one. The run keeps its ID, `attempt` becomes 2,
+and its timeline shows a second `queued` event with the `reason`. It gets its full
+timeout again. Both attempts share its model spend cap and its tool call budget.
+
+This happens only if the run cannot have changed anything outside its machine. A
+run that has clicked in a browser, run a sandbox command, called a connection's tool
+that you have not marked read-only, or made a model call with a remote MCP server
+fails with `transport_failed` or `lease_lost` instead, and you decide whether to start
+it again. So does a workflow step's run when a whole new attempt no longer fits in the
+step's timeout.
+
+A run that ends by itself, times out or runs out of memory is not started again.
+To pick it up from its files, continue it.
+
 ## Results of a run that did not succeed
 
 When partial results are available, a run that failed, timed out or was cancelled
@@ -269,14 +287,19 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   daily runs. Without a shared budget, each has the agent's own spend cap.
 - The test has no models and no tools. It gets the files the try left behind, so
   a try whose files are too large to keep fails it.
-- In the API, `fanout` on a run replaces the agent's own as a whole. The CLI's
-  flags change only what they name and keep the agent's other settings.
-- `"fanout": {"count": 1}` on a run turns off the agent's own fan-out.
+- In the API, `fanout` on a run replaces the agent's own as a whole. With
+  `"extend": true` it changes only the fields it names, as the CLI's flags do.
+- `"fanout": {"count": 1}` on a run turns off the agent's own fan-out. It takes
+  no other field: one run is not a fan-out.
 - A run with an agent `context` keeps no files to test, so it ignores an agent's
   own fan-out that has a `test`.
 - A run of an agent you sell to your customers, charged to one of them, always
   runs once.
-- Continuing the run continues the winner.
+- Continuing the run continues the winner. For `test`, Gregale keeps every try's
+  files until the fan-out ends, also when the agent keeps none. After that only
+  the winner's count toward your kept workspaces.
+- A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
+  instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
 
 ## Explain an issue

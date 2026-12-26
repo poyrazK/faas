@@ -18,11 +18,21 @@ const (
 // sandboxJobCheckPayload renders a run for GitHub, or reports false for a run
 // that gets no Check. Checks on public repositories are public: the text never
 // holds log output, output values, test names or error messages.
-func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob) (checkRunRequest, bool) {
+func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob, pipeline *agentstore.SandboxPipelineProgress) (checkRunRequest, bool) {
 	out := checkRunRequest{Name: "Gregale / " + check.Definition, Status: checkQueued}
-	if check.Event == agentstore.SandboxJobEventPush {
+	var scope []string
+	if check.Event == agentstore.SandboxJobEventPush || check.Event == agentstore.SandboxJobEventSchedule {
 		// A pull request's head can be the same commit.
-		out.Name += " (push)"
+		scope = append(scope, check.Event)
+	}
+	if check.Matrix != "" {
+		scope = append(scope, strings.ReplaceAll(check.Matrix, ",", ", "))
+	}
+	if check.Workflow != "" {
+		scope = append(scope, "pipeline "+check.Workflow)
+	}
+	if len(scope) > 0 {
+		out.Name += " (" + strings.Join(scope, ", ") + ")"
 	}
 	title, text := "Queued", "The job is waiting to start."
 	switch check.State {
@@ -33,9 +43,15 @@ func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *ag
 		}
 		out.Status, out.Conclusion = checkCompleted, check.Result
 		title, text = sandboxJobCheckVerdict(check, job)
+		if check.Workflow != "" {
+			title, text = sandboxPipelineCheckVerdict(check, pipeline, title, text)
+		}
 	case agentstore.SandboxJobPullRequestRunning:
 		if job != nil && job.State != api.SandboxJobQueued {
 			out.Status, title, text = checkInProgress, "Running", "The job is running."
+		}
+		if check.Workflow != "" {
+			out.Status, title, text = checkInProgress, "Running", "The pipeline is running."
 		}
 	}
 	var b strings.Builder
@@ -51,6 +67,12 @@ func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *ag
 	if job != nil {
 		writeSandboxJobCheckResults(&b, job)
 		fmt.Fprintf(&b, "\nRead the logs with the Gregale CLI:\n\n```\ngregale sandbox job logs %s\n```\n", check.JobID)
+	}
+	if check.WorkflowRunID != "" {
+		fmt.Fprintf(&b, "- Workflow run: `%s`\n", check.WorkflowRunID)
+	}
+	if pipeline != nil {
+		writeSandboxPipelineStages(&b, pipeline)
 	}
 	out.Output = &checkRunOutput{Title: title, Summary: b.String()}
 	return out, true

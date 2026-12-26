@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,8 +23,6 @@ func TestAgentRunStart(t *testing.T) {
 		case "POST /v1/agents/fixer/runs":
 			_ = json.NewDecoder(r.Body).Decode(&got)
 			_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", State: "running"})
-		case "GET /v1/agents/fixer":
-			_, _ = w.Write([]byte(`{"name":"fixer","version":{"version":2,"fanout":{"count":2,"checks":[{"pointer":"/ok","exists":true}],"judge":{"preset":"codex"},"pick":"judge"}}}`))
 		case "GET /v1/agent-runs/run-1/events":
 			// A run that fans out is silent, and the server ends long streams.
 			if streams++; streams < 8 {
@@ -55,7 +54,7 @@ func TestAgentRunStart(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
 	f := got.Fanout
-	if f == nil || !slices.Equal(f.Variants, []string{"codex", "claude-code"}) || f.Test != "npm test" || f.Pick != "judge" || f.Judge.Instructions != "small" || f.Judge.Preset != "codex" || len(f.Checks) != 1 || f.AIBudgetMillicents != 250_000 || *got.Prompt != "fix" {
+	if f == nil || !f.Extend || !slices.Equal(f.Variants, []string{"codex", "claude-code"}) || f.Test != "npm test" || f.Pick != "judge" || f.Judge.Instructions != "small" || f.AIBudgetMillicents != 250_000 || *got.Prompt != "fix" {
 		t.Fatalf("request %+v %+v", got, f)
 	}
 	for _, want := range []string{"* 2 claude-code c-2", "exited with code 1", "won by judge", `{"fixed":true}`} {
@@ -72,27 +71,6 @@ func TestAgentRunStart(t *testing.T) {
 	}
 }
 
-// The flags change the agent's own fan-out; they do not drop the rest of it.
-func TestFillAgentFanout(t *testing.T) {
-	own := &api.AgentFanout{Count: 3, Variants: []string{"codex", "claude-code", "opencode"}, Checks: []api.AgentTestExpect{{Pointer: "/ok"}},
-		Test: "npm test", Pick: "judge", AIBudgetMillicents: 7, Judge: &api.AgentFanoutJudge{Preset: "codex", Instructions: "strict"}}
-	f := &api.AgentFanout{Count: 2}
-	fillAgentFanout(f, own)
-	if f.Count != 2 || !slices.Equal(f.Variants, []string{"codex", "claude-code"}) || len(f.Checks) != 1 || f.Test != "npm test" ||
-		f.Pick != "judge" || f.AIBudgetMillicents != 7 || *f.Judge != *own.Judge {
-		t.Errorf("filled %+v", f)
-	}
-	f = &api.AgentFanout{Variants: []string{"codex"}, Test: "make test", Pick: "first", AIBudgetMillicents: 9}
-	fillAgentFanout(f, own)
-	if f.Count != 0 || len(f.Variants) != 1 || f.Test != "make test" || f.Pick != "first" || f.AIBudgetMillicents != 9 || f.Judge != nil {
-		t.Errorf("flags lost to the agent's own: %+v", f)
-	}
-	f = &api.AgentFanout{Count: 5}
-	if fillAgentFanout(f, nil); f.Count != 5 || f.Test != "" {
-		t.Errorf("no fan-out of its own: %+v", f)
-	}
-}
-
 func TestAgentRunStartOptions(t *testing.T) {
 	for _, args := range [][]string{{}, {"a", "b"}, {"a", "--fanout", "-1"}} {
 		if _, ok := parseAgentRunStart(args); ok {
@@ -106,7 +84,7 @@ func TestAgentRunStartOptions(t *testing.T) {
 		}
 	}
 	o, _ := parseAgentRunStart([]string{"a", "--fanout", "1"})
-	if req, err := o.request(); err != nil || req.Fanout == nil || req.Fanout.Count != 1 {
+	if req, err := o.request(); err != nil || req.Fanout == nil || !reflect.DeepEqual(*req.Fanout, api.AgentFanout{Count: 1}) {
 		t.Errorf("--fanout 1: %+v %v", req.Fanout, err)
 	}
 	if req, err := (agentRunStartOptions{agent: "a"}).request(); err != nil || req.Fanout != nil {

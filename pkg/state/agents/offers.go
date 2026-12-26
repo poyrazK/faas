@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -239,7 +240,16 @@ func (s *Store) admissionOffer(ctx context.Context, tx pgx.Tx, a Admission, agen
 // brought, or a tenant billed in another currency. An offer on the
 // customer's own keys also needs one for each provider the version names.
 func (s *Store) checkOffer(ctx context.Context, tx pgx.Tx, a Admission, offer Offer, v Version) error {
-	if v.Harness.Preset == api.AgentPresetClaudeCode {
+	preset := v.Harness.Preset
+	if a.ContinueFrom != "" {
+		// A follow-up keeps the harness of the run it continues.
+		from, err := s.override(ctx, tx, a.ContinueFrom)
+		if err != nil {
+			return err
+		}
+		preset = cmp.Or(from.Preset, preset)
+	}
+	if preset == api.AgentPresetClaudeCode {
 		return ErrPresetNotOfferable
 	}
 	foreign, err := s.q.TenantBillsOutsideUSD(ctx, tx, a.TenantID)

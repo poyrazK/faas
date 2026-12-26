@@ -32,6 +32,14 @@ func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, 
 		return fmt.Errorf("read the run's budget: %w", err)
 	}
 	f.OutcomeCode = api.AgentOutcomeBudgetExhausted
+	if stop.SharedBudgetMillicents > 0 &&
+		stop.SharedBudgetMillicents-stop.SharedSpentMillicents < stop.BudgetMillicents-stop.SpentMillicents {
+		// The fan-out's budget left less than the run's own cap.
+		f.OutcomeMessage = fmt.Sprintf("the run's last model call did not fit the $%s that the fan-out's runs share ($%s spent). "+
+			"Start the fan-out again with a larger fanout.ai_budget_millicents.",
+			agentharness.FormatUSD(stop.SharedBudgetMillicents), agentharness.FormatUSD(stop.SharedSpentMillicents))
+		return nil
+	}
 	f.OutcomeMessage = fmt.Sprintf("the run's last model call did not fit its $%s spend cap ($%s spent). ",
 		agentharness.FormatUSD(stop.BudgetMillicents), agentharness.FormatUSD(stop.SpentMillicents))
 	if f.Workspace != nil && f.Workspace.SHA256 != "" {

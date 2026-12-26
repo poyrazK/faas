@@ -19,8 +19,8 @@ type jobTriggerStore interface {
 
 var _ jobTriggerStore = (*agentstore.Store)(nil)
 
-// JobTrigger serves the trigger that runs a definition on pull requests and
-// pushes (ADR-20261223224611). Reading and removing one work while the
+// JobTrigger serves the trigger that runs a definition on pull requests, pushes
+// and a schedule (ADR-20261223224611). Reading and removing one work while the
 // feature is switched off.
 func (h *Handler) JobTrigger(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h.definitions(w) == nil {
@@ -75,6 +75,14 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, prob)
 		return
 	}
+	if trigger.Schedule != nil {
+		schedule, err := trigger.Schedule.After(h.now())
+		if err != nil {
+			api.WriteProblem(w, api.ErrValidation("schedule.cron has no next run"))
+			return
+		}
+		trigger.Schedule = &schedule
+	}
 	limit := api.SandboxJobTriggersMax[acct.Plan.PlanIndex()]
 	if limit == 0 {
 		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxJobTriggersMax", 0, 1))
@@ -87,6 +95,12 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	if prob := def.Spec.ValidateTrigger(); prob != nil {
 		api.WriteProblem(w, prob)
 		return
+	}
+	if trigger.Workflow != "" {
+		if prob := h.checkTriggerWorkflow(r.Context(), acct, def, trigger); prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
 	}
 	// Events are matched by GitHub's repository ID, which a rename or a
 	// transfer keeps. The name is stored for display.
@@ -111,7 +125,7 @@ func (h *Handler) putJobTrigger(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	h.auditTrigger(r.Context(), "sandbox.job_definition.trigger_set", acct.ID, map[string]any{
 		"name": name, "repository": trigger.Repository, "repository_id": repositoryID, "installation_id": trigger.InstallationID, "base_branches": trigger.BaseBranches,
-		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests,
+		"push_branches": trigger.PushBranches, "skip_pull_requests": trigger.SkipPullRequests, "schedule": trigger.Schedule, "matrix": trigger.Matrix, "workflow": trigger.Workflow,
 	})
 	httpkit.WriteJSON(w, http.StatusOK, trigger)
 }

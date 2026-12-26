@@ -1971,6 +1971,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}).
 		WithSandboxEgressAbuseHandler(func(ctx context.Context, row instancestats.InstanceStat, reason sched.EgressAbuseReason, observed, limit int64) error {
 			return engine.StopSandboxForEgressAbuse(ctx, agentstore.New(pool), row.InstanceID, reason, observed, limit)
+		}).
+		// ADR-20261214155209 amendment 5: a sandbox VM's transmitted bytes
+		// count as its account's egress; apid meters what is recorded here.
+		WithSandboxEgressUsageHandler(func(ctx context.Context, u instancestats.SandboxEgressUsage) error {
+			_, err := agentstore.New(pool).RecordSandboxEgress(ctx, agentstore.SandboxEgressReading{SandboxID: u.SandboxID, NodeID: u.NodeID,
+				TxBytes: u.TxBytes, InternalTxBytes: u.InternalTxBytes, ObservedAt: u.ObservedAt})
+			return err
 		})
 	// ADR-20261112120603: config load already validated the mode.
 	if mode, _ := sched.ParseCPUAbuseMode(cfg.CPUAbuseMode); mode != sched.CPUAbuseOff && mode != "" {
@@ -2742,7 +2749,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					// ADR-20261027090010 §9: automation agent steps admit agent runs
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
-						orchestrator.WithAgents(agentstore.New(pool))
+						orchestrator.WithAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
 						log.Info("schedd workflow agent steps enabled — FAAS_SCHEDD_AGENT_STEPS=1")
 					}
 					loop.WithWorkflowsDispatched(true).
@@ -2761,7 +2768,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// run per record; agentd runs them. Without the switch those triggers
 	// are not polled.
 	if os.Getenv("FAAS_SCHEDD_AGENT_TRIGGERS") == "1" {
-		loop.WithTriggerAgents(agentstore.New(pool))
+		loop.WithTriggerAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
 		log.Info("schedd agent trigger targets enabled — FAAS_SCHEDD_AGENT_TRIGGERS=1")
 	}
 

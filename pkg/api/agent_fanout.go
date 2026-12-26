@@ -20,9 +20,12 @@ const (
 
 // AgentFanout runs a task Count times and keeps one result. Variants names
 // the harness presets the candidates take turns on; empty: the agent's own
-// harness. Count 0 runs each variant once. Count 1 on a run turns off the
-// fan-out its agent version declares.
+// harness. Count 0 runs each variant once. Count 1 on a run, with nothing
+// else, turns off the fan-out its agent version declares.
 type AgentFanout struct {
+	// Extend, only on a run, takes what the run leaves out from the fan-out
+	// of the version it uses; without it the run's replaces that as a whole.
+	Extend   bool     `json:"extend,omitempty"`
 	Count    int      `json:"count,omitempty"`
 	Variants []string `json:"variants,omitempty"`
 	// Checks must all hold for a candidate's result.json.

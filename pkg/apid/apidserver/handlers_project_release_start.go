@@ -85,6 +85,7 @@ func (s *server) projectReleaseStartSteps() releasestart.Steps {
 		return approval.ParkedNeedsCanary(&policy, app, dark), nil
 	}
 	steps.Bind, steps.Unbind = s.bindReleaseStartPostgres, s.unbindReleaseStartPostgres
+	steps.BindBucket, steps.BucketKeyRevoked = s.bindReleaseStartBucket, s.object.ReleaseStartKeyRevoked
 	steps.Copy = func(ctx context.Context, source state.Deployment) (state.Deployment, error) {
 		ctx = s.durable.PromotionContext(ctx) // the copy gets the source's validator bundle
 		created, err := copyProjectEnvironmentDeployment(ctx, s.store, source, "production", reason, true)
@@ -150,6 +151,29 @@ func (s *server) bindReleaseStartPostgres(ctx context.Context, app state.App, so
 		return id, api.ErrCapacity("the database did not give " + app.Slug + " a production login in time; production still serves as before, retry")
 	}
 	return id, nil
+}
+
+// bindReleaseStartBucket gives app its own production key on the bucket its
+// default binding sourceID uses. Objects are not copied.
+func (s *server) bindReleaseStartBucket(ctx context.Context, app state.App, sourceID string) (state.ProjectReleaseStartBucketKey, *api.Problem) {
+	none := state.ProjectReleaseStartBucketKey{}
+	account, err := s.store.AccountByID(ctx, app.AccountID)
+	if err != nil {
+		return none, api.ErrCapacity("could not read the account of " + app.Slug)
+	}
+	held, err := s.object.HeldComputeBindings(ctx, app)
+	if err != nil {
+		return none, api.ErrCapacity("could not read the bucket bindings of " + app.Slug)
+	}
+	i := slices.IndexFunc(held, func(b state.HeldObjectS3ComputeBinding) bool { return b.Credential.ID == sourceID })
+	if i < 0 {
+		return none, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed", "a bucket binding of "+app.Slug+" was deleted after the plan; plan again")
+	}
+	credential, problem := s.object.CopyComputeBindingToProduction(ctx, account, app, held[i])
+	if problem != nil {
+		return none, problem
+	}
+	return state.ProjectReleaseStartBucketKey{BucketID: credential.BucketID, ID: credential.ID}, nil
 }
 
 func (s *server) unbindReleaseStartPostgres(ctx context.Context, app state.App, bindingID string) error {

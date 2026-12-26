@@ -175,6 +175,55 @@ type AgentContext struct {
 	DeletedAt pgtype.Timestamptz
 }
 
+type AgentConversation struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	AgentID                pgtype.UUID
+	AgentVersion           int32
+	TenantID               pgtype.UUID
+	DedupeKey              pgtype.Text
+	Inputs                 []byte
+	CheckoutRepository     pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutInstallationID pgtype.Int8
+	InputUntrusted         bool
+	NextSeq                int64
+	CreatedAt              pgtype.Timestamptz
+	LastMessageAt          pgtype.Timestamptz
+	ExpiresAt              pgtype.Timestamptz
+	DeletedAt              pgtype.Timestamptz
+}
+
+type AgentConversationDraft struct {
+	RunID     pgtype.UUID
+	CallID    pgtype.UUID
+	Content   string
+	UpdatedAt pgtype.Timestamptz
+}
+
+type AgentConversationMessage struct {
+	ConversationID pgtype.UUID
+	Seq            int64
+	Role           string
+	Content        string
+	Truncated      bool
+	Untrusted      bool
+	DedupeKey      pgtype.Text
+	RunID          pgtype.UUID
+	ErrorCode      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentConversationToken struct {
+	ID             pgtype.UUID
+	ConversationID pgtype.UUID
+	TokenHash      []byte
+	AllowedOrigins []string
+	MessagesLeft   int32
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
 type AgentCustomerSetting struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -827,6 +876,7 @@ type AgentRun struct {
 	WorkflowRunID               pgtype.UUID
 	WorkflowStep                pgtype.Text
 	WorkflowEvent               pgtype.Text
+	WorkflowWaitUntil           pgtype.Timestamptz
 	InputUntrusted              bool
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
@@ -961,6 +1011,7 @@ type AgentRunFanout struct {
 	Reason             pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	DecidedAt          pgtype.Timestamptz
+	WorkflowEvent      pgtype.Text
 }
 
 type AgentRunFanoutMember struct {
@@ -1047,16 +1098,17 @@ type AgentRunUsage struct {
 }
 
 type AgentRunWorkspace struct {
-	RunID      pgtype.UUID
-	AccountID  pgtype.UUID
-	Status     string
-	Reason     pgtype.Text
-	StorageKey pgtype.Text
-	Sha256     pgtype.Text
-	SizeBytes  pgtype.Int8
-	HasSession bool
-	CreatedAt  pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	Status         string
+	Reason         pgtype.Text
+	StorageKey     pgtype.Text
+	Sha256         pgtype.Text
+	SizeBytes      pgtype.Int8
+	HasSession     bool
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	ConversationID pgtype.UUID
 }
 
 type AgentSandboxSpend struct {
@@ -1532,6 +1584,7 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	Sealed        bool
 }
 
 type SandboxCachePolicy struct {
@@ -1612,6 +1665,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -1763,6 +1818,9 @@ type SandboxJobPullRequestRun struct {
 	Event               string
 	Branch              string
 	HeadSha             string
+	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
 	State               string
 	Result              pgtype.Text
 	Reason              string
@@ -1788,6 +1846,14 @@ type SandboxJobPullRequestTrigger struct {
 	BaseBranches     []string
 	PushBranches     []string
 	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleTryAt    pgtype.Timestamptz
+	ScheduleError    string
+	Matrix           []byte
+	Workflow         string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
@@ -1922,6 +1988,13 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort pgtype.Int4
+	AllowedIps    []string
+}
+
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -2000,6 +2073,8 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	Browser                     bool
 	Record                      bool
+	RecordRecipient             pgtype.Text
+	RecordKeySealed             []byte
 	TaskKind                    pgtype.Text
 	TaskUrl                     pgtype.Text
 	TaskMaxChars                pgtype.Int4
@@ -2015,6 +2090,7 @@ type SandboxSession struct {
 	CheckpointDiskOnly          bool
 	CheckpointDiskOnlyBooted    bool
 	PauseRequestedAt            pgtype.Timestamptz
+	PauseDiskOnly               bool
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz
 	Durability                  pgtype.Text
@@ -2092,6 +2168,7 @@ type SandboxSessionCapture struct {
 	CheckedAt         pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	DiskOnly          bool
 }
 
 type SandboxSessionDomain struct {
@@ -2099,6 +2176,18 @@ type SandboxSessionDomain struct {
 	Domain    string
 	Refused   string
 	FirstSeen pgtype.Timestamptz
+}
+
+type SandboxSessionEgress struct {
+	SandboxID              pgtype.UUID
+	AccountID              pgtype.UUID
+	NodeID                 string
+	CounterTxBytes         int64
+	CounterInternalTxBytes int64
+	TxBytes                int64
+	InternalTxBytes        int64
+	MeteredTxBytes         int64
+	ObservedAt             pgtype.Timestamptz
 }
 
 type SandboxSessionUsage struct {
@@ -2417,6 +2506,7 @@ type UsageMinute struct {
 	InstanceID pgtype.UUID
 	Minute     pgtype.Timestamptz
 	MbSeconds  int64
+	NetTxBytes int64
 	MeterKind  string
 	SandboxID  pgtype.UUID
 }

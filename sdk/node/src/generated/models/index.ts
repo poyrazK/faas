@@ -31,6 +31,7 @@ export type { AIRouteIDPath } from './AIRouteIDPath.js';
 export type { AISuppliedModel } from './AISuppliedModel.js';
 export type { AITaskAgentPins } from './AITaskAgentPins.js';
 export type { AITaskAssignment } from './AITaskAssignment.js';
+export type { AITaskCIEvidence } from './AITaskCIEvidence.js';
 export type { AITaskConfig } from './AITaskConfig.js';
 export type { AITaskFallbackArm } from './AITaskFallbackArm.js';
 export type { AITaskFallbackGroup } from './AITaskFallbackGroup.js';

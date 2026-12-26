@@ -58,8 +58,9 @@ func postDevRun(t *testing.T, f *fakeDevStore, agent string, body api.CreateAgen
 	h := newHandler(&f.fakeStore)
 	h.Store = f
 	h.AppBySlug = func(_ context.Context, slug string) (state.App, error) {
-		return map[string]state.App{"shop": {ID: "app-1", AccountID: "acct"}, "theirs": {ID: "app-2", AccountID: "other"}}[slug], nil
+		return map[string]state.App{"shop": {ID: "app-1", AccountID: "acct"}, "theirs": {ID: "app-2", AccountID: "other"}, "released": {ID: "app-3", AccountID: "acct"}}[slug], nil
 	}
+	h.InProductionRelease = func(_ context.Context, app state.App) (bool, error) { return app.ID == "app-3", nil }
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -89,8 +90,13 @@ func TestCreateDevRun(t *testing.T) {
 		t.Fatalf("admission %+v", a)
 	}
 	w = postDevRun(t, f, "triage", api.CreateAgentDevRunRequest{Manifest: manifest, Prompt: "Draft", App: "shop", Deliver: true})
-	if w.Code != http.StatusAccepted || len(f.declared[0].Spec.Deliveries) != 2 || f.target.AppID != "app-1" {
+	if w.Code != http.StatusAccepted || len(f.declared[0].Spec.Deliveries) != 2 || f.target.AppID != "app-1" || f.target.Scope != api.DefaultEnvScope {
 		t.Fatalf("status %d, deliveries %+v, target %+v", w.Code, f.declared[0].Spec.Deliveries, f.target)
+	}
+	// adr: 20261223170000 — a released app's buckets are in production.
+	w = postDevRun(t, f, "triage", api.CreateAgentDevRunRequest{Manifest: manifest, Prompt: "Draft", App: "released", Deliver: true})
+	if w.Code != http.StatusAccepted || f.target.AppID != "app-3" || f.target.Scope != "production" {
+		t.Fatalf("released app: status %d, target %+v", w.Code, f.target)
 	}
 }
 

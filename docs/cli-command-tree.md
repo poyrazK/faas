@@ -147,6 +147,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
@@ -807,6 +808,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments writer-evidence` | `gregale environment writer evidence` |
 | `gregale projects environments` | `gregale environment` |
 | `gregale projects preview-secrets` | `gregale project preview secret` |
+| `gregale queue dead-letter-replay` | `gregale queue dlq replay` |
 | `gregale queue dead-letter` | `gregale queue dlq list` |
 | `gregale queue tail` | `gregale queue watch` |
 | `gregale realtime drain-status` | `gregale realtime drain status` |

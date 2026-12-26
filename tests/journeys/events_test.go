@@ -1,6 +1,8 @@
 package journeys
 
 import (
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -12,13 +14,17 @@ import (
 const (
 	eventJourneySource = "e2ej.journeys"
 	eventJourneyType   = "journey.ping"
+	// eventJourneyTypedType has a registered schema. Schemas are immutable
+	// and cannot be deleted, so every run registers the same one.
+	eventJourneyTypedType = "journey.typed"
 )
 
 // TestEventDelivery publishes events to a subscribed function and follows
 // them through routing, the handler, idempotent republish, an identity
-// conflict, a filtered event and the dead-letter queue (inventory row 98,
-// the event GA gate, ADR-20261029093000). It skips while events are not
-// enabled for the account.
+// conflict, a filtered event, a registered schema, a replay to a subscriber
+// that came later, and the dead-letter queue (inventory row 98, the event GA
+// gate, ADR-20261029093000, and the beta, ADR-20261225004730). It skips while
+// events are not enabled for the account.
 func TestEventDelivery(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -27,14 +33,28 @@ func TestEventDelivery(t *testing.T) {
 	prefix := "e2ej-" + tg.runID + "-"
 	s := newStory(t)
 
+	// Published before the subscriber exists, for the replay below.
+	earlyID := prefix + "early"
+	var earlyAcceptedAt time.Time
+	s.step("publish_before_subscriber", func(t *testing.T) {
+		out := object(t, tg.ok(t, time.Minute, "event", "publish", eventJourneySource, eventJourneyType,
+			"--id", earlyID, "--data", `{"deliver":true}`).stdout)
+		at, err := time.Parse(time.RFC3339Nano, str(out, "accepted_at"))
+		if err != nil {
+			t.Fatalf("accepted_at: %v: %s", err, compact(out))
+		}
+		earlyAcceptedAt = at
+	})
 	s.step("deploy_subscriber", func(t *testing.T) {
 		tg.deployWith(t, slug, false, "--path", fixtureSource(t, "event-worker"))
 	})
+	var subscriptionID string
 	s.check("subscription_listed", func(t *testing.T) {
 		res := tg.ok(t, time.Minute, "event", "subscription", "list", slug)
 		subs := items(object(t, res.stdout), "subscriptions")
 		for _, sub := range subs {
 			if str(sub, "source") == eventJourneySource && str(sub, "type") == eventJourneyType && field(sub, "enabled") == true {
+				subscriptionID = str(sub, "id")
 				return
 			}
 		}
@@ -101,11 +121,81 @@ func TestEventDelivery(t *testing.T) {
 			t.Errorf("a filtered event reached the handler: %s", compact(recipient))
 		}
 	})
+	s.check("replay_reaches_later_subscriber", func(t *testing.T) {
+		requireCapabilities(t, tg, "event-replays")
+		if subscriptionID == "" {
+			t.Fatal("no subscription id to replay to")
+		}
+		if got := recipientOf(eventReceipt(t, tg, earlyID), slug); got != nil {
+			t.Fatalf("an event published before the subscriber already has it as a recipient: %s", compact(got))
+		}
+		backfillItem(t, tg, slug, subscriptionID, earlyID, earlyAcceptedAt, func(item map[string]any) bool {
+			return str(item, "state") == "enqueued"
+		})
+		// Items report routing; the receipt reports the handler.
+		recipient := waitRecipient(t, tg, earlyID, slug, 5*time.Minute, func(r map[string]any) bool {
+			return str(r, "execution.state") == "completed"
+		})
+		if str(recipient, "origin") != "backfill" {
+			t.Errorf("replayed recipient origin %q, want backfill: %s", str(recipient, "origin"), compact(recipient))
+		}
+		invocationID := str(recipient, "execution.invocation_id")
+		// The same range again does not run the handler a second time.
+		backfillItem(t, tg, slug, subscriptionID, earlyID, earlyAcceptedAt, func(item map[string]any) bool {
+			return str(item, "state") == "skipped_existing"
+		})
+		if again := recipientOf(eventReceipt(t, tg, earlyID), slug); str(again, "execution.invocation_id") != invocationID {
+			t.Errorf("the second backfill changed the delivery: want invocation %s, got %s", invocationID, compact(again))
+		}
+	})
+	s.check("schema_validates_publishes", func(t *testing.T) {
+		requireCapabilities(t, tg, "event-schemas")
+		key := tg.scopedKey(t, "events", "deploy:write", "apps:read")
+		schema := func(amount string) map[string]any {
+			return map[string]any{"source": eventJourneySource, "type": eventJourneyTypedType, "version": "v1",
+				"schema": map[string]any{"type": "object", "required": []string{"deliver", "amount"},
+					"properties": map[string]any{"amount": map[string]any{"type": amount}}}}
+		}
+		if res := tg.apiCall(http.MethodPost, "/v1/event-schemas", schema("number"), key); res.status != http.StatusCreated && res.status != http.StatusOK {
+			t.Fatalf("register schema: %s", res)
+		}
+		if res := tg.apiCall(http.MethodPost, "/v1/event-schemas", schema("string"), key); res.status != http.StatusConflict {
+			t.Errorf("changing a registered version: %s, want 409", res)
+		}
+		query := url.Values{"source": {eventJourneySource}, "type": {eventJourneyTypedType}}
+		if res := tg.apiCall(http.MethodGet, "/v1/event-schemas?"+query.Encode(), nil, key); res.status != http.StatusOK || !strings.Contains(string(res.body), `"v1"`) {
+			t.Errorf("list schemas: %s, want v1", res)
+		}
+		publish := func(id, version string, amount any) httpResult {
+			body := map[string]any{"id": id, "source": eventJourneySource, "type": eventJourneyTypedType,
+				"data": map[string]any{"deliver": true, "amount": amount}}
+			if version != "" {
+				body["schemaversion"] = version
+			}
+			return tg.apiCall(http.MethodPost, "/v1/events:publish", body, key)
+		}
+		if res := publish(prefix+"typed-unversioned", "", 5); res.status != http.StatusUnprocessableEntity {
+			t.Errorf("publish without a schema version: %s, want 422", res)
+		}
+		if res := publish(prefix+"typed-invalid", "v1", "five"); res.status != http.StatusUnprocessableEntity {
+			t.Errorf("publish data the schema refuses: %s, want 422", res)
+		}
+		id := prefix + "typed"
+		if res := publish(id, "v1", 5); res.status != http.StatusAccepted {
+			t.Fatalf("publish valid data: %s, want 202", res)
+		}
+		waitRecipient(t, tg, id, slug, 5*time.Minute, func(r map[string]any) bool {
+			return str(r, "execution.state") == "completed"
+		})
+	})
 	s.check("dead_letter_and_replay", func(t *testing.T) {
 		requireCapabilities(t, tg, "dead-letter-queues")
 		id := prefix + "fail"
+		// The handler refuses the event until recovered, standing in for a
+		// dependency that is down and comes back.
+		recovered := time.Now().Add(time.Minute)
 		tg.ok(t, time.Minute, "event", "publish", eventJourneySource, eventJourneyType,
-			"--id", id, "--data", `{"deliver":true,"fail":true}`)
+			"--id", id, "--data", `{"deliver":true,"fail_until":"`+recovered.UTC().Format(time.RFC3339)+`"}`)
 		// Every attempt fails, so the delivery spends the fixture's
 		// retry_policy (two attempts a second apart) and is dead-lettered.
 		// The plan's own budget would back off for up to 95 minutes.
@@ -126,11 +216,14 @@ func TestEventDelivery(t *testing.T) {
 		if origin := str(dead, "origin"); origin != "event_subscription" {
 			t.Errorf("dead letter origin %q, want event_subscription: %s", origin, compact(dead))
 		}
+		time.Sleep(time.Until(recovered.Add(5 * time.Second)))
 		replayed := object(t, tg.ok(t, time.Minute, "dlq", "replay", slug, str(dead, "id")).stdout)
 		if str(replayed, "replayed_at") == "" {
 			t.Errorf("dlq replay did not record replayed_at: %s", compact(replayed))
 		}
-		t.Logf("receipt after replay: %s", compact(recipientOf(eventReceipt(t, tg, id), slug)))
+		waitRecipient(t, tg, id, slug, 5*time.Minute, func(r map[string]any) bool {
+			return str(r, "execution.state") == "completed"
+		})
 	})
 }
 
@@ -163,6 +256,24 @@ func requireCapabilities(t *testing.T, tg *target, keys ...string) {
 func eventReceipt(t *testing.T, tg *target, id string) map[string]any {
 	t.Helper()
 	return object(t, tg.ok(t, time.Minute, "event", "get", "--source", eventJourneySource, "--id", id).stdout)
+}
+
+// backfillItem replays the second of events accepted from acceptedAt on to a
+// subscription and waits until the job's item for the event satisfies done.
+func backfillItem(t *testing.T, tg *target, slug, subscriptionID, id string, acceptedAt time.Time, done func(map[string]any) bool) {
+	t.Helper()
+	job := object(t, tg.ok(t, time.Minute, "event", "backfill", "create", slug, "--subscription-id", subscriptionID,
+		"--from", acceptedAt.Format(time.RFC3339Nano), "--until", acceptedAt.Add(time.Second).Format(time.RFC3339Nano), "--yes").stdout)
+	jobID := str(job, "id")
+	eventually(t, "event "+id+" in backfill "+jobID, 5*time.Minute, 3*time.Second, func() (bool, string) {
+		page := object(t, tg.ok(t, time.Minute, "event", "backfill", "items", jobID, "--limit", "100").stdout)
+		for _, item := range items(page, "items") {
+			if str(item, "event_id") == id {
+				return done(item), "item: " + compact(item)
+			}
+		}
+		return false, "items: " + compact(page)
+	})
 }
 
 // waitRecipient waits until the receipt's recipient for slug satisfies done.

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -25,7 +27,50 @@ type fanoutRig struct {
 
 func newFanoutRig(t *testing.T) fanoutRig {
 	pool, s := deliveryFixture(t)
-	return fanoutRig{t, pool, s}
+	r := fanoutRig{t, pool, s.WithRunFanout(anyRunFanout)}
+	// Variants and a judge need a model of their own.
+	models := map[string]string{"openai": uuid.NewString(), "anthropic": uuid.NewString()}
+	for provider, id := range models {
+		r.exec(`INSERT INTO outbound_integrations (id, account_id, enabled, owner_kind, ai_provider) VALUES ($1, $2, true, 'customer', $3)`, id, account, provider)
+	}
+	for _, name := range []string{"triage", "reviewer"} {
+		_, latest, err := s.Agent(context.Background(), account, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		latest.Integrations = models
+		r.addVersion(name, latest.VersionSpec)
+	}
+	return r
+}
+
+func anyRunFanout(string, api.Plan) bool { return true }
+
+func (r fanoutRig) addVersion(agent string, v agents.VersionSpec) agents.Version {
+	r.t.Helper()
+	_, added, err := r.s.AddVersion(context.Background(), account, agent, v, 20)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return added
+}
+
+// kept lists the members whose workspace has not expired.
+func (r fanoutRig) kept() map[string]bool {
+	r.t.Helper()
+	rows, err := r.pool.Query(context.Background(), `SELECT run_id::text FROM agent_run_workspaces WHERE status = 'kept' AND expires_at > now()`)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
 }
 
 func (r fanoutRig) exec(sql string, args ...any) {
@@ -240,6 +285,10 @@ func TestFanoutTestCommand(t *testing.T) {
 	if got.State != agents.StateSucceeded || got.Fanout.PickedBy != api.AgentFanoutPickedOnly || got.Fanout.WinnerRunID != second.Continue.FromRunID {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
+	// Of the files kept for the test only the winner's stay.
+	if kept := r.kept(); len(kept) != 1 || !kept[got.Fanout.WinnerRunID] {
+		t.Errorf("kept %v, winner %s", kept, got.Fanout.WinnerRunID)
+	}
 	// A follow-up goes on from the winner's files.
 	prompt := "now the docs"
 	next := admit(t, r.s, agents.Admission{Prompt: &prompt, ContinueFrom: run.ID})
@@ -252,7 +301,7 @@ func TestFanoutJudge(t *testing.T) {
 	r := newFanoutRig(t)
 	ctx := context.Background()
 	prompt := "fix it"
-	run := admit(t, r.s, agents.Admission{Prompt: &prompt, Fanout: &api.AgentFanout{Count: 3, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "claude-code", Instructions: "be strict"}}})
+	run := admit(t, r.s, agents.Admission{Prompt: &prompt, AIBudgetMillicents: 4321, Fanout: &api.AgentFanout{Count: 3, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "claude-code", Instructions: "be strict"}}})
 	r.finish(r.claim(), 100, `{"n":1}`)
 	dear := r.claim()
 	r.finish(dear, 900, `{"n":2}`)
@@ -261,6 +310,9 @@ func TestFanoutJudge(t *testing.T) {
 	r.advance()
 	judge := r.claim()
 	r.idle()
+	if judge.AIBudgetMillicents != 4321 {
+		t.Errorf("the judge may spend %d, not what the request allows", judge.AIBudgetMillicents)
+	}
 	if judge.Override.Preset != "claude-code" || !judge.Override.ModelsOnly || judge.Prompt == nil || !strings.Contains(*judge.Prompt, "be strict") {
 		t.Fatalf("judge %+v", judge)
 	}
@@ -327,6 +379,7 @@ func TestVersionFanoutAppliesToItsRuns(t *testing.T) {
 // so a run charged under one does not fan out; the same agent's own runs do.
 func TestSoldRunsDoNotFanOut(t *testing.T) {
 	s, pool := offered(t)
+	s.WithRunFanout(anyRunFanout)
 	ctx := context.Background()
 	fanned := spec()
 	fanned.Fanout = &api.AgentFanout{Count: 2, Pick: api.AgentFanoutPickCheapest}
@@ -367,6 +420,201 @@ func TestVersionFanoutWithAContext(t *testing.T) {
 		run := admit(t, r.s, agents.Admission{Context: &agents.RunContext{Name: "shop"}})
 		if got := run.Fanout; members == 0 && got != nil || members > 0 && (got == nil || len(got.Members) != members) {
 			t.Errorf("test %q: %+v", test, got)
+		}
+	}
+}
+
+// adr: 20261224162000 §6 — a request is checked against the version it runs.
+func TestRequestedFanoutFitsItsVersion(t *testing.T) {
+	r := newFanoutRig(t)
+	models := r.addVersion("triage", func() agents.VersionSpec {
+		v := spec()
+		_, latest, err := r.s.Agent(context.Background(), account, "triage")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Integrations = latest.Integrations
+		v.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest", Checks: []api.AgentTestExpect{{Pointer: "/ok", Exists: new(bool)}}}
+		return v
+	}())
+	plain := r.addVersion("triage", spec()) // the latest: no models, no fan-out
+	ask := func(version int, f api.AgentFanout) (agents.Run, error) {
+		return admitErr(r.s, agents.Admission{Version: version, Fanout: &f})
+	}
+	both := api.AgentFanout{Variants: []string{"codex", "claude-code"}}
+	if run, err := ask(models.Version, both); err != nil || run.Fanout == nil {
+		t.Errorf("fits its version, not the latest: %v", err)
+	}
+	run, err := ask(models.Version, api.AgentFanout{Extend: true, Count: 3})
+	if err != nil || run.Fanout == nil || len(run.Fanout.Spec.Checks) != 1 || run.Fanout.Spec.Count != 3 || run.Fanout.Spec.Extend {
+		t.Errorf("extended %+v %v", run.Fanout, err)
+	}
+	for want, f := range map[string]api.AgentFanout{
+		"needs a model integration": both,
+		"not a fan-out":             {Count: 1, Test: "npm test"},
+		"set count":                 {Extend: true},
+		"limit of 8":                {Count: 9},
+	} {
+		var refused *agents.FanoutError
+		if _, err := ask(plain.Version, f); !errors.As(err, &refused) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %q", f, err, want)
+		}
+	}
+	r.exec(`INSERT INTO agent_contexts (account_id, name) VALUES ($1, 'shop')`, account)
+	if _, err := admitErr(r.s, agents.Admission{Context: &agents.RunContext{Name: "shop"}, Fanout: &api.AgentFanout{Count: 2, Test: "true"}}); err == nil {
+		t.Error("a test was accepted for a run that keeps no files")
+	}
+}
+
+// Turning the platform flag off stops the fan-outs versions declare.
+func TestVersionFanoutNeedsTheFlag(t *testing.T) {
+	r := newFanoutRig(t)
+	version := spec()
+	version.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest"}
+	r.addVersion("triage", version)
+	for name, enabled := range map[string]func(string, api.Plan) bool{
+		"off": func(id string, plan api.Plan) bool { return id != account || plan != api.PlanPro }, "unset": nil,
+	} {
+		r.s.WithRunFanout(enabled)
+		if run := admit(t, r.s, agents.Admission{Trigger: "trigger"}); run.Fanout != nil || run.State != agents.StateQueued {
+			t.Errorf("%s: %+v", name, run.Fanout)
+		}
+	}
+}
+
+// A follow-up keeps the harness of the try it continues, so it cannot sell a
+// preset that must not be sold.
+func TestSoldFollowUpKeepsToOfferablePresets(t *testing.T) {
+	s, pool := offered(t)
+	keeper := spec()
+	keeper.KeepWorkspace = true
+	ctx := context.Background()
+	if _, _, err := s.AddVersion(ctx, account, "triage", keeper, 10); err != nil {
+		t.Fatal(err)
+	}
+	first := admit(t, s, agents.Admission{TenantID: tenant})
+	r := fanoutRig{t, pool, s}
+	r.finish(r.claim(), 0, `{}`)
+	if _, _, err := s.PutOffer(ctx, account, "triage", offer(500), 5); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "go on"
+	next := agents.Admission{Prompt: &prompt, ContinueFrom: first.ID}
+	if _, err := admitErr(s, next); err != nil {
+		t.Fatalf("a codex follow-up: %v", err)
+	}
+	r.exec(`INSERT INTO agent_run_overrides (run_id, account_id, harness_preset) VALUES ($1, $2, 'claude-code')`, first.ID, account)
+	if _, err := admitErr(s, next); !errors.Is(err, agents.ErrPresetNotOfferable) {
+		t.Fatalf("a claude-code follow-up: %v", err)
+	}
+}
+
+// Files kept only for a test leave the account's own kept workspaces alone,
+// whether the candidate ends before the decision or after it.
+func TestFanoutTestFilesDoNotCount(t *testing.T) {
+	r := newFanoutRig(t)
+	keeper := spec()
+	keeper.KeepWorkspace = true
+	if _, _, err := r.s.CreateAgent(context.Background(), account, "keeper", "", keeper, 10); err != nil {
+		t.Fatal(err)
+	}
+	limit := api.AgentRunWorkspacesKept[api.PlanPro.PlanIndex()]
+	own := map[string]bool{}
+	for range limit {
+		run := admit(t, r.s, agents.Admission{Agent: "keeper"})
+		r.finish(r.claim(), 0, `{}`)
+		own[run.ID] = true
+	}
+	mine := func(when string, want int) {
+		t.Helper()
+		n := 0
+		for id := range r.kept() {
+			if own[id] {
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("%s: %d of the account's own workspaces are left, want %d", when, n, want)
+		}
+	}
+	run := admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 3, Pick: "first", Test: "npm test"}})
+	tested, late := r.claim(), r.claim()
+	r.finish(tested, 0, `{}`)
+	mine("before the test", limit)
+	r.advance()
+	check := r.claim()
+	for check.Override.TestCommand == "" { // the third candidate was queued first
+		check = r.claim()
+	}
+	r.finish(check, 0, `{}`)
+	r.advance()
+	if got := runState(t, r.s, run.ID); got.Fanout.WinnerRunID != tested.RunID {
+		t.Fatalf("ended %+v", got.Fanout)
+	}
+	r.finish(late, 0, `{}`)
+	if kept := r.kept(); kept[late.RunID] || !kept[tested.RunID] {
+		t.Error("after the decision only the winner's files are kept")
+	}
+	mine("after the decision", limit-1) // the winner's takes one place, the losers' none
+}
+
+// A follow-up about the same pull request goes on from the winner, never
+// from a try that lost.
+func TestFollowUpSkipsTheLosers(t *testing.T) {
+	r := newFanoutRig(t)
+	keeper := spec()
+	keeper.KeepWorkspace = true
+	version := r.addVersion("triage", keeper)
+	r.exec(`UPDATE github_installations SET installation_id = $1`, installation)
+	checkout := &agents.Checkout{Repository: pr7.Repository, Commit: strings.Repeat("a", 40), InstallationID: installation}
+	run := admit(t, r.s, agents.Admission{Version: version.Version, GitHub: pr7, Checkout: checkout, Fanout: &api.AgentFanout{Count: 2, Pick: "cheapest"}})
+	cheap, dear := r.claim(), r.claim()
+	r.finish(cheap, 100, `{}`)
+	prompt := "and the docs"
+	follow := agents.Admission{Version: version.Version, GitHub: pr7, Checkout: checkout, Prompt: &prompt, FollowUp: true, Trigger: "workflow"}
+	if next := admit(t, r.s, follow); next.ContinuedFrom != "" {
+		t.Errorf("continued %s of an open fan-out", next.ContinuedFrom)
+	}
+	r.finish(dear, 900, `{}`)
+	r.advance()
+	if got := runState(t, r.s, run.ID); got.Fanout.WinnerRunID != cheap.RunID {
+		t.Fatalf("ended %+v", got.Fanout)
+	}
+	if next := admit(t, r.s, follow); next.ContinuedFrom != cheap.RunID {
+		t.Errorf("continued %q, not the winner %s", next.ContinuedFrom, cheap.RunID)
+	}
+}
+
+// adr: 20261224190100 — a member stopped by the budget its fan-out shares is
+// told so, not that its own cap was too small.
+func TestSharedBudgetStopIsNamed(t *testing.T) {
+	r := newFanoutRig(t)
+	admit(t, r.s, agents.Admission{AIBudgetMillicents: 500_000, Fanout: &api.AgentFanout{Count: 2, AIBudgetMillicents: 300_000}})
+	a, b := r.claim(), r.claim()
+	spend(t, r.pool, a.RunID, false)
+	r.exec(`INSERT INTO agent_run_ai_spend (run_id, account_id, spent_millicents, calls, refused_at) VALUES ($1, $2, 100000, 1, now())`, b.RunID, account)
+	r.exec(`UPDATE agent_run_ai_spend SET spent_millicents = 199000 WHERE run_id = $1`, a.RunID)
+	r.exec(`UPDATE agent_runs SET ai_budget_millicents = 500000 WHERE id = $1`, b.RunID)
+	r.finish(b, 0, "")
+	got := runState(t, r.s, b.RunID)
+	if got.OutcomeCode != api.AgentOutcomeBudgetExhausted || !strings.Contains(got.OutcomeMessage, "$3.00 that the fan-out's runs share") {
+		t.Errorf("outcome %s %q", got.OutcomeCode, got.OutcomeMessage)
+	}
+}
+
+// schedd asks by its event whether a workflow step's run fans out.
+func TestWorkflowRunFansOut(t *testing.T) {
+	r := newFanoutRig(t)
+	link := func(step string) *agents.WorkflowLink {
+		id := uuid.NewString()
+		return &agents.WorkflowLink{RunID: id, Step: step, Event: api.WorkflowAgentEventName(id, step, 1), Wait: time.Minute}
+	}
+	many, one := link("many"), link("one")
+	admit(t, r.s, agents.Admission{Trigger: "workflow", Workflow: many, Fanout: &api.AgentFanout{Count: 2}})
+	admit(t, r.s, agents.Admission{Trigger: "workflow", Workflow: one})
+	for event, want := range map[string]bool{many.Event: true, one.Event: false} {
+		if got, err := r.s.WorkflowRunFansOut(context.Background(), event); err != nil || got != want {
+			t.Errorf("%s: %v %v", event, got, err)
 		}
 	}
 }

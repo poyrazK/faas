@@ -135,6 +135,42 @@ func NewAgentPullRequestTrigger(agent string, n int, repository string, actions 
 		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentGitHubTriggerInput))}, ValidateWorkflowTrigger(trigger)
 }
 
+// agentCommentTriggerInput hands the agent the request as its prompt. The
+// author may push to the repository, but the pull request's own text may be
+// anyone's, so the run stays untrusted.
+const agentCommentTriggerInput = `{"input_untrusted":true,"follow_up":true,` +
+	`"prompt":"@{{input.data.comment.author}} asked this in a comment on the pull request:\n\n{{input.data.comment.request}}",` +
+	`"inputs":{"action":"commented","repository":"{{input.data.repository.full_name}}",` +
+	`"number":"{{input.data.pull_request.number}}","title":"{{input.data.pull_request.title}}","draft":"{{input.data.pull_request.draft}}",` +
+	`"head_ref":"{{input.data.pull_request.head.ref}}","head_sha":"{{input.data.pull_request.head.sha}}",` +
+	`"base_ref":"{{input.data.pull_request.base.ref}}","base_sha":"{{input.data.pull_request.base.sha}}",` +
+	`"comment":{"id":"{{input.data.comment.id}}","author":"{{input.data.comment.author}}","request":"{{input.data.comment.request}}"}},` +
+	`"github":{"repository":"{{input.data.repository.full_name}}","number":"{{input.data.pull_request.number}}"},` +
+	`"checkout":{"repository":"{{input.data.repository.full_name}}","commit":"{{input.data.pull_request.head.sha}}"}}`
+
+// NewAgentCommentTrigger runs the agent when a person who may push to the
+// repository writes "@gregale <agent> <request>" on one of its open pull
+// requests (ADR-20261225190000).
+func NewAgentCommentTrigger(agent string, n int, repository string, forks bool) (AgentTrigger, error) {
+	if !validAgentRepository(repository) {
+		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
+	}
+	if agent == GitHubCommentRepairCommand {
+		return AgentTrigger{}, fmt.Errorf("an agent named %q cannot take comments: %q asks Gregale for a repair", agent, GitHubCommentMention+" "+agent)
+	}
+	data := map[string]any{"repository": map[string]any{"full_name": repository}, "comment": map[string]any{"agent": agent}}
+	if !forks {
+		data["pull_request"] = map[string]any{"fork": false}
+	}
+	filter, err := json.Marshal(map[string]any{"data": data})
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	trigger := &WorkflowTriggerSpec{Type: "event", Source: GitHubEventSource, EventType: GitHubPullRequestCommentEventType, Filter: filter}
+	return AgentTrigger{Kind: AgentTriggerGitHub, EventTypes: []string{GitHubPullRequestCommentEventType},
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentCommentTriggerInput))}, ValidateWorkflowTrigger(trigger)
+}
+
 const agentWebhookTriggerInput = `{"input_untrusted":true,` +
 	`"inputs":{"event_id":"{{input.id}}","event_type":"{{input.type}}","data":"{{input.data}}"}}`
 

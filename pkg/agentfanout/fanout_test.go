@@ -26,6 +26,9 @@ func TestNormalize(t *testing.T) {
 		{"judge", api.AgentFanout{Count: 2, Pick: "judge", Judge: &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}}, api.PlanPro, ""},
 		{"empty", api.AgentFanout{}, api.PlanPro, "set count"},
 		{"negative", api.AgentFanout{Count: -1}, api.PlanPro, "set count"},
+		{"one with a test", api.AgentFanout{Count: 1, Test: "true"}, api.PlanPro, "not a fan-out"},
+		{"one variant", api.AgentFanout{Variants: []string{"codex"}}, api.PlanPro, "not a fan-out"},
+		{"extend outside a run", api.AgentFanout{Count: 2, Extend: true}, api.PlanPro, "fanout.extend"},
 		{"fewer than variants", api.AgentFanout{Count: 1, Variants: []string{"codex", "claude-code"}}, api.PlanPro, "less than"},
 		{"pick only", api.AgentFanout{Count: 2, Pick: "only"}, api.PlanPro, "fanout.pick"},
 		{"judge without pick", api.AgentFanout{Count: 2, Judge: &api.AgentFanoutJudge{}}, api.PlanPro, "needs pick"},
@@ -37,15 +40,44 @@ func TestNormalize(t *testing.T) {
 		{"check of nothing", api.AgentFanout{Count: 2, Checks: []api.AgentTestExpect{{Pointer: "/a"}}}, api.PlanPro, "exactly one"},
 		{"bad pointer", api.AgentFanout{Count: 2, Checks: []api.AgentTestExpect{{Pointer: "a", Contains: "x"}}}, api.PlanPro, "pointer"},
 	} {
-		got, err := agentfanout.Normalize(tc.in, tc.plan)
-		if tc.want == "" && (err != nil || got.Count == 0 || got.Pick == "") || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+		got, err := agentfanout.Normalize(tc.in, api.AgentFanoutRunsMax[tc.plan.PlanIndex()])
+		if tc.want == "" && (err != nil || got.Count == 0 || got.Count > 1 && got.Pick == "") || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %+v %v", tc.name, got, err)
 		}
 	}
 	for plan, limit := range map[api.Plan]int{api.PlanFree: 0, api.PlanHobby: 2, api.PlanPro: 3, api.PlanScale: 8} {
 		var over *agentfanout.LimitError
-		if _, err := agentfanout.Normalize(api.AgentFanout{Count: max(limit, 1) + 1}, plan); !errors.As(err, &over) || over.Max != limit {
+		if _, err := agentfanout.Normalize(api.AgentFanout{Count: max(limit, 1) + 1}, api.AgentFanoutRunsMax[plan.PlanIndex()]); !errors.As(err, &over) || over.Max != limit {
 			t.Errorf("%s: %v", plan, err)
+		}
+	}
+}
+
+// What a run's fan-out names wins; the rest stays the agent's own.
+func TestExtend(t *testing.T) {
+	own := &api.AgentFanout{Count: 3, Variants: []string{"codex", "claude-code", "opencode"}, Checks: []api.AgentTestExpect{{Pointer: "/ok"}},
+		Test: "npm test", Pick: "judge", AIBudgetMillicents: 7, Judge: &api.AgentFanoutJudge{Preset: "codex", Instructions: "strict"}}
+	two := *own
+	two.Count, two.Variants = 2, own.Variants[:2]
+	small := *own
+	small.Judge = &api.AgentFanoutJudge{Preset: "codex", Instructions: "small"}
+	flags := api.AgentFanout{Count: 2, Variants: []string{"opencode"}, Test: "make test", Pick: "first", AIBudgetMillicents: 9}
+	kept := flags
+	kept.Checks = own.Checks
+	for name, tc := range map[string]struct {
+		f    api.AgentFanout
+		own  *api.AgentFanout
+		want api.AgentFanout
+	}{
+		"count alone":          {api.AgentFanout{Extend: true, Count: 2}, own, two},
+		"nothing":              {api.AgentFanout{Extend: true}, own, *own},
+		"judge instructions":   {api.AgentFanout{Extend: true, Judge: &api.AgentFanoutJudge{Instructions: "small"}}, own, small},
+		"what the run names":   {flags, own, kept},
+		"one stays alone":      {api.AgentFanout{Extend: true, Count: 1}, own, api.AgentFanout{Count: 1}},
+		"no fan-out to extend": {api.AgentFanout{Extend: true, Count: 5}, nil, api.AgentFanout{Count: 5}},
+	} {
+		if got := agentfanout.Extend(tc.f, tc.own); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

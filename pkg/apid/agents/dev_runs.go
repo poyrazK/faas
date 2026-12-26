@@ -159,6 +159,15 @@ func (h *Handler) devTarget(ctx context.Context, acct state.Account, slug string
 		return target, api.ErrCapacity("could not read the app")
 	}
 	target.AppID = app.ID
+	if h.InProductionRelease != nil {
+		released, err := h.InProductionRelease(ctx, app)
+		if err != nil {
+			return target, api.ErrCapacity("could not read the app's production release")
+		}
+		if released {
+			target.Scope = "production"
+		}
+	}
 	return target, nil
 }
 

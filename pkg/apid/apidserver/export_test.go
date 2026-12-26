@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
@@ -1541,9 +1542,10 @@ func (r *server) GitOpsPreviewArchiveForTest(t *testing.T, definition, resolvedS
 	r.githubd = &environmentGitOpsClient{repositories: []Repo{{ID: 123, FullName: "example/shop"}},
 		archive: environmentGitOpsArchiveDefinition(t, definition), resolvedSHA: resolvedSHA}
 }
-func (r *server) Idempotent(p0 accountHandler) accountHandler       { return r.idempotent(p0) }
-func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler { return r.idempotentDeploy(p0) }
-func (r *server) IdempotentIntent(p0 accountHandler) accountHandler { return r.idempotentIntent(p0) }
+func (r *server) SetAIRolloutsForTest(store outboundai.RolloutStore) { r.outboundAI.Rollouts = store }
+func (r *server) Idempotent(p0 accountHandler) accountHandler        { return r.idempotent(p0) }
+func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler  { return r.idempotentDeploy(p0) }
+func (r *server) IdempotentIntent(p0 accountHandler) accountHandler  { return r.idempotentIntent(p0) }
 func (r *server) ImagedMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.imagedMetricsDiscovery(p0, p1)
 }
@@ -3267,3 +3269,6 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget

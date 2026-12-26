@@ -11,6 +11,71 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const alertAgentTarget = `-- name: AlertAgentTarget :one
+SELECT (g.app_id IS NOT NULL)::boolean AS declared
+  FROM agents g
+ WHERE g.account_id = $1::uuid AND g.state = 'active' AND g.name = $2::text
+   AND (g.app_id = $3::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $3::uuid AND NOT o.personal_org)))
+`
+
+type AlertAgentTargetParams struct {
+	AccountID pgtype.UUID
+	AgentName string
+	AppID     pgtype.UUID
+}
+
+// Whether a rule's agent filter names an active agent the rule can watch, and
+// whether that agent is the app's own: only those have schedules.
+func (q *Queries) AlertAgentTarget(ctx context.Context, db DBTX, arg AlertAgentTargetParams) (bool, error) {
+	row := db.QueryRow(ctx, alertAgentTarget, arg.AccountID, arg.AgentName, arg.AppID)
+	var declared bool
+	err := row.Scan(&declared)
+	return declared, err
+}
+
+const claimAgentScheduleNotice = `-- name: ClaimAgentScheduleNotice :one
+UPDATE agent_schedule_health SET lease_until = $1::timestamptz,
+    notice_subject = CASE WHEN notice_body = '' THEN $2::text ELSE notice_subject END,
+    notice_body = CASE WHEN notice_body = '' THEN $3::text ELSE notice_body END
+WHERE agent_id = $4::uuid AND state = $5::text AND changed_at = $6::timestamptz
+  AND notice = 'pending' AND due_at <= $7::timestamptz
+  AND (lease_until IS NULL OR lease_until < $7::timestamptz)
+RETURNING notice_subject, notice_body
+`
+
+type ClaimAgentScheduleNoticeParams struct {
+	LeaseUntil    pgtype.Timestamptz
+	NoticeSubject string
+	NoticeBody    string
+	AgentID       pgtype.UUID
+	State         string
+	ChangedAt     pgtype.Timestamptz
+	Now           pgtype.Timestamptz
+}
+
+type ClaimAgentScheduleNoticeRow struct {
+	NoticeSubject string
+	NoticeBody    string
+}
+
+// The first claim keeps the email's text and later ones return it, so every
+// attempt sends the same content under the same idempotency key.
+func (q *Queries) ClaimAgentScheduleNotice(ctx context.Context, db DBTX, arg ClaimAgentScheduleNoticeParams) (ClaimAgentScheduleNoticeRow, error) {
+	row := db.QueryRow(ctx, claimAgentScheduleNotice,
+		arg.LeaseUntil,
+		arg.NoticeSubject,
+		arg.NoticeBody,
+		arg.AgentID,
+		arg.State,
+		arg.ChangedAt,
+		arg.Now,
+	)
+	var i ClaimAgentScheduleNoticeRow
+	err := row.Scan(&i.NoticeSubject, &i.NoticeBody)
+	return i, err
+}
+
 const countAccountFailedJobRuns = `-- name: CountAccountFailedJobRuns :one
 SELECT count(*)::bigint AS total
   FROM job_runs r
@@ -39,6 +104,45 @@ func (q *Queries) CountAccountFailedJobRuns(ctx context.Context, db DBTX, arg Co
 		arg.Since,
 		arg.Until,
 		arg.JobName,
+	)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const countAgentRunFailures = `-- name: CountAgentRunFailures :one
+SELECT count(*)::bigint AS total
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id
+ WHERE g.account_id = $1::uuid AND g.state = 'active'
+   AND (g.app_id = $2::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
+`
+
+type CountAgentRunFailuresParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+// The agent_run_failures alert metric (ADR-20261225110748): hosted agent runs
+// that failed, timed out or ran out of memory in a window, whatever started
+// them; dev and test runs do not count. An app rule counts the agents the
+// app declares and the account's agents that no app declares. The latter are
+// left out of an organization's app, whose rules its members read: they are
+// the creator's own.
+func (q *Queries) CountAgentRunFailures(ctx context.Context, db DBTX, arg CountAgentRunFailuresParams) (int64, error) {
+	row := db.QueryRow(ctx, countAgentRunFailures,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.Since,
+		arg.Until,
 	)
 	var total int64
 	err := row.Scan(&total)
@@ -108,6 +212,38 @@ func (q *Queries) CountFailedCronInvocations(ctx context.Context, db DBTX, arg C
 	return column_1, err
 }
 
+const finishAgentScheduleNotice = `-- name: FinishAgentScheduleNotice :exec
+UPDATE agent_schedule_health
+SET notice = $1::text, attempts = attempts + 1, lease_until = NULL, due_at = $2::timestamptz,
+    notice_subject = CASE WHEN $1::text = 'pending' THEN notice_subject ELSE '' END,
+    notice_body = CASE WHEN $1::text = 'pending' THEN notice_body ELSE '' END,
+    stopped_notice_at = CASE WHEN state = 'stopped' AND $1::text = 'sent' THEN $3::timestamptz ELSE stopped_notice_at END
+WHERE agent_id = $4::uuid AND state = $5::text AND changed_at = $6::timestamptz
+`
+
+type FinishAgentScheduleNoticeParams struct {
+	Notice    string
+	DueAt     pgtype.Timestamptz
+	Now       pgtype.Timestamptz
+	AgentID   pgtype.UUID
+	State     string
+	ChangedAt pgtype.Timestamptz
+}
+
+// A notice left pending is tried again at due_at with the text it has; one
+// that is done forgets its text.
+func (q *Queries) FinishAgentScheduleNotice(ctx context.Context, db DBTX, arg FinishAgentScheduleNoticeParams) error {
+	_, err := db.Exec(ctx, finishAgentScheduleNotice,
+		arg.Notice,
+		arg.DueAt,
+		arg.Now,
+		arg.AgentID,
+		arg.State,
+		arg.ChangedAt,
+	)
+	return err
+}
+
 const listAccountFailedJobRuns = `-- name: ListAccountFailedJobRuns :many
 SELECT r.id, j.name AS job_name, r.aggregate_status, r.tasks, r.tasks_failed, r.dead_letter_count,
        r.finished_at::timestamptz AS finished_at,
@@ -172,6 +308,264 @@ func (q *Queries) ListAccountFailedJobRuns(ctx context.Context, db DBTX, arg Lis
 			&i.DeadLetterCount,
 			&i.FinishedAt,
 			&i.FirstError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunFailures = `-- name: ListAgentRunFailures :many
+SELECT r.id, g.name AS agent_name, r.trigger, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+       coalesce(r.outcome_message, '')::text AS outcome_message, r.finished_at::timestamptz AS finished_at
+  FROM agents g
+  JOIN agent_runs r ON r.agent_id = g.id
+ WHERE g.account_id = $1::uuid AND g.state = 'active'
+   AND (g.app_id = $2::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $2::uuid AND NOT o.personal_org)))
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND r.state IN ('failed', 'timed_out', 'out_of_memory') AND r.trigger NOT IN ('dev', 'test')
+   AND r.finished_at >= $4::timestamptz AND r.finished_at <= $5::timestamptz
+ ORDER BY r.finished_at DESC, r.id
+ LIMIT $6::integer
+`
+
+type ListAgentRunFailuresParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	RowLimit  int32
+}
+
+type ListAgentRunFailuresRow struct {
+	ID             pgtype.UUID
+	AgentName      string
+	Trigger        string
+	State          string
+	OutcomeCode    string
+	OutcomeMessage string
+	FinishedAt     pgtype.Timestamptz
+}
+
+// The newest failed runs a firing agent_run_failures rule counted, for the
+// notification.
+func (q *Queries) ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error) {
+	rows, err := db.Query(ctx, listAgentRunFailures,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.Since,
+		arg.Until,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunFailuresRow{}
+	for rows.Next() {
+		var i ListAgentRunFailuresRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Trigger,
+			&i.State,
+			&i.OutcomeCode,
+			&i.OutcomeMessage,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentScheduleHealth = `-- name: ListAgentScheduleHealth :many
+SELECT agent_id, account_id, state, workflow_names, changed_at, stopped_notice_at, notice, due_at, attempts, lease_until, notice_subject, notice_body FROM agent_schedule_health WHERE agent_id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListAgentScheduleHealth(ctx context.Context, db DBTX, agentIds []pgtype.UUID) ([]AgentScheduleHealth, error) {
+	rows, err := db.Query(ctx, listAgentScheduleHealth, agentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentScheduleHealth{}
+	for rows.Next() {
+		var i AgentScheduleHealth
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.AccountID,
+			&i.State,
+			&i.WorkflowNames,
+			&i.ChangedAt,
+			&i.StoppedNoticeAt,
+			&i.Notice,
+			&i.DueAt,
+			&i.Attempts,
+			&i.LeaseUntil,
+			&i.NoticeSubject,
+			&i.NoticeBody,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentSchedules = `-- name: ListAgentSchedules :many
+SELECT g.id AS agent_id, g.name AS agent_name, g.account_id, a.id AS app_id, a.slug AS app_slug,
+       coalesce(a.org_id::text, '')::text AS org_id, c.workflow_name,
+       coalesce(c.trigger_snapshot->>'schedule', '')::text AS schedule,
+       coalesce(c.trigger_snapshot->>'timezone', '')::text AS timezone,
+       c.schedule_since, c.status, c.scheduled_for,
+       coalesce(v.timeout_sec, 0)::integer AS timeout_sec,
+       (d.id IS NOT NULL)::boolean AS released, a.maintenance_mode, ac.plan::text AS plan,
+       won.created_at::timestamptz AS succeeded_run_at, won.finished_at::timestamptz AS succeeded_at,
+       coalesce(ended.id::text, '')::text AS ended_workflow_run_id,
+       coalesce(ended.status <> 'succeeded', false)::boolean AS ended_unsuccessful, ended.finished_at::timestamptz AS ended_at,
+       coalesce(failure.id::text, '')::text AS failed_run_id, coalesce(failure.state, '')::text AS failed_run_state,
+       coalesce(failure.outcome_code, '')::text AS failed_run_code,
+       ARRAY(SELECT w.created_at FROM workflow_runs w
+              WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name
+                AND w.status IN ('pending', 'running', 'awaiting_event')
+              ORDER BY w.created_at DESC LIMIT 100)::timestamptz[] AS active_run_times
+  FROM agents g
+  JOIN apps a ON a.id = g.app_id AND a.account_id = g.account_id AND a.status <> 'deleted'
+   AND coalesce(a.preview_of_slug, '') = '' AND NOT a.platform_tenant_required
+  JOIN app_resource_accounts ac ON ac.app_id = a.id
+  JOIN workflow_schedule_cursors c ON c.app_id = a.id
+   AND starts_with(c.workflow_name, $1::text || g.name || '.')
+  LEFT JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+  LEFT JOIN deployments fired ON fired.id = c.deployment_id
+  LEFT JOIN agent_versions v ON v.agent_id = g.id
+   AND v.version = CASE WHEN d.id IS NOT NULL THEN d.agents->>g.name ELSE fired.agents->>g.name END::integer
+  LEFT JOIN LATERAL (
+      SELECT w.created_at, w.finished_at FROM workflow_runs w
+       WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name AND w.status = 'succeeded'
+       ORDER BY w.created_at DESC LIMIT 1) won ON true
+  LEFT JOIN LATERAL (
+      SELECT w.id, w.status, w.created_at, w.finished_at FROM workflow_runs w
+       WHERE w.app_id = a.id AND w.workflow_name = c.workflow_name
+         AND w.finished_at IS NOT NULL AND w.cancelled_at IS NULL
+       ORDER BY w.created_at DESC LIMIT 1) ended ON true
+  LEFT JOIN LATERAL (
+      SELECT r.id, r.state, r.outcome_code FROM agent_runs r
+       WHERE r.agent_id = g.id AND r.state IN ('failed', 'timed_out', 'out_of_memory', 'cancelled')
+         AND r.trigger NOT IN ('dev', 'test') AND r.workflow_run_id = ended.id AND r.finished_at >= ended.created_at
+       ORDER BY r.finished_at DESC LIMIT 1) failure ON ended.status <> 'succeeded'
+ WHERE g.state = 'active' AND g.app_id IS NOT NULL
+   AND ($2::uuid IS NULL OR g.app_id = $2::uuid)
+   AND ($3::text IS NULL OR g.name = $3::text)
+   AND ($4::uuid IS NULL
+        OR (g.id, c.workflow_name) > ($4::uuid, $5::text))
+   AND (d.id IS NULL OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v.triggers) t(definition)
+         WHERE t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name))
+ ORDER BY g.id, c.workflow_name
+ LIMIT $6::integer
+`
+
+type ListAgentSchedulesParams struct {
+	AgentPrefix       string
+	AppID             pgtype.UUID
+	AgentName         pgtype.Text
+	AfterAgentID      pgtype.UUID
+	AfterWorkflowName string
+	RowLimit          int32
+}
+
+type ListAgentSchedulesRow struct {
+	AgentID            pgtype.UUID
+	AgentName          string
+	AccountID          pgtype.UUID
+	AppID              pgtype.UUID
+	AppSlug            string
+	OrgID              string
+	WorkflowName       string
+	Schedule           string
+	Timezone           string
+	ScheduleSince      pgtype.Timestamptz
+	Status             string
+	ScheduledFor       pgtype.Timestamptz
+	TimeoutSec         int32
+	Released           bool
+	MaintenanceMode    bool
+	Plan               string
+	SucceededRunAt     pgtype.Timestamptz
+	SucceededAt        pgtype.Timestamptz
+	EndedWorkflowRunID string
+	EndedUnsuccessful  bool
+	EndedAt            pgtype.Timestamptz
+	FailedRunID        string
+	FailedRunState     string
+	FailedRunCode      string
+	ActiveRunTimes     []pgtype.Timestamptz
+}
+
+// Every schedule of an app's agents, or of all agents, with what tells
+// whether it works: when it took its times, its newest successful run, how
+// its newest finished run ended and its runs still going
+// (ADR-20261225110748). A schedule the live release no longer declares is
+// left out; without a live release every schedule stays, because the app has
+// stopped running it. A run of a workflow someone cancelled is neither a
+// success nor a failure.
+func (q *Queries) ListAgentSchedules(ctx context.Context, db DBTX, arg ListAgentSchedulesParams) ([]ListAgentSchedulesRow, error) {
+	rows, err := db.Query(ctx, listAgentSchedules,
+		arg.AgentPrefix,
+		arg.AppID,
+		arg.AgentName,
+		arg.AfterAgentID,
+		arg.AfterWorkflowName,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSchedulesRow{}
+	for rows.Next() {
+		var i ListAgentSchedulesRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.AgentName,
+			&i.AccountID,
+			&i.AppID,
+			&i.AppSlug,
+			&i.OrgID,
+			&i.WorkflowName,
+			&i.Schedule,
+			&i.Timezone,
+			&i.ScheduleSince,
+			&i.Status,
+			&i.ScheduledFor,
+			&i.TimeoutSec,
+			&i.Released,
+			&i.MaintenanceMode,
+			&i.Plan,
+			&i.SucceededRunAt,
+			&i.SucceededAt,
+			&i.EndedWorkflowRunID,
+			&i.EndedUnsuccessful,
+			&i.EndedAt,
+			&i.FailedRunID,
+			&i.FailedRunState,
+			&i.FailedRunCode,
+			&i.ActiveRunTimes,
 		); err != nil {
 			return nil, err
 		}
@@ -419,4 +813,60 @@ func (q *Queries) ReadDeploymentBootEvidence(ctx context.Context, db DBTX, arg R
 	var i ReadDeploymentBootEvidenceRow
 	err := row.Scan(&i.Failures, &i.Successes)
 	return i, err
+}
+
+const recordAgentScheduleState = `-- name: RecordAgentScheduleState :execrows
+INSERT INTO agent_schedule_health (agent_id, account_id, state, workflow_names, changed_at, notice, due_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text[],
+        $5::timestamptz, $6::text, $7::timestamptz)
+ON CONFLICT (agent_id) DO UPDATE SET state = EXCLUDED.state, workflow_names = EXCLUDED.workflow_names,
+    changed_at = EXCLUDED.changed_at, notice = EXCLUDED.notice, due_at = EXCLUDED.due_at, attempts = 0, lease_until = NULL,
+    notice_subject = '', notice_body = ''
+WHERE agent_schedule_health.state <> EXCLUDED.state
+`
+
+type RecordAgentScheduleStateParams struct {
+	AgentID       pgtype.UUID
+	AccountID     pgtype.UUID
+	State         string
+	WorkflowNames []string
+	ChangedAt     pgtype.Timestamptz
+	Notice        string
+	DueAt         pgtype.Timestamptz
+}
+
+// One change of an agent's schedules between working and stopped, with the
+// email it needs. Recording the state an agent already has changes nothing,
+// so two meterds never send two emails for one change.
+func (q *Queries) RecordAgentScheduleState(ctx context.Context, db DBTX, arg RecordAgentScheduleStateParams) (int64, error) {
+	result, err := db.Exec(ctx, recordAgentScheduleState,
+		arg.AgentID,
+		arg.AccountID,
+		arg.State,
+		arg.WorkflowNames,
+		arg.ChangedAt,
+		arg.Notice,
+		arg.DueAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setStoppedAgentSchedules = `-- name: SetStoppedAgentSchedules :exec
+UPDATE agent_schedule_health SET workflow_names = $1::text[]
+WHERE agent_id = $2::uuid AND state = 'stopped' AND changed_at = $3::timestamptz
+`
+
+type SetStoppedAgentSchedulesParams struct {
+	WorkflowNames []string
+	AgentID       pgtype.UUID
+	ChangedAt     pgtype.Timestamptz
+}
+
+// Which schedules had a problem since the agent stopped.
+func (q *Queries) SetStoppedAgentSchedules(ctx context.Context, db DBTX, arg SetStoppedAgentSchedulesParams) error {
+	_, err := db.Exec(ctx, setStoppedAgentSchedules, arg.WorkflowNames, arg.AgentID, arg.ChangedAt)
+	return err
 }

@@ -1,0 +1,75 @@
+package sandboxes
+
+// Browser runs in one call (ADR-20261223230500 §6): apid opens a browser
+// session and its run together, and agentd closes the session when the run
+// ends. The run is read and cancelled on its session's routes.
+
+import (
+	"net/http"
+
+	"github.com/onebox-faas/faas/pkg/agentpresets"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// CreateBrowserRun handles POST /v1/browser-runs.
+func (h *Handler) CreateBrowserRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.runStore(w)
+	if !ok {
+		return
+	}
+	if !h.BrowserRuns {
+		api.WriteProblem(w, api.ErrSandboxBrowserRunUnavailable())
+		return
+	}
+	var body api.SandboxBrowserRunRequest
+	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+		return
+	}
+	p := h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{Browser: true}, &body.SandboxDesktopRunRequest)
+	if p == nil {
+		if refusal := api.ValidateSandboxBrowserRunSession(&body); refusal != "" {
+			p = api.ErrValidation(refusal)
+		}
+	}
+	var admission agentstore.SandboxAdmission
+	if p == nil {
+		create := browserRunSession(acct, body)
+		admission, p = h.createAdmission(r, acct, &create)
+	}
+	if p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
+	// The session is driven by its run, not over a preview.
+	admission.Ports = nil
+	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{Browser: true})
+	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest, body.StartURL, maxActive)
+	if err != nil {
+		api.WriteProblem(w, h.createRunProblem(acct, limit, maxActive, err))
+		return
+	}
+	h.audit(r.Context(), "sandbox.created", sb)
+	run, err := store.GetSandboxDesktopRun(r.Context(), acct.ID, sb.ID, id)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.run.get", err))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusAccepted, RunView(run, nil))
+}
+
+// browserRunSession is the session a one-call run opens. It lives as long
+// as the plan allows unless the caller says less, as it closes with the run.
+func browserRunSession(acct state.Account, body api.SandboxBrowserRunRequest) createBody {
+	idx := acct.Plan.PlanIndex()
+	lifetime := body.LifetimeS
+	if lifetime == 0 {
+		lifetime = api.SandboxMaxLifetimeSec[idx]
+	}
+	return createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0], Browser: true,
+		BrowserProfile: body.BrowserProfile, Network: body.Network, Device: body.Device, Locale: body.Locale, Timezone: body.Timezone,
+		RequestRules: body.RequestRules, BlockResourceTypes: body.BlockResourceTypes, Record: body.Record,
+		IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels}}
+}

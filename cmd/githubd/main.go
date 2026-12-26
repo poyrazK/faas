@@ -400,6 +400,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				tokens := githubd.NewTokenCache(auth, 5*time.Minute)
 				webhookSvc.BranchHeads = githubd.NewHTTPBranchHeads(tokens, deps.httpClient())
 				webhookSvc.PullRequests = githubd.NewHTTPCurrentPullRequests(tokens, deps.httpClient())
+				webhookSvc.AgentComments = githubd.NewHTTPAgentComments(tokens, deps.httpClient())
 				source.WithTokenProvider(tokens)
 				checks, checksErr = githubd.NewChecksAPI(tokens, deps.httpClient(), storeAdapter)
 				if checksErr != nil {

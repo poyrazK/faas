@@ -74,6 +74,21 @@ func TestPostgresAgentRunFanoutBudget(t *testing.T) {
 		t.Fatal("a fan-out at its budget reserved another call")
 	}
 
+	// A refusal tells the tighter room and is kept as the run's last word.
+	exec(`UPDATE agent_run_ai_spend SET spent_millicents = 100 WHERE run_id = $1`, runs[0].RunID)
+	exec(`DELETE FROM agent_run_ai_reservations`)
+	exec(`UPDATE agent_run_ai_spend SET spent_millicents = 850 WHERE run_id = $1`, runs[1].RunID)
+	for budget, left := range map[int64]int64{900: 50, 870: 20, 2000: 50} { // the shared budget leaves 50
+		decision, err := a.ReserveAgentRunSpend(ctx, runs[1].RunID, account, "g", budget, 60, time.Now().Add(time.Minute))
+		if err != nil || decision.Granted || decision.LeftMillicents != left || decision.HeldMillicents != 0 {
+			t.Errorf("own cap %d: %+v %v, want %d left", budget, decision, err, left)
+		}
+	}
+	var refused bool
+	if err := pool.QueryRow(ctx, `SELECT refused_at IS NOT NULL FROM agent_run_ai_spend WHERE run_id = $1`, runs[1].RunID).Scan(&refused); err != nil || !refused {
+		t.Errorf("the refusal was not recorded: %v", err)
+	}
+
 	if _, ok, err := a.AuthorizeAgentRun(ctx, runs[0], integration); err != nil || !ok {
 		t.Fatalf("a candidate cannot call its model: %v %v", ok, err)
 	}

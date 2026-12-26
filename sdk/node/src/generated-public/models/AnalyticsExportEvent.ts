@@ -9,7 +9,10 @@ export type AnalyticsExportEvent = {
   id: number;
   name: string;
   at: string;
-  customer_id: string;
+  /**
+   * Absent on an anonymous visitor's event.
+   */
+  customer_id?: string;
   subject_hash?: string;
   value: number;
   properties: Record<string, string>;

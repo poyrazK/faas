@@ -25,6 +25,14 @@ func TestBlockers(t *testing.T) {
 		change(&app)
 		return state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{app}}
 	}
+	// buckets has one app per binding, all on one bucket with keys active keys.
+	buckets := func(keys int, bindings ...state.ProjectReleaseStartBucket) (start state.ProjectReleaseStart) {
+		for _, b := range bindings {
+			b.BucketID, b.BucketKeys = "bucket", keys
+			start.Apps = append(start.Apps, ready(func(a *state.ProjectReleaseStartApp) { a.Buckets = []state.ProjectReleaseStartBucket{b} }).Apps...)
+		}
+		return start
+	}
 	for _, tc := range []struct {
 		name    string
 		start   state.ProjectReleaseStart
@@ -39,7 +47,7 @@ func TestBlockers(t *testing.T) {
 		{name: "not deployed", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 0 }), want: []string{"not_deployed"}},
 		{name: "split traffic", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 2 }), want: []string{"rollout_in_progress"}},
 		{name: "no pin window", start: ready(func(a *state.ProjectReleaseStartApp) { a.RetentionSeconds = 0 }), want: []string{"retention_required"}},
-		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"object_storage", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"secret_sync", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
 		{name: "database", start: database("", 2)},
 		{name: "platform database login", start: database(state.ReleaseStartBindingAccess, 2), want: []string{"connection_not_supported"}},
 		{name: "database timeouts", start: database(state.ReleaseStartBindingTimeouts, 2), want: []string{"connection_not_supported"}},
@@ -51,6 +59,13 @@ func TestBlockers(t *testing.T) {
 			start.Apps[0].Postgres[0].ProductionID = "p"
 			return start
 		}()},
+		{name: "bucket", start: buckets(api.MaxObjectS3CredentialsPerBucket-1, state.ProjectReleaseStartBucket{SourceID: "b"})},
+		{name: "bucket not ready", start: buckets(1, state.ProjectReleaseStartBucket{SourceID: "b", Blocked: state.ReleaseStartBindingNotReady}), want: []string{"bucket_not_ready"}},
+		{name: "other production bucket", start: buckets(2, state.ProjectReleaseStartBucket{SourceID: "b", ProductionID: "p", Blocked: state.ReleaseStartBindingDiffers}), want: []string{"production_binding_differs"}},
+		{name: "no room for two bucket keys", start: buckets(api.MaxObjectS3CredentialsPerBucket-1, state.ProjectReleaseStartBucket{SourceID: "b"}, state.ProjectReleaseStartBucket{SourceID: "c"}), want: []string{"bucket_key_limit"}},
+		{name: "no new bucket key at the limit", start: buckets(api.MaxObjectS3CredentialsPerBucket, state.ProjectReleaseStartBucket{SourceID: "b", ProductionID: "p"})},
+		{name: "production bucket of the same name", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketClashes = []string{"assets"} }), want: []string{"production_bucket_exists"}},
+		{name: "buckets being cloned", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketsCloning = true }), want: []string{"environment_clone_running"}},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},
 		{name: "no room for copies", start: ready(func(a *state.ProjectReleaseStartApp) { a.VariableCount, a.SecretCount = 3, 3 }), want: []string{"variable_limit", "secret_limit"}},
@@ -101,12 +116,13 @@ func TestPlanHashCoversWhatThePlanShows(t *testing.T) {
 	}
 }
 
-// startStore is a project whose apps have only database bindings.
+// startStore is a project whose apps have only database and bucket bindings.
 type startStore struct {
 	state.ProjectReleaseSetReader // only the active release is read
 	start                         state.ProjectReleaseStart
 	discardErr                    error
 	discarded                     []string
+	discardedKeys                 []state.ProjectReleaseStartBucketKey
 }
 
 func (s *startStore) ProjectReleaseStart(context.Context, string, string) (state.ProjectReleaseStart, error) {
@@ -122,7 +138,7 @@ func (s *startStore) PublishFirstProjectRelease(context.Context, string, string,
 }
 
 func (s *startStore) DiscardProjectReleaseStartValues(_ context.Context, _, _ string, copied state.ProjectReleaseStartCopy) error {
-	s.discarded = copied.Bindings
+	s.discarded, s.discardedKeys = copied.Bindings, copied.BucketKeys
 	return s.discardErr
 }
 
@@ -150,6 +166,12 @@ func bindingStart(ctx context.Context, t *testing.T, store *startStore, bind fun
 			unbound = append(unbound, id)
 			return nil
 		},
+		BindBucket: func(_ context.Context, _ state.App, source string) (state.ProjectReleaseStartBucketKey, *api.Problem) {
+			return state.ProjectReleaseStartBucketKey{BucketID: "bucket", ID: "new-" + source}, nil
+		},
+		BucketKeyRevoked: func(_ context.Context, _ state.App, key state.ProjectReleaseStartBucketKey) {
+			unbound = append(unbound, key.ID)
+		},
 		Copy: func(context.Context, state.Deployment) (state.Deployment, error) {
 			return state.Deployment{}, errors.New("no copy")
 		},
@@ -166,7 +188,8 @@ func bindingStart(ctx context.Context, t *testing.T, store *startStore, bind fun
 func TestFailedStartBindings(t *testing.T) {
 	start := state.ProjectReleaseStart{Apps: []state.ProjectReleaseStartApp{{AppID: "a", Slug: "api", Postgres: []state.ProjectReleaseStartPostgres{
 		{SourceID: "one", DatabaseID: "db", EnvironmentKey: "ONE"}, {SourceID: "two", DatabaseID: "db", EnvironmentKey: "TWO"},
-		{SourceID: "kept", DatabaseID: "db", EnvironmentKey: "KEPT", ProductionID: "kept-production"}}}}}
+		{SourceID: "kept", DatabaseID: "db", EnvironmentKey: "KEPT", ProductionID: "kept-production"}}, Buckets: []state.ProjectReleaseStartBucket{
+		{SourceID: "assets", BucketID: "bucket", Prefix: "ASSETS"}, {SourceID: "logs", BucketID: "bucket", Prefix: "LOGS", ProductionID: "kept-key"}}}}}
 	quick := func(_ context.Context, source string) (string, *api.Problem) { return "new-" + source, nil }
 
 	t.Run("revoked", func(t *testing.T) {
@@ -175,10 +198,14 @@ func TestFailedStartBindings(t *testing.T) {
 		if got := preview.Plan.Apps[0].PostgresBindings; !slices.Equal(got, []string{"ONE", "TWO"}) {
 			t.Fatalf("planned logins = %v, want only the new ones", got)
 		}
+		if got := preview.Plan.Apps[0].BucketBindings; !slices.Equal(got, []string{"ASSETS"}) {
+			t.Fatalf("planned bucket keys = %v, want only the new one", got)
+		}
 		slices.Sort(unbound)
-		want := []string{"new-one", "new-two"}
-		if problem == nil || !slices.Equal(store.discarded, want) || !slices.Equal(unbound, want) {
-			t.Fatalf("problem %v, marked %v, revoked %v", problem, store.discarded, unbound)
+		if problem == nil || !slices.Equal(store.discarded, []string{"new-one", "new-two"}) ||
+			!slices.Equal(store.discardedKeys, []state.ProjectReleaseStartBucketKey{{BucketID: "bucket", ID: "new-assets"}}) ||
+			!slices.Equal(unbound, []string{"new-assets", "new-one", "new-two"}) {
+			t.Fatalf("problem %v, marked %v and %v, revoked %v", problem, store.discarded, store.discardedKeys, unbound)
 		}
 	})
 	t.Run("another start won", func(t *testing.T) {
@@ -197,7 +224,7 @@ func TestFailedStartBindings(t *testing.T) {
 				<-ctx.Done()
 				return "", api.ErrCapacity("slow provider")
 			})
-			if problem == nil || !strings.Contains(problem.Detail, "1 were created and are kept") || len(store.discarded)+len(unbound) != 0 {
+			if problem == nil || !strings.Contains(problem.Detail, "2 were created and are kept") || len(store.discarded)+len(store.discardedKeys)+len(unbound) != 0 {
 				t.Fatalf("problem %+v, marked %v, revoked %v", problem, store.discarded, unbound)
 			}
 		})

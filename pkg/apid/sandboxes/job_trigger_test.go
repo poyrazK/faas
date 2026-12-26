@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -93,6 +94,18 @@ func TestSandboxJobTrigger(t *testing.T) {
 	s.full = true
 	refused("at the limit", put("ci", trigger), 403, api.CodeAgentLimit)
 	s.full = false
+
+	// The server fills in the timezone and the next run.
+	f.h.Now = func() time.Time { return time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC) }
+	scheduled := trigger
+	scheduled.Schedule = &api.SandboxJobSchedule{Cron: "0 3 * * *", Branch: "main", LastError: "missed"}
+	saved, err = c.PutSandboxJobTrigger(ctx, "ci", scheduled)
+	if got := saved.Schedule; err != nil || got == nil || got.Timezone != "UTC" || got.LastError != "" || !got.NextRunAt.Equal(time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)) {
+		t.Fatalf("saved schedule %+v %v", saved.Schedule, err)
+	}
+	if err := put("ci", trigger); err != nil {
+		t.Fatal(err)
+	}
 
 	// Switched off, a saved trigger can still be read and removed.
 	f.h.JobPullRequests = false

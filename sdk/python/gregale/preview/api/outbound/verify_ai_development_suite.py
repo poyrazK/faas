@@ -96,8 +96,7 @@ def sync_detailed(
 ) -> Response[AIDevelopmentSuite | Problem]:
     """Verify the exact pinned version before comparing results.
 
-     Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read
-    scope.
+     Verify the exact pinned version before comparing results. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -132,8 +131,7 @@ def sync(
 ) -> AIDevelopmentSuite | Problem | None:
     """Verify the exact pinned version before comparing results.
 
-     Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read
-    scope.
+     Verify the exact pinned version before comparing results. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -163,8 +161,7 @@ async def asyncio_detailed(
 ) -> Response[AIDevelopmentSuite | Problem]:
     """Verify the exact pinned version before comparing results.
 
-     Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read
-    scope.
+     Verify the exact pinned version before comparing results. Requires MFA and read scope.
 
     Args:
         slug (str):
@@ -197,8 +194,7 @@ async def asyncio(
 ) -> AIDevelopmentSuite | Problem | None:
     """Verify the exact pinned version before comparing results.
 
-     Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read
-    scope.
+     Verify the exact pinned version before comparing results. Requires MFA and read scope.
 
     Args:
         slug (str):

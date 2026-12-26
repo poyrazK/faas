@@ -38,6 +38,10 @@ faas_agentd_partial_outputs: false
 # every node's schedd, vmmd and agent guest run a release that knows the
 # request fields.
 faas_agentd_run_results: false
+# ADR-20261225190100: a stopping agentd hands its running runs to the next one
+# instead of losing them. Turn on only after schedd runs a release that knows
+# the frames; before that a stopping agentd waits 10 seconds and loses them.
+faas_agentd_run_handover: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

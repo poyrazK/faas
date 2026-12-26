@@ -58,3 +58,26 @@ func TestSandboxJobDefinitionValidateTrigger(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxJobTriggerWorkflow(t *testing.T) {
+	trigger := SandboxJobTrigger{Repository: "acme/api", Workflow: "release"}
+	if prob := trigger.Validate(); prob != nil {
+		t.Fatal(prob)
+	}
+	for _, name := range []string{" release", "a\nb", strings.Repeat("x", StoredWorkflowNameMaxBytes+1)} {
+		if (SandboxJobTrigger{Repository: "acme/api", Workflow: name}).Validate() == nil {
+			t.Errorf("accepted workflow %q", name)
+		}
+	}
+	trigger.Matrix = SandboxJobMatrix{"NODE": {"20"}}
+	if trigger.Validate() == nil {
+		t.Error("accepted a workflow with a matrix")
+	}
+	binding := &SandboxJobWorkflowBinding{Repository: "ACME/api"}
+	if prob := (CreateSandboxJobRequest{Workflow: binding}).ValidateTriggerWorkflow("acme/api"); prob != nil {
+		t.Error(prob)
+	}
+	if (CreateSandboxJobRequest{}).ValidateTriggerWorkflow("acme/api") == nil || (CreateSandboxJobRequest{Workflow: binding}).ValidateTriggerWorkflow("acme/web") == nil {
+		t.Error("accepted a definition not bound to the repository")
+	}
+}

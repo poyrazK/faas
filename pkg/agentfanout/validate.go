@@ -4,8 +4,10 @@
 package agentfanout
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -28,11 +30,54 @@ func (e *LimitError) Error() string {
 	return fmt.Sprintf("fanout: %d runs exceed the plan's limit of %d", e.Observed, e.Max)
 }
 
-// Normalize checks f on its own and fills in its defaults. A fan-out of one
-// is kept, so that a run can turn its version's off.
-func Normalize(f api.AgentFanout, plan api.Plan) (api.AgentFanout, error) {
+// Extend completes a run's fan-out from its version's own: what f leaves out
+// comes from own, so raising count does not drop the agent's checks, test
+// and budget. A count of 1 stays as it is.
+func Extend(f api.AgentFanout, own *api.AgentFanout) api.AgentFanout {
+	f.Extend = false
+	if own == nil || f.Count == 1 {
+		return f
+	}
+	if len(f.Variants) == 0 {
+		if f.Count == 0 {
+			f.Count = own.Count
+		}
+		f.Variants = own.Variants[:min(max(f.Count, 0), len(own.Variants))]
+	}
+	if len(f.Checks) == 0 {
+		f.Checks = own.Checks
+	}
+	f.Test = cmp.Or(f.Test, own.Test)
+	f.Pick = cmp.Or(f.Pick, own.Pick)
+	f.AIBudgetMillicents = cmp.Or(f.AIBudgetMillicents, own.AIBudgetMillicents)
+	if own.Judge == nil || f.Pick != api.AgentFanoutPickJudge {
+		return f
+	}
+	judge := *own.Judge
+	if f.Judge != nil {
+		judge.Preset = cmp.Or(f.Judge.Preset, judge.Preset)
+		judge.Instructions = cmp.Or(f.Judge.Instructions, judge.Instructions)
+	}
+	f.Judge = &judge
+	return f
+}
+
+// Normalize checks f on its own and fills in its defaults; limit is the
+// plan's most candidates. A fan-out of one is kept, so that a run can turn
+// its version's off, but it may say nothing else: the task would run once on
+// the agent's own harness, without the variant, test or checks it names.
+func Normalize(f api.AgentFanout, limit int) (api.AgentFanout, error) {
 	if f.Count == 0 {
 		f.Count = len(f.Variants)
+	}
+	if f.Extend {
+		return f, errors.New("fanout.extend is only for a run, which it completes from its agent's fan-out")
+	}
+	if f.Count == 1 && len(f.Variants) < 2 {
+		if !reflect.DeepEqual(f, api.AgentFanout{Count: 1}) {
+			return f, errors.New("fanout: one run is not a fan-out and takes no variants, checks, test, pick, budget or judge; raise count, or set count: 1 alone to run once")
+		}
+		return f, nil
 	}
 	if f.Pick == "" {
 		f.Pick = api.AgentFanoutPickCheapest
@@ -76,7 +121,7 @@ func Normalize(f api.AgentFanout, plan api.Plan) (api.AgentFanout, error) {
 	if err := validChecks(f.Checks); err != nil {
 		return f, err
 	}
-	if limit := api.AgentFanoutRunsMax[plan.PlanIndex()]; f.Count > max(limit, 1) {
+	if f.Count > max(limit, 1) {
 		return f, &LimitError{Max: limit, Observed: f.Count}
 	}
 	return f, nil

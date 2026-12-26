@@ -113,6 +113,9 @@ class AlertRuleResponse:
     cron_id: UUID | Unset = UNSET
     """The cron a cron_missed_runs rule, or a failed_invocations rule with failure_source cron, watches; absent
     when it watches every cron of the app."""
+    agent_name: str | Unset = UNSET
+    """The agent an agent_run_failures or agent_missed_runs rule watches; absent when it watches every agent the
+    rule may see."""
     slo_id: UUID | Unset = UNSET
     """The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics."""
     synthetic_check_id: UUID | Unset = UNSET
@@ -213,6 +216,8 @@ class AlertRuleResponse:
         if not isinstance(self.cron_id, Unset):
             cron_id = str(self.cron_id)
 
+        agent_name = self.agent_name
+
         slo_id: str | Unset = UNSET
         if not isinstance(self.slo_id, Unset):
             slo_id = str(self.slo_id)
@@ -299,6 +304,8 @@ class AlertRuleResponse:
             field_dict["job_name"] = job_name
         if cron_id is not UNSET:
             field_dict["cron_id"] = cron_id
+        if agent_name is not UNSET:
+            field_dict["agent_name"] = agent_name
         if slo_id is not UNSET:
             field_dict["slo_id"] = slo_id
         if synthetic_check_id is not UNSET:
@@ -432,6 +439,8 @@ class AlertRuleResponse:
         else:
             cron_id = UUID(_cron_id)
 
+        agent_name = d.pop("agent_name", UNSET)
+
         _slo_id = d.pop("slo_id", UNSET)
         slo_id: UUID | Unset
         if isinstance(_slo_id, Unset):
@@ -511,6 +520,7 @@ class AlertRuleResponse:
             log_query=log_query,
             job_name=job_name,
             cron_id=cron_id,
+            agent_name=agent_name,
             slo_id=slo_id,
             synthetic_check_id=synthetic_check_id,
             channel_ids=channel_ids,

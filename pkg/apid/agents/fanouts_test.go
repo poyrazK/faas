@@ -4,10 +4,12 @@ package agents_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -26,7 +28,7 @@ func TestFanoutRunRequests(t *testing.T) {
 		return store, rec.Code, problemCode(t, rec) + " " + rec.Body.String()
 	}
 	store, code, problem := post(api.PlanPro, true, `{"fanout":{"count":3,"test":"npm test"}}`)
-	if f := store.admission.Fanout; code != http.StatusAccepted || f == nil || f.Count != 3 || f.Pick != api.AgentFanoutPickCheapest {
+	if f := store.admission.Fanout; code != http.StatusAccepted || f == nil || f.Count != 3 || f.Test != "npm test" {
 		t.Fatalf("%d %s %+v", code, problem, f)
 	}
 	if store, code, _ := post(api.PlanFree, false, `{"fanout":{"count":1}}`); code != http.StatusAccepted || store.admission.Fanout == nil {
@@ -38,17 +40,28 @@ func TestFanoutRunRequests(t *testing.T) {
 		body string
 		want string
 	}{
-		"flag off":                {api.PlanPro, false, `{"fanout":{"count":2}}`, api.CodeAgentRunFanoutUnavailable},
-		"over the plan":           {api.PlanHobby, true, `{"fanout":{"count":3}}`, "AgentFanoutRunsMax"},
-		"no model for a variant":  {api.PlanPro, true, `{"fanout":{"variants":["codex","claude-code"]}}`, "claude-code needs a model integration"},
-		"with continue_from":      {api.PlanPro, true, `{"continue_from":"` + runID + `","prompt":"p","fanout":{"count":2}}`, "omit fanout"},
-		"a test with a context":   {api.PlanPro, true, `{"context":"shop","fanout":{"count":2,"test":"true"}}`, ""},
-		"an unknown way to pick":  {api.PlanPro, true, `{"fanout":{"count":2,"pick":"best"}}`, "fanout.pick"},
-		"a judge no one asks for": {api.PlanPro, true, `{"fanout":{"count":2,"judge":{}}}`, "needs pick"},
+		"flag off":           {api.PlanPro, false, `{"fanout":{"count":2}}`, api.CodeAgentRunFanoutUnavailable},
+		"with continue_from": {api.PlanPro, true, `{"continue_from":"` + runID + `","prompt":"p","fanout":{"count":2}}`, "omit fanout"},
+		"flag off, extended": {api.PlanPro, false, `{"fanout":{"extend":true}}`, api.CodeAgentRunFanoutUnavailable},
 	} {
 		store, code, problem := post(tc.plan, tc.on, tc.body)
 		if code < 400 || store.admission.Agent != "" || !strings.Contains(problem, tc.want) {
 			t.Errorf("%s: %d %s", name, code, problem)
+		}
+	}
+}
+
+// The admission checks the fan-out against the version it runs.
+func TestRefusedFanoutsAreExplained(t *testing.T) {
+	for want, err := range map[string]error{
+		"AgentFanoutRunsMax": &agentfanout.LimitError{Max: 3, Observed: 4},
+		"no such model":      errors.New("no such model"),
+	} {
+		h := newHandler(&fakeStore{err: &agentstore.FanoutError{Err: err}})
+		h.RunFanoutEnabled = func(state.Account) bool { return true }
+		rec := serve(h.CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{"fanout":{"count":4}}`, map[string]string{"agent": "triage"})
+		if rec.Code < 400 || rec.Code >= 500 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
 		}
 	}
 }

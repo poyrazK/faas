@@ -36,6 +36,9 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 		if prob == nil {
 			prob = h.fanoutProblem(acct, agent.Spec.Fanout)
 		}
+		if prob == nil {
+			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace)
+		}
 		if prob != nil {
 			prob.Detail = fmt.Sprintf("agents.%s: %s", m.Agents[i].Name, prob.Detail)
 			return nil, prob
@@ -67,7 +70,7 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 	}
 	in := api.AgentVersionSpec{Harness: api.AgentHarness{Preset: a.Harness.Preset, Run: a.Harness.Run, Models: a.Harness.Models},
 		PromptTemplate: a.PromptText, RAMMB: a.RAMMB, TimeoutSec: timeout, AIBudgetMillicents: budget,
-		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a)}
+		PauseDuringModelCalls: a.PauseDuringModelCalls, CapabilityPolicy: declaredPolicy(a), KeepWorkspace: a.KeepWorkspace}
 	if in.Fanout, err = a.AgentFanout(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}

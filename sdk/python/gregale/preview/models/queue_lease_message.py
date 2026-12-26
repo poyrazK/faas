@@ -11,7 +11,6 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.queue_lease_message_headers import QueueLeaseMessageHeaders
-    from ..models.queue_lease_message_payload import QueueLeaseMessagePayload
 
 
 T = TypeVar("T", bound="QueueLeaseMessage")
@@ -24,7 +23,8 @@ class QueueLeaseMessage:
     id: str
     receipt: str
     """Opaque; acts only while this lease is current."""
-    payload: QueueLeaseMessagePayload
+    payload: Any
+    """The leased message as sent; any JSON value, including null."""
     attempt: int
     enqueued_at: datetime.datetime
     lease_expires_at: datetime.datetime
@@ -36,7 +36,7 @@ class QueueLeaseMessage:
 
         receipt = self.receipt
 
-        payload = self.payload.to_dict()
+        payload = self.payload
 
         attempt = self.attempt
 
@@ -68,14 +68,13 @@ class QueueLeaseMessage:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.queue_lease_message_headers import QueueLeaseMessageHeaders
-        from ..models.queue_lease_message_payload import QueueLeaseMessagePayload
 
         d = dict(src_dict)
         id = d.pop("id")
 
         receipt = d.pop("receipt")
 
-        payload = QueueLeaseMessagePayload.from_dict(d.pop("payload"))
+        payload = d.pop("payload")
 
         attempt = d.pop("attempt")
 

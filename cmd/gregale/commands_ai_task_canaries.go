@@ -24,7 +24,7 @@ const aiTaskCanaryConfigUsage = "--task-type <name> --control <route-id> --candi
 const aiTaskCanariesUsage = "usage: gregale ai task-canaries list --app <slug>\n" +
 	"       gregale ai task-canaries plan --app <slug> " + aiTaskCanaryConfigUsage +
 	" --eligible-per-day <n> --expected-completion <percent> [--quality-failures <n>] [--control-cost <USD>] [--candidate-cost <USD>]\n" +
-	"       gregale ai task-canaries launch --app <slug> " + aiTaskCanaryConfigUsage + " [--comparison <id>] [--max-pass-loss <points>] [--agent-receipt <receipt>]\n" +
+	"       gregale ai task-canaries launch --app <slug> " + aiTaskCanaryConfigUsage + " [--comparison <id>] [--ci-run <id> --ci-suite <name> --ci-version <n> (--ci-file <path> | --ci-digest <sha256>)] [--max-pass-loss <points>] [--agent-receipt <receipt>]\n" +
 	"       gregale ai task-canaries show <canary-id> --app <slug>\n" +
 	"       gregale ai task-canaries promote <canary-id> --app <slug> --revision <n>\n" +
 	"       gregale ai task-canaries stop <canary-id> --app <slug>"
@@ -36,6 +36,9 @@ type aiTaskCanaryFlags struct {
 	aiTaskConfigFlags
 	deployment, prompt, successRule, comparison, maxPassLoss, receipt *string
 	promptVersion, enrollment                                         *int
+	// launch: the CI run that passed the approved fixture suite
+	ciRun, ciSuite, ciDigest, ciFile *string
+	ciVersion                        *int
 	// plan
 	daily, completion, misses  *int
 	controlCost, candidateCost *string
@@ -54,6 +57,11 @@ func addAITaskCanaryFlags(fs *flag.FlagSet) aiTaskCanaryFlags {
 		comparison:        fs.String("comparison", "", "launch: a passed model comparison of the two routes' first targets, as evidence"),
 		maxPassLoss:       fs.String("max-pass-loss", "", "launch: most percentage points of quality passes the candidate may lose, 0 to 100"),
 		receipt:           fs.String("agent-receipt", "", "launch: the receipt of a passed agent rehearsal, where rehearsals are required"),
+		ciRun:             fs.String("ci-run", "", "launch: the numeric ID of the CI run that passed the fixture suite, as evidence"),
+		ciSuite:           fs.String("ci-suite", "", "launch: the fixture suite approved with gregale ai dev approve"),
+		ciVersion:         fs.Int("ci-version", 0, "launch: the approved suite version"),
+		ciFile:            fs.String("ci-file", "", "launch: the suite's fixture file to take the SHA-256 of"),
+		ciDigest:          fs.String("ci-digest", "", "launch: the SHA-256 of the suite's fixture file, in hex"),
 		daily:             fs.Int("eligible-per-day", 0, "plan: tasks of this type the app starts per day"),
 		completion:        fs.Int("expected-completion", 0, "plan: share of tasks you expect to complete, 1 to 100 percent"),
 		misses:            fs.Int("quality-failures", 0, "plan: completed candidate tasks you expect to fail their quality check"),
@@ -77,6 +85,23 @@ func (f aiTaskCanaryFlags) config() (aitasks.RolloutConfig, error) {
 		return config, errors.New("a task canary needs " + aiTaskCanaryConfigUsage)
 	}
 	return config, nil
+}
+
+// ciEvidence is the CI run a launch cites, nil without --ci flags. Citing it
+// is the operator's statement that the run passed; apid checks that the suite
+// version is the approved one.
+func (f aiTaskCanaryFlags) ciEvidence() (*aitasks.CIEvidence, error) {
+	if *f.ciRun == "" && *f.ciSuite == "" && *f.ciVersion == 0 && *f.ciFile == "" && *f.ciDigest == "" {
+		return nil, nil
+	}
+	suite, err := aiFixtureSuite(*f.ciSuite, *f.ciVersion, *f.ciFile, *f.ciDigest)
+	if err != nil {
+		return nil, fmt.Errorf("CI evidence: %w", err)
+	}
+	if run, err := strconv.ParseUint(*f.ciRun, 10, 64); err != nil || run == 0 {
+		return nil, errors.New("--ci-run is the CI run's numeric ID")
+	}
+	return &aitasks.CIEvidence{Run: *f.ciRun, Suite: suite.Name, Version: suite.Version, Digest: suite.Digest, Passed: true}, nil
 }
 
 func cmdAITaskCanaries(args []string) int {
@@ -156,6 +181,9 @@ func cmdAITaskCanariesPlan(ctx context.Context, client *api.Client, slug string,
 // approval to send measured tasks to the candidate route.
 func cmdAITaskCanariesLaunch(ctx context.Context, client *api.Client, slug string, flags aiTaskCanaryFlags) int {
 	config, err := flags.config()
+	if err == nil {
+		config.CI, err = flags.ciEvidence()
+	}
 	if err != nil {
 		return printErr("Invalid task canary", err)
 	}
