@@ -57,7 +57,7 @@ func TestParseAgentDefinition(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{` + model + `,"harness":{"preset":"codex"}}`: "field harness not found",
 		`{` + model + `,"code":"x.ts"}`:                "field code not found",
-		`{` + model + `} hello`:                        "cannot be read",
+		`{` + model + `} hello`:                        "followed by other output",
 		`{` + model + "}\n---\nhello":                  "followed by other output",
 		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:              "another @gregale/sdk-node version",
 		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                 "provider \"custom\"",
