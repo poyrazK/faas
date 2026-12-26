@@ -11,6 +11,7 @@ import json
 import math
 import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -245,6 +246,7 @@ class Sandbox:
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
         snapshot_id: Optional[str] = None,
+        folders: Optional[Dict[str, str]] = None,
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
@@ -360,20 +362,26 @@ class Sandbox:
             raise to_sandbox_error(err, "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
         try:
-            self._start(envs, ports, storage_state)
+            self._start(envs, ports, storage_state, folders)
         except BaseException:
             _kill_quietly([self])
             raise
 
     def _start(
-        self, envs: Optional[Dict[str, str]], ports: Optional[List[int]], storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None
+        self,
+        envs: Optional[Dict[str, str]],
+        ports: Optional[List[int]],
+        storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
+        folders: Optional[Dict[str, str]] = None,
     ) -> None:
-        """Waits until a new session runs, then sets its envs and ports and
-        loads its storage state."""
+        """Waits until a new session runs, then sets its envs, folders and
+        ports and loads its storage state."""
         self._conn.wait_ready()
         # The envs are set in the session, so a later connect sees them.
         if envs:
             self.set_envs(envs)
+        for path, saved in (folders or {}).items():
+            self.mount_folder(saved, path)
         for port in ports or []:
             self.expose_port(port)
         if storage_state is not None:
@@ -400,6 +408,8 @@ class Sandbox:
         seconds before the session freezes. kind="persistent" keeps the
         session's memory and /workspace volume (volume_gb) across pauses:
         pause() stops it and connect() resumes it; it has no lifetime.
+        folders (Gregale only) maps directories inside /workspace to ids
+        from snapshot_folder; each is this session's own writable copy.
         """
         return cls(template, **opts)
 
@@ -412,6 +422,7 @@ class Sandbox:
         envs: Optional[Dict[str, str]] = None,
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
+        folders: Optional[Dict[str, str]] = None,
         ready_timeout: float = 120.0,
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
@@ -442,9 +453,11 @@ class Sandbox:
             for view in page["sandboxes"]
         ]
         try:
-            # The sessions boot side by side; this waits on each in turn.
-            for sandbox in sandboxes:
-                sandbox._start(envs, ports, storage_state)
+            # Side by side: mounting a folder copies it into each session.
+            with ThreadPoolExecutor(min(len(sandboxes), 16) or 1) as pool:
+                starts = [pool.submit(sandbox._start, envs, ports, storage_state, folders) for sandbox in sandboxes]
+            for start in starts:
+                start.result()
         except BaseException:
             _kill_quietly(sandboxes)
             raise
@@ -1188,6 +1201,26 @@ class Sandbox:
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 
+    def snapshot_folder(self, path: str) -> "SnapshotInfo":
+        """Gregale only: saves one folder of /workspace, such as
+        node_modules. mount_folder and create(folders=...) take its
+        snapshot_id; it is kept for the plan's snapshot retention."""
+        if not path:
+            raise InvalidArgumentException("path is required")
+        res = self._conn.json("POST", "/workspace:persist", json_body={"path": path})
+        return SnapshotInfo(snapshot_id=res["snapshot_id"])
+
+    def mount_folder(self, snapshot_id: str, path: str) -> str:
+        """Gregale only: unpacks a saved folder at path, a new or empty
+        directory inside /workspace, and returns its absolute path. This
+        session gets its own writable copy: its changes never reach the
+        snapshot or another session."""
+        body = {"snapshot_id": snapshot_id, "path": path}
+        return self._conn.control("POST", "/folders", json_body=body, timeout=FOLDER_MOUNT_TIMEOUT)["path"]
+
+
+# A mount copies the files into the session within 90 s, or fails.
+FOLDER_MOUNT_TIMEOUT = 100.0
 
 # The largest storage state a session imports or exports (pkg/api's
 # SandboxBrowserStorageStateMaxBytes).
