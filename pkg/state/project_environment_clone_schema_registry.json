@@ -27138,6 +27138,7 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "closes_session",
       "confirm",
       "created_at",
       "data",
@@ -27156,6 +27157,7 @@
       "output_tokens",
       "schema",
       "session_id",
+      "start_url",
       "state",
       "steps",
       "typed_credentials",
@@ -28622,6 +28624,7 @@
     "table": "flag_event_usage",
     "columns": [
       "accepted",
+      "accepted_anonymous",
       "account_id",
       "dropped",
       "month"

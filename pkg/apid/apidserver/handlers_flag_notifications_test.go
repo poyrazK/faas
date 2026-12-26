@@ -43,7 +43,7 @@ func (f flagExperimentTestEnv) notifications(kind string) []state.FlagNotificati
 // accept only the account's channels, and experiments may name their own.
 func TestFlagNotificationSettings(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
-	(*f.e.S()).SeedPlatformFlag(platformflags.FlagNotifications, platformflags.FromAccountList(false, false, nil))
+	(*f.e.S()).SeedPlatformFlag(platformflags.FlagNotifications, platformflags.Definition{})
 	ch := f.channel(t, "ops")
 	if code, _ := f.do(t, http.MethodGet, flagNotificationsPath, nil); code != http.StatusForbidden {
 		t.Fatalf("settings without flag_notifications = %d; want 403", code)

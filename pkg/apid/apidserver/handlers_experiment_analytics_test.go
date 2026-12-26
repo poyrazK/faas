@@ -19,7 +19,7 @@ import (
 // CUPED setting, and results report CUPED.
 func TestFlagExperimentFunnelAndRetentionMetrics(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
-	(*f.e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.FromAccountList(false, false, nil))
+	(*f.e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{})
 	funnel := &api.FlagExperimentFunnel{Window: "72h", Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "order_completed", Where: map[string]string{"plan": "pro"}}}}
 	req := api.FlagExperimentCreateRequest{Key: "onboarding", Flag: "checkout", RuleID: "weighted", Control: "legacy",
 		MetricKind: flags.ExperimentMetricFunnel, Funnel: funnel, Start: true}
@@ -113,7 +113,7 @@ func TestInsightCohortFillsWithoutWaitingForAPass(t *testing.T) {
 // and bounded, and the reconciler computes their members.
 func TestInsightCohortsLifecycle(t *testing.T) {
 	e, token, customer := flagEventsRuntime(t, api.PlanPro)
-	(*e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.FromAccountList(false, false, nil))
+	(*e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{})
 	base := "/v1/projects/flags-events/environments/production/cohorts"
 	create := api.InsightCohortRequest{Key: "signed-up", Kind: "did", Event: "signup", WithinDays: 7}
 	if res := e.Do(t, http.MethodPost, base, create, nil); res.Code != http.StatusForbidden {
