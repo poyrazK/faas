@@ -62,7 +62,7 @@ and the agent searches them when a visitor asks. After your site changes:
 ```sh
 gregale agent knowledge import          # reads the same site again
 gregale agent knowledge import https://help.example.com   # adds another one
-gregale deploy --rollout immediate
+gregale deploy --rollout immediate --no-require-authn
 ```
 
 - It runs on your machine and uses no model. It reads 100 pages at most, unless
