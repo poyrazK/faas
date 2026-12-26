@@ -15,6 +15,9 @@
 
 import { createGregaleFetch } from './release-context.js';
 
+export { BATCH_DEFAULT_WAIT_MS, BATCH_MAX_WAIT_MS, batched } from './function-batch.js';
+export type { BatchContext, BatchOptions } from './function-batch.js';
+
 /** Header asking the service proxy to enqueue an async invocation. */
 export const GREGALE_INVOKE_HEADER = 'X-Gregale-Invoke';
 /** Marks a typed-client call; the callee checks only these against its input schema. */

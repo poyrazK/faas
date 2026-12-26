@@ -52,6 +52,9 @@ func docCommands(path, text string) []docCommand {
 				if (loc[0] > 0 && code[loc[0]-1] == '@') || strings.HasPrefix(rest, "://") {
 					continue
 				}
+				if strings.HasSuffix(code[:loc[0]], "from ") && strings.HasPrefix(code[loc[2]:loc[3]], " import") {
+					continue // Python: from gregale import function
+				}
 				region := cliTreeCommandFlags.FindString(rest)
 				if i := strings.Index(region, " #"); i >= 0 {
 					region = region[:i] // a shell comment
