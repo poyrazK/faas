@@ -41,6 +41,15 @@ from .account_response import AccountResponse
 from .account_response_plan import AccountResponsePlan
 from .account_response_requested_plan import AccountResponseRequestedPlan
 from .account_response_status import AccountResponseStatus
+from .account_slo_response import AccountSLOResponse
+from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
+from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_invocation import AccountTraceInvocation
+from .account_trace_lookup_error import AccountTraceLookupError
+from .account_trace_lookup_response import AccountTraceLookupResponse
+from .account_trace_match import AccountTraceMatch
+from .account_trace_wake import AccountTraceWake
+from .account_trace_wake_restore_fallback_reason import AccountTraceWakeRestoreFallbackReason
 from .account_usage_response import AccountUsageResponse
 from .active_production_rollout import ActiveProductionRollout
 from .active_production_rollout_scope import ActiveProductionRolloutScope
@@ -172,6 +181,13 @@ from .alert_preset_response_category import AlertPresetResponseCategory
 from .alert_preset_response_comparison import AlertPresetResponseComparison
 from .alert_preset_response_minimum_plan import AlertPresetResponseMinimumPlan
 from .alert_preset_response_window_spec import AlertPresetResponseWindowSpec
+from .alert_rollback import AlertRollback
+from .alert_rollback_deployment_evidence import AlertRollbackDeploymentEvidence
+from .alert_rollback_deployment_evidence_status import AlertRollbackDeploymentEvidenceStatus
+from .alert_rollback_deployment_evidence_version import AlertRollbackDeploymentEvidenceVersion
+from .alert_rollback_rollback_phase import AlertRollbackRollbackPhase
+from .alert_rollback_service_phase import AlertRollbackServicePhase
+from .alert_rollback_status import AlertRollbackStatus
 from .alert_rule_response import AlertRuleResponse
 from .alert_rule_response_action import AlertRuleResponseAction
 from .alert_rule_response_comparison import AlertRuleResponseComparison
@@ -275,6 +291,8 @@ from .api_sandbox_run_step_invocation_state import APISandboxRunStepInvocationSt
 from .api_sandbox_run_step_kind import APISandboxRunStepKind
 from .api_sandbox_runs_response import APISandboxRunsResponse
 from .api_sandbox_scenario import APISandboxScenario
+from .api_sandbox_scenario_draft import APISandboxScenarioDraft
+from .api_sandbox_scenario_draft_method import APISandboxScenarioDraftMethod
 from .api_sandbox_scenario_guide import APISandboxScenarioGuide
 from .api_sandbox_scenario_guide_seeded_ids import APISandboxScenarioGuideSeededIds
 from .api_sandbox_scenario_input import APISandboxScenarioInput
@@ -461,6 +479,9 @@ from .app_secret_response_secret_class import AppSecretResponseSecretClass
 from .app_secret_revocation_response import AppSecretRevocationResponse
 from .app_secret_revocation_response_status import AppSecretRevocationResponseStatus
 from .app_service_binding import AppServiceBinding
+from .app_slo_response import AppSLOResponse
+from .app_slo_response_wake_queue_sample_status import AppSLOResponseWakeQueueSampleStatus
+from .app_slo_response_window import AppSLOResponseWindow
 from .app_streaming_status import AppStreamingStatus
 from .app_streaming_status_cap_kind import AppStreamingStatusCapKind
 from .app_streaming_status_status import AppStreamingStatusStatus
@@ -914,6 +935,13 @@ from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
+from .create_slo_request import CreateSLORequest
+from .create_slo_request_latency_threshold_ms import CreateSLORequestLatencyThresholdMs
+from .create_slo_request_sli import CreateSLORequestSli
+from .create_slo_request_window_days import CreateSLORequestWindowDays
+from .create_synthetic_check_request import CreateSyntheticCheckRequest
+from .create_synthetic_check_request_interval_seconds import CreateSyntheticCheckRequestIntervalSeconds
+from .create_synthetic_check_request_method import CreateSyntheticCheckRequestMethod
 from .create_trigger_batch_request import CreateTriggerBatchRequest
 from .create_trigger_batch_response import CreateTriggerBatchResponse
 from .create_trigger_batch_response_created_item import CreateTriggerBatchResponseCreatedItem
@@ -947,6 +975,7 @@ from .custom_stage import CustomStage
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
+from .dashboard_replay_app_debug_request_body import DashboardReplayAppDebugRequestBody
 from .data_api_access_config import DataAPIAccessConfig
 from .data_api_access_config_version import DataAPIAccessConfigVersion
 from .data_api_change_event import DataAPIChangeEvent
@@ -1031,12 +1060,17 @@ from .dead_letter_events_response import DeadLetterEventsResponse
 from .dead_letter_purge_response import DeadLetterPurgeResponse
 from .dead_letter_replay_all_response import DeadLetterReplayAllResponse
 from .debug_compare_before_after import DebugCompareBeforeAfter
+from .debug_compare_before_after_request import DebugCompareBeforeAfterRequest
 from .debug_compare_before_after_source import DebugCompareBeforeAfterSource
+from .debug_compare_interval import DebugCompareInterval
+from .debug_compare_request import DebugCompareRequest
 from .debug_compare_response import DebugCompareResponse
 from .debug_compare_rollout_stage import DebugCompareRolloutStage
+from .debug_compare_rollout_stage_request import DebugCompareRolloutStageRequest
 from .debug_compare_rollout_stage_result import DebugCompareRolloutStageResult
 from .debug_compare_rollout_stage_result_status import DebugCompareRolloutStageResultStatus
 from .debug_compare_route_stats import DebugCompareRouteStats
+from .debug_compare_saved_windows import DebugCompareSavedWindows
 from .debug_compare_trace_breakdown import DebugCompareTraceBreakdown
 from .debug_compare_trace_coverage import DebugCompareTraceCoverage
 from .debug_compare_trace_occurrences import DebugCompareTraceOccurrences
@@ -1045,8 +1079,14 @@ from .debug_compare_trace_pattern_kind import DebugCompareTracePatternKind
 from .debug_compare_window import DebugCompareWindow
 from .debug_coverage_response import DebugCoverageResponse
 from .debug_coverage_signal import DebugCoverageSignal
+from .debug_critical_path_exemplar import DebugCriticalPathExemplar
+from .debug_critical_path_exemplar_window import DebugCriticalPathExemplarWindow
+from .debug_critical_path_history_item import DebugCriticalPathHistoryItem
+from .debug_critical_path_history_response import DebugCriticalPathHistoryResponse
 from .debug_critical_path_segment import DebugCriticalPathSegment
 from .debug_critical_path_segment_type import DebugCriticalPathSegmentType
+from .debug_critical_path_span import DebugCriticalPathSpan
+from .debug_critical_path_span_dependency_type import DebugCriticalPathSpanDependencyType
 from .debug_dependency_deployment_comparison import DebugDependencyDeploymentComparison
 from .debug_dependency_impact_edge import DebugDependencyImpactEdge
 from .debug_dependency_impact_exemplar import DebugDependencyImpactExemplar
@@ -1055,7 +1095,20 @@ from .debug_dependency_latency_item import DebugDependencyLatencyItem
 from .debug_dependency_latency_item_type import DebugDependencyLatencyItemType
 from .debug_dependency_latency_response import DebugDependencyLatencyResponse
 from .debug_dependency_query_item import DebugDependencyQueryItem
+from .debug_evidence_explanation import DebugEvidenceExplanation
+from .debug_evidence_explanation_confidence import DebugEvidenceExplanationConfidence
+from .debug_evidence_explanation_diagnosis import DebugEvidenceExplanationDiagnosis
+from .debug_evidence_explanation_generated_by import DebugEvidenceExplanationGeneratedBy
+from .debug_evidence_explanation_status import DebugEvidenceExplanationStatus
+from .debug_evidence_finding import DebugEvidenceFinding
+from .debug_evidence_finding_confidence import DebugEvidenceFindingConfidence
 from .debug_evidence_log_line import DebugEvidenceLogLine
+from .debug_evidence_recommendation import DebugEvidenceRecommendation
+from .debug_evidence_ref import DebugEvidenceRef
+from .debug_guest_execution_evidence import DebugGuestExecutionEvidence
+from .debug_guest_execution_evidence_error_class import DebugGuestExecutionEvidenceErrorClass
+from .debug_guest_execution_evidence_outcome import DebugGuestExecutionEvidenceOutcome
+from .debug_guest_execution_evidence_runtime import DebugGuestExecutionEvidenceRuntime
 from .debug_regression_action_request import DebugRegressionActionRequest
 from .debug_regression_action_request_action import DebugRegressionActionRequestAction
 from .debug_regression_action_response import DebugRegressionActionResponse
@@ -1066,6 +1119,43 @@ from .debug_regression_review import DebugRegressionReview
 from .debug_regression_review_state import DebugRegressionReviewState
 from .debug_regressions_response import DebugRegressionsResponse
 from .debug_replay_comparison import DebugReplayComparison
+from .debug_replay_request import DebugReplayRequest
+from .debug_replay_response import DebugReplayResponse
+from .debug_replay_response_status import DebugReplayResponseStatus
+from .debug_request_correlation import DebugRequestCorrelation
+from .debug_request_correlation_stage import DebugRequestCorrelationStage
+from .debug_request_correlation_stage_phase import DebugRequestCorrelationStagePhase
+from .debug_request_correlation_stage_status import DebugRequestCorrelationStageStatus
+from .debug_request_critical_path import DebugRequestCriticalPath
+from .debug_request_dependency_latency import DebugRequestDependencyLatency
+from .debug_request_dependency_latency_type import DebugRequestDependencyLatencyType
+from .debug_request_evidence_response import DebugRequestEvidenceResponse
+from .debug_rollout_explanation import DebugRolloutExplanation
+from .debug_rollout_explanation_state import DebugRolloutExplanationState
+from .debug_rollout_route import DebugRolloutRoute
+from .debug_route_discovery import DebugRouteDiscovery
+from .debug_route_discovery_coverage import DebugRouteDiscoveryCoverage
+from .debug_route_finding import DebugRouteFinding
+from .debug_route_finding_reason import DebugRouteFindingReason
+from .debug_route_latency_cohort import DebugRouteLatencyCohort
+from .debug_route_latency_cohort_window import DebugRouteLatencyCohortWindow
+from .debug_route_latency_finding import DebugRouteLatencyFinding
+from .debug_route_latency_finding_baseline_basis import DebugRouteLatencyFindingBaselineBasis
+from .debug_route_latency_sample import DebugRouteLatencySample
+from .debug_route_latency_startup_breakdown import DebugRouteLatencyStartupBreakdown
+from .debug_route_latency_startup_samples import DebugRouteLatencyStartupSamples
+from .debug_route_latency_startup_window import DebugRouteLatencyStartupWindow
+from .debug_route_latency_window import DebugRouteLatencyWindow
+from .debug_route_recovery_evidence import DebugRouteRecoveryEvidence
+from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCoverage
+from .debug_route_recovery_example import DebugRouteRecoveryExample
+from .debug_route_rollout_comparison import DebugRouteRolloutComparison
+from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_runtime_event import DebugRouteRuntimeEvent
+from .debug_route_runtime_event_kind import DebugRouteRuntimeEventKind
+from .debug_route_selector import DebugRouteSelector
+from .debug_route_startup_group import DebugRouteStartupGroup
+from .debug_route_successful_sample import DebugRouteSuccessfulSample
 from .debug_running_cause import DebugRunningCause
 from .debug_running_cause_code import DebugRunningCauseCode
 from .debug_running_config import DebugRunningConfig
@@ -1073,9 +1163,29 @@ from .debug_running_flow_summary import DebugRunningFlowSummary
 from .debug_running_observation import DebugRunningObservation
 from .debug_running_request_attribution import DebugRunningRequestAttribution
 from .debug_running_response import DebugRunningResponse
+from .debug_status_awake import DebugStatusAwake
+from .debug_status_awake_reason import DebugStatusAwakeReason
+from .debug_status_awake_reasons import DebugStatusAwakeReasons
+from .debug_status_deployment import DebugStatusDeployment
+from .debug_status_health import DebugStatusHealth
+from .debug_status_memory import DebugStatusMemory
+from .debug_status_memory_size import DebugStatusMemorySize
+from .debug_status_oom_kill import DebugStatusOOMKill
+from .debug_status_response import DebugStatusResponse
+from .debug_status_response_verdict import DebugStatusResponseVerdict
 from .debug_suspected_dependency import DebugSuspectedDependency
 from .debug_suspected_dependency_reason import DebugSuspectedDependencyReason
 from .debug_suspected_dependency_type import DebugSuspectedDependencyType
+from .debug_telemetry_list_filters import DebugTelemetryListFilters
+from .debug_telemetry_list_filters_method import DebugTelemetryListFiltersMethod
+from .debug_telemetry_list_response import DebugTelemetryListResponse
+from .debug_telemetry_request_item import DebugTelemetryRequestItem
+from .debug_telemetry_request_item_evidence_status import DebugTelemetryRequestItemEvidenceStatus
+from .debug_telemetry_request_item_method import DebugTelemetryRequestItemMethod
+from .debug_telemetry_span import DebugTelemetrySpan
+from .debug_telemetry_span_dependency_type import DebugTelemetrySpanDependencyType
+from .debug_timeline_event import DebugTimelineEvent
+from .debug_timeline_event_phase import DebugTimelineEventPhase
 from .decide_environment_change_request import DecideEnvironmentChangeRequest
 from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
@@ -1667,6 +1777,8 @@ from .execution_usage_summary_response import ExecutionUsageSummaryResponse
 from .execution_workflow_response import ExecutionWorkflowResponse
 from .execution_workflow_status_counts import ExecutionWorkflowStatusCounts
 from .execution_workflow_usage import ExecutionWorkflowUsage
+from .export_app_debug_requests_format import ExportAppDebugRequestsFormat
+from .export_app_debug_requests_method import ExportAppDebugRequestsMethod
 from .export_focus_invoices_format import ExportFOCUSInvoicesFormat
 from .export_outbound_ai_tag_usage_format import ExportOutboundAITagUsageFormat
 from .export_outbound_integration_ai_user_usage_format import ExportOutboundIntegrationAIUserUsageFormat
@@ -1882,7 +1994,12 @@ from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
+from .get_account_slo_window import GetAccountSLOWindow
 from .get_app_data_api_usage_granularity import GetAppDataAPIUsageGranularity
+from .get_app_debug_route_discovery_method import GetAppDebugRouteDiscoveryMethod
+from .get_app_debug_route_discovery_signal import GetAppDebugRouteDiscoverySignal
+from .get_app_debug_route_recovery_method import GetAppDebugRouteRecoveryMethod
+from .get_app_debug_route_recovery_signal import GetAppDebugRouteRecoverySignal
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
 from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
@@ -1896,6 +2013,7 @@ from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalytic
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
+from .get_app_slo_window import GetAppSLOWindow
 from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
 from .get_apps_metrics_range import GetAppsMetricsRange
 from .get_build_sbom_response_200 import GetBuildSbomResponse200
@@ -2289,6 +2407,7 @@ from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflow
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_agent_inputs_response_200 import ListAgentInputsResponse200
+from .list_app_debug_requests_method import ListAppDebugRequestsMethod
 from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_audit_events_response import ListAuditEventsResponse
@@ -2358,6 +2477,10 @@ from .list_workflow_steps_response import ListWorkflowStepsResponse
 from .log_excerpt import LogExcerpt
 from .log_excerpt_level import LogExcerptLevel
 from .log_excerpt_source import LogExcerptSource
+from .log_query_event import LogQueryEvent
+from .log_query_event_level import LogQueryEventLevel
+from .log_query_event_source import LogQueryEventSource
+from .log_query_event_stream import LogQueryEventStream
 from .magic_link_signup_request import MagicLinkSignupRequest
 from .managed_execution_workflow_artifact_input import ManagedExecutionWorkflowArtifactInput
 from .managed_execution_workflow_response import ManagedExecutionWorkflowResponse
@@ -4959,6 +5082,13 @@ from .secret_runtime_reload_observation_signal import SecretRuntimeReloadObserva
 from .secret_scan_result import SecretScanResult
 from .security_activity_event import SecurityActivityEvent
 from .security_activity_response import SecurityActivityResponse
+from .selected_trace_app import SelectedTraceApp
+from .selected_trace_invocation import SelectedTraceInvocation
+from .selected_trace_lookup_response import SelectedTraceLookupResponse
+from .selected_trace_lookup_response_invocations_status import SelectedTraceLookupResponseInvocationsStatus
+from .selected_trace_lookup_response_requests_status import SelectedTraceLookupResponseRequestsStatus
+from .selected_trace_lookup_response_selection import SelectedTraceLookupResponseSelection
+from .selected_trace_request import SelectedTraceRequest
 from .service_abort_receipt import ServiceAbortReceipt
 from .service_authorization_check import ServiceAuthorizationCheck
 from .service_authorization_check_result import ServiceAuthorizationCheckResult
@@ -5065,6 +5195,11 @@ from .simulate_stored_workflow_request_mock_item_attempts_additional_property im
 from .simulate_stored_workflow_request_mock_item_outputs import SimulateStoredWorkflowRequestMockItemOutputs
 from .simulate_stored_workflow_request_mock_outputs import SimulateStoredWorkflowRequestMockOutputs
 from .simulate_stored_workflow_response import SimulateStoredWorkflowResponse
+from .slo_duration import SLODuration
+from .slo_response import SLOResponse
+from .slo_response_sli import SLOResponseSli
+from .slo_response_window_days import SLOResponseWindowDays
+from .slo_status import SLOStatus
 from .slow_route import SlowRoute
 from .slow_route_method import SlowRouteMethod
 from .slow_routes_response import SlowRoutesResponse
@@ -5189,6 +5324,12 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .synthetic_check_response import SyntheticCheckResponse
+from .synthetic_check_response_interval_seconds import SyntheticCheckResponseIntervalSeconds
+from .synthetic_check_response_method import SyntheticCheckResponseMethod
+from .synthetic_check_results import SyntheticCheckResults
+from .synthetic_check_run import SyntheticCheckRun
+from .synthetic_check_run_error_class import SyntheticCheckRunErrorClass
 from .sysctl import Sysctl
 from .template_deploy import TemplateDeploy
 from .template_deploy_type import TemplateDeployType
@@ -5337,6 +5478,7 @@ from .update_project_request import UpdateProjectRequest
 from .update_queue_binding_request import UpdateQueueBindingRequest
 from .update_queue_binding_request_mode import UpdateQueueBindingRequestMode
 from .update_queue_binding_request_workload_class import UpdateQueueBindingRequestWorkloadClass
+from .update_synthetic_check_request import UpdateSyntheticCheckRequest
 from .update_trigger_request import UpdateTriggerRequest
 from .update_trigger_request_broker_poison_strategy_type_1 import UpdateTriggerRequestBrokerPoisonStrategyType1
 from .update_trigger_request_broker_poison_strategy_type_2_type_1 import (
@@ -5664,6 +5806,15 @@ __all__ = (
     "AccountResponsePlan",
     "AccountResponseRequestedPlan",
     "AccountResponseStatus",
+    "AccountSLOResponse",
+    "AccountSLOResponseWakeQueueSampleStatus",
+    "AccountSLOResponseWindow",
+    "AccountTraceInvocation",
+    "AccountTraceLookupError",
+    "AccountTraceLookupResponse",
+    "AccountTraceMatch",
+    "AccountTraceWake",
+    "AccountTraceWakeRestoreFallbackReason",
     "AccountUsageResponse",
     "ActiveProductionRollout",
     "ActiveProductionRolloutScope",
@@ -5795,6 +5946,13 @@ __all__ = (
     "AlertPresetResponseComparison",
     "AlertPresetResponseMinimumPlan",
     "AlertPresetResponseWindowSpec",
+    "AlertRollback",
+    "AlertRollbackDeploymentEvidence",
+    "AlertRollbackDeploymentEvidenceStatus",
+    "AlertRollbackDeploymentEvidenceVersion",
+    "AlertRollbackRollbackPhase",
+    "AlertRollbackServicePhase",
+    "AlertRollbackStatus",
     "AlertRuleResponse",
     "AlertRuleResponseAction",
     "AlertRuleResponseComparison",
@@ -5898,6 +6056,8 @@ __all__ = (
     "APISandboxRunStepInvocationState",
     "APISandboxRunStepKind",
     "APISandboxScenario",
+    "APISandboxScenarioDraft",
+    "APISandboxScenarioDraftMethod",
     "APISandboxScenarioGuide",
     "APISandboxScenarioGuideSeededIds",
     "APISandboxScenarioInput",
@@ -6090,6 +6250,9 @@ __all__ = (
     "AppSecretRevocationResponse",
     "AppSecretRevocationResponseStatus",
     "AppServiceBinding",
+    "AppSLOResponse",
+    "AppSLOResponseWakeQueueSampleStatus",
+    "AppSLOResponseWindow",
     "AppsMetricsResponse",
     "AppsMetricsResponseAppsType0",
     "AppsMetricsResponseRange",
@@ -6522,6 +6685,13 @@ __all__ = (
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
+    "CreateSLORequest",
+    "CreateSLORequestLatencyThresholdMs",
+    "CreateSLORequestSli",
+    "CreateSLORequestWindowDays",
+    "CreateSyntheticCheckRequest",
+    "CreateSyntheticCheckRequestIntervalSeconds",
+    "CreateSyntheticCheckRequestMethod",
     "CreateTriggerBatchRequest",
     "CreateTriggerBatchResponse",
     "CreateTriggerBatchResponseCreatedItem",
@@ -6550,6 +6720,7 @@ __all__ = (
     "DailyUsageListResponse",
     "DailyUsagePoint",
     "DailyUsageResponse",
+    "DashboardReplayAppDebugRequestBody",
     "DataAPIAccessConfig",
     "DataAPIAccessConfigVersion",
     "DataAPIChangeEvent",
@@ -6634,12 +6805,17 @@ __all__ = (
     "DeadLetterPurgeResponse",
     "DeadLetterReplayAllResponse",
     "DebugCompareBeforeAfter",
+    "DebugCompareBeforeAfterRequest",
     "DebugCompareBeforeAfterSource",
+    "DebugCompareInterval",
+    "DebugCompareRequest",
     "DebugCompareResponse",
     "DebugCompareRolloutStage",
+    "DebugCompareRolloutStageRequest",
     "DebugCompareRolloutStageResult",
     "DebugCompareRolloutStageResultStatus",
     "DebugCompareRouteStats",
+    "DebugCompareSavedWindows",
     "DebugCompareTraceBreakdown",
     "DebugCompareTraceCoverage",
     "DebugCompareTraceOccurrences",
@@ -6648,8 +6824,14 @@ __all__ = (
     "DebugCompareWindow",
     "DebugCoverageResponse",
     "DebugCoverageSignal",
+    "DebugCriticalPathExemplar",
+    "DebugCriticalPathExemplarWindow",
+    "DebugCriticalPathHistoryItem",
+    "DebugCriticalPathHistoryResponse",
     "DebugCriticalPathSegment",
     "DebugCriticalPathSegmentType",
+    "DebugCriticalPathSpan",
+    "DebugCriticalPathSpanDependencyType",
     "DebugDependencyDeploymentComparison",
     "DebugDependencyImpactEdge",
     "DebugDependencyImpactExemplar",
@@ -6658,7 +6840,20 @@ __all__ = (
     "DebugDependencyLatencyItemType",
     "DebugDependencyLatencyResponse",
     "DebugDependencyQueryItem",
+    "DebugEvidenceExplanation",
+    "DebugEvidenceExplanationConfidence",
+    "DebugEvidenceExplanationDiagnosis",
+    "DebugEvidenceExplanationGeneratedBy",
+    "DebugEvidenceExplanationStatus",
+    "DebugEvidenceFinding",
+    "DebugEvidenceFindingConfidence",
     "DebugEvidenceLogLine",
+    "DebugEvidenceRecommendation",
+    "DebugEvidenceRef",
+    "DebugGuestExecutionEvidence",
+    "DebugGuestExecutionEvidenceErrorClass",
+    "DebugGuestExecutionEvidenceOutcome",
+    "DebugGuestExecutionEvidenceRuntime",
     "DebugRegressionActionRequest",
     "DebugRegressionActionRequestAction",
     "DebugRegressionActionResponse",
@@ -6669,6 +6864,43 @@ __all__ = (
     "DebugRegressionReviewState",
     "DebugRegressionsResponse",
     "DebugReplayComparison",
+    "DebugReplayRequest",
+    "DebugReplayResponse",
+    "DebugReplayResponseStatus",
+    "DebugRequestCorrelation",
+    "DebugRequestCorrelationStage",
+    "DebugRequestCorrelationStagePhase",
+    "DebugRequestCorrelationStageStatus",
+    "DebugRequestCriticalPath",
+    "DebugRequestDependencyLatency",
+    "DebugRequestDependencyLatencyType",
+    "DebugRequestEvidenceResponse",
+    "DebugRolloutExplanation",
+    "DebugRolloutExplanationState",
+    "DebugRolloutRoute",
+    "DebugRouteDiscovery",
+    "DebugRouteDiscoveryCoverage",
+    "DebugRouteFinding",
+    "DebugRouteFindingReason",
+    "DebugRouteLatencyCohort",
+    "DebugRouteLatencyCohortWindow",
+    "DebugRouteLatencyFinding",
+    "DebugRouteLatencyFindingBaselineBasis",
+    "DebugRouteLatencySample",
+    "DebugRouteLatencyStartupBreakdown",
+    "DebugRouteLatencyStartupSamples",
+    "DebugRouteLatencyStartupWindow",
+    "DebugRouteLatencyWindow",
+    "DebugRouteRecoveryEvidence",
+    "DebugRouteRecoveryEvidenceCoverage",
+    "DebugRouteRecoveryExample",
+    "DebugRouteRolloutComparison",
+    "DebugRouteRolloutWindow",
+    "DebugRouteRuntimeEvent",
+    "DebugRouteRuntimeEventKind",
+    "DebugRouteSelector",
+    "DebugRouteStartupGroup",
+    "DebugRouteSuccessfulSample",
     "DebugRunningCause",
     "DebugRunningCauseCode",
     "DebugRunningConfig",
@@ -6676,9 +6908,29 @@ __all__ = (
     "DebugRunningObservation",
     "DebugRunningRequestAttribution",
     "DebugRunningResponse",
+    "DebugStatusAwake",
+    "DebugStatusAwakeReason",
+    "DebugStatusAwakeReasons",
+    "DebugStatusDeployment",
+    "DebugStatusHealth",
+    "DebugStatusMemory",
+    "DebugStatusMemorySize",
+    "DebugStatusOOMKill",
+    "DebugStatusResponse",
+    "DebugStatusResponseVerdict",
     "DebugSuspectedDependency",
     "DebugSuspectedDependencyReason",
     "DebugSuspectedDependencyType",
+    "DebugTelemetryListFilters",
+    "DebugTelemetryListFiltersMethod",
+    "DebugTelemetryListResponse",
+    "DebugTelemetryRequestItem",
+    "DebugTelemetryRequestItemEvidenceStatus",
+    "DebugTelemetryRequestItemMethod",
+    "DebugTelemetrySpan",
+    "DebugTelemetrySpanDependencyType",
+    "DebugTimelineEvent",
+    "DebugTimelineEventPhase",
     "DecideEnvironmentChangeRequest",
     "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
@@ -7244,6 +7496,8 @@ __all__ = (
     "ExecutionWorkflowResponse",
     "ExecutionWorkflowStatusCounts",
     "ExecutionWorkflowUsage",
+    "ExportAppDebugRequestsFormat",
+    "ExportAppDebugRequestsMethod",
     "ExportFOCUSInvoicesFormat",
     "ExportOutboundAITagUsageFormat",
     "ExportOutboundIntegrationAIUserUsageFormat",
@@ -7459,7 +7713,12 @@ __all__ = (
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
     "GdprAuditExportResponseSource",
+    "GetAccountSLOWindow",
     "GetAppDataAPIUsageGranularity",
+    "GetAppDebugRouteDiscoveryMethod",
+    "GetAppDebugRouteDiscoverySignal",
+    "GetAppDebugRouteRecoveryMethod",
+    "GetAppDebugRouteRecoverySignal",
     "GetAppEdgeProtectionRange",
     "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
@@ -7473,6 +7732,7 @@ __all__ = (
     "GetAppRequestAnalyticsTimeseriesMethod",
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
+    "GetAppSLOWindow",
     "GetAppsMetricsRange",
     "GetAppWakeTimelinePagination",
     "GetBuildSbomResponse200",
@@ -7854,6 +8114,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAgentInputsResponse200",
+    "ListAppDebugRequestsMethod",
     "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAuditEventsResponse",
@@ -7921,6 +8182,10 @@ __all__ = (
     "LogExcerpt",
     "LogExcerptLevel",
     "LogExcerptSource",
+    "LogQueryEvent",
+    "LogQueryEventLevel",
+    "LogQueryEventSource",
+    "LogQueryEventStream",
     "MagicLinkSignupRequest",
     "ManagedExecutionWorkflowArtifactInput",
     "ManagedExecutionWorkflowResponse",
@@ -10298,6 +10563,13 @@ __all__ = (
     "SecretScanResult",
     "SecurityActivityEvent",
     "SecurityActivityResponse",
+    "SelectedTraceApp",
+    "SelectedTraceInvocation",
+    "SelectedTraceLookupResponse",
+    "SelectedTraceLookupResponseInvocationsStatus",
+    "SelectedTraceLookupResponseRequestsStatus",
+    "SelectedTraceLookupResponseSelection",
+    "SelectedTraceRequest",
     "ServiceAbortReceipt",
     "ServiceAuthorizationCheck",
     "ServiceAuthorizationCheckResult",
@@ -10398,6 +10670,11 @@ __all__ = (
     "SimulateStoredWorkflowRequestMockItemOutputs",
     "SimulateStoredWorkflowRequestMockOutputs",
     "SimulateStoredWorkflowResponse",
+    "SLODuration",
+    "SLOResponse",
+    "SLOResponseSli",
+    "SLOResponseWindowDays",
+    "SLOStatus",
     "SlowRoute",
     "SlowRouteMethod",
     "SlowRoutesResponse",
@@ -10520,6 +10797,12 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "SyntheticCheckResponse",
+    "SyntheticCheckResponseIntervalSeconds",
+    "SyntheticCheckResponseMethod",
+    "SyntheticCheckResults",
+    "SyntheticCheckRun",
+    "SyntheticCheckRunErrorClass",
     "Sysctl",
     "TemplateDeploy",
     "TemplateDeployType",
@@ -10658,6 +10941,7 @@ __all__ = (
     "UpdateQueueBindingRequest",
     "UpdateQueueBindingRequestMode",
     "UpdateQueueBindingRequestWorkloadClass",
+    "UpdateSyntheticCheckRequest",
     "UpdateTriggerRequest",
     "UpdateTriggerRequestBrokerPoisonStrategyType1",
     "UpdateTriggerRequestBrokerPoisonStrategyType2Type1",

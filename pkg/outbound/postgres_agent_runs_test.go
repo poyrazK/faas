@@ -74,6 +74,9 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261223202430200_agents_as_code.sql", "20261223202430500_agent_dev_runs.sql",
 		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql", "20261224200337200_agent_context_agent_bindings.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
+		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
+		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
+		"20261226074231400_agent_customer_schedules.sql",
 		"20261225144905100_agent_run_results.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
