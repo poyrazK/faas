@@ -19,7 +19,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,26 +76,41 @@ func captureClock() (time.Time, bool) {
 }
 
 // otherProcesses reports whether anything but this process and the kernel's
-// threads, which have no command line, runs.
+// threads runs. It reads only what the kernel keeps: a program's command line
+// is in its own memory, which a restored guest may have to fetch from the
+// snapshot's disk while the host waits for the resume hook.
 func otherProcesses(proc string) bool {
 	entries, err := os.ReadDir(proc) //nolint:forbidigo // procfs
 	if err != nil {
 		return true
 	}
-	for _, e := range entries {
+	// Backwards: programs mostly come after the kernel's threads.
+	for _, e := range slices.Backward(entries) {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		cmdline, err := os.ReadFile(filepath.Join(proc, e.Name(), "cmdline")) //nolint:forbidigo // procfs
-		if errors.Is(err, os.ErrNotExist) {
+		stat, err := os.ReadFile(filepath.Join(proc, e.Name(), "stat")) //nolint:forbidigo // procfs
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			continue
 		}
-		if err != nil || len(cmdline) > 0 {
+		if err != nil || !kernelThread(string(stat)) {
 			return true
 		}
 	}
 	return false
+}
+
+// kernelThread reads the flags in a /proc/<pid>/stat line.
+func kernelThread(stat string) bool {
+	const pfKthread = 0x00200000 // PF_KTHREAD in linux/sched.h
+	// The name before the last parenthesis may hold anything.
+	fields := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+	if len(fields) < 7 {
+		return false
+	}
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	return err == nil && flags&pfKthread != 0
 }
 
 // startForkPoint records the workspace as source's at the capture, and
