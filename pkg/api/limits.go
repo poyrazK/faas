@@ -13485,6 +13485,18 @@ var (
 	// AgentTestBatch bounds the cases one worker pass handles.
 	AgentTestBatch = 20
 
+	// Agent statistics (ADR-20261222121500 amendment 3) cover the last
+	// AgentStatsDaysDefault days, at most AgentStatsDaysMax, and an agent's
+	// latest AgentStatsRunsMax finished runs. Its tools are read from the
+	// timelines of the latest AgentStatsToolRunsMax, at most
+	// AgentStatsToolRunEventsMax calls of each, and AgentStatsToolsMax listed.
+	AgentStatsDaysDefault      = 7
+	AgentStatsDaysMax          = 90
+	AgentStatsRunsMax          = 5_000
+	AgentStatsToolRunsMax      = 100
+	AgentStatsToolRunEventsMax = 2_000
+	AgentStatsToolsMax         = 50
+
 	// AgentRolloutRunsMin and AgentRolloutRunsMax bound the finished runs a
 	// gradual rollout of an agent version waits for (ADR-20261223120000 §11),
 	// AgentRolloutShareMax the percent of runs the new version takes, and

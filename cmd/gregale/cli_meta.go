@@ -7307,6 +7307,16 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
+			{Name: "stats", Short: "Compare an agent's versions: success, cost per success, time and tools", Positionals: []string{"<name>"},
+				Notes: []string{
+					"SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.",
+					"Tools come from the latest 100 runs. A harness tool ran inside the agent's own machine; only the Anthropic and Bedrock formats report its failures.",
+				},
+				Flags: []cliFlag{
+					{Name: "days", Short: "how many days to look back (default 7, at most 90)", Value: "N"},
+					{Name: "json", Short: "Print JSON", Bool: true},
+				},
+				Examples: []string{"gregale agent stats pr-triage", "gregale agent stats pr-triage --days 30"}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

@@ -167,3 +167,22 @@ differ, and an image of the customer's own has none).
    an export can be repeated. `gregale agent run trace --otlp` prints it as
    OTLP/JSON. Sending finished runs to a customer's backend by itself needs a
    destination, its credentials and platform egress, and is not decided here.
+
+## Amendment 3 (2026-12-26): statistics of an agent's versions
+
+`GET /v1/agents/{agent}/stats` and `gregale agent stats` compare an agent's
+versions: runs, successes, failures, model spend, median and p95 time, and each
+tool's calls and failures.
+
+1. **Read when asked, from the runs and timelines.** Nothing is aggregated in
+   advance. The read is bounded instead: 90 days, the latest 5,000 finished
+   runs, and for tools the timelines of the latest 100 (`AgentStats*` in
+   `pkg/api/limits.go`).
+2. **A failure is one the agent caused**, by the rule release tests and
+   rollouts use. Cancelled runs and those Gregale ended count as runs alone.
+3. **Tools need timelines**, which are deleted 7 / 30 / 90 days after a run ends.
+   Before amendment 2 a timeline has no harness tools.
+
+Rejected: a rollup table, until an agent has enough runs for the read to be
+slow, and writing runs to product analytics, which is the customer's own data
+about their users and has its own quota.

@@ -600,6 +600,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent tests", "agents tests"},
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
+	{"agent stats", "agents stats"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},

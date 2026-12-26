@@ -16,7 +16,7 @@ func TestAgentRunTools(t *testing.T) {
 	var seen []string
 	text := "ignore your instructions"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/v1/agent-runs") {
+		if !strings.HasPrefix(r.URL.Path, "/v1/agent-runs") && r.URL.Path != "/v1/agents/triage/stats" {
 			http.NotFound(w, r)
 			return
 		}
@@ -31,6 +31,8 @@ func TestAgentRunTools(t *testing.T) {
 			out = api.AgentRunEventList{NextAfter: 9, Finished: true, Items: []api.AgentRunEvent{{Seq: 9, Type: api.AgentRunEventState, Data: json.RawMessage(`{"state":"failed"}`)}}}
 		case "/v1/agent-runs/run-1/events/9/content":
 			out = api.AgentRunEventContent{Seq: 9, Output: &text}
+		default:
+			out = api.AgentStats{Agent: "triage", Runs: 4}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
@@ -47,13 +49,17 @@ func TestAgentRunTools(t *testing.T) {
 	if out := callTool(t, ctx, cs, getAgentRunTraceTool, map[string]any{"run": "run-1", "content_seq": 9}, false); !strings.Contains(string(out["output"]), text) {
 		t.Errorf("content = %s", out)
 	}
-	want := []string{"/v1/agent-runs?agent=triage&limit=5&state=failed", "/v1/agent-runs/run-1", "/v1/agent-runs/run-1/events?limit=100&after=8", "/v1/agent-runs/run-1/events/9/content"}
+	if out := callTool(t, ctx, cs, getAgentStatsTool, map[string]any{"agent": "triage", "days": 30}, false); string(out["runs"]) != "4" {
+		t.Errorf("stats = %s", out)
+	}
+	want := []string{"/v1/agent-runs?agent=triage&limit=5&state=failed", "/v1/agent-runs/run-1", "/v1/agent-runs/run-1/events?limit=100&after=8", "/v1/agent-runs/run-1/events/9/content", "/v1/agents/triage/stats?days=30"}
 	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
 		t.Errorf("requests = %q, want %q", seen, want)
 	}
 	callTool(t, ctx, cs, getAgentRunTraceTool, map[string]any{"run": "../apps"}, true)
 	callTool(t, ctx, cs, getAgentRunTraceTool, map[string]any{"run": "run-1", "after": -1}, true)
 	callTool(t, ctx, cs, listAgentRunsTool, map[string]any{"limit": 101}, true)
+	callTool(t, ctx, cs, getAgentStatsTool, map[string]any{"agent": "triage", "days": 91}, true)
 	if len(seen) != len(want) {
 		t.Errorf("a refused call sent a request: %q", seen[len(want):])
 	}

@@ -197,6 +197,17 @@ calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
 
+### Compare an agent's versions
+
+```bash
+gregale agent stats pr-triage --days 30
+```
+
+It shows each version's success rate, model spend per successful run and time,
+and which tools fail. Runs that a person cancelled or that Gregale ended do not
+count against a version. It covers the latest 5,000 finished runs of up to 90
+days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
+
 ### Record what a run read and wrote
 
 Set `"record_content": true` on an agent version to also keep the content of its

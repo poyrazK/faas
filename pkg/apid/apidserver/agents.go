@@ -470,6 +470,12 @@ func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 }
 
+func (s *server) getAgentStats(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetStats(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRollout(w, r, acct)

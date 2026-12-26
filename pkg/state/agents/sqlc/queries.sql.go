@@ -3407,6 +3407,154 @@ func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg Agent
 	return i, err
 }
 
+const agentStatsByVersion = `-- name: AgentStatsByVersion :many
+SELECT r.agent_version, count(*)::integer AS runs,
+  (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
+  (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
+     OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($1::text[])))::integer AS failed,
+  coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
+  coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
+  coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs
+  WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+  ORDER BY finished_at DESC LIMIT $5::integer) r
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ GROUP BY r.agent_version ORDER BY r.agent_version DESC
+`
+
+type AgentStatsByVersionParams struct {
+	JudgingOutcomes []string
+	AccountID       string
+	AgentID         string
+	Since           pgtype.Timestamptz
+	MaxRuns         int32
+}
+
+type AgentStatsByVersionRow struct {
+	AgentVersion    int32
+	Runs            int32
+	Succeeded       int32
+	Failed          int32
+	SpentMillicents int64
+	ModelCalls      int64
+	P50Ms           int64
+	P95Ms           int64
+}
+
+// How an agent's latest finished runs went, by version (ADR-20261222121500
+// amendment 3). failed counts as AgentVersionRunStats does: only runs that say
+// something about the version. Runs that a person cancelled or that Gregale
+// ended are in runs alone.
+func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentStatsByVersionParams) ([]AgentStatsByVersionRow, error) {
+	rows, err := db.Query(ctx, agentStatsByVersion,
+		arg.JudgingOutcomes,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Since,
+		arg.MaxRuns,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentStatsByVersionRow{}
+	for rows.Next() {
+		var i AgentStatsByVersionRow
+		if err := rows.Scan(
+			&i.AgentVersion,
+			&i.Runs,
+			&i.Succeeded,
+			&i.Failed,
+			&i.SpentMillicents,
+			&i.ModelCalls,
+			&i.P50Ms,
+			&i.P95Ms,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentStatsTools = `-- name: AgentStatsTools :many
+WITH picked AS (
+  SELECT id FROM agent_runs
+   WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+   ORDER BY finished_at DESC LIMIT $5::integer
+), ev AS (
+  SELECT e.run_id,e.type,e.data FROM picked p CROSS JOIN LATERAL (
+    SELECT v.run_id,v.type,v.data FROM agent_run_events v WHERE v.run_id=p.id AND v.type IN ('model_call','tool_finished')
+     ORDER BY v.seq LIMIT $6::integer) e
+), called AS (
+  SELECT ev.run_id,c.value->>'id' AS id,c.value->>'name' AS name FROM ev, jsonb_array_elements(ev.data->'tool_calls') AS c(value) WHERE ev.type='model_call'
+), failed AS (
+  SELECT DISTINCT ev.run_id,c.value->>'id' AS id FROM ev, jsonb_array_elements(ev.data->'tool_results') AS c(value)
+   WHERE ev.type='model_call' AND c.value->>'error'='true'
+)
+SELECT t.name::text AS name,t.harness::boolean AS harness,t.calls::integer AS calls,t.failed::integer AS failed FROM (
+  SELECT called.name,true AS harness,count(*) AS calls,count(failed.id) AS failed
+   FROM called LEFT JOIN failed ON failed.run_id=called.run_id AND failed.id=called.id GROUP BY called.name
+  UNION ALL
+  SELECT ev.data->>'tool',false,count(*),count(*) FILTER (WHERE ev.data->>'status'<>'ok')
+   FROM ev WHERE ev.type='tool_finished' GROUP BY 1
+) t WHERE t.name IS NOT NULL ORDER BY t.calls DESC,t.name,t.harness LIMIT $1::integer
+`
+
+type AgentStatsToolsParams struct {
+	MaxRows   int32
+	AccountID string
+	AgentID   string
+	Since     pgtype.Timestamptz
+	MaxRuns   int32
+	MaxEvents int32
+}
+
+type AgentStatsToolsRow struct {
+	Name    string
+	Harness bool
+	Calls   int32
+	Failed  int32
+}
+
+// The tools of an agent's latest finished runs, from their timelines. A
+// harness tool failed when a later model call sent back its result marked as
+// an error; a retried call repeats its results, so they count once.
+func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsToolsParams) ([]AgentStatsToolsRow, error) {
+	rows, err := db.Query(ctx, agentStatsTools,
+		arg.MaxRows,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Since,
+		arg.MaxRuns,
+		arg.MaxEvents,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentStatsToolsRow{}
+	for rows.Next() {
+		var i AgentStatsToolsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Harness,
+			&i.Calls,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentVersionByDigest = `-- name: AgentVersionByDigest :one
 SELECT version FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND spec_digest=$3::text

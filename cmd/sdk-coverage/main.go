@@ -519,6 +519,7 @@ var routeExclude = map[string]bool{
 	"OPTIONS /v1/agent-chat/stream":                           true,
 	"OPTIONS /v1/agent-chat/stop":                             true,
 	"POST /v1/agents/{agent}/adoption":                        true,
+	"GET /v1/agents/{agent}/stats":                            true,
 	"GET /v1/agents/{agent}/rollout":                          true,
 	"POST /v1/agents/{agent}/rollout":                         true,
 	"GET /v1/agent-tests/{deployment}":                        true,
