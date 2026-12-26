@@ -1716,6 +1716,22 @@
     - recovery-hmac.key
   no_log: true
 
+# The salt behind data_upstreams.host_redacted_hash (ADR-098 §D6): 32 raw
+# bytes, created once. Replacing it orphans every stored hash.
+- name: control_plane_service — provision the upstream host hash salt on a fresh control plane
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    tmp="$(mktemp /var/lib/faas/.host_hash_salt.XXXXXX)"
+    openssl rand -out "$tmp" 32
+    chown faas-apid:faas "$tmp"
+    chmod 0600 "$tmp"
+    mv -T "$tmp" /var/lib/faas/host_hash_salt
+  args:
+    executable: /bin/bash
+    creates: /var/lib/faas/host_hash_salt
+  no_log: true
+
 - name: control_plane_service — assert FAAS_MAIL_TRANSPORT selected (issue # 246 / ADR-115)
   # apid reads sealed.env; meterd reads only its ADR-127 per-daemon
   # billing.env. Check the file each daemon actually loads: a fresh control

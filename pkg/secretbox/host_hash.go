@@ -54,16 +54,15 @@ var (
 	hostHashSaltOnce sync.Once
 	hostHashSalt     []byte
 	hostHashSaltErr  error
-	// hostHashSaltPath is the on-disk salt path. Default is
-	// /etc/faas/secrets/host_hash_salt; tests override via
-	// SetHostHashSaltPath + ResetHostHashSaltCache. Production
-	// callers never touch this — it's package-private.
-	hostHashSaltPath = "/etc/faas/secrets/host_hash_salt"
+	// hostHashSaltPath is the on-disk salt path. Ansible creates the
+	// default beside apid's other per-cluster keys; apid takes another from
+	// FAAS_HOST_HASH_SALT_PATH.
+	hostHashSaltPath = "/var/lib/faas/host_hash_salt"
 )
 
 // HostHashSalt returns the 32-byte salt used to hash plaintext
 // hosts into the §11 barrier value. The salt is loaded from
-// /etc/faas/secrets/host_hash_salt on first call; the file must
+// /var/lib/faas/host_hash_salt on first call; the file must
 // contain 32 raw bytes (NOT hex-encoded). A miss is a fatal
 // error — see the package-level docstring for the security
 // rationale.
@@ -87,16 +86,15 @@ func ResetHostHashSaltCache() {
 	hostHashSaltErr = nil
 }
 
-// SetHostHashSaltPath overrides the on-disk salt path. Used by
-// tests to point at t.TempDir(); production code MUST NOT call
-// this. Caller MUST also call ResetHostHashSaltCache before the
+// SetHostHashSaltPath overrides the on-disk salt path. apid calls
+// it once at startup, before any hash. Any other caller MUST also call ResetHostHashSaltCache before the
 // next HostHashSalt call.
 func SetHostHashSaltPath(path string) {
 	hostHashSaltPath = path
 }
 
 // loadHostHashSalt reads the configured salt path (default
-// /etc/faas/secrets/host_hash_salt). The file is 32 raw bytes
+// /var/lib/faas/host_hash_salt). The file is 32 raw bytes
 // (generated at bootstrap time via
 // `openssl rand -out host_hash_salt 32`). Returns a copy so the
 // on-disk file can be re-read without affecting the cached value.
