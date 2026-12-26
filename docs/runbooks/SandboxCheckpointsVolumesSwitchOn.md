@@ -99,9 +99,18 @@ Required before any account other than the owner's gets the flags.
   host's jail uids and network namespaces to itself.
 - **Set up:** `ansible-playbook -i inventory/native-acceptance.ini
   native-acceptance-host.yml`. Put `/srv/fc` on XFS with reflink.
-- **Versions:** the Firecracker and guest kernel the compute nodes run
-  (`firecracker --version` on a node: 1.17.0 on 2026-12-26). The nested run of
-  2026-12-26 used 1.10.0, so it also says nothing about 1.17.0.
+- **Firecracker and kernel:** the same files the compute nodes run. Production
+  runs our patched build (`deploy/firecracker/patches/`), but the playbook
+  installs the upstream one, and both report 1.17.0. After the playbook, install
+  `bin/firecracker-vmm` from the production release's bundle over the file that
+  `/usr/local/bin/firecracker` links to, and the guest kernel from the same
+  bundle. Then compare SHA-256 with a compute node; the version is not enough:
+
+  ```sh
+  sha256sum "$(readlink -f /usr/local/bin/firecracker)"
+  ```
+
+  The nested run of 2026-12-26 used 1.10.0, so it says nothing about this build.
 - **Commit:** the release that production runs.
 - **Run, in order:** `leakcheck`; the tests below in `pkg/fcvm`, three times
   each; `leakcheck` again.
@@ -116,7 +125,7 @@ Required before any account other than the owner's gets the flags.
   - `TestMetalSandboxWorkspaceDisk`
   - `TestMetalSandboxCaptureDeltaChain` (also needs the desktop base)
 - **Pass:** every test passes three times, none skips, and both leakchecks are
-  clean. Record the commit, versions, host type and log in the pull request
+  clean. Record the commit, the Firecracker and kernel SHA-256, host type and log in the pull request
   that widens the flags.
 - **After:** copy the logs off, then delete the machine and its disks.
 
