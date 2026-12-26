@@ -130,5 +130,8 @@ func TestDeletingAnIssueErasesItsExplanations(t *testing.T) {
 		if kept || cancelled != (name == "unfinished") {
 			t.Errorf("%s run: evidence kept %v, cancel asked %v", name, kept, cancelled)
 		}
+		if runState(t, s, id).NoResult {
+			t.Errorf("%s run: its erased result reads as never written", name)
+		}
 	}
 }

@@ -246,6 +246,15 @@ func TestConversationEveryEndHasOneReply(t *testing.T) {
 	if n := c.count(`SELECT count(*) FROM agent_conversation_messages WHERE role='assistant'`); n != 3 {
 		t.Errorf("%d replies to 3 ended turns", n)
 	}
+
+	// A turn answers with its reply, so one without a result.json is no warning.
+	claim = c.claim()
+	if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: agents.StateSucceeded, Reply: agents.Reply{Text: "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if runState(t, c.s, claim.RunID).NoResult {
+		t.Error("a turn that replied reads as a run without a result")
+	}
 }
 
 func TestConversationRefusals(t *testing.T) {
