@@ -66,7 +66,7 @@ func TestMetalAgentConversationTurns(t *testing.T) {
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd|e2etest.Outboundd,
 		"FAAS_STORAGE_ROOT="+storageRoot, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
 		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_WORKSPACES=1", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
-		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))
+		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir(), nil))
 	defer func() {
 		if t.Failed() {
 			h.DumpLogs(t)
