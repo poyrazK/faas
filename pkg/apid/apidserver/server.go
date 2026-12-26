@@ -4505,6 +4505,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/recording", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteRecording)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).OpenLive)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateRun)))))
+	// ADR-20261223230500 §6: a browser run that opens and closes its own session.
+	mux.HandleFunc("POST /v1/browser-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateBrowserRun)))))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRuns)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRun)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/{run_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelRun)))))

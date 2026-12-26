@@ -82412,7 +82412,7 @@ paths:
       tags: [flags]
       operationId: postAnalyticsEvents
       summary: Send analytics events with an ingest key.
-      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
       security:
         - analyticsIngestKey: []
       requestBody:
@@ -118362,7 +118362,7 @@ components:
       properties:
         request_events: { type: boolean }
     IngestEvent:
-      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
+      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref. A browser key may leave both out when subject is set, for a visitor who has not signed up."
       type: object
       additionalProperties: false
       required: [name]
@@ -118457,12 +118457,12 @@ components:
     AnalyticsExportEvent:
       description: One exported analytics event (an NDJSON line).
       type: object
-      required: [id, name, at, customer_id, value, properties, flags, source]
+      required: [id, name, at, value, properties, flags, source]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
         at: { type: string, format: date-time }
-        customer_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid, description: Absent on an anonymous visitor's event. }
         subject_hash: { type: string }
         value: { type: integer, format: int64 }
         properties: { type: object, additionalProperties: { type: string } }
