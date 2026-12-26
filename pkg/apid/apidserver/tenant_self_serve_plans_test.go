@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -162,6 +163,9 @@ func TestPlatformTenantSelfServePlans(t *testing.T) {
 	if link.URL != "" {
 		t.Fatalf("link for a locked tenant = %+v", link)
 	}
+	if mailed, err := srv.TenantPlans().PlanLink(t.Context(), (*e.Acct()).ID, tenant.ID, api.CustomerOutreachLinkTTL); err != nil || mailed != "" {
+		t.Fatalf("mailed link for a locked tenant = %q, %v", mailed, err)
+	}
 
 	// Back on a ranked plan the owner mints a page link; the page lists and
 	// changes plans with its token alone.
@@ -173,6 +177,25 @@ func TestPlatformTenantSelfServePlans(t *testing.T) {
 		t.Fatalf("link = %+v", link)
 	}
 	pageToken := parsed.Query().Get("token")
+	// An outreach email's link opens the same page for longer
+	// (ADR-20261224150000 §6).
+	mailed, err := srv.TenantPlans().PlanLink(t.Context(), (*e.Acct()).ID, tenant.ID, api.CustomerOutreachLinkTTL)
+	if err != nil || len(mailed) > api.CustomerOutreachMaxLinkBytes {
+		t.Fatalf("mailed link = %q, %v", mailed, err)
+	}
+	_, mailedToken, _ := strings.Cut(mailed, "?token=")
+	var claims struct {
+		Expires int64 `json:"x"`
+	}
+	if raw, err := base64.RawURLEncoding.DecodeString(strings.Split(mailedToken+".", ".")[1]); err != nil || json.Unmarshal(raw, &claims) != nil {
+		t.Fatalf("mailed token = %q, %v", mailedToken, err)
+	}
+	if left := time.Until(time.Unix(claims.Expires, 0)); left < 6*24*time.Hour || left > api.CustomerOutreachLinkTTL {
+		t.Fatalf("mailed link opens for %s", left)
+	}
+	if rec := selfServeCall(t, e, http.MethodGet, "/v1/platform-tenant-upgrade/plans?token="+mailedToken, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("mailed link: %d %s", rec.Code, rec.Body)
+	}
 	page := decodeInto[api.PlatformTenantSelfPlanResponse](t,
 		selfServeCall(t, e, http.MethodGet, "/v1/platform-tenant-upgrade/plans?token="+url.QueryEscape(pageToken), "", nil), http.StatusOK)
 	if page.Current == nil || page.Current.ID != small.ID || len(page.Offered) != 2 {
