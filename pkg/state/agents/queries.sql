@@ -844,11 +844,16 @@ UPDATE agent_runs SET state='delivering', exit_code=sqlc.narg(exit_code)::intege
 -- and moves the run; apid runs the due ones and writes only their verdict.
 
 -- name: AgentVersionReleased :one
--- Whether a live production release of the app pins the agent's version. A
--- gradual rollout has two.
-SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=sqlc.arg(app_id)::text::uuid AND d.scope IN ('default','production')
+-- Whether a live production release of the app pins the agent's version (a
+-- traffic split has two), or that version still takes runs beside or instead
+-- of the released one, which rolls out gradually or went back.
+SELECT (EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=sqlc.arg(app_id)::text::uuid AND d.scope IN ('default','production')
   AND d.status='live' AND d.traffic_percent>0 AND d.deleted_at IS NULL
-  AND (d.agents->>sqlc.arg(name)::text)::integer=sqlc.arg(version)::integer)::boolean AS released;
+  AND (d.agents->>sqlc.arg(name)::text)::integer=sqlc.arg(version)::integer)
+ OR EXISTS (SELECT 1 FROM agents g JOIN agent_rollouts o ON o.agent_id=g.id
+  WHERE g.app_id=sqlc.arg(app_id)::text::uuid AND g.name=sqlc.arg(name)::text AND g.state='active'
+   AND o.state IN ('running','reverted') AND o.from_version=sqlc.arg(version)::integer
+   AND o.to_version=(app_released_agents(g.app_id,'default')->>g.name)::integer))::boolean AS released;
 
 -- name: DeploymentIsProduction :one
 SELECT (scope IN ('default','production'))::boolean AS production FROM deployments

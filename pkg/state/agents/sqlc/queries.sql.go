@@ -3487,9 +3487,13 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 
 const agentVersionReleased = `-- name: AgentVersionReleased :one
 
-SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=$1::text::uuid AND d.scope IN ('default','production')
+SELECT (EXISTS (SELECT 1 FROM deployments d WHERE d.app_id=$1::text::uuid AND d.scope IN ('default','production')
   AND d.status='live' AND d.traffic_percent>0 AND d.deleted_at IS NULL
-  AND (d.agents->>$2::text)::integer=$3::integer)::boolean AS released
+  AND (d.agents->>$2::text)::integer=$3::integer)
+ OR EXISTS (SELECT 1 FROM agents g JOIN agent_rollouts o ON o.agent_id=g.id
+  WHERE g.app_id=$1::text::uuid AND g.name=$2::text AND g.state='active'
+   AND o.state IN ('running','reverted') AND o.from_version=$3::integer
+   AND o.to_version=(app_released_agents(g.app_id,'default')->>g.name)::integer))::boolean AS released
 `
 
 type AgentVersionReleasedParams struct {
@@ -3500,8 +3504,9 @@ type AgentVersionReleasedParams struct {
 
 // Outcome checks (ADR-20261225110748). agentd inserts a finished run's checks
 // and moves the run; apid runs the due ones and writes only their verdict.
-// Whether a live production release of the app pins the agent's version. A
-// gradual rollout has two.
+// Whether a live production release of the app pins the agent's version (a
+// traffic split has two), or that version still takes runs beside or instead
+// of the released one, which rolls out gradually or went back.
 func (q *Queries) AgentVersionReleased(ctx context.Context, db DBTX, arg AgentVersionReleasedParams) (bool, error) {
 	row := db.QueryRow(ctx, agentVersionReleased, arg.AppID, arg.Name, arg.Version)
 	var released bool

@@ -289,7 +289,8 @@ When the agent has finished, the run is `verifying`: Gregale runs the query
 until it holds or `within` ends. Only then does it send the `deliver` entries.
 
 - If a check does not hold, the run fails with `outcome_check_failed` and nothing
-  is delivered. The agent is not started again.
+  is delivered. The agent is not started again. In a [gradual
+  rollout](#roll-out-a-new-version-gradually) it counts as a failed run.
 - If Gregale cannot reach the database, it tries for 15 more minutes. The run
   then fails with `outcome_check_unavailable`.
 - With `advisory: true` a check is reported but changes nothing. Start with that

@@ -428,6 +428,41 @@ func TestRunsThatSkipChecks(t *testing.T) {
 	}
 }
 
+// While a version rolls out, the runs of both are checked, and unmet checks
+// send the new one back.
+func TestUnmetChecksSendAVersionBack(t *testing.T) {
+	pool, s := deployFixture(t)
+	r := &rollout{t: t, pool: pool, s: s, checks: []api.AgentOutcomeCheck{rowCheck("written")}}
+	r.release("one", nil)
+	run := func(a agents.Admission, version int, verdict agents.OutcomeCheckVerdict) {
+		t.Helper()
+		got := finished(t, s, admit(t, s, a), true)
+		if got.AgentVersion != version || got.State != agents.StateVerifying {
+			t.Fatalf("run %+v, want version %d verifying", got, version)
+		}
+		claims := claimChecks(t, s, 10, 10)
+		if len(claims) != 1 {
+			t.Fatalf("claims %+v", claims)
+		}
+		endTry(t, s, claims[0], verdict)
+		settle(t, s)
+	}
+	run(agents.Admission{}, 1, holds)
+	r.release("two", &api.AgentRolloutSettings{Share: 50, Runs: 5})
+	run(agents.Admission{}, 2, broken)
+	run(agents.Admission{DeploymentID: r.live}, 1, holds)
+	run(agents.Admission{Version: 1}, 1, holds)
+	if decided := r.judge(); len(decided) != 0 {
+		t.Fatalf("one failure decided it: %+v", decided)
+	}
+	run(agents.Admission{}, 2, broken)
+	decided := r.judge()
+	if len(decided) != 1 || decided[0].State != api.AgentRolloutReverted || decided[0].Reason != api.AgentRolloutReasonFailures || decided[0].New.Failed != 2 {
+		t.Fatalf("decided %+v", decided)
+	}
+	run(agents.Admission{Version: 1}, 1, holds)
+}
+
 // Only what an app released to production is checked. A continued run does
 // what the run it continues does.
 func TestUnreleasedVersionsSkipChecks(t *testing.T) {
