@@ -45,6 +45,9 @@ type ToolApprovalRequest struct {
 	// Reason is why the call waits: api.AgentRunApprovalReasonPolicy or
 	// AgentRunApprovalReasonTaint.
 	Reason string
+	// Approver is who may decide besides the seller: api.AgentApproverCustomer
+	// lets the run's tenant.
+	Approver string
 	// Check the current count without charging the call. A nil budget
 	// preserves the approval flow for tools without search preflight.
 	ToolCallBudget *int
@@ -115,7 +118,7 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 		return nil, "", errors.New("capability gateway: the store keeps no approvals")
 	}
 	req := approvalRequest(tool, args)
-	req.Reason = reason
+	req.Reason, req.Approver = reason, cr.caps.Policy.Approver(tool)
 	began := time.Now()
 	if tool == api.AgentCapabilityWebSearch {
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)

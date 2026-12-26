@@ -26,6 +26,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 from .commands import CommandHandle, Commands, Pty
 from .filesystem import WatchHandle
 from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, _kill_quietly
+from .syncwatch import SyncWatch
 from .volume import Volume
 
 # Commands followed with wait() hold a thread each until they end, so the
@@ -73,6 +74,8 @@ async def _call(fn: Callable[..., Any], *args: Any, on_cancel: Optional[Callable
         with lock:
             state["cancelled"] = True
             done, result = state["done"], state["result"]
+        # Nobody waits for the call any more, so asyncio must not report its error.
+        fut.add_done_callback(lambda f: f.cancelled() or f.exception())
         if done and on_cancel is not None:
             _pool.submit(on_cancel, result)
         raise
@@ -93,6 +96,8 @@ def _wrap(value: Any) -> Any:
         return AsyncCommandHandle(value)
     if isinstance(value, WatchHandle):
         return AsyncWatchHandle(value)
+    if isinstance(value, SyncWatch):
+        return AsyncSyncWatch(value)
     if isinstance(value, SandboxPaginator):
         return AsyncSandboxPaginator(value)
     if hasattr(value, "__next__") and not isinstance(value, (str, bytes)):
@@ -291,6 +296,10 @@ class AsyncFilesystem(_AsyncProxy):
 
 class AsyncWatchHandle(_AsyncProxy):
     """files.watch_dir's handle: await get_new_events() and stop()."""
+
+
+class AsyncSyncWatch(_AsyncProxy):
+    """sync_watch's handle: first, error, await stop()."""
 
 
 class AsyncVolume:

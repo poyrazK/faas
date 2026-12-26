@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // Gated reports whether a release needs approval before it takes more
@@ -129,13 +130,39 @@ func SelfApproval(d state.Deployment, approverAccountID string) bool {
 	return d.DeployedByUserID != "" && d.DeployedByUserID == approverAccountID
 }
 
-// waitingSince is when an in-flight canary entered its waiting stage.
+// StatusFromStore is Status, with the timeout of a release waiting in its
+// customer stage counted from the first recorded wait. That stage ends on its
+// requests, not on a timer, so approval is first asked for at an unknown time
+// after the stage started (ADR-20261224150000).
+func StatusFromStore(ctx context.Context, store any, policy *state.ReleaseApprovalPolicy, app state.App, d state.Deployment, decisions []state.ReleaseApproval, now time.Time) (api.ReleaseApprovalStatus, error) {
+	status := Status(policy, app, d, decisions, now)
+	if status.State != api.ReleaseApprovalStateWaiting || !d.InCanaryAudienceStage() || d.CanaryStep < WaitStep(*policy, d) {
+		return status, nil
+	}
+	holds, ok := optional.As[state.RolloutHoldStartReader](store)
+	if !ok {
+		return status, nil
+	}
+	since, held, err := holds.FirstRolloutHoldAt(ctx, d.ID, api.RolloutRuleHoldAwaitingApproval)
+	if err != nil || !held {
+		return status, err
+	}
+	expires := since.Add(time.Duration(policy.TimeoutMinutes) * time.Minute)
+	status.WaitingSince, status.ExpiresAt = since.UTC().Format(time.RFC3339), expires.UTC().Format(time.RFC3339)
+	if !now.Before(expires) {
+		status.State = api.ReleaseApprovalStateExpired
+	}
+	return status, nil
+}
+
+// waitingSince is when an in-flight canary entered its waiting stage. A
+// customer stage starts no wait by itself: see StatusFromStore.
 func waitingSince(policy state.ReleaseApprovalPolicy, d state.Deployment) (time.Time, bool) {
 	rollout := state.NormalizeRolloutState(d.RolloutState)
 	if d.CanaryTotalSteps < 2 || d.CanaryStepStartedAt == nil || (rollout != "pending" && rollout != "rolling_out") {
 		return time.Time{}, false
 	}
-	if d.CanaryStep < WaitStep(policy, d) {
+	if d.CanaryStep < WaitStep(policy, d) || d.InCanaryAudienceStage() {
 		return time.Time{}, false
 	}
 	return *d.CanaryStepStartedAt, true

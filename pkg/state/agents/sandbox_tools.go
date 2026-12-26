@@ -372,7 +372,7 @@ func (s *Store) SaveSandboxToolVersion(ctx context.Context, v SandboxToolVersion
 	}
 	n, err := s.q.SaveSandboxToolVersion(ctx, s.pool, sqlc.SaveSandboxToolVersionParams{NewState: v.State, NewStep: v.Step,
 		NewProgress: progress, ErrorCode: v.ErrorCode, ErrorMessage: toolErrorMessage(v.ErrorMessage),
-		DelaySeconds: int32(delay / time.Second), Release: release, VersionID: v.ID, Token: v.Lease}) //nolint:gosec // G115: seconds.
+		DelaySeconds: delay.Seconds(), Release: release, VersionID: v.ID, Token: v.Lease})
 	if err != nil {
 		return fmt.Errorf("save tool version: %w", err)
 	}

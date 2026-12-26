@@ -122,6 +122,19 @@ func (c *Config) AIGateway(getenv func(string) string) bool {
 	return c.AIGatewayEnabled
 }
 
+// AgentRuns resolves agent run serving (model calls and the capability
+// gateway's tools) from the TOML setting and the environment override.
+// control_plane_service sets the override on hosts whose schedd starts runs,
+// so turning runs on needs no edit to the operator-owned outboundd.toml.
+func (c *Config) AgentRuns(getenv func(string) string) bool {
+	if getenv != nil {
+		if value := strings.TrimSpace(getenv("FAAS_OUTBOUNDD_AGENT_RUNS")); value != "" {
+			return value == "1"
+		}
+	}
+	return c.AgentRunsEnabled
+}
+
 // AIIntegrationsWhileGatewayOff lists operator integrations that declare an
 // AI provider while the AI gateway kill switch is off. outboundd logs them at
 // startup instead of refusing to start (ADR-1700): the switch is a live

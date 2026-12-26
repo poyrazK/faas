@@ -23,6 +23,7 @@ type requestTimeseriesView struct {
 	SeriesScope        string               `json:"series_scope"`
 	Route              string               `json:"route,omitempty"`
 	Method             string               `json:"method,omitempty"`
+	StatusFilter       string               `json:"status_filter,omitempty"`
 	Status             string               `json:"status"`
 	Since              string               `json:"since"`
 	From               string               `json:"from"`
@@ -61,7 +62,7 @@ func analyticsTimeseriesGrid(n api.RequestAnalyticsTimeseriesResponse) (from, un
 }
 
 func projectRequestTimeseries(slug, appID string, n api.RequestAnalyticsTimeseriesResponse, limit int) (requestTimeseriesView, error) {
-	v := requestTimeseriesView{App: slug, AppID: appID, Scope: "app_wide", SeriesScope: "app_wide", Route: n.Route, Method: n.Method,
+	v := requestTimeseriesView{App: slug, AppID: appID, Scope: "app_wide", SeriesScope: "app_wide", Route: n.Route, Method: n.Method, StatusFilter: n.Status,
 		Status: "no_retained_requests", Since: n.Since, From: n.From, Until: n.Until, AsOf: n.AsOf, WindowClamped: n.WindowClamped, Bucket: n.Bucket,
 		Points: []analyticsPointView{}, NativePointCount: len(n.Points), PointsTruncated: len(n.Points) > limit, Order: "oldest_first",
 		SourceCompleteness: analyticsSourceCompleteness(n.TelemetryComplete), TelemetryGaps: n.TelemetryGaps, Freshness: "unknown", Basis: "retained_requests_weighted_by_collapse_count", ErrorBasis: "http_status_gte_400",

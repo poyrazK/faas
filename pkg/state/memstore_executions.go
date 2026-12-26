@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ func cloneExecution(row Execution) Execution {
 	}
 	row.ResultValidation = api.CloneExecutionResultValidation(row.ResultValidation)
 	row.Result = append([]byte(nil), row.Result...)
+	row.NetworkAllow = slices.Clone(row.NetworkAllow)
 	row.Artifacts = api.CloneExecutionArtifacts(row.Artifacts)
 	if row.RunsPrincipalID != nil {
 		value := *row.RunsPrincipalID
@@ -200,6 +202,7 @@ func (m *MemStore) createExecutionLocked(params CreateExecutionParams) (Executio
 		Runtime:            params.Request.Runtime,
 		Status:             api.ExecutionStatusQueued,
 		NetworkMode:        params.Request.Network.Mode,
+		NetworkAllow:       slices.Clone(params.Request.Network.Allow),
 		Limits:             params.Request.Limits,
 		SourceBytes:        params.SourceBytes,
 		InputBytes:         params.InputBytes,
@@ -431,6 +434,27 @@ func (m *MemStore) ExecutionQueueStats(_ context.Context, at time.Time) (Executi
 	return stats, nil
 }
 
+func executionClaimable(row Execution, at time.Time) bool {
+	return row.Status == api.ExecutionStatusQueued && row.CancelRequested == nil &&
+		!row.CreatedAt.After(at) && row.DeadlineAt.After(at)
+}
+
+// offerFreeExecutionsLocked mirrors ExecutionQueueAccounts: Free waits behind
+// every paid standard Run and holds at most ExecutionFreeLiveMax slots.
+func (m *MemStore) offerFreeExecutionsLocked(at time.Time) bool {
+	live := 0
+	for _, row := range m.executions {
+		free := m.accounts[row.AccountID].Plan == api.PlanFree
+		if !free && row.Limits.Class.Normalized() == api.ExecutionClassStandard && executionClaimable(row, at) {
+			return false
+		}
+		if free && (row.Status == api.ExecutionStatusRestoring || row.Status == api.ExecutionStatusRunning) {
+			live++
+		}
+	}
+	return live < api.ExecutionFreeLiveMax
+}
+
 func (m *MemStore) ListExecutionQueueAccounts(ctx context.Context, at time.Time, limit int) ([]ExecutionQueueAccount, error) {
 	return m.ListExecutionQueueAccountsAfter(ctx, at, "", limit)
 }
@@ -448,10 +472,11 @@ func (m *MemStore) ListExecutionQueueAccountsAfter(_ context.Context, at time.Ti
 	at = at.UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	offerFree := m.offerFreeExecutionsLocked(at)
 	byAccount := make(map[string]ExecutionQueueAccount)
 	for _, row := range m.executions {
-		if row.Status != api.ExecutionStatusQueued || row.CancelRequested != nil ||
-			row.CreatedAt.After(at) || !row.DeadlineAt.After(at) || row.AccountID <= afterAccountID {
+		if !executionClaimable(row, at) || row.AccountID <= afterAccountID ||
+			!offerFree && m.accounts[row.AccountID].Plan == api.PlanFree {
 			continue
 		}
 		entry := byAccount[row.AccountID]

@@ -368,7 +368,7 @@ func workspaceRerunInput(original agentstore.SandboxJob, req api.SandboxJobWorks
 		TemplateID: stored.TemplateID, TemplateBuild: stored.TemplateBuild, RerunOf: original.ID,
 		Definition: stored.Definition, RequestedRevision: stored.RequestedRevision,
 		WorkspaceSource: &req.SandboxJobWorkspaceSource,
-		PreviousOutputs: stored.PreviousOutputs,
+		PreviousOutputs: stored.PreviousOutputs, Matrix: stored.Matrix,
 	}
 	if original.Progress.TimeoutSeconds > 0 {
 		input.TimeoutSeconds = original.Progress.TimeoutSeconds

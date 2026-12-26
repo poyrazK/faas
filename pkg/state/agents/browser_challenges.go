@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -66,7 +67,7 @@ func (s *Store) RecordSandboxBrowserChallenge(ctx context.Context, sandboxID, to
 // RecordSandboxDesktopHelp records that a desktop session's agent asked a
 // person for help (ADR-20261124075005 amendment 27 §1), under the session's
 // lease. It reports false when the session already asked within interval,
-// or its lease is gone.
+// unless a hosted run is acting on it, or its lease is gone.
 func (s *Store) RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error) {
 	n, err := s.q.RecordSandboxDesktopHelp(ctx, s.pool, sqlc.RecordSandboxDesktopHelpParams{PageOrigin: pageOrigin, Reason: reason,
 		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
@@ -83,7 +84,8 @@ func (s *Store) RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, 
 // captcha.
 func (s *Store) RecordSandboxBrowserHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error) {
 	n, err := s.q.RecordSandboxBrowserHelp(ctx, s.pool, sqlc.RecordSandboxBrowserHelpParams{PageOrigin: pageOrigin, Reason: reason,
-		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
+		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second),
+		RunAlertSec: int32(api.SandboxBrowserRunCaptchaAlertSec)})
 	if err != nil {
 		return false, fmt.Errorf("record sandbox browser help: %w", err)
 	}

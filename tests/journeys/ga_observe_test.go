@@ -79,7 +79,10 @@ func TestTailAnalyticsAndMetrics(t *testing.T) {
 // request analytics for that status: the count must be exact (a lost or
 // doubled telemetry row fails it) and the latency percentiles must fall
 // between the app's delay and what the client measured end to end (a
-// quantization floor or an overcounted time fails it). Row 121.
+// quantization floor or an overcounted time fails it). A few 410s and 501s
+// then check the other views of the same traffic: the status filter, status
+// classes, the series, the previous-period comparison, and that a quiet
+// window reads complete. Row 121.
 func TestRequestAnalyticsCountsExactly(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -88,16 +91,24 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 		n       = 30
 		delayMS = 200
 		status  = "203"
+		gone    = 7 // requests that answer 410
+		failed  = 4 // requests that answer 501
 	)
 	s := newStory(t)
 
 	var slowestMS int
+	// The traffic falls in [first, first+span), whole minutes.
+	var first time.Time
+	var span time.Duration
 	s.step("traffic", func(t *testing.T) {
 		// Wake the app first so a cold start is not inside the counted
 		// requests' latency; the warm-up answers 200, not 203.
 		if r := get(base + "/"); r.status != http.StatusOK {
 			t.Fatalf("warm-up GET /: %s", r)
 		}
+		// Analytics cover the app from its first request, so a window that
+		// starts in this minute is covered.
+		first = time.Now().UTC().Truncate(time.Minute)
 		for i := range n {
 			start := time.Now()
 			r := get(fmt.Sprintf("%s/slow?ms=%d&code=%s", base, delayMS, status))
@@ -106,6 +117,14 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 			}
 			slowestMS = max(slowestMS, int(time.Since(start).Milliseconds()))
 		}
+		for code, count := range map[int]int{http.StatusGone: gone, http.StatusNotImplemented: failed} {
+			for i := range count {
+				if r := get(fmt.Sprintf("%s/slow?code=%d", base, code)); r.status != code {
+					t.Fatalf("request %d: GET /slow answering %d: %s", i+1, code, r)
+				}
+			}
+		}
+		span = time.Now().UTC().Truncate(time.Minute).Sub(first) + 2*time.Minute
 	})
 	s.check("exact_count", func(t *testing.T) {
 		var group map[string]any
@@ -141,6 +160,85 @@ func TestRequestAnalyticsCountsExactly(t *testing.T) {
 		}
 		t.Logf("analytics: %s (slowest at the client %d ms)", compact(group), slowestMS)
 	})
+	s.check("status_filter", func(t *testing.T) {
+		for _, tc := range []struct {
+			filter       string
+			want, errors int
+		}{{status, n, 0}, {"410", gone, gone}, {"501", failed, failed}, {"5xx", failed, failed}} {
+			eventually(t, "analytics filtered by "+tc.filter, 3*time.Minute, 10*time.Second, func() (bool, string) {
+				doc := analyticsDoc(t, tg, slug, "--since", "1h", "--status", tc.filter)
+				got, errs := int(num(doc, "requests")), int(num(doc, "error_requests"))
+				if str(doc, "status") != tc.filter || got > tc.want {
+					t.Fatalf("--status %s answers status %q with %d requests; the journey sent %d", tc.filter, str(doc, "status"), got, tc.want)
+				}
+				return got == tc.want && errs == tc.errors, fmt.Sprintf("requests=%d errors=%d, want %d and %d", got, errs, tc.want, tc.errors)
+			})
+		}
+	})
+	s.check("status_classes", func(t *testing.T) {
+		doc := analyticsDoc(t, tg, slug, "--since", "1h", "--by", "status_class")
+		classes := map[string]int{}
+		groups, _ := field(doc, "groups").([]any)
+		for _, g := range groups {
+			classes[str(g, "value")] = int(num(g, "requests"))
+		}
+		// The warm-up is a 2xx, and a scanner can add a 404; nothing else
+		// makes this app answer a 5xx.
+		if classes["2xx"] <= n || classes["4xx"] < gone || classes["5xx"] != failed {
+			t.Fatalf("status classes %v; the journey sent more than %d 2xx, at least %d 4xx and %d 5xx", classes, n, gone, failed)
+		}
+	})
+	s.check("series", func(t *testing.T) {
+		doc := analyticsDoc(t, tg, slug, "--series", "--since", "1h", "--status", status)
+		if got := str(doc, "bucket"); got != "5m" {
+			t.Fatalf("a one hour series has %q buckets, want 5m", got)
+		}
+		total := 0
+		points, _ := field(doc, "points").([]any)
+		for _, p := range points {
+			total += int(num(p, "requests"))
+		}
+		if total != n {
+			t.Fatalf("the series adds up to %d requests answering %s over %d buckets; the journey sent %d", total, status, len(points), n)
+		}
+	})
+	// The window right after the traffic is quiet, and its previous period
+	// holds all of it.
+	s.check("previous_period_and_completeness", func(t *testing.T) {
+		from, until := first.Add(span), first.Add(2*span)
+		if wait := time.Until(until.Add(5 * time.Second)); wait > 0 {
+			time.Sleep(wait)
+		}
+		eventually(t, "a quiet window that reads complete", 6*time.Minute, 15*time.Second, func() (bool, string) {
+			doc := analyticsDoc(t, tg, slug, "--since", from.Format(time.RFC3339), "--until", until.Format(time.RFC3339), "--status", status, "--compare")
+			if got := int(num(doc, "requests")); got != 0 {
+				t.Fatalf("the quiet window counts %d requests answering %s", got, status)
+			}
+			if got := int(num(doc, "previous.requests")); got != n {
+				t.Fatalf("the previous period counts %d requests answering %s; the journey sent %d: %s (omitted %s)",
+					got, status, n, compact(field(doc, "previous")), compact(field(doc, "omitted")))
+			}
+			complete, known := field(doc, "telemetry_complete").(bool)
+			return known && complete, fmt.Sprintf("complete=%v known=%v reasons=%s", complete, known, compact(field(doc, "telemetry_gaps")))
+		})
+	})
+}
+
+// analyticsDoc reads `gregale metric requests` for an app. It skips the check
+// on a target whose CLI or API predates an option (#9262).
+func analyticsDoc(t *testing.T, tg *target, slug string, args ...string) map[string]any {
+	t.Helper()
+	res := tg.run(t, time.Minute, append([]string{"metric", "requests", slug}, args...)...)
+	if res.exit != 0 {
+		msg := res.problem() + string(res.stdout)
+		for _, old := range []string{"not defined: -series", "--by must be one of", "group_by must be one of"} {
+			if strings.Contains(msg, old) {
+				t.Skipf("this release has no `metric requests %s`", strings.Join(args, " "))
+			}
+		}
+		t.Fatalf("metric requests %s: %s", strings.Join(args, " "), tg.redact(msg))
+	}
+	return object(t, res.stdout)
 }
 
 // statusAnalytics reads an app's request analytics for the last hour

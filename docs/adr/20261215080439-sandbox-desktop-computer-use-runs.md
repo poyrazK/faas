@@ -493,3 +493,17 @@ the chain, so that turn ran as three actions instead of one.
    kind, and with it the whole action, so agentd's
    `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS` is off by default and goes on
    after every agent-run node has the release.
+
+## Amendment 6 (2026-12-24): a run notifies each time it asks
+
+1. **Each request notifies.** While a run is `acting`, `desktop_request_help`
+   notifies the account holder every time. Amendment 27 §1.3's limit of one
+   notification per `SandboxBrowserChallengeNotifyIntervalSec` left a run's
+   second request within 15 minutes waiting for a person nobody had told. A
+   run cannot flood them: it parks until the desktop is handed back, and its
+   turns are capped. The limit stays for an agent that drives the desktop
+   itself. agentd records the request before it finishes the action, so the
+   run cannot park first and fall under the limit.
+2. **A request can open a turn.** A turn whose only call is `request_help`
+   parks with an empty result list. It was stored as JSON `null`, which the
+   column refuses, so the run never reached `waiting_for_person`.

@@ -321,6 +321,18 @@ Split routes by weight, latency or cost, evaluate a new model with a judge,
 canary it, and gate releases on AI cost and errors. See
 [Model canaries, evaluations and replay](ai-gateway-model-canaries.md).
 
+### Compare models and promote the better one
+
+Compare two models on your own examples, then send a measured share of real
+tasks to the new one and promote it on quality, time and cost. See
+[Compare AI models and promote the better one](ai-gateway-evaluation.md).
+
+### Credentials and checks for CI
+
+Give a laptop or CI job an expiring credential with its own budget, and pin the
+test file your team approved. See
+[AI credentials and checks for CI](ai-gateway-ci.md).
+
 ### Replay a call on other models
 
 Resend one captured call to up to five other models and compare status,
@@ -404,7 +416,20 @@ days, the request log, traces and batches 7 days, captured content and replays
 
 ## Plans
 
-The AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
+**Free** includes the gateway for one agent, as it becomes available to your
+account: one Claude integration on your own Anthropic key, called by your app
+at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. Cost
+and token limits, usage, traces and budget alerts work as on paid plans.
+Content guardrails that run inside the gateway work too. Other providers,
+routes, prompts, content capture, moderation checks, access tokens and
+evaluations need a paid plan. See
+[Put an agent on your website](deploy-ai-agent.md#put-an-agent-on-your-website).
+If you move down to Free with several AI integrations, only the oldest one
+keeps working. If it has a moderation check that blocks on error, its calls
+stay blocked until you turn the check off with
+`gregale ai content-policy <integration-id> --moderation off`.
+
+The whole AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
 outbound request policy (rate, burst and concurrency per integration) applies
 to AI calls too, and each account may make at most 40 (Hobby), 200 (Pro) or
 1,000 (Scale) AI calls per second across all its integrations, with bursts

@@ -250,6 +250,8 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/prepare-deactivation":               authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/prepare-rollback":                   authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/rollback":                           authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/start":                               authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/release-sets/start":                              authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/staging":                            authz.OrgActionDeployProject,
 	"DELETE /v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}":                  authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs":                  authz.OrgActionDeployProject,

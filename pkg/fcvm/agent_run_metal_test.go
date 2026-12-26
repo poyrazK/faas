@@ -252,6 +252,22 @@ echo "now=$(date +%s)"`
 		}
 	})
 
+	// adr: 20261027090010 amendment 2
+	t.Run("partial outputs and the deadline", func(t *testing.T) {
+		req := request(5, `echo "{\"deadline\":$GREGALE_RUN_DEADLINE,\"now\":$(date +%s)}" > /work/output/result.json
+echo half > /work/output/notes.md; sleep 600`)
+		req.PartialOutputs, req.Env[api.AgentRunTimeoutEnv] = true, "5"
+		result, _ := run(t, "agent-run-partial", 1024, req, nil)
+		var told struct{ Deadline, Now int64 }
+		if err := json.Unmarshal(result.Result, &told); err != nil || result.Status != agentrunproto.StatusTimedOut ||
+			len(result.Files) != 1 || string(result.Files[0].Content) != "half\n" {
+			t.Fatalf("result %+v %v", result, err)
+		}
+		if left := told.Deadline - told.Now; left < 3 || left > 5 {
+			t.Fatalf("told %d s are left of 5", left)
+		}
+	})
+
 	t.Run("times out", func(t *testing.T) {
 		result, took := run(t, "agent-run-timeout", 1024, request(3, `trap '' TERM; sleep 600`), nil)
 		if result.Status != agentrunproto.StatusTimedOut {

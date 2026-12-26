@@ -469,7 +469,8 @@ type InsertAnalyticsEventsFromParams struct {
 }
 
 // InsertAnalyticsEvents with the events' source. The arrays are parallel; an
-// empty subject hash is no subject.
+// empty subject hash is no subject, and a NULL customer an anonymous
+// visitor (ADR-20261220100138 §3).
 func (q *Queries) InsertAnalyticsEventsFrom(ctx context.Context, db DBTX, arg InsertAnalyticsEventsFromParams) error {
 	_, err := db.Exec(ctx, insertAnalyticsEventsFrom,
 		arg.AccountID,

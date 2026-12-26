@@ -223,3 +223,36 @@ func TestExecutionBundleRefusesSymlink(t *testing.T) {
 		t.Fatalf("executionBundle error = %v", err)
 	}
 }
+
+// adr: 20261224160000 — each --allow-host is one name of an allowlist; a bad
+// name never leaves the machine.
+func TestCmdRunAllowHost(t *testing.T) {
+	var network map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Network map[string]any `json:"network"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		network = body.Network
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"01234567-89ab-4cde-8012-3456789abcde","status":"queued","runtime":"node24","limits":{"timeout_ms":5000,"memory_mb":128,"cpu_millicores":250,"ephemeral_disk_mb":64,"max_output_bytes":262144,"pids_max":64},"output_truncated":false,"created_at":"2026-01-01T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	_, _, restore := main.SwapIO(t)
+	defer restore()
+	base := []string{"--runtime", "node24", "--source", "console.log(1)"}
+	if got := main.CmdRun(append(base, "--allow-host", "pypi.org", "--allow-host", "api.example.com")); got != 0 {
+		t.Fatalf("exit = %d", got)
+	}
+	if allow, _ := json.Marshal(network["allow"]); network["mode"] != "allowlist" || string(allow) != `["api.example.com","pypi.org"]` {
+		t.Fatalf("network = %#v", network)
+	}
+	network = nil
+	if got := main.CmdRun(append(base, "--allow-host", "https://example.com/")); got == 0 || network != nil {
+		t.Fatalf("a URL was sent as a host: exit %d, network %#v", got, network)
+	}
+}

@@ -71,7 +71,11 @@ type ProjectEnvironmentWorkloadSettings struct {
 
 // WorkloadSettingsFromApp materializes effective values so future source edits
 // cannot change the configuration of a cloned environment.
+//
+// SandboxCallerEnvironments stays on App: it names the environments that take
+// sandbox calls, so it is one list for the whole app.
 func WorkloadSettingsFromApp(app App) (ProjectEnvironmentWorkloadSettings, error) {
+	app.Manifest.SandboxCallerEnvironments = nil
 	return cloneWorkloadSettings(ProjectEnvironmentWorkloadSettings{
 		Visibility:              app.Visibility,
 		Type:                    app.Type,
@@ -153,6 +157,7 @@ func (settings ProjectEnvironmentWorkloadSettings) ApplyTo(app App) (App, error)
 	app.RequireSigned = copy.RequireSigned
 	app.SecurityPolicy = copy.SecurityPolicy
 	app.StartCommand = copy.StartCommand
+	copy.Manifest.SandboxCallerEnvironments = app.Manifest.SandboxCallerEnvironments
 	app.Manifest = copy.Manifest
 	app.ScalingPolicy = copy.ScalingPolicy
 	app.RetryPolicyJSON = copy.RetryPolicyJSON
@@ -351,10 +356,13 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	"EvictionPriority":          WorkloadFieldCopy,
 	"SandboxTemplate":           WorkloadFieldIdentity,
 	"ManagedCache":              WorkloadFieldIdentity,
+	"ManagedKind":               WorkloadFieldIdentity,
 	"RouteOfAppID":              WorkloadFieldIdentity,
 	"PreviewOfSlug":             WorkloadFieldIdentity,
 	"PreviewPrNumber":           WorkloadFieldIdentity,
+	"PreviewPrivate":            WorkloadFieldIdentity,
 	"PreviewPrState":            WorkloadFieldOperational,
+	"PreviewCloseRevision":      WorkloadFieldOperational,
 	"PreviewExpiresAt":          WorkloadFieldOperational,
 	"PreviewDestroyCommentedAt": WorkloadFieldOperational,
 	"CORSDefaultEnabled":        WorkloadFieldCopy,
@@ -368,6 +376,8 @@ var workloadAppFieldPolicies = map[string]WorkloadFieldPolicy{
 	// A create-request flag for joining ProjectID (#7860); never persisted,
 	// so a clone has nothing to copy.
 	"AddToProject": WorkloadFieldIdentity,
+	// The same for a create that may join a managed project.
+	"allowManagedProject": WorkloadFieldIdentity,
 
 	// API sandbox markers (#8128) say what this app is (a shareable sandbox
 	// or one of its runs); an environment clone is never a sandbox.

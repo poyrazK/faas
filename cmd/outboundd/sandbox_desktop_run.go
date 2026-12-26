@@ -41,7 +41,8 @@ func (s sandboxDesktopRunStore) ClaimSandboxDesktopRun(ctx context.Context) (out
 		return outbound.SandboxDesktopRunJob{}, false, fmt.Errorf("read run %s's steps: %w", c.ID, err)
 	}
 	job := outbound.SandboxDesktopRunJob{ID: c.ID, SessionID: c.SessionID, AccountID: c.AccountID, Goal: c.Goal,
-		IntegrationID: c.IntegrationID, Model: c.Model, Schema: c.Schema, MaxSteps: c.MaxSteps, Claim: c}
+		IntegrationID: c.IntegrationID, Model: c.Model, Schema: c.Schema, MaxSteps: c.MaxSteps,
+		View: c.View, Confirm: c.Confirm, StartURL: c.StartURL, Claim: c}
 	for _, t := range c.TypedCredentials {
 		job.Typed = append(job.Typed, desktoprun.TypedCredential{Name: t.Name, Hosts: t.Hosts, TOTP: t.TOTP})
 	}

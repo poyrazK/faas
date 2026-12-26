@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|pull|adopt> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|oauth client list|oauth client create|oauth client delete|connection list|connection get|connection start|connection revoke|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|offer …|allowance …|remote …|approval …|mcp generate|validate|dev|test|tests|replay|capture|rollout get|rollout promote|rollout rollback|pull|adopt> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -47,6 +47,8 @@ func cmdAgents(args []string) int {
 	switch args[0] {
 	case "listings":
 		return cmdAgentListings(args[1:])
+	case "offers":
+		return cmdAgentOffers(args[1:])
 	case "allowances":
 		return cmdAgentAllowances(args[1:])
 	case "remotes":
@@ -67,6 +69,12 @@ func cmdAgents(args []string) int {
 		return cmdAgentTest(args[1:])
 	case "tests":
 		return cmdAgentTests(args[1:])
+	case "replay":
+		return cmdAgentReplay(args[1:])
+	case "capture":
+		return cmdAgentCapture(args[1:])
+	case "rollout":
+		return cmdAgentRollout(args[1:])
 	case "pull":
 		return cmdAgentPull(args[1:])
 	case "adopt":
@@ -127,6 +135,18 @@ func printAgentRunApprovals(items []api.AgentRunApproval) {
 			terminalSafe(terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth)))
 	}
 	_ = tw.Flush()
+	// Whoever approves has to see what the table's column cut or cleaned.
+	for _, a := range items {
+		if a.State != api.AgentRunApprovalPending {
+			continue
+		}
+		if terminalSafeLine(a.ArgumentsSummary, agentRunArgumentsWidth) != a.ArgumentsSummary {
+			_, _ = fmt.Fprintf(osStdout, "\nArguments of %s:\n  %s\n", terminalSafe(a.ID), terminalSafe(a.ArgumentsSummary))
+		}
+		if a.ArgumentsIncomplete {
+			_, _ = fmt.Fprintf(osStdout, "\nWarning: %s sends more than its arguments show: they are too long or hold bytes that cannot be shown. Deny it unless you know what the rest is.\n", terminalSafe(a.ID))
+		}
+	}
 }
 
 // cmdAgentRunDecide approves or denies one pending approval of a run.

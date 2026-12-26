@@ -167,7 +167,11 @@ echo "now=$(date +%s)"`)
 	if _, err := fmt.Sscan(strings.TrimSpace(nowLine), &now); err != nil || time.Since(time.Unix(now, 0)).Abs() > 10*time.Second {
 		t.Fatalf("clock %q not stepped after the resume", nowLine)
 	}
-	if out, _ := rootExec(t, m, instance, sandboxID, "ip -4 -o addr show eth0; ping -c 2 -W 1 "+netns.GuestGateway+" >/dev/null 2>&1 && echo answered"); !strings.Contains(out, netns.GuestIP+"/") || !strings.Contains(out, "answered") {
+	// The gateway must answer ARP again after the restore. The published agent
+	// base's ping gets no answer, restored or not.
+	if out, _ := rootExec(t, m, instance, sandboxID, fmt.Sprintf(`ip -4 -o addr show eth0; ip neigh flush dev eth0
+python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("%[1]s", 9))'
+for i in 1 2 3 4 5 6 7 8 9 10; do ip neigh show %[1]s dev eth0 | grep -q lladdr && echo answered && break; sleep 0.2; done`, netns.GuestGateway)); !strings.Contains(out, netns.GuestIP+"/") || !strings.Contains(out, "answered") {
 		t.Fatalf("no network after the resume:\n%s", out)
 	}
 	if os.Getenv("FAAS_TEST_SANDBOX_BENCH") == "1" {

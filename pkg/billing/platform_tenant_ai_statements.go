@@ -99,15 +99,16 @@ func AddTenantAIStatementLines(in *state.PlatformTenantStatementInput, delta []s
 	return true, nil
 }
 
-// WithoutTenantAILines drops AI lines from earlier revisions, for the
-// request pricing that diffs against their lines: AI lines are billed
-// from AI coverage alone and never re-priced.
+// WithoutTenantAILines drops AI and agent lines from earlier revisions, for
+// the request pricing that diffs against their lines: AI lines are billed
+// from AI coverage and agent lines from run charges, and neither is ever
+// re-priced.
 func WithoutTenantAILines(statements []state.PlatformTenantStatement) []state.PlatformTenantStatement {
 	out := make([]state.PlatformTenantStatement, 0, len(statements))
 	for _, statement := range statements {
 		lines := make([]state.PlatformTenantStatementLine, 0, len(statement.Lines))
 		for _, line := range statement.Lines {
-			if line.AIIntegrationID == "" {
+			if line.AIIntegrationID == "" && !line.AgentLine() {
 				lines = append(lines, line)
 			}
 		}

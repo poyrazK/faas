@@ -16,25 +16,37 @@ import (
 )
 
 const aiEvaluateUsage = "usage: gregale ai evaluate <route-id> --position <2-5> --judge <integration-id> --judge-model <model> " +
-	"[--sample <1-50>] [--max-loss-rate <0-100>] [--canary-percent <1-50>] [--no-wait] [--timeout 30m] | " +
-	"gregale ai evaluate list <route-id> | gregale ai evaluate show <evaluation-id>"
+	"[--sample <1-200>] [--max-loss-rate <0-100>] [--canary-percent <1-50> | --every <6h-168h>] [--no-wait] [--timeout 30m] | " +
+	"gregale ai evaluate list <route-id> | gregale ai evaluate show <evaluation-id> | " +
+	"gregale ai evaluate schedules <route-id> | gregale ai evaluate unschedule <route-id> --position <2-5>"
 
 // cmdAIEvaluate records an evaluation and, unless --no-wait, waits for it.
 func cmdAIEvaluate(args []string) int {
 	if len(args) > 0 && (args[0] == "list" || args[0] == "show") {
 		return cmdAIEvaluateRead(args[0], args[1:])
 	}
+	if len(args) > 0 && (args[0] == "schedules" || args[0] == "unschedule") {
+		return cmdAIEvaluateSchedules(args[0], args[1:])
+	}
 	fs := newFlagSet("ai evaluate", flag.ContinueOnError)
 	position := fs.Int("position", 0, "the route target (2 to 5) to evaluate")
 	judge := fs.String("judge", "", "the AI integration whose model judges the answers")
 	judgeModel := fs.String("judge-model", "", "the judge model")
-	sample := fs.Int("sample", api.OutboundAIEvaluationSampleDefault, "captured calls to replay, 1 to 50")
+	sample := fs.Int("sample", api.OutboundAIEvaluationSampleDefault, "captured calls to replay, 1 to 200")
 	maxLossRate := fs.Int("max-loss-rate", api.OutboundAIEvaluationMaxLossRateDefault, "pass when losses and errors are at most this percent of the sample")
 	canaryPercent := fs.Int("canary-percent", 0, "start a canary with this share of calls when the evaluation passes (0: none)")
+	every := fs.Duration("every", 0, "repeat the evaluation this often on newly captured calls, 6h to 168h")
 	noWait := fs.Bool("no-wait", false, "print the evaluation without waiting for its verdict")
 	timeout := fs.Duration("timeout", 30*time.Minute, "how long to wait for the verdict")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 {
 		return printErr("Invalid ai evaluate arguments", errors.New(aiEvaluateUsage))
+	}
+	if *every != 0 {
+		if *canaryPercent != 0 || *noWait {
+			return printErr("Invalid ai evaluate arguments", errors.New("--every does not go with --canary-percent or --no-wait"))
+		}
+		return scheduleAIEvaluation(fs.Arg(0), *position, *every, api.PutOutboundAIEvaluationScheduleRequest{
+			JudgeIntegrationID: *judge, JudgeModel: *judgeModel, SampleSize: sample, MaxLossRate: maxLossRate})
 	}
 	req := api.CreateOutboundAIEvaluationRequest{Target: *position, JudgeIntegrationID: *judge, JudgeModel: *judgeModel,
 		SampleSize: sample, MaxLossRate: maxLossRate}

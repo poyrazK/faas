@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import socket
@@ -14,6 +15,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
@@ -72,6 +74,7 @@ class FakeGregale:
         self.controls: List[str] = []
         # ADR-20261209094558 amendment 1: resume bodies and agentd's refusal.
         self.resume_bodies: List[Dict[str, Any]] = []
+        self.pause_bodies: List[Dict[str, Any]] = []
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
@@ -85,6 +88,7 @@ class FakeGregale:
         self.ports: List[Dict[str, Any]] = []
         self.tcp_answer: Optional[str] = None
         self.keep_tcp = False  # an apid of the previous release answers the address even to tcp=False
+        self.ignore_allowlist = False
         self.background: Dict[str, Dict[str, Any]] = {}
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
@@ -147,6 +151,8 @@ class FakeGregale:
                     self.fork_req = json.loads(text)
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
+                if op == "/pause":
+                    self.pause_bodies.append(json.loads(text) if text else {})
                 if op == "/resume":
                     req = json.loads(text) if text else {}
                     self.resume_bodies.append(req)
@@ -201,6 +207,8 @@ class FakeGregale:
                 if tcp:
                     view["tcp_public_port"] = int(tcp.rsplit(":", 1)[1])
                     view["tcp_address"] = tcp
+                if req.get("allowed_ips") and not self.ignore_allowlist:
+                    view["allowed_ips"] = req["allowed_ips"]
                 return js(201, view)
             if method == "GET" and path == f"{base}/ports":
                 return js(200, {"items": [
@@ -774,6 +782,22 @@ class ShimTest(unittest.TestCase):
             sbx.commands.run("true")
         self.assertEqual(self.fake.deleted, 1)
 
+    # adr: 20261224140700 — allowed_ips is sent only when set, and a control
+    # plane that ignores it is an error.
+    def test_ip_allowlists_on_ports(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        sbx.expose_port(3000, allowed_ips=["203.0.113.0/24"])
+        sbx.expose_port(3000)
+        sbx.expose_port(3000, allowed_ips=[])
+        self.assertEqual(self.fake.ports, [
+            {"port": 3000, "visibility": "private", "allowed_ips": ["203.0.113.0/24"]},
+            {"port": 3000, "visibility": "private"},
+            {"port": 3000, "visibility": "private", "allowed_ips": []},
+        ])
+        self.fake.ignore_allowlist = True
+        with self.assertRaisesRegex(SandboxException, "did not restrict"):
+            sbx.expose_port(3000, allowed_ips=["203.0.113.7"])
+
     # adr: 20261027090013 item 17 — tcp on expose_port is sent only when
     # set: left out, the server keeps the port's public TCP port.
     def test_public_tcp_ports(self) -> None:
@@ -814,6 +838,19 @@ class ShimTest(unittest.TestCase):
 
     # adr: 20261027090013 step 12 — a terminal is a background command on a
     # pty, driven through its input; background commands take stdin.
+    def test_a_filesystem_pause_sends_its_mode(self) -> None:
+        sbx = Sandbox.create(kind="persistent", **self.opts)
+        self.assertTrue(sbx.pause(mode="filesystem"))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(Sandbox.pause(ID, keep_memory=False, **self.opts))
+        Sandbox.connect(ID, **self.opts)
+        self.assertTrue(sbx.beta_pause())
+        self.assertEqual(self.fake.pause_bodies, [{"mode": "filesystem"}, {"mode": "filesystem"}, {}])
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="full", keep_memory=True)
+        with self.assertRaises(InvalidArgumentException):
+            sbx.pause(mode="disk")
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None
@@ -978,6 +1015,121 @@ class ShimTest(unittest.TestCase):
         ])
         with self.assertRaises(NotFoundException):
             sbx.commands.send_stdin(42, "x")
+
+    # A poll reads whatever the command has written, so it can end inside a character.
+    def test_background_output_keeps_characters_that_two_polls_cut(self) -> None:
+        text = "é🎉\n".encode()
+        polls = [text[:1], text[1:4], text[4:], b""]
+        offset = 0
+        inner = self.opts["transport"]
+
+        def cut(method: str, url: str, *args: Any) -> Any:
+            nonlocal offset
+            if method != "GET" or not urlsplit(url).path.endswith("/exec/c1"):
+                return inner(method, url, *args)
+            chunk = polls.pop(0)
+            offset += len(chunk)
+            data = base64.b64encode(chunk).decode()
+            return js(200, {"handle": "c1", "running": len(polls) > 1, "exit_code": 0, "stdout": data, "stderr": data,
+                            "stdout_offset": offset, "stderr_offset": offset, "skipped_output": not polls})
+
+        sbx = Sandbox.create(**{**self.opts, "transport": cut})
+        cmd = sbx.commands.run("worker", background=True)
+        seen: List[str] = []
+        self.assertFalse(cmd.truncated)
+        result = cmd.wait(on_stdout=seen.append)
+        self.assertEqual((result.stdout, result.stderr, result.truncated), ("é🎉\n", "é🎉\n", True))
+        self.assertEqual(seen, ["é", "🎉\n"])
+
+    def test_dropped_polls_are_asked_again_and_a_refusal_is_not(self) -> None:
+        inner = self.opts["transport"]
+        asked: List[str] = []
+
+        def flaky(method: str, url: str, *args: Any) -> Any:
+            if method != "GET" or "/exec/" not in urlsplit(url).path:
+                return inner(method, url, *args)
+            asked.append(url)
+            step = steps.pop(0) if steps else {}
+            if isinstance(step, Exception):
+                raise step
+            if isinstance(step, int):
+                return js(step, {"code": "x", "detail": "no"})
+            at = 3
+            return js(200, {"handle": "c1", "running": bool(steps), "exit_code": 0, "stdout_offset": at, "stderr_offset": 0, **step})
+
+        out = {"stdout": base64.b64encode(b"abc").decode()}
+        sbx = Sandbox.create(**{**self.opts, "transport": flaky})
+        with mock.patch("gregale_sandbox_e2b.commands.RETRY_S", 0), mock.patch("gregale_sandbox_e2b.commands.POLL_S", 0):
+            steps: List[Any] = [ConnectionResetError(), 502, out, http.client.IncompleteRead(b""), TimeoutError(), {}]
+            self.assertEqual(sbx.commands.run("worker", background=True).wait().stdout, "abc")
+            for refusal, tries in ((409, 1), (404, 1), (502, 6)):
+                asked.clear()
+                steps = [refusal] * 6
+                with self.assertRaises(SandboxException):
+                    sbx.commands.run("worker", background=True).wait()
+                self.assertEqual(len(asked), tries, refusal)
+
+    def test_a_background_start_whose_answer_was_lost_is_repeated_with_its_key(self) -> None:
+        inner = self.opts["transport"]
+        bodies: List[Any] = []
+
+        def lossy(method: str, url: str, headers: Any, body: Any, timeout: Any) -> Any:
+            res = inner(method, url, headers, body, timeout)
+            if method == "POST" and urlsplit(url).path.endswith("/exec"):
+                bodies.append(json.loads(body))
+                if len(bodies) in (1, 4):
+                    raise ConnectionResetError()
+            return res
+
+        sbx = Sandbox.create(**{**self.opts, "transport": lossy})
+        with mock.patch("gregale_sandbox_e2b.commands.RETRY_S", 0):
+            sbx.commands.run("worker", background=True)
+            sbx.commands.run("worker", background=True)
+            self.assertEqual(bodies[0], bodies[1])
+            self.assertNotEqual(bodies[1]["idempotency_key"], bodies[2]["idempotency_key"])
+            # A foreground command may have run, so it is never repeated.
+            with self.assertRaises(ConnectionResetError):
+                sbx.commands.run("once")
+        self.assertEqual(len(bodies), 4)
+        self.assertNotIn("idempotency_key", bodies[3])
+
+    def test_lost_stdout_is_told_apart_from_lost_stderr(self) -> None:
+        inner = self.opts["transport"]
+        for stream, want in (("stdout", True), ("stderr", False)):
+
+            def lossy(method: str, url: str, *args: Any) -> Any:
+                if method != "GET" or "/exec/" not in urlsplit(url).path:
+                    return inner(method, url, *args)
+                at = {"stdout_offset": 0, "stderr_offset": 0, f"{stream}_offset": 10}
+                return js(200, {"handle": "c1", "running": False, "exit_code": 0, "skipped_output": True, stream: base64.b64encode(b"tail").decode(), **at})
+
+            cmd = Sandbox.create(**{**self.opts, "transport": lossy}).commands.run("worker", background=True)
+            next(iter(cmd))
+            self.assertEqual((cmd.truncated, cmd.stdout_truncated), (True, want))
+
+    def test_a_background_command_that_was_stopped_is_not_a_success(self) -> None:
+        inner = self.opts["transport"]
+        for end, code, error in (({"signal": 9}, 137, None), ({"exit_code": -1, "signal": 9, "timed_out": True}, -1, "the command timed out")):
+
+            def stopped(method: str, url: str, *args: Any) -> Any:
+                if method != "GET" or "/exec/" not in urlsplit(url).path:
+                    return inner(method, url, *args)
+                return js(200, {"handle": "c1", "running": False, "stdout_offset": 0, "stderr_offset": 0, **end})
+
+            sbx = Sandbox.create(**{**self.opts, "transport": stopped})
+            with self.assertRaises(CommandExitException) as raised:
+                sbx.commands.run("worker", background=True).wait()
+            self.assertEqual((raised.exception.exit_code, raised.exception.error), (code, error))
+
+    def test_an_image_domain_rules_and_an_argument_list_pass_through(self) -> None:
+        sbx = Sandbox.create(**self.opts, image="ghcr.io/acme/task:1", allow=["pypi.org"], deny=["evil.test"])
+        self.assertEqual(self.fake.created, {"image": "ghcr.io/acme/task:1", "network": {"mode": "web", "allow": ["pypi.org"], "deny": ["evil.test"]}})
+        sbx.commands.run(["printenv", "PATH"])
+        self.assertEqual(self.fake.execs[-1]["cmd"], ["printenv", "PATH"])
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("mine", **self.opts, image="x")
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create(**self.opts, network="none", allow=["pypi.org"])
 
     # adr: 20261122132055 §3 — a background command may ask for SIGUSR2 in forks.
     def test_background_commands_may_ask_to_reseed_in_forks(self) -> None:

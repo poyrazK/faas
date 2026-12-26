@@ -1235,11 +1235,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812: apid relays the test sends it cannot open here;
 	// meterd holds the alerting key.
 	go runAlertTestSends(ctx, evaluator, log)
+	go agentRunChargeLoop(ctx, store, log)
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
 	startAgentPauseNotifications(ctx, store, mailer, ops.Registry(), log)
+	startAgentScheduleNotifications(ctx, store, mailer, release, ops.Registry(), log)
 	if pool != nil {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startSandboxProfileNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startAgentRolloutNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
@@ -1396,6 +1400,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261113160000: sign-up addresses and user agents are kept
 	// api.SignupFactsPersonalRetention.
 	go meter.SignupFactsRetentionLoop(ctx, store, time.Hour, log)
+	// ADR-20261223190000: docs reports are kept api.DocsFeedbackRetention.
+	go meter.DocsFeedbackRetentionLoop(ctx, store, time.Hour, log)
 
 	// ADR-127: per-request telemetry retention sweep. Runs on a
 	// shorter cadence (hourly default) than the usage_minutes

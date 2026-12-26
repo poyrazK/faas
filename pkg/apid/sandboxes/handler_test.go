@@ -91,6 +91,11 @@ type fakeStore struct {
 	storage map[string][]agentstore.SandboxStorageHour
 	// usage is each session's measured usage record.
 	usage map[string]agentstore.SandboxUsage
+	// identities is the operator's identity switch (ADR-20261223213000).
+	identities bool
+	// usageReport is the last use-by-label read, and labelUses its answer.
+	usageReport usageReportCall
+	labelUses   agentstore.SandboxLabelUses
 	// recordings are browser recordings by session, and recordingSegs
 	// their stored segments by recording.
 	recordings    map[string]agentstore.BrowserRecording
@@ -216,6 +221,16 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 // (ADR-20261122132055 §1).
 func (f *fakeStore) PauseSandbox(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
 	return f.pauseOrResume(accountID, id, true)
+}
+
+// PauseSandboxFilesystem marks the session as the store's capture does
+// (ADR-20261224185300), so a test reads the mode back.
+func (f *fakeStore) PauseSandboxFilesystem(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	sb, err := f.pauseOrResume(accountID, id, true)
+	if err == nil {
+		sb.PauseMode = api.SandboxPauseFilesystem
+	}
+	return sb, err
 }
 
 func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id string, gb int) (bool, error) {

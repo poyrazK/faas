@@ -50,6 +50,8 @@ type deployIdempotencyIntent struct {
 	TrafficPercent           int                           `json:"traffic_percent,omitempty"`
 	CanaryPreset             string                        `json:"canary_preset,omitempty"`
 	CanaryStages             string                        `json:"canary_stages,omitempty"`
+	CanaryAudience           string                        `json:"canary_audience,omitempty"`
+	CanaryAudienceFor        string                        `json:"canary_audience_for,omitempty"`
 	Environment              string                        `json:"environment,omitempty"`
 	RollbackOn5xx            *bool                         `json:"rollback_on_5xx,omitempty"`
 	DisableStartupCPUBoost   *bool                         `json:"disable_startup_cpu_boost,omitempty"`

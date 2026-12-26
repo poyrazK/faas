@@ -110,6 +110,27 @@ func TestIsJobLayer(t *testing.T) {
 	}
 }
 
+func TestSharedImageLayer(t *testing.T) {
+	const id = "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"
+	key := storagekey.SharedImageLayer(id)
+	if got, ok := storagekey.SharedImageLayerID(key); !ok || got != id || !storagekey.IsSharedImageLayer(key) {
+		t.Errorf("SharedImageLayerID(%q) = %q, %v", key, got, ok)
+	}
+	// A shared copy is never taken for one job's own artifact.
+	if storagekey.IsJobLayer(key) {
+		t.Errorf("IsJobLayer(%q) = true", key)
+	}
+	if job, ok := storagekey.JobLayerJobID(key); ok {
+		t.Errorf("JobLayerJobID(%q) = %q", key, job)
+	}
+	for _, bad := range []string{"", "jobs/shared-.ext4", "jobs/shared-" + id, "jobs/" + id + ".ext4",
+		"jobs/shared-" + id + "__" + id + ".ext4", "jobs/shared-../" + id + ".ext4", "x/jobs/shared-" + id + ".ext4"} {
+		if storagekey.IsSharedImageLayer(bad) {
+			t.Errorf("IsSharedImageLayer(%q) = true", bad)
+		}
+	}
+}
+
 // adr: 20261027090013 §12 — a preset's warm snapshot is shared, a
 // template's is its account's own, and a template's builds share one slot.
 func TestSandboxSnapshotKeys(t *testing.T) {

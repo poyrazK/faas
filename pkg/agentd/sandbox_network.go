@@ -25,6 +25,9 @@ type SandboxNetworkStore interface {
 	SandboxNetworkPolicy(ctx context.Context, id, token string) (agentstore.SandboxNetworkPolicy, error)
 	MarkSandboxNetworkApplied(ctx context.Context, id, token string, revision int64) error
 	SetSandboxNetworkLive(ctx context.Context, id, token string, boot agentstore.SandboxNetworkBoot) error
+	// MarkSandboxReadyWithNetwork moves a started session to ready and
+	// records both in one write.
+	MarkSandboxReadyWithNetwork(ctx context.Context, id, token, nodeID, instanceID string, boot agentstore.SandboxNetworkBoot, revision int64) error
 }
 
 // sessionNetwork is a held session's network revisions: the one its VM
@@ -42,11 +45,11 @@ func (s *Sandboxes) networkStore() SandboxNetworkStore {
 	return st
 }
 
-// networkBooted records what a booted, resumed or reattached VM runs: a new
-// VM booted from the row as it was claimed, a reattached one what it last
-// applied. A later revision is sent on the next tick.
-func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, boot agentstore.SandboxNetworkBoot) {
-	live := boot.Live
+// networkHeld notes in memory what a booted, resumed or reattached VM runs,
+// and returns its revision: a new VM booted from the row as it was claimed, a
+// reattached one what it last applied. A later revision is sent on the next
+// tick.
+func (ss *session) networkHeld(live bool) int64 {
 	applied := ss.claim.NetworkRevision
 	if ss.claim.Reattach != nil {
 		applied = ss.claim.NetworkAppliedRevision
@@ -54,6 +57,23 @@ func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, boot agentst
 	ss.mu.Lock()
 	ss.network = sessionNetwork{applied: applied, live: live}
 	ss.mu.Unlock()
+	return applied
+}
+
+// markReady moves a started session to ready with its VM's network flags, in
+// one write: a start waits for it.
+func (s *Sandboxes) markReady(ctx context.Context, ss *session, nodeID, instanceID string, boot agentstore.SandboxNetworkBoot) error {
+	revision := ss.networkHeld(boot.Live)
+	if st := s.networkStore(); st != nil {
+		return st.MarkSandboxReadyWithNetwork(ctx, ss.claim.ID, ss.claim.LeaseToken, nodeID, instanceID, boot, revision)
+	}
+	return s.store.MarkSandboxReady(ctx, ss.claim.ID, ss.claim.LeaseToken, nodeID, instanceID)
+}
+
+// networkBooted records what a resumed or reattached VM runs; markReady does
+// for a started one.
+func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, boot agentstore.SandboxNetworkBoot) {
+	applied := ss.networkHeld(boot.Live)
 	st := s.networkStore()
 	if st == nil {
 		return

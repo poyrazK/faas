@@ -91,8 +91,7 @@ def sync_detailed(
 ) -> Response[AIDevelopmentSecret | Problem]:
     """Issue an expiring credential and return its secret once.
 
-     Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-
-    write scope.
+     Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -126,8 +125,7 @@ def sync(
 ) -> AIDevelopmentSecret | Problem | None:
     """Issue an expiring credential and return its secret once.
 
-     Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-
-    write scope.
+     Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -156,8 +154,7 @@ async def asyncio_detailed(
 ) -> Response[AIDevelopmentSecret | Problem]:
     """Issue an expiring credential and return its secret once.
 
-     Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-
-    write scope.
+     Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):
@@ -189,8 +186,7 @@ async def asyncio(
 ) -> AIDevelopmentSecret | Problem | None:
     """Issue an expiring credential and return its secret once.
 
-     Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-
-    write scope.
+     Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
 
     Args:
         slug (str):

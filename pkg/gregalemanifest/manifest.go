@@ -28,6 +28,7 @@ package gregalemanifest
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1133,6 +1134,14 @@ type ScalingConfig struct {
 	//	  max_instances: 3
 	//	  per_instance_concurrency: 2
 	PerInstanceConcurrency int `yaml:"per_instance_concurrency,omitempty"`
+	// SpareInstances keeps this many ready instances above what current
+	// requests need, while the app is serving (ADR-20261225153000). Pro and
+	// Scale only; spare instances are billed as running instances.
+	//
+	//	scaling:
+	//	  max_instances: 5
+	//	  spare_instances: 1
+	SpareInstances int `yaml:"spare_instances,omitempty"`
 	// Timezone is the IANA zone the schedules below are evaluated in
 	// (ADR-195). Empty means UTC.
 	Timezone string `yaml:"timezone,omitempty"`
@@ -1266,6 +1275,9 @@ func (s *ScalingConfig) Validate() error {
 	if s.PerInstanceConcurrency < 0 {
 		return fmt.Errorf("scaling: per_instance_concurrency must be >= 0; got %d", s.PerInstanceConcurrency)
 	}
+	if s.SpareInstances < 0 {
+		return fmt.Errorf("scaling: spare_instances must be >= 0; got %d", s.SpareInstances)
+	}
 	// The closed metric set and the per-metric value rules come from
 	// pkg/api (ADR-194) rather than being restated here. This file used to
 	// carry its own copy of the switch, and it drifted: it accepted `rps`
@@ -1349,6 +1361,7 @@ func (s *ScalingConfig) ToAPI() *api.ScalingPolicy {
 		WakeMaxQueueDepth:       s.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: s.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  s.PerInstanceConcurrency,
+		SpareInstances:          s.SpareInstances,
 	}
 	if s.MinInstances != nil {
 		out.MinInstances = *s.MinInstances
@@ -1728,6 +1741,9 @@ type DevConfig struct {
 	// Watch runs a development server instead of the production build
 	// (`gregale dev --watch`, ADR-1170).
 	Watch *DevWatchConfig `yaml:"watch,omitempty"`
+	// Sandbox holds the defaults of `gregale sandbox dev`
+	// (ADR-20261218140941 amendment 7).
+	Sandbox *DevSandboxConfig `yaml:"sandbox,omitempty"`
 }
 
 // ParseDevTTL parses a `gregale dev` lease from `--ttl` or `dev.ttl`. It
@@ -1781,6 +1797,9 @@ func (c *DevConfig) Validate() error {
 		}).Resolve(); problem != nil {
 			return fmt.Errorf("dev: postgres_seed: %s", problem.Detail)
 		}
+	}
+	if err := c.Sandbox.Validate(); err != nil {
+		return err
 	}
 	return c.Watch.Validate()
 }
@@ -2607,6 +2626,7 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		}
 	}
 	seen := make(map[triggerKey]struct{}, len(m.Triggers))
+	realtimeApps := map[string]string{}
 	for i, t := range m.Triggers {
 		switch t.Kind {
 		case TriggerKindCron,
@@ -2624,8 +2644,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 			return fmt.Errorf("trigger[%d]: unsupported trigger kind %q (supported kinds: %s)",
 				i, t.Kind, supportedKindsList())
 		}
-		// App is universal — every kind binds to one app.
-		if t.App == "" {
+		// Every kind binds to one app. Like a realtime endpoint, a realtime
+		// trigger may leave it out for the app being deployed.
+		if t.App == "" && (t.Kind != TriggerKindRealtime || len(m.Functions) > 0) {
 			return fmt.Errorf("trigger[%d]: app is required", i)
 		}
 		// Slug is required for non-cron kinds (the cron path derives
@@ -2727,6 +2748,15 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 				i, t.App, t.Kind, t.Slug)
 		}
 		seen[k] = struct{}{}
+		// A realtime trigger without an app belongs to the deployed app, so
+		// it cannot share its slug with one that names an app.
+		if t.Kind == TriggerKindRealtime {
+			if app, dup := realtimeApps[t.Slug]; dup && (app == "" || t.App == "") {
+				return fmt.Errorf("trigger[%d]: duplicate realtime trigger %q: one names app %q and one names none, so both belong to the deployed app",
+					i, t.Slug, cmp.Or(app, t.App))
+			}
+			realtimeApps[t.Slug] = t.App
+		}
 	}
 	if m.EventLossPolicy != nil {
 		if len(m.Functions) != 0 || m.EventTriggers == nil {

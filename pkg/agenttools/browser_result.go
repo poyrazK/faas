@@ -69,7 +69,11 @@ type BrowserResult struct {
 	// person was asked to solve it (ADR-20261202083459 §3).
 	Challenge json.RawMessage `json:"challenge,omitempty"`
 	Notice    string          `json:"notice,omitempty"`
-	ResultURL string          `json:"result_url,omitempty"`
+	// TypedSecret is the credential's name, the site and the field a
+	// type_secret typed into, never the value (ADR-20261202083459
+	// amendment 2).
+	TypedSecret json.RawMessage `json:"typed_secret,omitempty"`
+	ResultURL   string          `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -108,6 +112,7 @@ type browserSnapshot struct {
 	PopupsBlocked int               `json:"popups_blocked"`
 	Downloads     []json.RawMessage `json:"downloads"`
 	Challenge     json.RawMessage   `json:"challenge"`
+	TypedSecret   json.RawMessage   `json:"typed_secret"`
 	Dialogs       []json.RawMessage `json:"dialogs"`
 	DialogOpen    json.RawMessage   `json:"dialog_open"`
 	// ADR-20261208072512 §1: a full-page screenshot cut to its largest
@@ -158,6 +163,7 @@ func BrowserEnd(end ActionEnd) BrowserResult {
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
+		result.TypedSecret = snap.TypedSecret
 		result.Dialogs, result.ScreenshotClipped = snap.Dialogs, snap.ScreenshotClipped
 		if snap.ScreenshotWithheld {
 			result.ScreenshotError = BrowserScreenshotWithheld

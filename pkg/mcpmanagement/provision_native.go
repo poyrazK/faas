@@ -246,7 +246,7 @@ func (m *management) nativeProvisionBucket(ctx context.Context, p *releasePlan) 
 		if err != nil {
 			return nil, err
 		}
-		if b.ID == "" || b.Name != n.Name || normalizedScope(b.Scope) != p.Scope {
+		if b.ID == "" || b.Name != n.Name || !provisionBucketScopeMatches(p, b.Scope) {
 			return nil, invalid("invalid_response", "created bucket identity mismatch")
 		}
 		if err := m.provisionCheckpoint(p, "waiting_resource", func(n *nativeProvision) { n.ResourceID = b.ID; n.Created = true }); err != nil {
@@ -266,7 +266,7 @@ func (m *management) nativeProvisionBucket(ctx context.Context, p *releasePlan) 
 			if b.ID != n.ResourceID {
 				continue
 			}
-			if b.Name != n.Name || normalizedScope(b.Scope) != p.Scope {
+			if b.Name != n.Name || normalizedScope(b.Scope) != provisionBucketScope(p, rows) {
 				return false, invalid("plan_stale", "bucket scope or identity changed")
 			}
 			bucket = b
@@ -284,7 +284,7 @@ func (m *management) nativeProvisionBucket(ctx context.Context, p *releasePlan) 
 		if err != nil {
 			return nil, err
 		}
-		if b.ID == "" || b.BucketID != n.ResourceID || normalizedScope(b.Scope) != p.Scope {
+		if b.ID == "" || b.BucketID != n.ResourceID || normalizedScope(b.Scope) != normalizedScope(bucket.Scope) {
 			return nil, invalid("invalid_response", "storage binding identity mismatch")
 		}
 		if err := m.provisionCheckpoint(p, "inspecting", func(n *nativeProvision) { n.BindingID = b.ID; n.BindingCreated = true }); err != nil {
@@ -299,7 +299,7 @@ func (m *management) nativeProvisionBucket(ctx context.Context, p *releasePlan) 
 		if b.ID != n.BindingID {
 			continue
 		}
-		if b.BucketID != n.ResourceID || normalizedScope(b.Scope) != p.Scope || b.Credential.Permission != n.Permission || b.Credential.Status == "revoked" {
+		if b.BucketID != n.ResourceID || normalizedScope(b.Scope) != normalizedScope(bucket.Scope) || b.Credential.Permission != n.Permission || b.Credential.Status == "revoked" {
 			return nil, invalid("plan_stale", "storage binding changed")
 		}
 		return map[string]any{"app_id": p.AppID, "bucket": bucket, "binding": map[string]any{"id": b.ID, "bucket_id": b.BucketID, "scope": b.Scope, "prefix": b.Prefix, "permission": b.Credential.Permission, "rotation_pending": b.RotationPending}, "bucket_created": n.Created, "binding_created": n.BindingCreated}, nil
@@ -418,14 +418,31 @@ func jsonObject(v any) map[string]any {
 	return out
 }
 
+// provisionBucketScope is the scope the plan's bucket is in. The buckets of an
+// app in a production release are in production, not default.
+func provisionBucketScope(p *releasePlan, rows api.ObjectBucketList) string {
+	if p.Scope == api.DefaultEnvScope && rows.DefaultScope != "" {
+		return rows.DefaultScope
+	}
+	return p.Scope
+}
+
+// provisionBucketScopeMatches reports whether the API can answer a request for
+// the plan's scope with a bucket in scope.
+func provisionBucketScopeMatches(p *releasePlan, scope string) bool {
+	scope = normalizedScope(scope)
+	return scope == p.Scope || p.Scope == api.DefaultEnvScope && scope == "production"
+}
+
 func (m *management) planNativeBucket(ctx context.Context, p *releasePlan) error {
 	n := p.Provision.Native
 	rows, err := m.client.ListObjectBuckets(ctx, p.App)
 	if err != nil {
 		return err
 	}
+	scope := provisionBucketScope(p, rows)
 	for _, b := range rows.Items {
-		if b.Name != n.Name || normalizedScope(b.Scope) != p.Scope {
+		if b.Name != n.Name || normalizedScope(b.Scope) != scope {
 			continue
 		}
 		if n.ResourceID != "" {
@@ -444,7 +461,7 @@ func (m *management) planNativeBucket(ctx context.Context, p *releasePlan) error
 		if b.BucketID != n.ResourceID {
 			return invalid("invalid_response", "storage binding bucket identity mismatch")
 		}
-		if normalizedScope(b.Scope) == p.Scope && b.Prefix == defaultProvisionBucketPrefix(n.Name) {
+		if normalizedScope(b.Scope) == scope && b.Prefix == defaultProvisionBucketPrefix(n.Name) {
 			if b.Credential.Permission != n.Permission || b.Credential.Status == "revoked" {
 				return invalid("resource_conflict", "existing compute binding has different permissions or was revoked")
 			}

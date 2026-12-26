@@ -1560,3 +1560,10 @@ var ExecutionStartPath = executionStartPath
 
 // SandboxResumePreferredNodes exposes (*SandboxResume).preferredNodes.
 func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferredNodes() }
+
+// AgentTriggerOutcome and AgentAdmissionFailure expose how triggers and
+// workflow steps answer a refused agent run (ADR-20261224190100).
+var (
+	AgentTriggerOutcome   = agentTriggerOutcome
+	AgentAdmissionFailure = agentAdmissionFailure
+)

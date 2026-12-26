@@ -40,11 +40,11 @@ func (m *management) listSandboxServices(ctx context.Context, a sandboxArgs) (an
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.ListSandboxServices(ctx, a.SandboxID, token)
+	out, err := m.edgeClient().ListSandboxServices(ctx, a.SandboxID, token)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
-type serviceCall func(context.Context, string, string, string) (api.SandboxService, error)
+type serviceCall func(*api.Client, context.Context, string, string, string) (api.SandboxService, error)
 
 func (m *management) serviceAction(call serviceCall) func(context.Context, sandboxServiceArgs) (any, error) {
 	return func(ctx context.Context, a sandboxServiceArgs) (any, error) {
@@ -55,7 +55,7 @@ func (m *management) serviceAction(call serviceCall) func(context.Context, sandb
 		if err != nil {
 			return nil, err
 		}
-		out, err := call(ctx, a.SandboxID, token, a.Name)
+		out, err := call(m.edgeClient(), ctx, a.SandboxID, token, a.Name)
 		return out, m.sandboxDataError(a.SandboxID, err)
 	}
 }
@@ -95,6 +95,6 @@ func (m *management) startSandboxService(ctx context.Context, a startSandboxServ
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.StartSandboxService(ctx, a.SandboxID, token, a.Name, req)
+	out, err := m.edgeClient().StartSandboxService(ctx, a.SandboxID, token, a.Name, req)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }

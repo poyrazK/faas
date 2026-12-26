@@ -60,12 +60,16 @@ func AgentReasonFromContext(ctx context.Context) string {
 type agentReasonTransport struct {
 	next         http.RoundTripper
 	cacheRecheck http.RoundTripper
+	releaseStart http.RoundTripper
 }
 
 func (t agentReasonTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	transport := t.next
 	if t.cacheRecheck != nil && req.Context().Value(cacheRefreshRecheckKey{}) == true {
 		transport = t.cacheRecheck
+	}
+	if t.releaseStart != nil && req.Context().Value(projectReleaseStartKey{}) == true {
+		transport = t.releaseStart
 	}
 	reason := AgentReasonFromContext(req.Context())
 	if reason == "" || req.Header.Get(AgentReasonHeader) != "" {

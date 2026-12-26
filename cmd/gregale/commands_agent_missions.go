@@ -15,7 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | posts <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
+const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | read <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
 
 func cmdAgentMissions(args []string) int {
 	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "read", "cancel", "budget"}, args[0]) {

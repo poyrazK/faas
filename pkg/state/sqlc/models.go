@@ -524,6 +524,15 @@ type AgentContext struct {
 	DeletedAt   pgtype.Timestamptz
 }
 
+type AgentContextAgentBinding struct {
+	AgentID   pgtype.UUID
+	AccountID pgtype.UUID
+	Package   string
+	Version   int32
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.
 type AgentContextBinding struct {
 	AppID         pgtype.UUID
@@ -622,6 +631,40 @@ type AgentContextEvaluationItem struct {
 	CandidateStatus         int32
 	BaseCostMillicents      int64
 	CandidateCostMillicents int64
+}
+
+type AgentContextGitSource struct {
+	AccountID      pgtype.UUID
+	Name           string
+	InstallationID int64
+	Repository     string
+	Branch         string
+	Path           string
+	Live           bool
+	SyncedCommit   string
+	SyncedKind     string
+	SyncedReads    []string
+	SyncedVersion  pgtype.Int4
+	SyncedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentContextGitSync struct {
+	AccountID  pgtype.UUID
+	Name       string
+	PrNumber   int32
+	CommitSha  string
+	Seq        int64
+	State      string
+	Attempts   int32
+	Owner      string
+	LeaseUntil pgtype.Timestamptz
+	RunAfter   pgtype.Timestamptz
+	Commented  bool
+	ErrorCode  string
+	Error      string
+	FinishedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.
@@ -844,6 +887,106 @@ type AgentContextVersionFile struct {
 	Tokens      int32
 	Title       string
 	Description string
+}
+
+// ADR-20261224213000: conversations with hosted agents; apid writes them, agentd deletes ended ones with their content.
+type AgentConversation struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	AgentID                pgtype.UUID
+	AgentVersion           int32
+	TenantID               pgtype.UUID
+	DedupeKey              pgtype.Text
+	Inputs                 []byte
+	CheckoutRepository     pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutInstallationID pgtype.Int8
+	InputUntrusted         bool
+	NextSeq                int64
+	CreatedAt              pgtype.Timestamptz
+	LastMessageAt          pgtype.Timestamptz
+	ExpiresAt              pgtype.Timestamptz
+	DeletedAt              pgtype.Timestamptz
+	VersionFixed           bool
+}
+
+// ADR-20261224213000: live text of conversation turns, written by outboundd from the model stream and deleted with the saved reply.
+type AgentConversationDraft struct {
+	RunID     pgtype.UUID
+	CallID    pgtype.UUID
+	Content   string
+	UpdatedAt pgtype.Timestamptz
+}
+
+// ADR-20261224213000: the messages of a conversation and the replies its runs saved.
+type AgentConversationMessage struct {
+	ConversationID pgtype.UUID
+	Seq            int64
+	Role           string
+	Content        string
+	Truncated      bool
+	Untrusted      bool
+	DedupeKey      pgtype.Text
+	RunID          pgtype.UUID
+	ErrorCode      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
+type AgentConversationToken struct {
+	ID             pgtype.UUID
+	ConversationID pgtype.UUID
+	TokenHash      []byte
+	AllowedOrigins []string
+	MessagesLeft   int32
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+type AgentCustomerEmail struct {
+	TenantID         pgtype.UUID
+	AccountID        pgtype.UUID
+	Email            string
+	Runs             string
+	ConfirmSha256    pgtype.Text
+	ConfirmExpiresAt pgtype.Timestamptz
+	ConfirmedAt      pgtype.Timestamptz
+	StopToken        pgtype.Text
+	CountDay         pgtype.Date
+	ConfirmsSent     int32
+	NoticesSent      int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentCustomerSchedule struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	TenantID     pgtype.UUID
+	AgentID      pgtype.UUID
+	Cron         string
+	Timezone     string
+	Inputs       []byte
+	State        string
+	PausedReason string
+	DueAt        pgtype.Timestamptz
+	NextAt       pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	LastRunID    pgtype.UUID
+	LastRefusal  string
+	Refusals     int32
+	Failures     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type AgentCustomerSetting struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	TenantID               pgtype.UUID
+	StartsPaused           bool
+	MonthlySpendMillicents pgtype.Int8
+	UpdatedAt              pgtype.Timestamptz
 }
 
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
@@ -1399,6 +1542,46 @@ type AgentObjectImportBatch struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentOffer struct {
+	AgentID        pgtype.UUID
+	AccountID      pgtype.UUID
+	State          string
+	LatestRevision int32
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AgentOfferRevision struct {
+	AgentID                    pgtype.UUID
+	Revision                   int32
+	Title                      string
+	Description                string
+	AgentVersion               pgtype.Int4
+	PricingModel               string
+	PriceMillicents            int64
+	AiMarkupBasisPoints        int32
+	ComputeMillicentsPerGbHour int64
+	ChargeFailedRuns           bool
+	ModelKey                   string
+	InputSchema                []byte
+	CustomerStart              bool
+	CreatedAt                  pgtype.Timestamptz
+	TrialRuns                  int32
+	Connections                []byte
+}
+
+type AgentPageSession struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	TenantID      pgtype.UUID
+	SellerName    string
+	Scopes        []string
+	LinkSha256    pgtype.Text
+	SessionSha256 pgtype.Text
+	ExpiresAt     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
 type AgentPauseNotification struct {
 	ID          pgtype.UUID
@@ -1577,6 +1760,28 @@ type AgentResultCall struct {
 	AnsweredAt    pgtype.Timestamptz
 }
 
+// ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.
+type AgentRollout struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AgentID          pgtype.UUID
+	FromVersion      pgtype.Int4
+	ToVersion        int32
+	State            string
+	Reason           pgtype.Text
+	SharePercent     pgtype.Int4
+	RunsWanted       pgtype.Int4
+	MaxSpendIncrease pgtype.Int4
+	RunsAdmitted     int64
+	RunsNew          int64
+	Evidence         []byte
+	NextCheckAt      pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	NoticeAt         pgtype.Timestamptz
+	NoticeAttempts   int32
+}
+
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
 type AgentRun struct {
 	ID                pgtype.UUID
@@ -1622,9 +1827,15 @@ type AgentRun struct {
 	// ADR-20261027090016 amendment 3: approval-wait credit this run may add to its deadline, written by agentd at running.
 	DeadlineCreditMaxSec int32
 	// ADR-20261027090016 amendment 5: the seller marked the run's input untrusted, so the run starts tainted.
-	InputUntrusted bool
-	SourceSha256   pgtype.Text
-	SourceBytes    pgtype.Int8
+	InputUntrusted              bool
+	SourceSha256                pgtype.Text
+	SourceBytes                 pgtype.Int8
+	OfferRevision               pgtype.Int4
+	CustomerStarted             bool
+	RequestedAiBudgetMillicents pgtype.Int8
+	// ADR-20261224110000: when the workflow step that started this run stops waiting for it.
+	WorkflowWaitUntil pgtype.Timestamptz
+	VersionFixed      bool
 }
 
 type AgentRunAiReservation struct {
@@ -1642,6 +1853,8 @@ type AgentRunAiSpend struct {
 	SpentMillicents int64
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
+	// ADR-20261224190100: the run's latest model call was refused by its spend cap.
+	RefusedAt pgtype.Timestamptz
 }
 
 // ADR-20261027090016 amendment 2: approval requests of agent runs, written by outboundd. arguments_summary is untrusted agent text.
@@ -1668,6 +1881,16 @@ type AgentRunApprovalDecision struct {
 	Note       string
 	DecidedBy  string
 	DecidedAt  pgtype.Timestamptz
+}
+
+// ADR-20261214155209 amendment 3: agent runs whose measured compute (agent_run_usage) apid has metered into usage_minutes (meter_kind sandbox), once each; apid is the only writer.
+type AgentRunBilling struct {
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Mode        string
+	MeteredMbMs int64
+	BilledMbMs  int64
+	MeteredAt   pgtype.Timestamptz
 }
 
 // ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.
@@ -1704,6 +1927,40 @@ type AgentRunCapabilitySummary struct {
 	TaintedAt    pgtype.Timestamptz
 	// ADR-20261027090016 amendment 5: the tool whose result first tainted the run; null while no result has.
 	TaintSource pgtype.Text
+	// ADR-20261224110000: the tool_calls that could only read, or never ran.
+	SafeToolCalls int32
+	// ADR-20261224110000: when a model call of the run first could have acted at the provider.
+	ActedAt pgtype.Timestamptz
+}
+
+type AgentRunCharge struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	TenantID         pgtype.UUID
+	AgentID          pgtype.UUID
+	OfferRevision    int32
+	PricingModel     string
+	AmountMillicents int64
+	AiCostMillicents int64
+	ComputeMbMs      int64
+	Capped           bool
+	Reason           string
+	FinishedAt       pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
+
+type AgentRunChargeQueue struct {
+	RunID         pgtype.UUID
+	MaxMillicents int64
+	Trial         bool
+}
+
+type AgentRunChargeWaiver struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Reason        string
+	CreditGrantID pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
@@ -1755,6 +2012,15 @@ type AgentRunIssue struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type AgentRunNotice struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Attempts  int32
+	NextAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID
@@ -1799,7 +2065,7 @@ type AgentRunTimeline struct {
 	ContentDropped int64
 }
 
-// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; not billed yet.
+// ADR-20261027090011 measured private memory of agent run VMs, written by agentd from vmmd's usage frame; apid meters each record once (agent_run_billing, ADR-20261214155209 amendment 3).
 type AgentRunUsage struct {
 	RunID               pgtype.UUID
 	AccountID           pgtype.UUID
@@ -1818,16 +2084,17 @@ type AgentRunUsage struct {
 
 // ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.
 type AgentRunWorkspace struct {
-	RunID      pgtype.UUID
-	AccountID  pgtype.UUID
-	Status     string
-	Reason     pgtype.Text
-	StorageKey pgtype.Text
-	Sha256     pgtype.Text
-	SizeBytes  pgtype.Int8
-	HasSession bool
-	CreatedAt  pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	Status         string
+	Reason         pgtype.Text
+	StorageKey     pgtype.Text
+	Sha256         pgtype.Text
+	SizeBytes      pgtype.Int8
+	HasSession     bool
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	ConversationID pgtype.UUID
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
@@ -1848,6 +2115,33 @@ type AgentSandboxTaskCall struct {
 	IssuedAt    pgtype.Timestamptz
 	DeliveredAt pgtype.Timestamptz
 	CreatedAt   pgtype.Timestamptz
+}
+
+// ADR-20261225110748: whether each agent's schedules work, and the email about the last change; meterd is the only writer.
+type AgentScheduleHealth struct {
+	AgentID         pgtype.UUID
+	AccountID       pgtype.UUID
+	State           string
+	WorkflowNames   []string
+	ChangedAt       pgtype.Timestamptz
+	StoppedNoticeAt pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	LeaseUntil      pgtype.Timestamptz
+	NoticeSubject   string
+	NoticeBody      string
+}
+
+type AgentSellerPage struct {
+	AccountID   pgtype.UUID
+	SellerName  string
+	HomeUrl     string
+	AccentColor string
+	Domain      interface{}
+	Logo        []byte
+	LogoType    pgtype.Text
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type AgentTaskCharge struct {
@@ -1906,6 +2200,8 @@ type AgentVersion struct {
 	SpecDigest       pgtype.Text
 	Triggers         []byte
 	Tests            []byte
+	ResultSchema     []byte
+	Rollout          []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -2032,6 +2328,77 @@ type AgentWorkerRoute struct {
 	OrgID      pgtype.UUID
 	EndpointID pgtype.UUID
 	Worker     pgtype.Text
+}
+
+type AiModelCreditEntry struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	Kind             string
+	AmountMillicents int64
+	Provider         string
+	ProviderRef      pgtype.Text
+	OrderRef         pgtype.Text
+	PaidCents        pgtype.Int8
+	Note             string
+	CreatedAt        pgtype.Timestamptz
+}
+
+type AiModelEarlyRefund struct {
+	Provider      string
+	RefundRef     string
+	OrderRef      string
+	RefundedCents int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+type AiModelSetting struct {
+	Singleton                bool
+	HobbyAllowanceMillicents int64
+	ProAllowanceMillicents   int64
+	ScaleAllowanceMillicents int64
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplier struct {
+	ID                       pgtype.UUID
+	Name                     string
+	Origin                   string
+	AuthorizationSealed      []byte
+	ResaleApproval           string
+	DailyCostLimitMillicents int64
+	Enabled                  bool
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
+type AiModelSupplierDay struct {
+	SupplierID     pgtype.UUID
+	UsageDate      pgtype.Date
+	CostMillicents int64
+}
+
+type AiModelWallet struct {
+	AccountID               pgtype.UUID
+	CreditMillicents        int64
+	AllowanceMonth          pgtype.Date
+	AllowanceUsedMillicents int64
+	UpdatedAt               pgtype.Timestamptz
+}
+
+type AiSuppliedModel struct {
+	Name                         string
+	SupplierID                   pgtype.UUID
+	SupplierModel                string
+	Kind                         string
+	OutputLimitField             string
+	InputMillicentsPerMtok       int64
+	CachedInputMillicentsPerMtok int64
+	OutputMillicentsPerMtok      int64
+	ContextTokens                int64
+	MaxOutputTokens              int64
+	Enabled                      bool
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
 }
 
 type AlertChannelResolveRetry struct {
@@ -2204,6 +2571,7 @@ type AlertRule struct {
 	AnomalyCheckedAt                pgtype.Timestamptz
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
+	AgentName                       pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -7485,6 +7853,15 @@ type DeveloperSyncHistory struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type DocsFeedback struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Page      string
+	Section   string
+	Message   string
+	CreatedAt pgtype.Timestamptz
+}
+
 type DomainDoctorObservation struct {
 	Domain          interface{}
 	SurfaceID       pgtype.UUID
@@ -8950,6 +9327,7 @@ type Execution struct {
 	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
 	OutputExpiredAt pgtype.Timestamptz
 	StartPath       pgtype.Text
+	NetworkAllow    []string
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.
@@ -9476,10 +9854,11 @@ type FlagEventName struct {
 }
 
 type FlagEventUsage struct {
-	AccountID pgtype.UUID
-	Month     pgtype.Date
-	Accepted  int64
-	Dropped   int64
+	AccountID         pgtype.UUID
+	Month             pgtype.Date
+	Accepted          int64
+	Dropped           int64
+	AcceptedAnonymous int64
 }
 
 type FlagExperiment struct {
@@ -15770,6 +16149,8 @@ type OutboundAiCustomerLimitEvent struct {
 	Event            string
 	Percent          pgtype.Int4
 	CreatedAt        pgtype.Timestamptz
+	LastRefusedAt    pgtype.Timestamptz
+	LimitValue       pgtype.Int8
 }
 
 // AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.
@@ -15867,6 +16248,10 @@ type OutboundAiEvaluation struct {
 	CreatedAt               pgtype.Timestamptz
 	StartedAt               pgtype.Timestamptz
 	FinishedAt              pgtype.Timestamptz
+	Scheduled               bool
+	SamplesAfter            pgtype.Timestamptz
+	CandidateIntegrationID  pgtype.UUID
+	CandidateModel          pgtype.Text
 }
 
 type OutboundAiEvaluationItem struct {
@@ -15881,6 +16266,27 @@ type OutboundAiEvaluationItem struct {
 	BaselineTtfbMs          pgtype.Int4
 	BaselineOutputText      string
 	CandidateOutputText     string
+}
+
+type OutboundAiEvaluationSchedule struct {
+	RouteID                pgtype.UUID
+	Position               int16
+	AccountID              pgtype.UUID
+	CandidateIntegrationID pgtype.UUID
+	CandidateModel         string
+	JudgeIntegrationID     pgtype.UUID
+	JudgeModel             string
+	SampleSize             int16
+	MaxLossRate            int16
+	EveryHours             int16
+	PausedReason           pgtype.Text
+	SkipReason             pgtype.Text
+	LastEvaluationID       pgtype.UUID
+	LastRunAt              pgtype.Timestamptz
+	JudgedUntil            pgtype.Timestamptz
+	NextRunAt              pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type OutboundAiLogExport struct {
@@ -16839,6 +17245,16 @@ type PlatformTenantMeterUsageMinute struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type PlatformTenantModelKey struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	TenantID            pgtype.UUID
+	Provider            string
+	AuthorizationSealed []byte
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
 type PlatformTenantOffboardingReceipt struct {
 	ReceiptID pgtype.UUID
 	AccountID pgtype.UUID
@@ -16881,6 +17297,16 @@ type PlatformTenantPlan struct {
 	AiMarkupBasisPoints                pgtype.Int8
 	SelfServeRank                      pgtype.Int4
 	Features                           []string
+}
+
+type PlatformTenantPlanAgent struct {
+	PlanID               pgtype.UUID
+	AgentID              pgtype.UUID
+	AccountID            pgtype.UUID
+	IncludedRunsPerMonth int64
+	MaxRunsPerDay        pgtype.Int4
+	MaxConcurrent        pgtype.Int4
+	UpdatedAt            pgtype.Timestamptz
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -16938,6 +17364,18 @@ type PlatformTenantReconciliationReceipt struct {
 	PlanHash  string
 	AppliedAt pgtype.Timestamptz
 	Changes   []byte
+}
+
+type PlatformTenantRefusalDay struct {
+	TenantID      pgtype.UUID
+	Day           pgtype.Date
+	Kind          string
+	Features      []string
+	PlanFrom      pgtype.Timestamptz
+	LimitValue    int64
+	AccountID     pgtype.UUID
+	Refusals      int64
+	LastRefusedAt pgtype.Timestamptz
 }
 
 type PlatformTenantRequestBudget struct {
@@ -17004,6 +17442,11 @@ type PlatformTenantStatement struct {
 	AiCoverage              []byte
 }
 
+type PlatformTenantStatementAgentRun struct {
+	StatementID pgtype.UUID
+	RunID       pgtype.UUID
+}
+
 type PlatformTenantStatementConsumer struct {
 	StatementID pgtype.UUID
 	AppID       pgtype.UUID
@@ -17041,6 +17484,13 @@ type PlatformTenantTrial struct {
 	EndsAt           pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type PlatformTenantUpgradeSignal struct {
+	TenantID       pgtype.UUID
+	AccountID      pgtype.UUID
+	PublishedAt    pgtype.Timestamptz
+	RefusedThrough pgtype.Timestamptz
 }
 
 type PlatformTenantUsageMinute struct {
@@ -21781,6 +22231,9 @@ type SandboxBrowserProfile struct {
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
 	Kind            string
 	RequiresAppRead bool
+	ExpiryNoticeAt  pgtype.Timestamptz
+	ExpiryMailAfter pgtype.Timestamptz
+	ExpiryMailedAt  pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -21827,6 +22280,8 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	// ADR-20261201081510 amendment 1: the stored archive is encrypted to its session's record_recipient (object storage_key.age); bytes and sha256 stay the archive's own.
+	Sealed bool
 }
 
 type SandboxCachePolicy struct {
@@ -21939,6 +22394,10 @@ type SandboxDesktopRun struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	View             pgtype.Text
+	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -22068,15 +22527,68 @@ type SandboxJobDefinitionPublication struct {
 	Gate        []byte
 }
 
+type SandboxJobPullRequestCheck struct {
+	RunID     pgtype.UUID
+	CheckID   pgtype.Int8
+	Number    int32
+	Completed bool
+	Settled   bool
+	Seen      string
+	Delivered string
+	Attempts  int32
+	Claim     pgtype.UUID
+	NextAt    pgtype.Timestamptz
+}
+
+type SandboxJobPullRequestRun struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Name                string
+	Repository          string
+	RepositoryID        int64
+	InstallationID      int64
+	PullNumber          int64
+	HeadSha             string
+	State               string
+	Result              pgtype.Text
+	Reason              string
+	StopReason          string
+	Recheck             bool
+	Generation          int32
+	InfrastructureRetry int32
+	Attempts            int32
+	Revision            pgtype.Int4
+	JobID               pgtype.UUID
+	Claim               pgtype.UUID
+	NextAt              pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	Event               string
+	Branch              string
+	Matrix              string
+	Workflow            string
+	WorkflowRunID       pgtype.UUID
+}
+
 type SandboxJobPullRequestTrigger struct {
-	AccountID      pgtype.UUID
-	Name           string
-	Repository     string
-	RepositoryID   int64
-	InstallationID int64
-	BaseBranches   []string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	AccountID        pgtype.UUID
+	Name             string
+	Repository       string
+	RepositoryID     int64
+	InstallationID   int64
+	BaseBranches     []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	PushBranches     []string
+	SkipPullRequests bool
+	ScheduleCron     string
+	ScheduleTimezone string
+	ScheduleBranch   string
+	ScheduleNextAt   pgtype.Timestamptz
+	ScheduleTryAt    pgtype.Timestamptz
+	ScheduleError    string
+	Matrix           []byte
+	Workflow         string
 }
 
 type SandboxJobSecret struct {
@@ -22213,6 +22725,30 @@ type SandboxPort struct {
 	CreatedAt  pgtype.Timestamptz
 	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
 	TcpPublicPort pgtype.Int4
+	// ADR-20261224140700: addresses and CIDR ranges that may reach this port over its preview or public TCP port; empty is no restriction.
+	AllowedIps []string
+}
+
+// ADR-20261224140700 account default IP allowlist of sandbox ports, written by apid and enforced by the gateways.
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type SandboxPrivateApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	Environment            string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+}
+
+type SandboxPrivateMember struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	GroupName string
+	Name      string
 }
 
 type SandboxRegistryCredentialSealAudit struct {
@@ -22370,6 +22906,13 @@ type SandboxSession struct {
 	CheckpointDiskOnlyBooted bool
 	BrowserPaymentFrames     bool
 	LifetimeSec              pgtype.Int4
+	IdentityName             pgtype.Text
+	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
+	PauseDiskOnly bool
+	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
+	RecordRecipient pgtype.Text
+	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
+	RecordKeySealed []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -22410,6 +22953,8 @@ type SandboxSessionCapture struct {
 	UploadedAt        pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	// ADR-20261224185300: the capture holds the private drive alone; a resume boots it cold.
+	DiskOnly bool
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.
@@ -22418,6 +22963,19 @@ type SandboxSessionDomain struct {
 	Domain    string
 	Refused   string
 	FirstSeen pgtype.Timestamptz
+}
+
+// ADR-20261214155209 amendment 5: bytes a sandbox session VM transmitted, recorded by schedd from vmmd's counters; apid meters the part not sent to Gregale's own addresses into usage_minutes (metered_tx_bytes).
+type SandboxSessionEgress struct {
+	SandboxID              pgtype.UUID
+	AccountID              pgtype.UUID
+	NodeID                 string
+	CounterTxBytes         int64
+	CounterInternalTxBytes int64
+	TxBytes                int64
+	InternalTxBytes        int64
+	MeteredTxBytes         int64
+	ObservedAt             pgtype.Timestamptz
 }
 
 // ADR-20261027090013 step 11 measured private memory of sandbox session VMs, cumulative, written by agentd from vmmd's usage frames; not billed yet.
@@ -23329,6 +23887,23 @@ type Session struct {
 	LastSeenAt  pgtype.Timestamptz
 	RevokedAt   pgtype.Timestamptz
 	BindingHash pgtype.Text
+}
+
+// ADR-20261225133000: prepared copies of public images shared across accounts; imaged is the only writer. A copy with ready_at NULL is still being built.
+type SharedImageLayer struct {
+	ID              pgtype.UUID
+	StorageKey      string
+	Repository      string
+	ImageDigest     string
+	Plan            string
+	Format          int32
+	GuestInitDigest string
+	ImageEntrypoint []string
+	ImageCmd        []string
+	BuilderNode     string
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	LastUsedAt      pgtype.Timestamptz
 }
 
 type Snapshot struct {
@@ -24317,6 +24892,8 @@ type UsageStatementInvoiceExport struct {
 	ClaimedUntil         pgtype.Timestamptz
 	HandoffReserved      bool
 	StripeIssue          []byte
+	AmountRefundedMinor  pgtype.Int8
+	NextRefundCheckAt    pgtype.Timestamptz
 }
 
 type WarmHint struct {
@@ -24638,6 +25215,7 @@ type WorkflowScheduleCursor struct {
 	LastRunID       pgtype.UUID
 	UpdatedAt       pgtype.Timestamptz
 	LastAdmittedAt  pgtype.Timestamptz
+	ScheduleSince   pgtype.Timestamptz
 }
 
 type WorkflowScheduleOccurrence struct {

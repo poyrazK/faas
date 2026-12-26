@@ -478,7 +478,7 @@ func cmdWorkersStatus(args []string) int {
 
 	if status.DLQCount > 0 {
 		_, _ = fmt.Fprintln(osStdout)
-		PrintFail(osStderr, "Warning: %d dead-letter messages detected. Run 'gregale dlq list %s' to inspect failed messages.", status.DLQCount, status.Slug)
+		PrintFail(osStderr, "Warning: %d dead-letter messages detected. Run 'gregale queue dlq list %s' to inspect failed messages.", status.DLQCount, status.Slug)
 	}
 
 	return 0

@@ -11611,6 +11611,23 @@ groups:
           summary: "apid's sandbox tool {{ $labels.worker }} worker keeps failing"
           description: "Steps of the sandbox tool {{ $labels.worker }} worker fail and are retried, so publishes or calls wait or time out. apid's journal says why (process sandbox tool version, process sandbox tool call)."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+      # ADR-20261218140941 amendment 2: failed is a 5xx answer. Conflicts,
+      # refusals, sessions not ready and clients that went away are ordinary.
+      - alert: FaasSandboxSyncFailing
+        expr: |
+          sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal",result="failed"}[30m])) > 4.5
+          and
+          sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal",result="failed"}[30m])) > 0.1 * sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal"}[30m]))
+        for: 5m
+        labels:
+          severity: warn
+          component: gatewayd-internal
+          family: sandboxes
+          public_status: internal
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} workspace sync calls failed on our side in 30 minutes"
+          description: "More than a tenth of sandbox workspace sync calls answered with a server error, so gregale sandbox session sync, sandbox dev and the SDKs' sync fail or retry. A failed sync changes nothing it did not report. The dashboard panel Workspace sync failures shows which operation."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSyncFailing.md"
   - name: faas_code_run_templates
     interval: 60s
     rules:

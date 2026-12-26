@@ -67,8 +67,11 @@ type SandboxCheckpoint struct {
 	// StoredBytes is the capture's memory and vmstate plus its volume
 	// backup's data chunks, metered as sandbox storage.
 	StoredBytes int64
-	CreatedAt   time.Time
-	ReadyAt     *time.Time
+	// Startable: ready, or captured and still uploading, when a tool
+	// version's session may already start on the capture's node.
+	Startable bool
+	CreatedAt time.Time
+	ReadyAt   *time.Time
 }
 
 // SandboxCheckpointCreate asks for a checkpoint of a running session.
@@ -202,7 +205,7 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, toolVersionID
 		k := SandboxCheckpoint{ID: r.ID, AccountID: r.AccountID, Name: r.Name, State: r.State, OutcomeCode: r.OutcomeCode,
 			OutcomeMessage: r.OutcomeMessage, SourceID: r.SourceSessionID, CaptureID: r.CaptureID, Kind: r.Kind, Preset: r.Preset,
 			RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, VolumeGB: int(r.VolumeGb), Browser: r.Browser,
-			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead,
+			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, Startable: r.Startable,
 			CreatedAt: r.CreatedAt.Time.UTC(), ReadyAt: optTime(r.ReadyAt)}
 		if err := json.Unmarshal(r.Labels, &k.Labels); err != nil {
 			return nil, fmt.Errorf("decode checkpoint labels: %w", err)
@@ -311,7 +314,10 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	if err != nil {
 		return nil, fmt.Errorf("read checkpoint: %w", err)
 	}
-	if k.State != SandboxCheckpointReady || k.CaptureID == "" {
+	// Only a tool version's sessions may start before the upload: the
+	// account's own checkpoints keep the documented wait for ready.
+	usable := k.State == SandboxCheckpointReady || (a.ToolVersionID != "" && k.Startable)
+	if !usable || k.CaptureID == "" {
 		return nil, ErrCheckpointNotReady
 	}
 	if err := s.checkForkLimits(ctx, tx, SandboxForkAdmission{AccountID: a.AccountID, Count: a.Count, Kind: a.Kind,

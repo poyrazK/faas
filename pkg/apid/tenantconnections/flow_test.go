@@ -253,7 +253,12 @@ func TestSignInRefusesAnotherBrowser(t *testing.T) {
 		"other cookie":    f.callback(query, state),
 		"other state":     f.callback(url.Values{"code": {"x"}, "state": {browser}}.Encode(), browser),
 	} {
-		if w.Code != http.StatusGone || w.Header().Get("Location") != "" {
+		// Only an answer that could have been one counts toward the limit.
+		want := http.StatusGone
+		if name == "no cookie" || name == "unhosted cookie" {
+			want = http.StatusBadRequest
+		}
+		if w.Code != want || w.Header().Get("Location") != "" {
 			t.Errorf("%s: %d %s", name, w.Code, w.Header().Get("Location"))
 		}
 	}

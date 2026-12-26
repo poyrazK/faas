@@ -28,6 +28,15 @@ type aiCallPlan struct {
 	// (ADR-20261128190000). hasBody is planAICall's, for re-estimating.
 	outputCappable bool
 	hasBody        bool
+	// batchUnpriced marks a batch creation with a request whose model has no
+	// price (planBatch), so its reservation is too low.
+	batchUnpriced bool
+}
+
+// takesOutputCeiling reports a generation call whose body has an output
+// ceiling the gateway can write.
+func (p *aiCallPlan) takesOutputCeiling(ai *aiRequest) bool {
+	return p != nil && ai != nil && p.endpoint.generation && p.endpoint.media == aiMediaNone && !p.endpoint.batch && p.facts.ceilingKnown
 }
 
 // aiCallRejection is a guardrail refusal sent before admission.
@@ -62,6 +71,9 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 		return nil, nil
 	}
 	plan := &aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, path), path: path}
+	if integration.Supplied != nil && plan.endpoint.generation {
+		plan.endpoint.openAIOutputField = integration.Supplied.OutputField
+	}
 	if !plan.endpoint.metered() && !aiWriteFree(integration.AIProvider, path) {
 		if !integration.AIAllowUnmetered {
 			return nil, unmeteredRejection
@@ -103,10 +115,13 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 	}
 	// A ceiling the caller named is the caller's choice; only a call that
 	// names none may be given one to fit the budget.
-	plan.outputCappable = plan.endpoint.generation && plan.endpoint.media == aiMediaNone && ai != nil &&
-		plan.facts.ceilingKnown && plan.facts.outputCeiling == 0
+	plan.outputCappable = plan.takesOutputCeiling(ai) && plan.facts.outputCeiling == 0
 	if guarded && plan.guard.MaxOutputTokens != nil && plan.endpoint.generation {
-		if rejection := applyOutputCeiling(plan, ai, *plan.guard.MaxOutputTokens); rejection != nil {
+		perAnswer := *plan.guard.MaxOutputTokens
+		if integration.Supplied != nil {
+			perAnswer = min(perAnswer, integration.Supplied.MaxOutputTokens)
+		}
+		if rejection := applyOutputCeiling(plan, ai, *plan.guard.MaxOutputTokens, perAnswer); rejection != nil {
 			return nil, rejection
 		}
 	}
@@ -125,10 +140,9 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 // ceiling, or false when the call cannot take one or none of at least
 // api.OutboundAIBudgetOutputCapMinTokens fits.
 func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, left AIBudgetLeft) (int64, bool) {
-	if plan == nil || ai == nil || !plan.outputCappable || plan.endpoint.batch {
+	if plan == nil || !plan.outputCappable {
 		return 0, false
 	}
-	minimum := api.OutboundAIBudgetOutputCapMinTokens
 	// A capped call reserves its ceiling against the app's tokens-per-minute
 	// guard too, where an uncapped one counts the 4,096-token default; one
 	// over the guard could never be admitted (review of #8235). Its minute's
@@ -136,23 +150,28 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 	if perMinute := plan.guard.TokensPerMinute; perMinute != nil && (left.Tokens < 0 || *perMinute < left.Tokens) {
 		left.Tokens = *perMinute
 	}
+	return fitOutputCeiling(r, integration, plan, ai, left, api.OutboundAIBudgetOutputCapMinTokens)
+}
+
+// fitOutputCeiling writes the largest output ceiling of at least minimum
+// whose reservation fits left, when it is lower than the call's own. It
+// reports the per-answer ceiling, or false when none fits.
+func fitOutputCeiling(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, left AIBudgetLeft, minimum int64) (int64, bool) {
+	if !plan.takesOutputCeiling(ai) {
+		return 0, false
+	}
 	// Two passes: writing the ceiling lengthens the body by a few bytes,
 	// which the input estimate counts.
 	for range 2 {
 		choices := plan.facts.choiceCount()
 		high := plan.reserve.estimate.OutputTokens/choices - 1
-		reserveAt := func(ceiling int64) aiReservation {
-			trial := *plan
-			trial.facts.outputCeiling = ceiling
-			return estimateAIReservation(r, integration, &trial, ai, plan.hasBody)
-		}
-		if high < minimum || !left.fits(reserveAt(minimum)) {
+		if high < minimum || !left.fits(reserveAtCeiling(r, integration, plan, ai, minimum)) {
 			return 0, false
 		}
 		low := minimum // fits
 		for low < high {
 			mid := low + (high-low+1)/2
-			if left.fits(reserveAt(mid)) {
+			if left.fits(reserveAtCeiling(r, integration, plan, ai, mid)) {
 				low = mid
 			} else {
 				high = mid - 1
@@ -172,7 +191,14 @@ func capOutputToBudget(r *http.Request, integration Integration, plan *aiCallPla
 	return 0, false
 }
 
-func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling int64) *aiCallRejection {
+// reserveAtCeiling is what the call would reserve at an output ceiling.
+func reserveAtCeiling(r *http.Request, integration Integration, plan *aiCallPlan, ai *aiRequest, ceiling int64) aiReservation {
+	trial := *plan
+	trial.facts.outputCeiling = ceiling
+	return estimateAIReservation(r, integration, &trial, ai, plan.hasBody)
+}
+
+func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling, perAnswer int64) *aiCallRejection {
 	unenforceable := &aiCallRejection{http.StatusBadRequest, "outbound_ai_max_tokens_unenforceable",
 		"The gateway cannot apply this app's output-token ceiling to the request"}
 	if !plan.facts.ceilingKnown || ai == nil {
@@ -186,7 +212,7 @@ func applyOutputCeiling(plan *aiCallPlan, ai *aiRequest, ceiling int64) *aiCallR
 			"The requested output tokens, times the answers asked for, exceed this app's ceiling"}
 	}
 	if plan.facts.outputCeiling == 0 {
-		ceiling /= choices
+		ceiling = min(ceiling/choices, perAnswer)
 		if ceiling == 0 {
 			return &aiCallRejection{http.StatusBadRequest, "outbound_ai_max_tokens_exceeded",
 				"The answers asked for exceed this app's output-token ceiling"}
@@ -272,6 +298,9 @@ func estimateAIReservation(r *http.Request, integration Integration, plan *aiCal
 // past their reservation and overshoot a hard spend cap. A model the catalog
 // does not know reserves api.OutboundAIUnknownModelOutputReserveTokens.
 func modelOutputReserve(integration Integration, model string) int64 {
+	if integration.Supplied != nil {
+		return integration.Supplied.MaxOutputTokens
+	}
 	if limit, ok := aiprices.Default().MaxOutputTokens(integration.AIProvider, model); ok {
 		return max(limit, api.OutboundAIDefaultOutputReserveTokens)
 	}

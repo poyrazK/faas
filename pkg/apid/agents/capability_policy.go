@@ -88,9 +88,12 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		case t.Mode != api.AgentCapabilityAllow && t.Mode != api.AgentCapabilityApprove && t.Mode != api.AgentCapabilityDeny:
 			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d].mode must be %q, %q or %q", i,
 				api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny))
+		case t.Approver != "" && t.Approver != api.AgentApproverSeller && t.Approver != api.AgentApproverCustomer:
+			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d].approver must be %q (the default) or %q", i,
+				api.AgentApproverSeller, api.AgentApproverCustomer))
 		}
 		seen[t.Name] = true
-		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode})
+		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode, Approver: t.Approver})
 	}
 	data, problem := validConnections(in.Data)
 	if problem != nil {

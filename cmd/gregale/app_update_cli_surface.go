@@ -18,6 +18,7 @@ var updateAppRequestCLISurfaces = map[string]updateAppCLISurface{
 	"release_probe_paths":                  {Path: "gregale app <slug> --release-probe-paths", AppFlags: []string{"release-probe-paths"}},
 	"visibility":                           {Path: "gregale app <slug> --visibility", AppFlags: []string{"visibility"}},
 	"allowed_service_callers":              {Path: "gregale app binding service configure <app> --file"},
+	"sandbox_caller_environments":          {Path: "gregale app <slug> --sandbox-callers", AppFlags: []string{"sandbox-callers"}},
 	"allowed_service_call_scopes":          {Path: "gregale app binding service configure <app> --file"},
 	"service_binding_targets":              {Path: "gregale app binding service configure <app> --file"},
 	"service_reliability":                  {Path: "gregale app binding service configure <app> --file"},

@@ -12631,8 +12631,12 @@ type RestoreExecutionRequest struct {
 	// are never included in the guest manifest or execution payload.
 	LeaseToken             string   `protobuf:"bytes,12,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
 	OutboundIntegrationIds []string `protobuf:"bytes,13,rep,name=outbound_integration_ids,json=outboundIntegrationIds,proto3" json:"outbound_integration_ids,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// egress_allow holds the domain names an allowlist Run may reach
+	// (ADR-20261224160000); empty boots the guest without a network. A request
+	// with names restores only a snapshot that is not networkless.
+	EgressAllow   []string `protobuf:"bytes,14,rep,name=egress_allow,json=egressAllow,proto3" json:"egress_allow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestoreExecutionRequest) Reset() {
@@ -12756,17 +12760,27 @@ func (x *RestoreExecutionRequest) GetOutboundIntegrationIds() []string {
 	return nil
 }
 
+func (x *RestoreExecutionRequest) GetEgressAllow() []string {
+	if x != nil {
+		return x.EgressAllow
+	}
+	return nil
+}
+
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
-// namespace and veth details are deliberately absent: execution guests have
-// no tenant network to publish and are addressed only through vsock.
+// namespace and veth details are deliberately absent: execution guests
+// publish no address and are reached only through vsock.
 type RestoreExecutionResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Instance        string                 `protobuf:"bytes,1,opt,name=instance,proto3" json:"instance,omitempty"`
 	LeaseUid        int32                  `protobuf:"varint,2,opt,name=lease_uid,json=leaseUid,proto3" json:"lease_uid,omitempty"`
 	Method          WakeMethod             `protobuf:"varint,3,opt,name=method,proto3,enum=onebox.faas.vmmd.v1.WakeMethod" json:"method,omitempty"`
 	RequestedMethod WakeMethod             `protobuf:"varint,4,opt,name=requested_method,json=requestedMethod,proto3,enum=onebox.faas.vmmd.v1.WakeMethod" json:"requested_method,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// egress_applied says the guest booted with egress_allow in force. A vmmd
+	// from before the field leaves it false, and schedd then destroys the VM.
+	EgressApplied bool `protobuf:"varint,5,opt,name=egress_applied,json=egressApplied,proto3" json:"egress_applied,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestoreExecutionResponse) Reset() {
@@ -12825,6 +12839,13 @@ func (x *RestoreExecutionResponse) GetRequestedMethod() WakeMethod {
 		return x.RequestedMethod
 	}
 	return WakeMethod_WAKE_COLD_BOOT
+}
+
+func (x *RestoreExecutionResponse) GetEgressApplied() bool {
+	if x != nil {
+		return x.EgressApplied
+	}
+	return false
 }
 
 // ReconcilePrivateNetworkFabricRequest carries the account-scoped identity
@@ -15716,7 +15737,16 @@ type RunSandboxPause struct {
 	// base its memory may upload as a delta against (ADR-20261122132055
 	// memory delta amendment). vmmd uses it only with sandbox_capture_deltas
 	// on, for a Diff capture over at most half the image.
-	DeltaBaseKey  string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// cut_calls ends the calls in flight and pauses, where a pause otherwise
+	// is refused while a call runs: agentd sets it for an account that is held
+	// for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+	// that predates it refuses as before.
+	CutCalls bool `protobuf:"varint,3,opt,name=cut_calls,json=cutCalls,proto3" json:"cut_calls,omitempty"`
+	// disk_only: sync the guest and capture its private drive alone
+	// (filesystem pause, ADR-20261224185300). A guest that cannot sync is
+	// captured with its memory, which holds the unwritten files.
+	DiskOnly      bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15763,6 +15793,20 @@ func (x *RunSandboxPause) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *RunSandboxPause) GetCutCalls() bool {
+	if x != nil {
+		return x.CutCalls
+	}
+	return false
+}
+
+func (x *RunSandboxPause) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -16092,12 +16136,16 @@ type RunSandboxStart struct {
 	// dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
 	// the runtime release).
 	DedicatedEgressIp string `protobuf:"bytes,48,opt,name=dedicated_egress_ip,json=dedicatedEgressIp,proto3" json:"dedicated_egress_ip,omitempty"`
-	// disk_only: with session_capture and forked_from, boot the capture's
+	// disk_only: with session_capture, boot the capture's
 	// drive1 cold without restoring its memory (ADR-20261218142233 §5). A
 	// vmmd from before it restores the memory; the booted method tells.
-	DiskOnly      bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DiskOnly bool `protobuf:"varint,49,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	// ADR-20261223130000 §2: the private names the session's guest resolves;
+	// vmmd sends them with private_start before any command runs. They grant
+	// nothing: gatewayd-internal checks each connection.
+	PrivateDomains []string `protobuf:"bytes,51,rep,name=private_domains,json=privateDomains,proto3" json:"private_domains,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RunSandboxStart) Reset() {
@@ -16450,6 +16498,13 @@ func (x *RunSandboxStart) GetDiskOnly() bool {
 		return x.DiskOnly
 	}
 	return false
+}
+
+func (x *RunSandboxStart) GetPrivateDomains() []string {
+	if x != nil {
+		return x.PrivateDomains
+	}
+	return nil
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -18769,7 +18824,11 @@ type RunSandboxPaused struct {
 	VolumeBackupId string `protobuf:"bytes,5,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
 	// delta_base_key is the base the capture's memory upload was handed, or
 	// empty when it uploads whole (memory delta amendment).
-	DeltaBaseKey  string `protobuf:"bytes,6,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	DeltaBaseKey string `protobuf:"bytes,6,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	// disk_only: the capture holds the private drive alone
+	// (ADR-20261224185300); the snapshot's keys name its place, not a memory
+	// image, and its sizes are zero.
+	DiskOnly      bool `protobuf:"varint,7,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18844,6 +18903,13 @@ func (x *RunSandboxPaused) GetDeltaBaseKey() string {
 		return x.DeltaBaseKey
 	}
 	return ""
+}
+
+func (x *RunSandboxPaused) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 type RunSandboxPauseRefused struct {
@@ -19637,8 +19703,11 @@ type RunSandboxPersistGrant struct {
 	MaxBytes        int64                  `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	ExpiresAtUnixMs int64                  `protobuf:"varint,5,opt,name=expires_at_unix_ms,json=expiresAtUnixMs,proto3" json:"expires_at_unix_ms,omitempty"`
 	Refusal         []byte                 `protobuf:"bytes,6,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// seal_recipient is the public age key a recording segment is encrypted
+	// to (ADR-20261201081510 amendment 1); empty stores it as it is.
+	SealRecipient string `protobuf:"bytes,7,opt,name=seal_recipient,json=sealRecipient,proto3" json:"seal_recipient,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxPersistGrant) Reset() {
@@ -19713,6 +19782,13 @@ func (x *RunSandboxPersistGrant) GetRefusal() []byte {
 	return nil
 }
 
+func (x *RunSandboxPersistGrant) GetSealRecipient() string {
+	if x != nil {
+		return x.SealRecipient
+	}
+	return ""
+}
+
 // RunSandboxPersistDone reports the archive written, or failed when it was
 // not; agentd then records or drops the snapshot.
 type RunSandboxPersistDone struct {
@@ -19726,6 +19802,8 @@ type RunSandboxPersistDone struct {
 	SealedKey []byte `protobuf:"bytes,6,opt,name=sealed_key,json=sealedKey,proto3" json:"sealed_key,omitempty"`
 	// Present for workspace captures that measured the unpacked size.
 	UnpackedBytes *int64 `protobuf:"varint,7,opt,name=unpacked_bytes,json=unpackedBytes,proto3,oneof" json:"unpacked_bytes,omitempty"`
+	// sealed says the segment was encrypted to the grant's seal_recipient.
+	Sealed        bool `protobuf:"varint,8,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19807,6 +19885,13 @@ func (x *RunSandboxPersistDone) GetUnpackedBytes() int64 {
 		return *x.UnpackedBytes
 	}
 	return 0
+}
+
+func (x *RunSandboxPersistDone) GetSealed() bool {
+	if x != nil {
+		return x.Sealed
+	}
+	return false
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -27654,8 +27739,12 @@ type CaptureExecutionTemplateRequest struct {
 	EphemeralDiskMb int32                  `protobuf:"varint,6,opt,name=ephemeral_disk_mb,json=ephemeralDiskMb,proto3" json:"ephemeral_disk_mb,omitempty"`
 	KernelDigest    string                 `protobuf:"bytes,7,opt,name=kernel_digest,json=kernelDigest,proto3" json:"kernel_digest,omitempty"`
 	BaseDigest      string                 `protobuf:"bytes,8,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// networked captures a guest with a network device, for Runs that name the
+	// hosts they may reach (ADR-20261224160000). Its snapshot answers
+	// networkless = false; a vmmd from before the field answers true.
+	Networked     bool `protobuf:"varint,9,opt,name=networked,proto3" json:"networked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CaptureExecutionTemplateRequest) Reset() {
@@ -27742,6 +27831,13 @@ func (x *CaptureExecutionTemplateRequest) GetBaseDigest() string {
 		return x.BaseDigest
 	}
 	return ""
+}
+
+func (x *CaptureExecutionTemplateRequest) GetNetworked() bool {
+	if x != nil {
+		return x.Networked
+	}
+	return false
 }
 
 type CaptureExecutionTemplateResponse struct {
@@ -29577,7 +29673,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xda\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfd\x03\n" +
 	"\x17RestoreExecutionRequest\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29597,12 +29693,14 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0ecpu_millicores\x18\v \x01(\x05R\rcpuMillicores\x12\x1f\n" +
 	"\vlease_token\x18\f \x01(\tR\n" +
 	"leaseToken\x128\n" +
-	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\"\xd8\x01\n" +
+	"\x18outbound_integration_ids\x18\r \x03(\tR\x16outboundIntegrationIds\x12!\n" +
+	"\fegress_allow\x18\x0e \x03(\tR\vegressAllow\"\xff\x01\n" +
 	"\x18RestoreExecutionResponse\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1b\n" +
 	"\tlease_uid\x18\x02 \x01(\x05R\bleaseUid\x127\n" +
 	"\x06method\x18\x03 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12J\n" +
-	"\x10requested_method\x18\x04 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x0frequestedMethod\"\x82\x02\n" +
+	"\x10requested_method\x18\x04 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x0frequestedMethod\x12%\n" +
+	"\x0eegress_applied\x18\x05 \x01(\bR\regressApplied\"\x82\x02\n" +
 	"$ReconcilePrivateNetworkFabricRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
@@ -29800,11 +29898,13 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0eRunSandboxFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"V\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\x90\x01\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xb8\x01\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\x12\x1b\n" +
+	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\"\xb8\x01\n" +
 	"\x10RunSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +
@@ -29820,7 +29920,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa7\x0f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xd0\x0f\n" +
 	"\x0fRunSandboxStart\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x1d\n" +
 	"\n" +
@@ -29876,7 +29976,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\rnamed_volumes\x18( \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x122\n" +
 	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\x12.\n" +
 	"\x13dedicated_egress_ip\x180 \x01(\tR\x11dedicatedEgressIp\x12\x1b\n" +
-	"\tdisk_only\x181 \x01(\bR\bdiskOnly\"\xcb\x01\n" +
+	"\tdisk_only\x181 \x01(\bR\bdiskOnly\x12'\n" +
+	"\x0fprivate_domains\x183 \x03(\tR\x0eprivateDomains\"\xcb\x01\n" +
 	"\x15RunSandboxNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +
@@ -30082,7 +30183,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\x86\x02\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xa3\x02\n" +
 	"\x10RunSandboxPaused\x12A\n" +
 	"\bsnapshot\x18\x01 \x01(\v2%.onebox.faas.vmmd.v1.AgentRunSnapshotR\bsnapshot\x12#\n" +
 	"\rvmstate_bytes\x18\x02 \x01(\x03R\fvmstateBytes\x12\x19\n" +
@@ -30090,7 +30191,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\vhas_backing\x18\x04 \x01(\bR\n" +
 	"hasBacking\x12(\n" +
 	"\x10volume_backup_id\x18\x05 \x01(\tR\x0evolumeBackupId\x12$\n" +
-	"\x0edelta_base_key\x18\x06 \x01(\tR\fdeltaBaseKey\"0\n" +
+	"\x0edelta_base_key\x18\x06 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
+	"\tdisk_only\x18\a \x01(\bR\bdiskOnly\"0\n" +
 	"\x16RunSandboxPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"Z\n" +
 	"\x14RunSandboxWebDomains\x12B\n" +
@@ -30146,7 +30248,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06end_ms\x18\x03 \x01(\x03R\x05endMs\x12\x16\n" +
 	"\x06frames\x18\x04 \x01(\x05R\x06frames\x12\x14\n" +
 	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\x12\x1c\n" +
-	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\xdd\x01\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"\x84\x02\n" +
 	"\x16RunSandboxPersistGrant\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -30156,7 +30258,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"storageKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12+\n" +
 	"\x12expires_at_unix_ms\x18\x05 \x01(\x03R\x0fexpiresAtUnixMs\x12\x18\n" +
-	"\arefusal\x18\x06 \x01(\fR\arefusal\"\xfb\x01\n" +
+	"\arefusal\x18\x06 \x01(\fR\arefusal\x12%\n" +
+	"\x0eseal_recipient\x18\a \x01(\tR\rsealRecipient\"\x93\x02\n" +
 	"\x15RunSandboxPersistDone\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -30167,7 +30270,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
 	"\n" +
 	"sealed_key\x18\x06 \x01(\fR\tsealedKey\x12*\n" +
-	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01B\x11\n" +
+	"\x0eunpacked_bytes\x18\a \x01(\x03H\x00R\runpackedBytes\x88\x01\x01\x12\x16\n" +
+	"\x06sealed\x18\b \x01(\bR\x06sealedB\x11\n" +
 	"\x0f_unpacked_bytes\"V\n" +
 	"\x19RunSandboxPersistRecorded\x12\x1d\n" +
 	"\n" +
@@ -30848,7 +30952,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"generation\x18\x02 \x01(\tR\n" +
 	"generation\x12\x1c\n" +
 	"\tadoptable\x18\x03 \x01(\bR\tadoptable\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xa1\x02\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xbf\x02\n" +
 	"\x1fCaptureExecutionTemplateRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x18\n" +
@@ -30859,7 +30963,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x11ephemeral_disk_mb\x18\x06 \x01(\x05R\x0fephemeralDiskMb\x12#\n" +
 	"\rkernel_digest\x18\a \x01(\tR\fkernelDigest\x12\x1f\n" +
 	"\vbase_digest\x18\b \x01(\tR\n" +
-	"baseDigest\"\x85\x01\n" +
+	"baseDigest\x12\x1c\n" +
+	"\tnetworked\x18\t \x01(\bR\tnetworked\"\x85\x01\n" +
 	" CaptureExecutionTemplateResponse\x12<\n" +
 	"\bsnapshot\x18\x01 \x01(\v2 .onebox.faas.vmmd.v1.SnapshotRefR\bsnapshot\x12#\n" +
 	"\rvmstate_bytes\x18\x02 \x01(\x03R\fvmstateBytes\"9\n" +

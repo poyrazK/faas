@@ -127,9 +127,17 @@ type githubdBridge struct {
 	// previews.
 	prBranches           pullRequestBranches
 	postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error
+	// sandboxJobs runs saved jobs for pushes and Check re-runs
+	// (ADR-20261223224611).
+	sandboxJobs bridgeSandboxJobs
 	// pushHold decides whether a push into a protected environment is held
 	// for approval (ADR-20261205155648); nil keeps amendment 9's refusal.
 	pushHold bridgePushHolder
+}
+
+type bridgeSandboxJobs interface {
+	rerunSandboxJobPullRequest(context.Context, state.Account, api.GitHubCheckRerunEvent) error
+	recordSandboxJobPush(context.Context, state.Account, api.GitHubPushEvent) error
 }
 
 // bridgePushHolder is the server's hold for GitHub pushes.
@@ -1124,7 +1132,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool, sandboxJobs bridgeSandboxJobs) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -1148,6 +1156,7 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		prBranches:           prBranches,
 		postgresMigrationPRs: postgresMigrationPRs,
 		pushHold:             pushHold,
+		sandboxJobs:          sandboxJobs,
 	})
 }
 

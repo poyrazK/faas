@@ -253,3 +253,24 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 		t.Error("an unreadable account must keep its rollups")
 	}
 }
+
+// adr: 20261225110748 — the email about a scheduled agent needs a live owner
+// with hosted agents. Unlike an alert, it waits when the owner is unreadable:
+// the next pass sends it.
+func TestObserveReleaseDecidesAgentScheduleEmails(t *testing.T) {
+	store := observeReleaseFake{accounts: releaseAccounts()}
+	written := map[string]platformflags.Definition{"agents": {Enabled: true, Default: true}}
+	ctx := context.Background()
+	if releaseFor(t, store, map[string]platformflags.Definition{"agents": {}}).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an account without hosted agents must get no email")
+	}
+	released := releaseFor(t, store, written)
+	for account, want := range map[string]bool{proAccount: true, freeAccount: true, pastDueAccount: true, suspendedAccount: false, deletingAccount: false, goneAccount: false} {
+		if got := released.agentSchedules(ctx, account, "app"); got != want {
+			t.Errorf("account %s = %v, want %v", account, got, want)
+		}
+	}
+	if releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, written).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an unreadable owner must wait for the next pass")
+	}
+}

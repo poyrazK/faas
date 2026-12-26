@@ -797,6 +797,14 @@ var CmdAccountReleaseWebhooks = cmdAccountReleaseWebhooks
 var CmdAccountRestore = cmdAccountRestore
 var CmdAccountStatus = cmdAccountStatus
 var CmdAdd = cmdAdd
+
+var (
+	CmdWebAgents       = cmdWebAgents
+	DeployWebAgent     = &deployWebAgent
+	WebAgentSiteOrigin = webAgentSiteOrigin
+	ReadWebAgentSite   = &readWebAgentSite
+	PrintOneDocument   = printOneDocument
+)
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres
 var CmdAppCopy = cmdAppCopy
@@ -3858,3 +3866,11 @@ var HumanControlProblem = humanControlProblem
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession
 var PrintSandboxBrowserPage = printSandboxBrowserPage
+
+// CanaryAudienceFlags builds deploy's customer stage flags.
+func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
+	return canaryAudienceFlags{who: who, duration: duration}
+}
+
+var ApplyCanaryAudience = canaryAudienceFlags.apply
+var AddCanaryAudience = canaryAudienceFlags.addTo

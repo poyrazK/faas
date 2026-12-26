@@ -88,7 +88,7 @@ service Vmmd {
   // guest.
   rpc ExecuteExecutionBrokerStream(stream ExecuteExecutionBrokerRequest) returns (stream ExecuteExecutionBrokerEvent);
 
-  // RestoreExecution creates a fresh, networkless disposable execution VM.
+  // RestoreExecution creates a fresh disposable execution VM.
   // The envelope contains only immutable machine/artifact metadata; caller
   // source and input cross the boundary later through ExecuteExecution.
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
@@ -3320,16 +3320,23 @@ message RestoreExecutionRequest {
   // are never included in the guest manifest or execution payload.
   string lease_token = 12;
   repeated string outbound_integration_ids = 13;
+  // egress_allow holds the domain names an allowlist Run may reach
+  // (ADR-20261224160000); empty boots the guest without a network. A request
+  // with names restores only a snapshot that is not networkless.
+  repeated string egress_allow = 14;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
-// namespace and veth details are deliberately absent: execution guests have
-// no tenant network to publish and are addressed only through vsock.
+// namespace and veth details are deliberately absent: execution guests
+// publish no address and are reached only through vsock.
 message RestoreExecutionResponse {
   string instance = 1;
   int32 lease_uid = 2;
   WakeMethod method = 3;
   WakeMethod requested_method = 4;
+  // egress_applied says the guest booted with egress_allow in force. A vmmd
+  // from before the field leaves it false, and schedd then destroys the VM.
+  bool egress_applied = 5;
 }
 
 // ReconcilePrivateNetworkFabricRequest carries the account-scoped identity
@@ -3707,6 +3714,15 @@ message RunSandboxPause {
   // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
   // on, for a Diff capture over at most half the image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
+  // disk_only: sync the guest and capture its private drive alone
+  // (filesystem pause, ADR-20261224185300). A guest that cannot sync is
+  // captured with its memory, which holds the unwritten files.
+  bool disk_only = 4;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -3885,10 +3901,14 @@ message RunSandboxStart {
   // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
   // the runtime release).
   string dedicated_egress_ip = 48;
-  // disk_only: with session_capture and forked_from, boot the capture's
+  // disk_only: with session_capture, boot the capture's
   // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
   // vmmd from before it restores the memory; the booted method tells.
   bool disk_only = 49;
+  // ADR-20261223130000 §2: the private names the session's guest resolves;
+  // vmmd sends them with private_start before any command runs. They grant
+  // nothing: gatewayd-internal checks each connection.
+  repeated string private_domains = 51;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4286,6 +4306,10 @@ message RunSandboxPaused {
   // delta_base_key is the base the capture's memory upload was handed, or
   // empty when it uploads whole (memory delta amendment).
   string delta_base_key = 6;
+  // disk_only: the capture holds the private drive alone
+  // (ADR-20261224185300); the snapshot's keys name its place, not a memory
+  // image, and its sizes are zero.
+  bool disk_only = 7;
 }
 
 message RunSandboxPauseRefused {
@@ -4421,6 +4445,9 @@ message RunSandboxPersistGrant {
   int64 max_bytes = 4;
   int64 expires_at_unix_ms = 5;
   bytes refusal = 6;
+  // seal_recipient is the public age key a recording segment is encrypted
+  // to (ADR-20261201081510 amendment 1); empty stores it as it is.
+  string seal_recipient = 7;
 }
 
 // RunSandboxPersistDone reports the archive written, or failed when it was
@@ -4435,6 +4462,8 @@ message RunSandboxPersistDone {
   bytes sealed_key = 6;
   // Present for workspace captures that measured the unpacked size.
   optional int64 unpacked_bytes = 7;
+  // sealed says the segment was encrypted to the grant's seal_recipient.
+  bool sealed = 8;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -5437,6 +5466,10 @@ message CaptureExecutionTemplateRequest {
   int32 ephemeral_disk_mb = 6;
   string kernel_digest = 7;
   string base_digest = 8;
+  // networked captures a guest with a network device, for Runs that name the
+  // hosts they may reach (ADR-20261224160000). Its snapshot answers
+  // networkless = false; a vmmd from before the field answers true.
+  bool networked = 9;
 }
 message CaptureExecutionTemplateResponse {
   SnapshotRef snapshot = 1;

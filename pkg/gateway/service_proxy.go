@@ -161,6 +161,9 @@ type ServiceCaller struct {
 	// CallScope is the target-owned method/path grant for this logical caller.
 	// Nil preserves the existing app-level authorization contract.
 	CallScope *api.ServiceCallScope
+	// SandboxID is the sandbox session that called; AppID is then empty
+	// (ADR-20261223130000 §3). Never a guest header.
+	SandboxID string
 	// Reliability is a caller-owned override for this declared dependency.
 	Reliability *api.ServiceReliabilityPolicy
 }
@@ -1353,7 +1356,7 @@ func (p *ServiceProxy) dispatch(w http.ResponseWriter, r *http.Request, targetPa
 // observeWakeAheadCall feeds the ADR-977 learner. Preview callers are left
 // out: their calls must not teach production wake-ahead.
 func (p *ServiceProxy) observeWakeAheadCall(caller ServiceCaller, target ServiceTarget, woken bool) {
-	if p.observeCall != nil && caller.PreviewOfSlug == "" {
+	if p.observeCall != nil && caller.PreviewOfSlug == "" && caller.AppID != "" {
 		p.observeCall(caller.AppID, target.AppID, woken)
 	}
 }
@@ -1791,6 +1794,7 @@ func (p *ServiceProxy) prepareGuestRequest(ctx context.Context, request *http.Re
 			p.metrics.IncServicePreviewToProduction()
 		}
 	}
+	ctx = attachSandboxCaller(ctx, request.Header, caller)
 	if p.attachCallerAssertion(request, target, caller, callerEnv) {
 		ctx = context.WithValue(ctx, trustedServiceCallerAssertionContextKey{}, true)
 	}

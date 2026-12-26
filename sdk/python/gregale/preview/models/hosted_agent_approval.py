@@ -28,6 +28,8 @@ class HostedAgentApproval:
     state: HostedAgentApprovalState
     created_at: datetime.datetime
     expires_at: datetime.datetime
+    arguments_incomplete: bool | Unset = UNSET
+    """True when the call sends more than arguments_summary shows. Absent otherwise."""
     reason: HostedAgentApprovalReason | Unset = UNSET
     """Why the request waits: the agent version asks for approval (policy), or the run has read outside content
     (taint)."""
@@ -51,6 +53,8 @@ class HostedAgentApproval:
         created_at = self.created_at.isoformat()
 
         expires_at = self.expires_at.isoformat()
+
+        arguments_incomplete = self.arguments_incomplete
 
         reason: str | Unset = UNSET
         if not isinstance(self.reason, Unset):
@@ -76,6 +80,8 @@ class HostedAgentApproval:
                 "expires_at": expires_at,
             }
         )
+        if arguments_incomplete is not UNSET:
+            field_dict["arguments_incomplete"] = arguments_incomplete
         if reason is not UNSET:
             field_dict["reason"] = reason
         if note is not UNSET:
@@ -104,6 +110,8 @@ class HostedAgentApproval:
 
         expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
 
+        arguments_incomplete = d.pop("arguments_incomplete", UNSET)
+
         _reason = d.pop("reason", UNSET)
         reason: HostedAgentApprovalReason | Unset
         if isinstance(_reason, Unset):
@@ -129,6 +137,7 @@ class HostedAgentApproval:
             state=state,
             created_at=created_at,
             expires_at=expires_at,
+            arguments_incomplete=arguments_incomplete,
             reason=reason,
             note=note,
             decided_at=decided_at,

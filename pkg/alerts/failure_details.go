@@ -78,6 +78,9 @@ func (e *Evaluator) failureNotes(ctx context.Context, rule state.AlertRule) []st
 	if rule.Metric == state.AlertMetricCronMissedRuns {
 		return e.cronMissedNotes(ctx, rule)
 	}
+	if api.IsAgentAlertMetric(string(rule.Metric)) {
+		return e.agentNotes(ctx, rule)
+	}
 	store, ok := e.store.(state.FailureAlertDetailer)
 	if !ok {
 		return nil

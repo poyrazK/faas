@@ -167,6 +167,9 @@ var registry = []Spec{
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
+		cols("ai_model_suppliers", "authorization_sealed"),
+		// ADR-20261222164500 slice 3: a platform tenant's own model keys.
+		cols("platform_tenant_model_keys", "authorization_sealed"),
 		// ADR-20261027090017: a seller's OAuth clients and what its tenants
 		// connected with them.
 		cols("tenant_oauth_clients", "client_secret_sealed"),
@@ -261,6 +264,9 @@ var registry = []Spec{
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
 		cols("sandbox_job_secrets", "ciphertext"),
+		// ADR-20261201081510 amendment 1: a recorded session's recording
+		// key; vmmd gets only its public half.
+		cols("sandbox_sessions", "record_key_sealed"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),

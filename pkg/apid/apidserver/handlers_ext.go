@@ -254,6 +254,37 @@ func validatePerInstanceConcurrency(requested int, acct state.Account, app state
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
 }
 
+// validateSpareInstances bounds scaling_policy.spare_instances
+// (ADR-20261225153000). Keeping the stored value always works, so editing
+// another policy field never fails after a downgrade; the scheduler caps what
+// a stored value does.
+func validateSpareInstances(sp *api.ScalingPolicy, plan api.Plan, app state.App, req *api.UpdateAppRequest) *api.Problem {
+	if app.ScalingPolicy != nil && sp.SpareInstances == app.ScalingPolicy.SpareInstances {
+		return nil
+	}
+	mode := app.Manifest.ExecutionMode
+	if req.ExecutionMode != nil {
+		mode = *req.ExecutionMode
+	}
+	if sp.SpareInstances > 0 && (app.WorkloadClass == state.WorkloadClassWorker || app.WorkloadClass == state.WorkloadClassJob ||
+		(mode != "" && mode != api.ExecutionModeRequest)) {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Invalid scaling policy",
+			"spare_instances is for apps and functions that answer requests; use replicas or worker scaling for this app.")
+	}
+	maxInstances := api.MustLimitsFor(plan).MaxConcurrency
+	configured := app.MaxConcurrency
+	if req.MaxConcurrency != nil {
+		configured = *req.MaxConcurrency
+	}
+	for _, bound := range []int{configured, sp.MaxInstances} {
+		if bound > 0 {
+			maxInstances = min(maxInstances, bound)
+		}
+	}
+	return api.ValidateSpareInstances(plan, sp.SpareInstances, maxInstances)
+}
+
 // dataAPIPerInstanceAllowed reports whether a Data API app may declare
 // requested without the per-instance concurrency gate.
 func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
@@ -948,6 +979,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
+		if problem := validateSpareInstances(sp, acct.Plan, app, req); problem != nil {
+			return problem
+		}
 		// Worker-class carve-out (PR-D): live here in the validator
 		// (rather than at the call site in updateApp) so an
 		// unknown-field error surfaces before the workload-class
@@ -1192,6 +1226,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	allowedCallers, callerPolicySet, callerProblem := serviceCallersForPatch(req.AllowedServiceCallers)
 	if callerProblem != nil {
 		api.WriteProblem(w, callerProblem)
+		return
+	}
+	sandboxCallers, sandboxCallersProblem := sandboxCallersForPatch(req.SandboxCallerEnvironments, environment.Slug)
+	if sandboxCallersProblem != nil {
+		api.WriteProblem(w, sandboxCallersProblem)
 		return
 	}
 	allowedCallScopes, callScopesSet, callScopesProblem := serviceCallScopesForPatch(req.AllowedServiceCallScopes)
@@ -1480,6 +1519,13 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			lifecycleManifest = &copyOfManifest
 		}
 		lifecycleManifest.AllowedServiceCallers = allowedCallers
+	}
+	if req.SandboxCallerEnvironments != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.SandboxCallerEnvironments = sandboxCallers
 	}
 	if callScopesSet {
 		if lifecycleManifest == nil {
@@ -1988,6 +2034,10 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if callerPolicySet {
 		oldApp["allowed_service_callers"] = app.Manifest.AllowedServiceCallers
 		newApp["allowed_service_callers"] = updated.Manifest.AllowedServiceCallers
+	}
+	if req.SandboxCallerEnvironments != nil {
+		oldApp["sandbox_caller_environments"] = sandboxCallersView(app.Manifest.SandboxCallerEnvironments)
+		newApp["sandbox_caller_environments"] = sandboxCallersView(updated.Manifest.SandboxCallerEnvironments)
 	}
 	if callScopesSet {
 		oldApp["allowed_service_call_scopes"] = app.Manifest.AllowedServiceCallScopes
@@ -7262,6 +7312,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		CanaryStep:          d.CanaryStep,
 		CanaryTotalSteps:    d.CanaryTotalSteps,
 		CanaryStepStartedAt: d.CanaryStepStartedAt,
+		CanaryAudience:      release.AudienceView(d),
 		// Issue #976 / ADR-122 / SAFE-RELEASES-F: rollout state machine echo.
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
@@ -9112,6 +9163,7 @@ func policyPtrFromReq(req *api.UpdateAppRequest) *state.ScalingPolicy {
 		WakeMaxQueueDepth:       sp.WakeMaxQueueDepth,
 		WakeMaxQueueWaitSeconds: sp.WakeMaxQueueWaitSeconds,
 		PerInstanceConcurrency:  sp.PerInstanceConcurrency,
+		SpareInstances:          sp.SpareInstances,
 	}
 	if sp.Target != nil {
 		out.Target = &state.ScalingTarget{

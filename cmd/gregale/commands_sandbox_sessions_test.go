@@ -30,6 +30,7 @@ type fakeSessionAPI struct {
 	// volume-behind refusal as the outcome, as agentd answers one.
 	refuseResume bool
 	outcome      *api.SandboxOutcome
+	pause        api.PauseSandboxRequest
 }
 
 func (f *fakeSessionAPI) view() api.Sandbox {
@@ -66,6 +67,8 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/pause":
+			f.pause = api.PauseSandboxRequest{}
+			_ = json.NewDecoder(r.Body).Decode(&f.pause)
 			f.state = "pausing"
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -176,11 +179,20 @@ func TestSandboxSessionPauseNoWait(t *testing.T) {
 	f := &fakeSessionAPI{state: "ready"}
 	srv := f.serve(t)
 	code, out := runSessionCLI(t, srv, "sandbox", "session", "pause", sessionID, "--no-wait")
-	if code != 0 || !strings.Contains(out, "is pausing") {
-		t.Fatalf("pause --no-wait = %d %q", code, out)
+	if code != 0 || !strings.Contains(out, "is pausing") || f.pause.Mode != "" {
+		t.Fatalf("pause --no-wait = %d %q (mode %q)", code, out, f.pause.Mode)
 	}
 	if len(f.calls) != 1 {
 		t.Errorf("pause --no-wait made %v, want one call", f.calls)
+	}
+}
+
+// `--mode filesystem` asks to keep the files alone (ADR-20261224185300).
+func TestSandboxSessionPauseMode(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	code, out := runSessionCLI(t, f.serve(t), "sandbox", "session", "pause", sessionID, "--mode", "filesystem", "--no-wait")
+	if code != 0 || f.pause.Mode != api.SandboxPauseFilesystem {
+		t.Fatalf("pause --mode filesystem = %d %q (mode %q)", code, out, f.pause.Mode)
 	}
 }
 
@@ -215,7 +227,14 @@ func TestSandboxSessionCreate(t *testing.T) {
 	if code != 0 || f.batch.Count != 3 || f.batch.Template != "evals" || f.batch.Preset != "" || strings.Count(out, `"id"`) != 3 || strings.Contains(out, "sbx-new") {
 		t.Fatalf("create --count 3 = %d %q (request %+v)", code, out, f.batch)
 	}
+	code, _ = runSessionCLI(t, srv, "sandbox", "session", "create", "--private-app", "billing", "--private-app", "billing@staging", "--private-group", "eval-7", "--private-name", "db")
+	if p := f.created.Private; code != 0 || p == nil || len(p.Apps) != 2 || p.Apps[1].App != "billing" || p.Apps[1].Environment != "staging" || p.Group != "eval-7" || p.Name != "db" {
+		t.Fatalf("create with private access = %d (request %+v)", code, p)
+	}
 	for _, args := range [][]string{
+		{"--private-group", "eval-7"},
+		{"--private-app", "billing@sandbox"},
+		{"--private-group", "g", "--private-name", "n", "--count", "2"},
 		{"--count", "0"},
 		{"--preset", "codex", "--template", "evals"},
 		{"--label", "novalue"},
@@ -260,8 +279,8 @@ func TestSandboxSessionUsage(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &u) != nil || u.Estimate.AmountMillicents != 15000 || u.Estimate.Billed {
 		t.Fatalf("usage --json = %d %q", code, out)
 	}
-	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage"); code != 1 {
-		t.Errorf("usage without an id = %d, want 1", code)
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID, "extra"); code != 1 {
+		t.Errorf("usage of two sessions = %d, want 1", code)
 	}
 }
 

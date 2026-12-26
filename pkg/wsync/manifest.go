@@ -18,8 +18,7 @@ import (
 )
 
 // Entry types. Directories are not entries: a sync carries files and links,
-// and creates the directories they need (an empty directory is not synced,
-// as git does not track one).
+// and creates the directories they need. Empty ones are listed apart (dirs.go).
 const (
 	TypeFile    = "file"
 	TypeSymlink = "symlink"
@@ -197,6 +196,9 @@ type ScanResult struct {
 	// when the scan read them (the options' own matcher is left unchanged);
 	// otherwise the options' matcher.
 	Matcher *Matcher
+	// Dirs are the directories that hold nothing synced, when the options
+	// asked for them.
+	Dirs Dirs
 }
 
 // ScanOptions configure Scan.
@@ -210,6 +212,9 @@ type ScanOptions struct {
 	// are the caller's to load first (RootIgnore), so its .gregaleignore
 	// can come after its .gitignore.
 	ReadIgnoreFiles bool
+	// Dirs lists the directories that hold nothing synced; they count
+	// toward Limits.MaxEntries.
+	Dirs bool
 	// Workers hash files in parallel; 0 is GOMAXPROCS, at most 8.
 	Workers int
 }
@@ -230,6 +235,9 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		m = m.clone()
 	}
 	res.Matcher = m
+	if opts.Dirs {
+		res.Dirs = Dirs{}
+	}
 	var files []pendingHash
 	walkErr := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -246,12 +254,22 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 			rel = name
 		}
 		if m.IgnoredEntry(rel, d.IsDir()) || !syncableName(d.Name()) {
+			if _, ok := res.Dirs[path.Dir(rel)]; ok {
+				res.Dirs[path.Dir(rel)] = true
+			}
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
+		if opts.Limits.MaxEntries > 0 && len(res.Entries)+len(files)+len(res.Dirs) >= opts.Limits.MaxEntries && (opts.Dirs || !d.IsDir()) {
+			return fmt.Errorf("%w: more than %d files", ErrScanLimit, opts.Limits.MaxEntries)
+		}
 		if d.IsDir() {
+			if opts.Dirs {
+				delete(res.Dirs, path.Dir(rel))
+				res.Dirs[rel] = false
+			}
 			if opts.ReadIgnoreFiles {
 				return readIgnoreFile(root, name, rel, m, &res)
 			}
@@ -264,8 +282,10 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 			}
 			return err
 		}
-		if opts.Limits.MaxEntries > 0 && len(res.Entries)+len(files) >= opts.Limits.MaxEntries {
-			return fmt.Errorf("%w: more than %d files", ErrScanLimit, opts.Limits.MaxEntries)
+		if info.Mode()&fs.ModeSymlink != 0 || info.Mode().IsRegular() {
+			delete(res.Dirs, path.Dir(rel))
+		} else if _, ok := res.Dirs[path.Dir(rel)]; ok {
+			res.Dirs[path.Dir(rel)] = true // a special file, which is skipped
 		}
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:

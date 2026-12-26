@@ -49,7 +49,12 @@ func TestGuestSandboxCLI(t *testing.T) {
 	if got, want := stdout.String(), "Deployment deploy  staging\nNo deployment logs\n"; got != want {
 		t.Fatalf("empty log output = %q, want %q", got, want)
 	}
-	for _, args := range [][]string{{"deploy"}, {"status", "other-app"}, {"logs", "--limit", "101"}} {
+	stdout.Reset()
+	printSandboxCLI(&stdout, sandboxproto.CLIIdentityToken, sandboxproto.CLIReply{IdentityToken: &sandboxproto.CLIIdentity{AccessToken: "a.b.c", ExpiresIn: 300}})
+	if got := stdout.String(); got != "a.b.c\n" {
+		t.Fatalf("identity token output = %q", got)
+	}
+	for _, args := range [][]string{{"identity-token"}, {"identity-token", "--audience", "a b"}, {"identity-token", "--audience", `a"b`}, {"whoami", "--audience", "a"}, {"deploy"}, {"status", "other-app"}, {"logs", "--limit", "101"}} {
 		stderr.Reset()
 		if code := runSandboxCLI(args, &stdout, &stderr, func() (sandboxCLIConn, error) {
 			t.Fatal("invalid command made a host request")

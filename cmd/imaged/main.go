@@ -579,6 +579,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
 		WithUpstreamBasesRelease(releases.upstreamBases).
 		WithUpstreamBaseRegistry(upstreamRegistry).
+		WithSharedImagesRelease(releases.sharedImages).
 		WithDevLayerUploadAsync(releases.devLayerUploadAsync).
 		WithContinuousProfiling(getenv("FAAS_PROFILING_ENABLED") == "1").
 		WithStorage(storageBackend).
@@ -923,7 +924,11 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// explicit FAAS_BUILDER_BASE_PATH remains a development harness override.
 	baseKey := storagekey.BaseForArch("builder", arch)
 	digestKey := storagekey.BaseDigestForArch("builder", arch)
-	baseRes, err := h.EnsureBaseExt4(ctx, baseRef, baseKey, digestKey, basePath, "", "")
+	var baseRes imaged.BaseStageResult
+	err = h.RetryStaleBase(ctx, "builder", func() (err error) {
+		baseRes, err = h.EnsureBaseExt4(ctx, baseRef, baseKey, digestKey, basePath, "", "")
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("imaged: stage builder base %s → %s: %w", baseRef, basePath, err)
 	}
@@ -1050,6 +1055,9 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// matchable for 90 days after its tag moves on. Only while the flag's
 	// kill switch is on: dark, imaged makes no registry calls for it.
 	go h.RunUpstreamBaseIndex(ctx, releases.upstreamBasesOn)
+	// ADR-20261225133000: prepare popular sandbox images before an account
+	// asks for one, only while the flag's kill switch is on.
+	go h.RunPopularImages(ctx, releases.sharedImagesOn)
 
 	// ADR-20261204195146: finish the developer layer uploads a previous
 	// process handed off and did not complete.

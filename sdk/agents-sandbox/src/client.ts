@@ -194,6 +194,13 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   storageState?: GregaleStorageState | string;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
+  /**
+   * The only client addresses and CIDR ranges that reach the ports
+   * resolveExposedPort and exposeTcpPort expose; a private port still needs
+   * its token. Left out, a port keeps the list it has. A network with IPv6
+   * needs its IPv6 range in the list too.
+   */
+  portAllowedIps?: string[];
   /** How long create and resume wait for the VM; 120 s by default. */
   readyTimeoutMs?: number;
   /**
@@ -213,7 +220,7 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * value in only on HTTPS requests to the credential's hosts. Implies
    * network 'web' unless network is 'registries'.
    */
-  credentials?: GregaleSandboxCredential[];
+  credentials?: (GregaleSandboxCredential | GregaleTypedCredential)[];
 }
 
 /** One brokered credential (ADR-20261208174206 §1). */
@@ -230,6 +237,25 @@ export type GregaleSandboxCredential = {
   headers?: string[];
   /** Query parameters the placeholder is swapped in. */
   query?: string[];
+};
+
+/**
+ * A credential a browser or desktop session's type_secret action types by
+ * name into a page on one of its hosts (ADR-20261202083459 amendment 2). The
+ * session's agent and code are never given the value.
+ */
+export type GregaleTypedCredential = {
+  use: 'type';
+  /** The name type_secret takes: lower-case letters, digits, - and _. */
+  name: string;
+  /** The sites whose https pages it may be typed into. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** The value is a TOTP seed (base32): its current code is typed. */
+  totp?: boolean;
 };
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
@@ -260,6 +286,8 @@ export type GregaleBrowserProfile = {
   lastUsedAt: string;
   /** The live session holding it read_write. */
   inUseBy?: string;
+  /** When it is deleted if no session uses it before then; absent while a live session holds it. */
+  expiresAt?: string;
 };
 
 type BrowserProfileView = {
@@ -270,6 +298,7 @@ type BrowserProfileView = {
   updated_at: string;
   last_used_at: string;
   in_use_by?: string;
+  expires_at?: string;
 };
 
 const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -574,7 +603,7 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   }
 
   #session(state: GregaleSandboxSessionState, options: GregaleSandboxClientOptions): GregaleSandboxSession {
-    const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, readyTimeoutMs: options.readyTimeoutMs };
+    const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, portAllowedIps: options.portAllowedIps, readyTimeoutMs: options.readyTimeoutMs };
     return new GregaleSandboxSession({ state, api: this.#api, options: sessionOptions });
   }
 }
@@ -589,6 +618,7 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
     updatedAt: p.updated_at,
     lastUsedAt: p.last_used_at,
     ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+    ...(p.expires_at ? { expiresAt: p.expires_at } : {}),
   };
 }
 
@@ -654,7 +684,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
 }
 
 /** Options a session started from a checkpoint may still take; the rest is the checkpoint's. */
-const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
+const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
 
 /**
  * The create request of a session from a checkpoint: it takes the

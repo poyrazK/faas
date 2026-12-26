@@ -580,6 +580,10 @@ type CreateAppRequest struct {
 	// AllowedServiceCallers restricts internal callers to these logical app
 	// names. Omitted/null preserves same-account access; [] denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Omitted or empty accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes grants named callers a narrower method/path
 	// policy. When present, callers absent from the map are denied.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -1126,6 +1130,10 @@ type UpdateAppRequest struct {
 	// omitted (unchanged), null (same-account access), array (replace, with
 	// [] denying all). The handler validates and normalizes the array.
 	AllowedServiceCallers json.RawMessage `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Nil leaves them unchanged; [] accepts none.
+	SandboxCallerEnvironments *[]string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is raw JSON so omitted leaves the current policy,
 	// null clears it, and an object (including {}) replaces it.
 	AllowedServiceCallScopes json.RawMessage `json:"allowed_service_call_scopes,omitempty"`
@@ -1999,6 +2007,10 @@ type ScalingPolicy struct {
 	// many to an instance and scales out on the next one. Zero uses the
 	// plan's concurrency_per_vm; the handler bounds positive values to it.
 	PerInstanceConcurrency int `json:"per_instance_concurrency,omitempty"`
+	// SpareInstances is how many ready instances the app keeps above what its
+	// current requests need (ADR-20261225153000). It applies only while the
+	// app is serving, so it never stops an app from parking. Zero is off.
+	SpareInstances int `json:"spare_instances,omitempty"`
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-195). Empty means UTC.
 	Timezone string `json:"timezone,omitempty"`
@@ -2094,6 +2106,7 @@ func (s *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		"wake_max_queue_depth":        {},
 		"wake_max_queue_wait_seconds": {},
 		"per_instance_concurrency":    {},
+		"spare_instances":             {},
 		"timezone":                    {},
 		"schedules":                   {},
 	}
@@ -2325,6 +2338,10 @@ type AppResponse struct {
 	// AllowedServiceCallers is the target-side internal-service policy. Nil
 	// permits same-account callers; an empty non-nil list denies all.
 	AllowedServiceCallers *[]string `json:"allowed_service_callers,omitempty"`
+	// SandboxCallerEnvironments are the environments whose deployments accept
+	// calls from sandbox sessions that name this app (ADR-20261223130000 §1).
+	// Absent accepts none.
+	SandboxCallerEnvironments []string `json:"sandbox_caller_environments,omitempty"`
 	// AllowedServiceCallScopes is the optional method/path policy for internal
 	// callers. When present, only callers with a matching scope are permitted.
 	AllowedServiceCallScopes *ServiceCallerScopes `json:"allowed_service_call_scopes,omitempty"`
@@ -2983,6 +3000,9 @@ func (r *CreateDeploymentRequest) NormalizeCompanions() *Problem {
 type CanaryPresetSpec struct {
 	Preset string               `json:"preset"`
 	Stages []canary.CustomStage `json:"stages,omitempty"`
+	// Audience puts a stage for chosen customers before the ladder
+	// (ADR-20261224150000).
+	Audience *canary.AudienceRequest `json:"audience,omitempty"`
 }
 
 // CreateDeploymentOverrides is the optional override object on
@@ -3964,6 +3984,9 @@ type DeploymentResponse struct {
 	CanaryStep          int        `json:"canary_step"`
 	CanaryTotalSteps    int        `json:"canary_total_steps,omitempty"`
 	CanaryStepStartedAt *time.Time `json:"canary_step_started_at,omitempty"`
+	// CanaryAudience is who the customer stage serves
+	// (ADR-20261224150000); absent without one. Its stage is step 0.
+	CanaryAudience *canary.AudienceRequest `json:"canary_audience,omitempty"`
 	// Rollout state machine echo (issue #976 / ADR-122 /
 	// SAFE-RELEASES-F). One of pending/rolling_out/complete/
 	// aborted (closed set at deployments_rollout_state_chk).

@@ -79,7 +79,8 @@ func normalizeWorkloadQueueSettings(settings ProjectEnvironmentWorkloadSettings)
 		return settings, ErrInvalidArgument
 	}
 	for _, binding := range book.Bindings {
-		if (binding.WorkloadClass == WorkloadClassHTTP && settings.Type != AppTypeFunction) || (settings.WorkloadClass != "" && settings.WorkloadClass != binding.WorkloadClass) {
+		if (binding.WorkloadClass == WorkloadClassHTTP && settings.Type != AppTypeFunction) || (settings.WorkloadClass != "" && settings.WorkloadClass != binding.WorkloadClass &&
+			!HostedAgentQueueBinding(binding.Mode, binding.WorkloadClass, settings.Type)) {
 			return settings, ErrInvalidArgument
 		}
 	}

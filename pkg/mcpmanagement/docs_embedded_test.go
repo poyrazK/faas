@@ -68,12 +68,12 @@ func TestPreviewPagesNeedAnAvailableCapability(t *testing.T) {
 
 func TestSearchHidesPreviewPagesTheAccountLacks(t *testing.T) {
 	corpus := buildDocsCorpus("https://gregale.dev", embeddedDocsPages(), time.Now())
-	// workers is a preview page behind worker-pools (redis was, until it
-	// reached beta, ADR-20261208222405).
-	hidden := previewVisibility(map[string]bool{"worker-pools": true}, true)
-	for _, hit := range corpus.search("background worker queue consumer no port", 10, hidden) {
-		if hit.Page == "workers" {
-			t.Fatal("the workers preview page showed for an account without worker-pools")
+	// email is a preview page behind the email capability (workers was, until
+	// it reached beta, ADR-20261224183000).
+	hidden := previewVisibility(map[string]bool{"email": true}, true)
+	for _, hit := range corpus.search("send transactional email from my app", 10, hidden) {
+		if hit.Page == "email" {
+			t.Fatal("the email preview page showed for an account without email")
 		}
 	}
 }
@@ -132,5 +132,30 @@ func TestLocalDocsBacksOffAndRefusesForeignRedirects(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, cliDocsFullFile)); err == nil {
 		t.Fatal("cached a failed fetch as docs")
+	}
+}
+
+// The selling guide reaches an account admitted to API monetization, for the
+// question its invitation suggests, and no other account: api-consumers links
+// to the same page but does not open it.
+func TestLocalDocsOpenTheSellingGuideToSellersOnly(t *testing.T) {
+	search := func(on string) []string {
+		t.Helper()
+		hits, err := SearchLocalDocs(t.Context(), "sell an mcp server", 3, LocalDocsOptions{
+			Visible: func(caps []string) bool { return slices.Contains(caps, on) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pages []string
+		for _, h := range hits {
+			pages = append(pages, h.Page)
+		}
+		return pages
+	}
+	if got := search("api-monetization"); !slices.Contains(got, "api-monetization") {
+		t.Errorf("an invited seller's search found %v, not the selling guide", got)
+	}
+	if got := search("api-consumers"); slices.Contains(got, "api-monetization") {
+		t.Errorf("an account that may not sell found the selling guide: %v", got)
 	}
 }

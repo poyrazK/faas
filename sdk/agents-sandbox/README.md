@@ -2,7 +2,7 @@
 
 Gregale sandbox sessions as an [OpenAI Agents SDK](https://github.com/openai/openai-agents-js) sandbox backend. Your agent's model calls stay in your process; its commands and files run in a Firecracker microVM on Gregale.
 
-> Not published yet. Sandbox sessions are behind the internal agents capability until launch (ADR-20261027090013).
+> In beta. [Install it and get a key](https://gregale.dev/docs/sandbox-beta#pick-a-client).
 
 ```ts
 import { run } from '@openai/agents';

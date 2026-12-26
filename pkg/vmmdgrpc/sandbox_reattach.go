@@ -35,8 +35,8 @@ func (s *Server) reattachGrace() time.Duration {
 }
 
 // detachSandbox keeps the session's VM for a reattach. It reports false for
-// a VM a pause already destroyed, one its owner closed, and on a stopping
-// vmmd; the caller destroys those.
+// a VM a pause already destroyed, one its owner closed, one whose process
+// exited, and on a stopping vmmd; the caller destroys those.
 func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivity, vmm SandboxVMMAPI, method vmmdpb.WakeMethod) bool {
 	if act.gone.Load() || act.closing.Load() {
 		return false
@@ -48,7 +48,7 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 		s.sandboxDetachMu.Unlock()
 		return true
 	}
-	if s.sandboxStopping {
+	if s.sandboxStopping || act.vmLost() {
 		s.sandboxDetachMu.Unlock()
 		return false
 	}

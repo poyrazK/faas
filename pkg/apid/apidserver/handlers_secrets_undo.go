@@ -128,7 +128,7 @@ func (s *server) purgeAppSecretHistory(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, prob)
 		return
 	}
-	scope, prob := s.appValueScope(r.Context(), app, requested)
+	scope, prob := s.requestedAppScope(r.Context(), app, r.URL.Query().Get(scopeQueryParam))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

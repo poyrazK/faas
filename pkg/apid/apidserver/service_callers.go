@@ -67,3 +67,30 @@ func serviceCallScopesForPatch(raw json.RawMessage) (*api.ServiceCallerScopes, b
 	}
 	return &scopes, true, nil
 }
+
+// sandboxCallersForUpdate returns the scopes a create or PATCH opens to
+// sandbox sessions, nil for none.
+func sandboxCallersForUpdate(raw *[]string) ([]string, *api.Problem) {
+	if raw == nil || len(*raw) == 0 {
+		return nil, nil
+	}
+	return api.NormalizeSandboxCallerEnvironments(*raw)
+}
+
+// sandboxCallersForPatch is sandboxCallersForUpdate for a PATCH, which may
+// select an environment. The list is the whole app's, so it refuses one there.
+func sandboxCallersForPatch(raw *[]string, environment string) ([]string, *api.Problem) {
+	if raw != nil && environment != "" {
+		return nil, api.ErrValidation("sandbox_caller_environments is one list for the whole app and names the environments itself; send it without ?environment=")
+	}
+	return sandboxCallersForUpdate(raw)
+}
+
+// sandboxCallersView shows the default scope as production.
+func sandboxCallersView(scopes []string) []string {
+	out := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		out = append(out, api.SandboxPrivateEnvironmentName(scope))
+	}
+	return out
+}

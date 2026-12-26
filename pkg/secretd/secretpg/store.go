@@ -460,6 +460,19 @@ func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey s
 	return ok, nil
 }
 
+// NodeBuildsSharedImage implements secretd.StorageGrantStore.
+func (s *Store) NodeBuildsSharedImage(ctx context.Context, layerID, nodeName string) (bool, error) {
+	id, err := pgUUID(layerID)
+	if err != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed id is built by no node
+	}
+	ok, err := s.q.NodeBuildsSharedImage(ctx, s.db, sqlc.NodeBuildsSharedImageParams{ID: id, NodeName: nodeName})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node builds shared image: %w", err)
+	}
+	return ok, nil
+}
+
 // NodeRunsSandboxTemplateOf implements secretd.StorageGrantStore.
 func (s *Store) NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error) {
 	app, err := pgUUID(appID)

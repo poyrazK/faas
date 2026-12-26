@@ -34,6 +34,9 @@ type PublicRoutingSnapshot struct {
 	HostDeploymentID, HostScope                                      string
 	HostChecked, HostAllowed, Async                                  bool
 	Weights                                                          []DeploymentWeightsRow
+	// Audiences are in-flight canaries that serve chosen customers first
+	// (ADR-20261224150000), read with the roster.
+	Audiences []state.CanaryAudienceTarget `json:",omitempty"`
 	// RosterScope is set when the production lane's roster came from the
 	// other production scope (a project app still on the legacy default
 	// scope); the selected deployment is admitted there.
@@ -289,6 +292,11 @@ func validatePublicRoutingSnapshot(snapshot PublicRoutingSnapshot, app App, inpu
 		}
 		seen[weight.ID] = true
 	}
+	for _, target := range snapshot.Audiences {
+		if target.DeploymentID == "" || target.Audience.Empty() {
+			return errors.New("invalid public routing audience")
+		}
+	}
 	return nil
 }
 
@@ -307,6 +315,13 @@ func (h *Handler) selectPublicRoutingDeployment(r *http.Request, app App, inputs
 	case inputs.Async:
 		return
 	default:
+		// Chosen customers beat session and version affinity: both would keep
+		// a customer on the release the canary is replacing. An empty roster
+		// stays an availability refusal.
+		if deployment := h.canaryAudienceDeployment(r, app, inputs, snapshot.Audiences); deployment != "" && len(snapshot.Weights) > 0 {
+			snapshot.SelectedDeploymentID, snapshot.SelectionReason = deployment, "audience"
+			return
+		}
 		if inputs.VersionKey == "" && h.sessionAffinity(app) {
 			preferred := h.affinityTargetFromRequest(r, app.ID)
 			if picker, ok := h.backend.(affinityPicker); ok && preferred != "" {
@@ -336,7 +351,7 @@ func (h *Handler) selectPublicRoutingDeployment(r *http.Request, app App, inputs
 // admitted in that scope, as the weighted picker's wakes were.
 func (s PublicRoutingSnapshot) admissionScope() string {
 	switch s.SelectionReason {
-	case "weighted", "version", "session":
+	case "weighted", "version", "session", "audience":
 		if s.RosterScope != "" {
 			return s.RosterScope
 		}

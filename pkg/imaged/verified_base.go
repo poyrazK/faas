@@ -257,7 +257,9 @@ func (h *Handler) buildVerifiedChildBase(ctx context.Context, r verifiedBaseRequ
 		return build, err
 	}
 	if !parentSourceMatches(parent.Input.SourceReference, r.parentRef) || parent.Input.LayoutVersion != baseLayoutVersion || !h.keepsProducerGuestInit(parent, r.guestDigest) {
-		return build, fmt.Errorf("imaged: selected parent producer does not match base intent")
+		// The parent was staged just before its child, so another node's
+		// release has published its own parent in between.
+		return build, fmt.Errorf("imaged: selected parent producer does not match base intent: %w", state.ErrApplicationStandardRuntimeStale)
 	}
 	base, err := imagechain.Validate(parent.Input.ImageChain, parent.Input.SourceDigest, parent.Input.SelectedDigest)
 	if err != nil {
@@ -282,13 +284,24 @@ func (h *Handler) buildVerifiedChildBase(ctx context.Context, r verifiedBaseRequ
 	expected := imagechain.ParentMaterialization{Artifact: parent.Input.Artifact, TargetDir: staging}
 	actual, err := owner.MaterializeVerifiedParentExt4(ctx, expected)
 	if err != nil {
-		return build, err
+		return build, staleParentError(ctx, store, parent, err)
 	}
 	if actual != expected || ctx.Err() != nil {
 		return build, fmt.Errorf("imaged: parent materialization binding mismatch")
 	}
 	build.parent, build.materialization = parent, &actual
 	return h.applyVerifiedBaseDelta(ctx, r, build, staging, len(base.DiffIDs))
+}
+
+// staleParentError marks err as a stale runtime base when another node has
+// replaced parent since it was selected: vmmd then finds the other node's
+// bytes under the parent's key and refuses them.
+func staleParentError(ctx context.Context, store state.BaseImageProducerStore, parent state.BaseImageProducer, err error) error {
+	current, lookupErr := store.GetCurrentBaseImageProducer(ctx, parent.Input.Artifact.StorageKey)
+	if lookupErr != nil || current.ID == parent.ID {
+		return err
+	}
+	return fmt.Errorf("imaged: materialize superseded parent: %w: %w", state.ErrApplicationStandardRuntimeStale, err)
 }
 
 func (h *Handler) applyVerifiedBaseDelta(ctx context.Context, r verifiedBaseRequest, build verifiedBaseBuild, staging string, start int) (verifiedBaseBuild, error) {

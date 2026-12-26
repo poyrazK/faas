@@ -79,8 +79,8 @@ func (r sandboxResumerForGateways) ResumeForFileLink(ctx context.Context, fileTo
 
 // resume resumes an account's session, answering a fresh token expiring by
 // tokenNotAfter for a call (non-zero) and the placement alone otherwise (a
-// preview or file link). A suspended or deleting account's session is not
-// resumed.
+// preview or file link). The session of an account that is suspended, held for
+// abuse or being deleted is not resumed.
 func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandboxID string, tokenNotAfter time.Time) (sandboxes.CallState, error) {
 	acct, err := r.store.AccountByID(ctx, accountID)
 	if errors.Is(err, state.ErrNotFound) {
@@ -89,7 +89,7 @@ func (r sandboxResumerForGateways) resume(ctx context.Context, accountID, sandbo
 	if err != nil {
 		return sandboxes.CallState{}, err
 	}
-	if acct.Status == state.AccountSuspended || acct.Status == state.AccountDeletedPending {
+	if !acct.Active() {
 		return sandboxes.CallState{}, receivers.ErrSandboxCallGone
 	}
 	var st sandboxes.CallState

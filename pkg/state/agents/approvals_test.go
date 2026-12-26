@@ -127,6 +127,10 @@ func TestRunApprovalCredit(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT deadline_credit_max_sec FROM agent_runs WHERE id = $1`, run.ID).Scan(&capSec); err != nil || capSec != 900 {
 		t.Fatalf("credit cap %d %v", capSec, err)
 	}
+	// The waits below are in the past, so the run has been running that long.
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET running_at = now() - interval '5 minutes' WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	wait := func(created, expires string) string {
 		t.Helper()
 		var id string

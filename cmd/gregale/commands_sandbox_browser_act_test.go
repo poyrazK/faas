@@ -74,6 +74,7 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		{"wait", "--wait-for", "network_idle"},
 		{"type", "--selector", "input[name=q]", "--text", "", "--submit"},
 		{"request_help", "--reason", "payment"},
+		{"type_secret", "--ref", "4", "--name", "crm-password", "--submit"},
 	}
 	for _, args := range runs {
 		// A wait whose condition never held exits 1; the rest exit 0.
@@ -112,6 +113,9 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 	if help := f.reqs[6]; help.Reason != "payment" || help.Text != nil {
 		t.Errorf("request_help sent %+v", help)
 	}
+	if secret := f.reqs[7]; secret.Name != "crm-password" || secret.Ref != 4 || !secret.Submit || secret.Text != nil {
+		t.Errorf("type_secret sent %+v", secret)
+	}
 	out := stdout.String()
 	for _, want := range []string{"Asked for help with entering payment details", "browser watch sbx-1 --control", "https://shop.example/cart Cart", "[1] checkbox Gift wrap", "more elements; name one with --selector",
 		"without its condition", `Dialog: confirm "Remove?" dismissed by policy`, "Download: /workspace/downloads/receipt.pdf completed (2048 bytes)"} {
@@ -128,6 +132,10 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		{"request_help"},
 		{"request_help", "--reason", "bored"},
 		{"snapshot", "--reason", "payment"},
+		{"type_secret", "--ref", "4"},
+		{"type_secret", "--name", "crm-password"},
+		{"type_secret", "--ref", "4", "--name", "crm", "--text", "hunter2"},
+		{"click", "--ref", "2", "--name", "crm"},
 		{"check", "--ref", "1", "--checked", "--unchecked"},
 		{"drag", "--ref", "1"},
 		{"pdf"},

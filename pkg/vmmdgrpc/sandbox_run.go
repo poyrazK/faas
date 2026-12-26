@@ -66,6 +66,10 @@ const (
 	sandboxActivityEvery = time.Second
 	// sandboxDestroyTimeout bounds the teardown after the stream ends.
 	sandboxDestroyTimeout = 10 * time.Second
+	// sandboxCutWait is how long a cutting pause waits for the calls it
+	// ended, looking every sandboxCutPoll.
+	sandboxCutWait = 5 * time.Second
+	sandboxCutPoll = 10 * time.Millisecond
 )
 
 // sandboxActivity is one session VM's calls. thawMu serializes the thaw of a
@@ -105,8 +109,11 @@ type sandboxActivity struct {
 	// pausing refuses new calls while a pause captures the VM
 	// (ADR-20261122132055 §2).
 	pausing bool
-	thawMu  sync.Mutex
-	thawed  chan struct{}
+	// calls are the calls in flight a cutting pause can end, by the cancel
+	// of their context (ADR-20261224160500).
+	calls  map[*sandboxCall]struct{}
+	thawMu sync.Mutex
+	thawed chan struct{}
 
 	outbox chan *vmmdpb.RunSandboxEvent
 	// webLog is set when the caller asked for the domain log
@@ -158,6 +165,9 @@ type sandboxActivity struct {
 	// ended and it waits for a reattach (ADR-20261122132055 §7).
 	gone     atomic.Bool
 	detached atomic.Bool
+	// vmEnded closes when the VM's process exits by itself; nil when the
+	// VMM cannot tell (sandbox_vm_ended.go).
+	vmEnded <-chan struct{}
 	// closing: the owner asked to close; a stream that breaks while the
 	// last records go out leaves nothing to reattach to.
 	closing atomic.Bool
@@ -245,6 +255,38 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// errSandboxCallCut ends a call's context when a pause cuts it.
+var errSandboxCallCut = errors.New("the sandbox is pausing: its account may run nothing")
+
+// sandboxCall is one call a cutting pause can end.
+type sandboxCall struct{ cancel context.CancelCauseFunc }
+
+// beginCall is tryBegin for a call that ends when a pause cuts its context.
+// The caller calls end once the call is over.
+func (a *sandboxActivity) beginCall(ctx context.Context) (callCtx context.Context, end func(), ok bool) {
+	callCtx, cancel := context.WithCancelCause(ctx)
+	call := &sandboxCall{cancel: cancel}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing {
+		cancel(nil)
+		return nil, nil, false
+	}
+	if a.calls == nil {
+		a.calls = map[*sandboxCall]struct{}{}
+	}
+	a.calls[call] = struct{}{}
+	a.inFlight++
+	a.dirty = true
+	return callCtx, func() {
+		a.mu.Lock()
+		delete(a.calls, call)
+		a.mu.Unlock()
+		cancel(nil)
+		a.end(time.Now())
+	}, true
+}
+
 // acceptsPassive reports whether a passive call may reach the VM: no
 // pause or handoff is under way. It begins nothing.
 func (a *sandboxActivity) acceptsPassive() bool {
@@ -280,6 +322,47 @@ func (a *sandboxActivity) beginPause() bool {
 	}
 	a.pausing = true
 	return true
+}
+
+// beginCuttingPause is beginPause for an account that may run nothing
+// (ADR-20261224160500): it refuses new calls, ends those in flight and waits
+// up to wait for them. A cut call has no guest connection left, so one that
+// still waits for its own caller to read does not hold the pause back. It
+// reports false when vmmd itself still reads or writes the guest.
+func (a *sandboxActivity) beginCuttingPause(ctx context.Context, wait time.Duration) bool {
+	a.mu.Lock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		a.mu.Unlock()
+		return false
+	}
+	a.pausing = true
+	for call := range a.calls {
+		call.cancel(errSandboxCallCut)
+	}
+	a.mu.Unlock()
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	poll := time.NewTicker(sandboxCutPoll)
+	defer poll.Stop()
+	for expired := false; ; {
+		a.mu.Lock()
+		quiet := a.holds == 0 && (a.inFlight == 0 || expired && a.inFlight == len(a.calls))
+		if !quiet && expired {
+			a.pausing = false
+		}
+		a.mu.Unlock()
+		if quiet || expired {
+			return quiet
+		}
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			expired = true
+		case <-ctx.Done():
+			a.endPause()
+			return false
+		}
+	}
 }
 
 func (a *sandboxActivity) endPause() {
@@ -523,6 +606,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
 	act.stats = s.startSandboxStats(wake, act)
+	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
@@ -670,8 +754,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		squeezeTick = t.C
 	}
 	// finishClose sends the last records before the stream ends, so a
-	// closed session's domains and usage are complete.
-	finishClose := func() error {
+	// closed session's domains and usage are complete. A lost VM's volume
+	// versions are not final, as a final one gives up the writer lease: the
+	// session may be paused and resumed with its volumes. agentd's sweep
+	// takes the lease from one that ends.
+	finishClose := func(vmRuns bool) error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
 		}
@@ -682,10 +769,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		}
 		// The VM still runs: what the session wrote last is flushed to
 		// its drives before the final version reads them.
-		if len(act.namedWriters) > 0 {
+		if vmRuns && len(act.namedWriters) > 0 {
 			s.syncSandboxGuest(ctx, instance, act)
 		}
-		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
+		for _, ev := range s.backupNamedVolumes(ctx, act, vmRuns, false) {
 			if err := stream.Send(ev); err != nil {
 				return err
 			}
@@ -713,8 +800,15 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return nil
 			}
 			return err
+		case <-act.vmEnded:
+			// Its records so far go out as for a close, then the owner
+			// hears that the VM is gone rather than that the stream broke.
+			if err := finishClose(false); err != nil {
+				return err
+			}
+			return errSandboxVMEnded
 		case <-closeSaved:
-			return finishClose()
+			return finishClose(true)
 		case <-act.handoff:
 			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
@@ -725,7 +819,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				}
 				act.closing.Store(true)
 				if act.saveProfile == nil && act.uploadRecording == nil {
-					return finishClose()
+					return finishClose(true)
 				}
 				closeSaved = make(chan struct{})
 				go s.saveOnClose(ctx, instance, act, closeSaved)
@@ -1116,7 +1210,11 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	if id, err := uuid.Parse(p.GetCaptureId()); err != nil || id.String() != p.GetCaptureId() {
 		return refuse("invalid")
 	}
-	if act.forking.Load() || !act.beginPause() {
+	begin := act.beginPause
+	if p.GetCutCalls() {
+		begin = func() bool { return act.beginCuttingPause(ctx, sandboxCutWait) }
+	}
+	if act.forking.Load() || !begin() {
 		return refuse("busy")
 	}
 	defer act.endPause()
@@ -1127,12 +1225,18 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	// The pause's named volume versions read the drives alone, for readers
 	// and for a session that ends without resuming. A guest that cannot sync
 	// is paused anyway: its capture's memory still holds the writes.
-	if len(act.namedWriters) > 0 {
-		s.syncSandboxGuest(ctx, instance, act)
-	}
+	// A disk-only pause keeps the drives alone, so a guest that cannot sync
+	// is captured with its memory instead (ADR-20261224185300).
 	started := time.Now()
+	diskOnly := p.GetDiskOnly()
+	if diskOnly || len(act.namedWriters) > 0 {
+		if synced := s.syncSandboxGuest(ctx, instance, act); diskOnly && !synced {
+			s.log.Warn("sandbox: the guest did not sync before a filesystem pause; capturing its memory too", "instance", instance)
+			diskOnly = false
+		}
+	}
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
-		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey()})
+		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey(), DiskOnly: diskOnly})
 	if err != nil {
 		s.log.Warn("sandbox: pause failed", "instance", instance, "vm_kept", kept, "err", err)
 		if kept {
@@ -1148,7 +1252,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},
 		VmstateBytes: captured.Info.VMStateBytes, PauseMs: time.Since(started).Milliseconds(), HasBacking: captured.HasBacking,
-		VolumeBackupId: volumeBackup, DeltaBaseKey: captured.MemDeltaBase}}}, nil, nil
+		VolumeBackupId: volumeBackup, DeltaBaseKey: captured.MemDeltaBase, DiskOnly: captured.DiskOnly}}}, nil, nil
 }
 
 // thawSandbox thaws a frozen session VM in place before a call. A freeze in
@@ -1205,9 +1309,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 	default:
 		return fcvm.SandboxWakeRequest{}, invalid("network_mode must be none, registries or web")
 	}
-	// Only a materialized job image or a sandbox template build boots as a
-	// session's drive1, never another app's layer, a base or a snapshot.
-	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
+	// Only a materialized job image, its own or shared, or a sandbox template
+	// build boots as a session's drive1, never another app's layer, a base or
+	// a snapshot.
+	if wake.ImageKey != "" && !storagekey.IsJobLayer(wake.ImageKey) && !storagekey.IsSharedImageLayer(wake.ImageKey) && !storagekey.IsSandboxTemplateLayer(wake.ImageKey) {
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
@@ -1287,6 +1392,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Docker = true
 	}
+	if domains := start.GetPrivateDomains(); len(domains) > 0 {
+		if (sandboxproto.Request{Op: sandboxproto.OpPrivateStart, PrivateDomains: domains}).Validate() != nil {
+			return fcvm.SandboxWakeRequest{}, invalid("private_domains must be the session's private names")
+		}
+		wake.PrivateDomains = domains
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
@@ -1315,18 +1426,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("a sandbox task is never paused")
 		case !storagekey.IsSandboxSessionSnapshotKey(snap.GetStorageKey(), wake.AccountID) ||
 			snap.GetVmstateStorageKey() != state.SnapshotVMStateKey(state.Snapshot{StorageKey: snap.GetStorageKey()}) ||
-			snap.GetFcVersion() == "" || snap.GetMemBytes() < 1:
+			snap.GetFcVersion() == "" || (snap.GetMemBytes() < 1 && !start.GetDiskOnly()):
 			return fcvm.SandboxWakeRequest{}, invalid("snapshot must be a pause capture of this session's account, with its keys, version and size")
 		}
 		wake.Snapshot = &fcvm.Snapshot{StorageKey: snap.GetStorageKey(), VMStateStorageKey: snap.GetVmstateStorageKey(),
 			FCVersion: snap.GetFcVersion(), MemBytes: snap.GetMemBytes(), Networkless: wake.Network == api.SandboxNetworkNone}
-		wake.SessionCapture = true
+		wake.SessionCapture, wake.DiskOnly = true, start.GetDiskOnly()
 		if from := start.GetForkedFrom(); from != "" {
 			if (sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: from}).Validate() != nil || from == wake.SandboxID {
 				return fcvm.SandboxWakeRequest{}, invalid("forked_from must be another session's id")
 			}
 			wake.ForkedFrom = from
-			wake.DiskOnly = start.GetDiskOnly()
 		}
 		return wake, nil
 	}
@@ -1493,6 +1603,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		command = "snapshot"
 	}
+	if command == api.SandboxBrowserActionHelpStatus {
+		// ADR-20261223230500 §4: a run's wait for a person; an older guest
+		// refuses the kind.
+		if problem := api.ValidateSandboxBrowserHelpStatus(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = []string{sandboxBrowserCmd, "act", "help_status"}
+		if a.GetText() == api.SandboxBrowserHelpArm {
+			argv = append(argv, "--arm")
+		}
+		return argv, timeout, a.GetMaxOutputBytes(), ""
+	}
 	argv = []string{sandboxBrowserCmd, "act", command, "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {
@@ -1658,6 +1780,19 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			argv = append(argv, "--submit")
 		}
 		argv = append(argv, "--", a.GetText())
+	case api.SandboxBrowserActionTypeSecret:
+		// ADR-20261202083459 amendment 2: runTypeSecret adds the
+		// credential's sites and hands its value to standard input.
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if problem := api.ValidateSandboxBrowserTypeSecret(a.GetText()); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetSubmit() {
+			argv = append(argv, "--submit")
+		}
+		argv = append(argv, "--name", a.GetText())
 	case "press":
 		if !sandboxActionKeys[a.GetKey()] {
 			return nil, 0, 0, "key is not one press takes"
@@ -1895,7 +2030,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	// started knows the flag. It goes after gregale-browser's action kind, or gregale-desktop's act (amendment 7).
 	if act.uploadRecording != nil && !exec {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
-			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
+			argv = withActionID(argv, a.GetActionId(), argv[0] == sandboxDesktopCmd)
 		}
 	}
 	if err := act.lockActions(ctx); err != nil {
@@ -1906,10 +2041,11 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		// Persist performs its own activity, thaw and readiness checks.
 		return s.checkpointAction(ctx, wake, a.GetActionId())
 	}
-	if !act.tryBegin() {
+	ctx, end, ok := act.beginCall(ctx)
+	if !ok {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}
-	defer func() { act.end(time.Now()) }()
+	defer end()
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
 	if err := s.thawSandbox(ctx, wake.Instance, act); err != nil {
@@ -1940,7 +2076,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	}
 	var res fcvm.SandboxTaskResult
 	var err error
-	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret || a.GetKind() == api.SandboxBrowserActionTypeSecret {
 		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
 	} else {
 		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)

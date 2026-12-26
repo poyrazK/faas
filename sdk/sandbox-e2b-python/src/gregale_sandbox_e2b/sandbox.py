@@ -14,7 +14,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import quote, urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
@@ -35,6 +35,9 @@ from .errors import (
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
 from . import volume as volume_module
 from .sync import SyncResult, sync_workspace
+from .syncrun import RunSyncedResult, run_synced
+from .wsync import Selected as SyncSelected
+from .syncwatch import SyncWatch, watch_workspace
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -150,6 +153,17 @@ def _resume_if_paused(conn: Connection, accept_older_volume_versions: bool = Fal
         conn.control("POST", "/resume", json_body={"accept_older_volume_versions": True} if accept_older_volume_versions else {})
 
 
+def _pause_body(mode: Optional[str], keep_memory: Optional[bool]) -> Dict[str, Any]:
+    """The pause request of E2B's mode, or of its older keep_memory."""
+    if mode is not None and keep_memory is not None:
+        raise InvalidArgumentException("pass mode or keep_memory, not both")
+    if mode is None and keep_memory is not None:
+        mode = "full" if keep_memory else "filesystem"
+    if mode not in (None, "full", "filesystem"):
+        raise InvalidArgumentException(f'mode must be "full" or "filesystem"; got {mode!r}')
+    return {"mode": mode} if mode else {}
+
+
 def _check_id(sandbox_id: str) -> None:
     if not _SANDBOX_ID.match(sandbox_id):
         raise InvalidArgumentException(f'"{sandbox_id}" is not a Gregale sandbox ID')
@@ -220,7 +234,10 @@ class Sandbox:
         api_base: Optional[str] = None,
         request_timeout: Optional[float] = None,
         *,
+        image: Optional[str] = None,
         network: Optional[str] = None,
+        allow: Optional[List[str]] = None,
+        deny: Optional[List[str]] = None,
         egress_proxy: Optional[str] = None,
         credentials: Optional[List[Dict[str, Any]]] = None,
         ram_mb: Optional[int] = None,
@@ -266,6 +283,9 @@ class Sandbox:
             return
         body = _create_body(
             template,
+            image=image,
+            allow=allow,
+            deny=deny,
             timeout=timeout,
             metadata=metadata,
             allow_internet_access=allow_internet_access,
@@ -373,7 +393,10 @@ class Sandbox:
 
         template is a preset (codex, opencode, claude-code), "base" for the
         default preset, or the name of a template built with
-        `gregale sandbox template publish`. timeout is the idle time in
+        `gregale sandbox template publish`. image (Gregale only) boots an OCI
+        image instead; its first pull can take minutes, so raise
+        ready_timeout. allow and deny (Gregale only) are domain rules for the
+        web network, in force from the start. timeout is the idle time in
         seconds before the session freezes. kind="persistent" keeps the
         session's memory and /workspace volume (volume_gb) across pauses:
         pause() stops it and connect() resumes it; it has no lifetime.
@@ -612,12 +635,17 @@ class Sandbox:
         except NotFoundException:
             return False
 
-    def _pause(self) -> bool:
+    def _pause(self, mode: Optional[str] = None, keep_memory: Optional[bool] = None) -> bool:
         """Pauses a persistent session: its memory and /workspace are kept and
         Sandbox.connect resumes it (ADR-20261122132055). Returns once it is
         paused; False when it already was. An ephemeral session cannot pause:
         it freezes on its own when idle.
+
+        mode="filesystem" keeps the files alone: it pauses faster, whatever
+        the session's memory, and its processes start again on resume.
+        keep_memory=False is E2B's older spelling of it.
         """
+        body = _pause_body(mode, keep_memory)
         view = self._conn.read()
         if view.get("kind") != "persistent":
             raise UnsupportedException(
@@ -626,7 +654,7 @@ class Sandbox:
             )
         if view.get("state") == "paused":
             return False
-        self._conn.control("POST", "/pause")
+        self._conn.control("POST", "/pause", json_body=body)
         deadline = time.monotonic() + self._conn.ready_timeout
         delay = 0.25
         while True:
@@ -644,9 +672,11 @@ class Sandbox:
             delay = min(delay * 2, 2.0)
 
     @staticmethod
-    def _pause_by_id(cls: Any, sandbox_id: str, **opts: Any) -> bool:
+    def _pause_by_id(
+        cls: Any, sandbox_id: str, mode: Optional[str] = None, keep_memory: Optional[bool] = None, **opts: Any
+    ) -> bool:
         _check_id(sandbox_id)
-        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause()
+        return cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._pause(mode, keep_memory)
 
     pause = _ClassOrInstance(_pause, _pause_by_id)
     beta_pause = _ClassOrInstance(_pause, _pause_by_id)
@@ -678,7 +708,7 @@ class Sandbox:
             f._conn.wait_ready()
         return forks
 
-    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None) -> str:
+    def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:
         """Exposes a port at its preview URL and answers its host.
 
         A private port's preview token is what preview_token(port) returns.
@@ -689,12 +719,22 @@ class Sandbox:
         TCP port is open to anyone who knows its address, whatever the
         visibility; a paused session refuses its connections until it
         resumes.
+
+        allowed_ips lets only these client addresses or CIDR ranges reach
+        the port, over its preview and its TCP port; a private port still
+        needs its token. Left out, the port keeps its list; [] removes it. A
+        network with IPv6 needs its IPv6 range in the list too.
         """
         body: Dict[str, Any] = {"port": port, "visibility": visibility or self._port_visibility}
         if tcp is not None:
             body["tcp"] = tcp
+        if allowed_ips is not None:
+            body["allowed_ips"] = list(allowed_ips)
         view = self._conn.control("POST", "/ports", json_body=body)
         self._ports[port] = view
+        if allowed_ips and not view.get("allowed_ips"):
+            # An apid that ignores allowed_ips leaves the port open.
+            raise SandboxException(f"this Gregale did not restrict sandbox port {port} to allowed_ips; the port stays exposed without the restriction")
         if tcp is True and not view.get("tcp_address"):
             raise SandboxException(f"this Gregale gives sandbox port {port} no public TCP port; the port stays exposed at its preview URL")
         if tcp is False and view.get("tcp_address"):
@@ -722,25 +762,68 @@ class Sandbox:
         on_conflict: str = "fail",
         dry_run: bool = False,
         allow_deletes: bool = False,
+        merge: bool = True,
         state_dir: Optional[str] = None,
+        only: Optional[Sequence[Union[str, SyncSelected]]] = None,
     ) -> SyncResult:
         """Gregale only: keeps local_dir and a /workspace directory (to, default
         /workspace) in step, three-way against the base the last sync agreed
         on, which the gregale CLI shares (ADR-20261218140941).
 
-        direction is both, push or pull. A path changed on both sides is a
-        conflict: on_conflict fail (default) reports it in the result and
+        direction is both, push or pull. A text file edited on both sides is
+        merged when the edits are on different lines (merge=False makes it a
+        conflict), and local files a sync replaces are kept for a week:
+        undo_sync(local_dir, from_id=result.kept_as) brings them back. Any
+        other path changed on both sides is a conflict: on_conflict fail (default) reports it in the result and
         changes nothing; local or remote picks a side; keep-both keeps the
         sandbox's copy as <path>.remote-conflict. A sync that would lose more
         than 50 files on one side, or over a quarter of the synced files,
         changes nothing and reports them in held_deletes unless allow_deletes
-        is set. dry_run plans only. Ignores
+        is set. dry_run plans only. only syncs just these paths, each a file or
+        a directory with everything under it, and lists the others that differ
+        in left_out; SyncSelected(path, version) with the version a dry run
+        planned raises if the sandbox changed the file since. Ignores
         node_modules/ and the like, the root's .gitignore and .gregaleignore
-        and nested .gitignore files; .git is never synced. Whole files, up to
-        SYNC_MAX_TRANSFER_BYTES each way; use `gregale sandbox session sync`
-        for chunked, resumable transfers and the git fast path.
+        and nested .gitignore files; .git is never synced. An edit to a
+        large file sends only the chunks around it; a sync holds up to
+        SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
+        sync` for bigger ones and the git fast path.
         """
-        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, state_dir=state_dir)
+        return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir, only=only)
+
+    def run_synced(self, local_dir: str, cmd: Union[str, List[str]], **options: Any) -> RunSyncedResult:
+        """Gregale only: syncs local_dir, runs cmd in the synced directory as
+        commands.run does, and syncs again to bring back the files it changed.
+
+        options are sync's (but for direction and dry_run) and cwd, envs,
+        user, timeout, on_stdout and on_stderr. Nothing runs when the first
+        sync is not applied. A non-zero exit is returned in command, not
+        raised.
+        """
+        return run_synced(self._conn, self.commands, local_dir, cmd, **options)
+
+    def sync_watch(
+        self,
+        local_dir: str,
+        *,
+        poll: float = 2.0,
+        on_sync: Optional[Callable[[SyncResult], Any]] = None,
+        on_error: Optional[Callable[[Exception], Any]] = None,
+        **options: Any,
+    ) -> SyncWatch:
+        """Gregale only: syncs local_dir as sync does (options are sync's, but
+        for dry_run), then again whenever either side changes, on a background
+        thread, until stop() or the session ends.
+
+        on_sync gets the result of each sync that changed something or
+        stopped on conflicts or held deletes; a stopped one is tried again at
+        the next change. on_error gets the error of one that failed; it is
+        tried again after 15 s unless the session has ended. poll is how
+        often, in seconds, the local directory is checked; a large tree is
+        checked less often. Watching does not keep the session awake; a
+        local change resumes a paused one.
+        """
+        return watch_workspace(self._conn, local_dir, poll=poll, on_sync=on_sync, on_error=on_error, **options)
 
     def get_host(self, port: int) -> str:
         """The preview host of an exposed port.
@@ -1006,7 +1089,8 @@ class Sandbox:
         and page action fields (ADR-20261211201414): selector (a CSS selector
         in place of ref), button and click_count (click), to_ref or
         to_selector (drag) and checked (check), and request_help's reason,
-        which asks you to help in the live view. For example
+        which asks you to help in the live view, and type_secret's name, the
+        typed credential to type into ref or selector. For example
         browser_act("click", selector="#row", click_count=2),
         browser_act("drag", ref=3, to_selector="#done"),
         browser_act("check", selector="#terms", checked=True) or
@@ -1096,6 +1180,11 @@ class Sandbox:
         return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
 
     def create_snapshot(self) -> "SnapshotInfo":
+        """Saves the files in /workspace; Sandbox.create(snapshot_id=...) starts from them.
+
+        Unlike E2B's call it keeps no memory, processes or files outside
+        /workspace: create_checkpoint keeps those.
+        """
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 
@@ -1172,7 +1261,10 @@ def _create_body(
     timeout: Optional[float] = None,
     metadata: Optional[Dict[str, str]] = None,
     allow_internet_access: Optional[bool] = None,
+    image: Optional[str] = None,
     network: Optional[str] = None,
+    allow: Optional[List[str]] = None,
+    deny: Optional[List[str]] = None,
     egress_proxy: Optional[str] = None,
     credentials: Optional[List[Dict[str, Any]]] = None,
     ram_mb: Optional[int] = None,
@@ -1199,6 +1291,10 @@ def _create_body(
     if checkpoint:
         # A checkpoint fixes the session's shape, so no template goes with it.
         source = {"checkpoint": checkpoint}
+    elif image:
+        if template:
+            raise InvalidArgumentException("give a template or an image, not both")
+        source = {"image": image}
     else:
         source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
@@ -1214,9 +1310,14 @@ def _create_body(
         if network == "none":
             raise InvalidArgumentException("credentials need network='web' or 'registries'")
         network = network or "web"
+    if allow or deny:
+        if network not in (None, "web"):
+            raise InvalidArgumentException("allow and deny need network='web'")
+        network = "web"
     net: Optional[Dict[str, Any]] = None
     if network:
-        net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
+        rules = {"egress_proxy": egress_proxy, "allow": list(allow or []), "deny": list(deny or [])}
+        net = {"mode": network, **{k: v for k, v in rules.items() if v}}
     return {
         **source,
         "ram_mb": ram_mb,

@@ -17,6 +17,26 @@ const MaxCustomerOutboundIntegrations = 25
 
 var ErrOutboundIntegrationLimit = errors.New("state: outbound integration limit reached")
 
+// ErrOutboundAIAgentOrigin refuses turning AI on for an integration whose
+// origin the plan's agent allowance does not cover (ADR-20261223163000).
+var ErrOutboundAIAgentOrigin = errors.New("state: the agent allowance does not cover this origin")
+
+// outboundAIAgentConversion checks turning AI on for an integration that is
+// not an AI one yet, on a plan with only the agent allowance. others counts
+// the account's other enabled AI integrations.
+func outboundAIAgentConversion(plan api.Plan, origin string, others int) error {
+	limits, ok := api.OutboundAIAgentAllowanceForPlan(plan)
+	switch {
+	case !ok:
+		return nil
+	case others >= limits.OutboundAIAgentIntegrationsMax:
+		return ErrOutboundIntegrationLimit
+	case strings.TrimSuffix(origin, "/") != api.OutboundAIAgentAllowanceOrigin:
+		return ErrOutboundAIAgentOrigin
+	}
+	return nil
+}
+
 // OutboundIntegrationOffer is safe account-scoped policy metadata. Provider
 // authorization values and gateway tokens never appear in this projection.
 type OutboundIntegrationOffer struct {

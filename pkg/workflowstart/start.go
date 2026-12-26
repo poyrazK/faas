@@ -45,6 +45,9 @@ type Request struct {
 	// AdmitCode binds a code workflow to a separate transactional admission
 	// record. Its caller supplies its own idempotency and the final input.
 	AdmitCode func(*state.WorkflowRun, int, int) (int, bool, error)
+	// Accept, when set, can refuse the resolved definition before the run is
+	// created.
+	Accept func(api.WorkflowSpec) *api.Problem
 }
 
 // Result is a started (or idempotently replayed) run, or the problem that
@@ -131,6 +134,11 @@ func Start(ctx context.Context, store Store, req Request) (Result, error) {
 	}
 	if definition == nil || (req.AdmitCode != nil && definition.Code == nil) {
 		return Result{Problem: api.ErrWorkflowDefinitionNotFound()}, nil
+	}
+	if req.Accept != nil {
+		if prob := req.Accept(*definition); prob != nil {
+			return Result{Problem: prob}, nil //nolint:nilerr // a refusal, not a failure
+		}
 	}
 	snapshot, err := json.Marshal(definition)
 	if err != nil {

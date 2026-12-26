@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.canary_audience import CanaryAudience
     from ..models.mirror_clean_condition import MirrorCleanCondition
 
 
@@ -33,6 +34,11 @@ class CustomStage:
     mirror_clean: MirrorCleanCondition | None | Unset = UNSET
     """Require a clean traffic-mirror window before advancing out of this stage. Any status, schema, body, or crash
     diff aborts the rollout."""
+    min_duration: str | Unset = UNSET
+    """Shortest dwell of an evidence-paced stage. Gregale sets it on the ladder it stores for a canary with an
+    audience; a request that sets it is refused."""
+    audience: CanaryAudience | Unset = UNSET
+    """The customers a customer stage serves. A verified customer who matches any list is included."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +56,12 @@ class CustomStage:
         else:
             mirror_clean = self.mirror_clean
 
+        min_duration = self.min_duration
+
+        audience: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.audience, Unset):
+            audience = self.audience.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -60,11 +72,16 @@ class CustomStage:
         )
         if mirror_clean is not UNSET:
             field_dict["mirror_clean"] = mirror_clean
+        if min_duration is not UNSET:
+            field_dict["min_duration"] = min_duration
+        if audience is not UNSET:
+            field_dict["audience"] = audience
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.canary_audience import CanaryAudience
         from ..models.mirror_clean_condition import MirrorCleanCondition
 
         d = dict(src_dict)
@@ -89,10 +106,21 @@ class CustomStage:
 
         mirror_clean = _parse_mirror_clean(d.pop("mirror_clean", UNSET))
 
+        min_duration = d.pop("min_duration", UNSET)
+
+        _audience = d.pop("audience", UNSET)
+        audience: CanaryAudience | Unset
+        if isinstance(_audience, Unset):
+            audience = UNSET
+        else:
+            audience = CanaryAudience.from_dict(_audience)
+
         custom_stage = cls(
             percent=percent,
             duration=duration,
             mirror_clean=mirror_clean,
+            min_duration=min_duration,
+            audience=audience,
         )
 
         custom_stage.additional_properties = d

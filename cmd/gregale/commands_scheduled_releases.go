@@ -276,6 +276,8 @@ func scheduledRolloutLabel(spec *api.CanaryPresetSpec) string {
 	switch {
 	case spec == nil || spec.Preset == "" || spec.Preset == "none":
 		return "all traffic at once"
+	case len(spec.Stages) > 0 && spec.Stages[0].Audience != nil:
+		return "chosen customers first, then a canary"
 	case spec.Preset == api.DefaultReleaseCanaryPreset:
 		return "safe canary"
 	case spec.Preset == api.FastReleaseCanaryPreset:

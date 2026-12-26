@@ -64,7 +64,12 @@ func (h *Handler) CreateCheckpoint(w http.ResponseWriter, r *http.Request, acct 
 	}
 	// A session linked to an app is checkpointed only by a caller who may
 	// read the app, as it is forked.
-	if _, ok := h.executionSandbox(w, r, acct, "sandbox.checkpoint.create"); !ok {
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.checkpoint.create")
+	if !ok {
+		return
+	}
+	if prob := identityCopyProblem(sb, "checkpointed"); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	k, err := store.CreateSandboxCheckpoint(r.Context(), agentstore.SandboxCheckpointCreate{AccountID: acct.ID,

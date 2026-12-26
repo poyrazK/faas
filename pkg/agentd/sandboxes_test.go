@@ -46,7 +46,9 @@ type fakeSandboxSchedd struct {
 	// pauseBases are the memory delta bases pauses named; the fake vmmd
 	// uses each (its switch on, every Diff small).
 	pauseBases []string
-	lateBy     time.Duration
+	// pauseCuts is whether each pause may end the calls in flight.
+	pauseCuts []bool
+	lateBy    time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.
@@ -131,6 +133,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
 	}
+	if script == "private-refused" && start.GetResume() != nil {
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", "this node's sandbox guest cannot give private access yet"))
+	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
 	}
@@ -171,7 +176,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		}
 	}
 	method := "WAKE_COLD_BOOT"
-	if start.GetResume() != nil && script != "restore-fails" {
+	if r := start.GetResume(); r != nil && !r.GetDiskOnly() && script != "restore-fails" {
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
@@ -219,6 +224,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		time.Sleep(50 * time.Millisecond)
 		return status.Error(codes.Unavailable, "vmmd went away")
 	}
+	if script == "vm-ended" {
+		time.Sleep(50 * time.Millisecond)
+		return status.Error(codes.NotFound, "the session's VM is no longer running on its node")
+	}
 	switch script {
 	case "task":
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_TaskDone{TaskDone: &scheddpb.SandboxRunTaskDone{
@@ -233,6 +242,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if script == "recording-segments" {
+		if err := f.recordingSegments(stream); err != nil {
 			return err
 		}
 	}
@@ -276,7 +290,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Lock()
 			f.pauses = append(f.pauses, id)
 			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
-			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused"
+			f.pauseCuts = append(f.pauseCuts, frame.GetPause().GetCutCalls())
+			// "pause-calls": a call never ends, so only a cutting pause is taken.
+			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused" ||
+				script == "pause-calls" && !frame.GetPause().GetCutCalls()
 			lateBy := f.lateBy
 			f.mu.Unlock()
 			if script == "pause-late" {
@@ -305,6 +322,13 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				f.mu.Lock()
 				f.volumeBackups = append(f.volumeBackups, volumeBackup)
 				f.mu.Unlock()
+			}
+			if frame.GetPause().GetDiskOnly() && script != "pause-keeps-memory" {
+				// A filesystem pause (ADR-20261224185300); one whose guest
+				// could not sync, or an older node's, keeps the memory below.
+				return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
+					StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
+					PauseMs: 200, VolumeBackupId: volumeBackup, DiskOnly: true}}})
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
@@ -511,6 +535,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 		{"reject", agentstore.SandboxFailed, "rejected"},
 		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
+		{"vm-ended", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
 			_, store := openStore(t)

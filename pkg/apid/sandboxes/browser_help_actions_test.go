@@ -28,7 +28,7 @@ func TestCreateActionBrowserHelp(t *testing.T) {
 		{"no reason", "sbx-web", `{"kind":"request_help"}`, http.StatusBadRequest, "needs reason"},
 		{"the model's own words", "sbx-web", `{"kind":"request_help","reason":"call +1 555"}`, http.StatusBadRequest, "needs reason"},
 		{"text", "sbx-web", `{"kind":"request_help","reason":"payment","text":"hi"}`, http.StatusBadRequest, "not text"},
-		{"a name", "sbx-web", `{"kind":"request_help","reason":"payment","name":"crm"}`, http.StatusBadRequest, "desktop_type_secret"},
+		{"a name", "sbx-web", `{"kind":"request_help","reason":"payment","name":"crm"}`, http.StatusBadRequest, "type_secret"},
 		{"a reason on a click", "sbx-web", `{"kind":"click","ref":1,"reason":"payment"}`, http.StatusBadRequest, "request_help"},
 		{"payment on a desktop", "sbx-desk", `{"kind":"desktop_request_help","reason":"payment"}`, http.StatusBadRequest, "reason"},
 		{"a desktop", "sbx-desk", ask, http.StatusConflict, "browser: true"},

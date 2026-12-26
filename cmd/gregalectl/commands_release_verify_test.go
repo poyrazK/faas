@@ -1,8 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +19,17 @@ import (
 // and points current at it.
 func stageVerifiedRelease(t *testing.T, releasesRoot, gitSHA string) {
 	t.Helper()
+	stageReleaseOf(t, releasesRoot, gitSHA, func(name string) []byte { return []byte("binary " + name) })
+}
+
+func stageReleaseOf(t *testing.T, releasesRoot, gitSHA string, content func(name string) []byte) {
+	t.Helper()
 	bin := releaseinstall.BinDir(releasesRoot, gitSHA)
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range manifest.SortedHostKeys() {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("binary "+name), 0o755); err != nil {
+	for _, name := range append(manifest.SortedHostKeys(), "vmmd-stream-bridge") {
+		if err := os.WriteFile(filepath.Join(bin, name), content(name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,5 +172,76 @@ func TestReleaseVerifyMetricsCarryTheSignedDigest(t *testing.T) {
 	failed := releaseVerifyMetrics(releaseVerifyReport{Release: sha, Failures: []string{"x"}}, time.Unix(42, 0))
 	if !strings.Contains(failed, "faas_release_integrity_ok 0\n") || strings.Contains(failed, "faas_release_manifest_info") {
 		t.Errorf("failed run metrics:\n%s", failed)
+	}
+}
+
+// Installing a release twice replaces its files with the same bytes. vmmd's
+// stream bridges outlive that and keep running the replaced copy, which paged
+// FaasReleaseIntegrityFailed on bhs-2 for a day of sandbox lifetimes
+// (rc.421, 2026-12-24). Only a real process shows what the kernel reports for
+// a replaced executable, so this needs Linux.
+func TestReleaseVerifyReplacedRunningBinary(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads the executables of real processes from /proc")
+	}
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep binary")
+	}
+	program, err := os.ReadFile(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trailing bytes change an ELF file's hash and not what it does.
+	tampered := append(slices.Clone(program), []byte("tampered")...)
+	const sha = "4444444444444444444444444444444444444444"
+	const name = "vmmd-stream-bridge"
+	for _, tc := range []struct {
+		title   string
+		running []byte
+		want    string // "" for OK
+	}{
+		{title: "same bytes", running: program},
+		{title: "other bytes", running: tampered, want: "replaced or removed after it started"},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			// The kernel reports resolved paths.
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(dir, "faas", "releases")
+			stageReleaseOf(t, root, sha, func(string) []byte { return program })
+			path := filepath.Join(releaseinstall.BinDir(root, sha), name)
+			swap := func(body []byte) {
+				if err := os.WriteFile(path+".new", body, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".new", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			swap(tc.running)
+			cmd := &exec.Cmd{Path: path, Args: []string{"sleep", "60"}}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			swap(program)
+			if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid)); err != nil || exe != path+" (deleted)" {
+				t.Fatalf("the process runs %q, %v; want the replaced %s", exe, err, path)
+			}
+
+			report := releaseVerify(root, "/proc")
+			if report.Processes != 1 {
+				t.Fatalf("checked %d processes, want 1: %+v", report.Processes, report)
+			}
+			if tc.want == "" && !report.OK() {
+				t.Fatalf("a reinstalled release is reported: %+v", report)
+			}
+			if tc.want != "" && (report.OK() || !strings.Contains(strings.Join(report.Failures, "\n"), tc.want)) {
+				t.Fatalf("report %+v, want a failure containing %q", report, tc.want)
+			}
+		})
 	}
 }

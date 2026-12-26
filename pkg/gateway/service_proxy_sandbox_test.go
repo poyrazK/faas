@@ -1,0 +1,60 @@
+// adr: 20261223130000
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestServeSandboxCallNamesTheSession(t *testing.T) {
+	provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: "app-billing", Endpoints: []ServiceEndpoint{
+		{InstanceID: "i-old", NodeID: "node-a", Port: 8080, DeploymentID: "dep-old"},
+		{InstanceID: "i-new", NodeID: "node-a", Port: 8080, DeploymentID: "dep-new"},
+	}}}
+	var got *http.Request
+	var instance string
+	proxy := NewServiceProxy(ServiceProxyConfig{
+		Provider: provider,
+		ObserveCall: func(string, string, bool) {
+			t.Error("a session's call taught app wake-ahead")
+		},
+		Forward: func(target Target) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got, instance = r, target.InstanceID
+				w.WriteHeader(http.StatusTeapot)
+			})
+		},
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://billing.internal/invoices/7", nil)
+	req.Header.Set(api.SandboxCallerHeader, "forged")
+	rec := httptest.NewRecorder()
+	proxy.ServeSandboxCall(rec, req, SandboxServiceCaller{SandboxID: "sbx-1", AccountID: "acct"}, ServiceTarget{AppID: "app-billing"}, "dep-new")
+	if rec.Code != http.StatusTeapot || got == nil {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	if instance != "i-new" || got.URL.Path != "/invoices/7" {
+		t.Fatalf("forwarded to %s %s", instance, got.URL.Path)
+	}
+	if v := got.Header.Values(api.SandboxCallerHeader); len(v) != 1 || v[0] != "sbx-1" {
+		t.Fatalf("caller header = %v", v)
+	}
+	if !guestReceivesFaasHeader(got.Context(), api.SandboxCallerHeader) {
+		t.Fatal("the caller header stops at the guest boundary")
+	}
+}
+
+// An app or a client cannot claim to be a sandbox session.
+func TestSandboxCallerHeaderFromAnyoneElseIsDropped(t *testing.T) {
+	if guestReceivesFaasHeader(context.Background(), api.SandboxCallerHeader) {
+		t.Fatal("a client-sent header reached the guest")
+	}
+	h := http.Header{api.SandboxCallerHeader: {"forged"}}
+	ctx := attachSandboxCaller(context.Background(), h, ServiceCaller{AppID: "app-web"})
+	if h.Get(api.SandboxCallerHeader) != "" || guestReceivesFaasHeader(ctx, api.SandboxCallerHeader) {
+		t.Fatal("an app's call carried the header")
+	}
+}

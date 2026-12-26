@@ -55,14 +55,15 @@ func validCIPullRequestInput(repository string, number int64) bool {
 		return false
 	}
 	for _, part := range strings.Split(repository, "/") {
-		if part == "" {
+		// A name may start with a dot (acme/.github), but not be a path step.
+		if part == "" || part == "." || part == ".." {
 			return false
 		}
-		for i, r := range part {
+		for _, r := range part {
 			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 				continue
 			}
-			if i == 0 || r != '.' && r != '_' && r != '-' {
+			if r != '.' && r != '_' && r != '-' {
 				return false
 			}
 		}

@@ -154,8 +154,8 @@ as the managed function runtimes do, that is shown as app time, and the rest
 
 ## What is traced
 
-On the managed Node.js (22, 24) and Python (3.12, 3.13) runtimes, Gregale
-loads OpenTelemetry auto-instrumentation for you:
+Gregale loads OpenTelemetry auto-instrumentation for you in every Node.js app
+(18 or newer) and on the managed Python (3.12, 3.13) runtimes:
 
 - **Node.js:** HTTP servers and clients, Express, Fastify, Koa, NestJS,
   PostgreSQL (`pg`), MySQL, MongoDB, Redis, gRPC and the other libraries
@@ -165,6 +165,19 @@ loads OpenTelemetry auto-instrumentation for you:
   `aiohttp` clients.
 
 Filesystem, DNS and raw socket activity is not traced.
+
+Node.js apps built from a Dockerfile, deployed as an image or running on a
+framework base are covered too. Python apps built that way are not: add
+`opentelemetry-distro` and `opentelemetry-exporter-otlp-proto-http` to your
+dependencies, run `opentelemetry-bootstrap -a install` in the build and start
+the app with `opentelemetry-instrument`. The endpoint is already configured.
+
+### Functions
+
+In a Node.js or Python function, each request gets a span and everything the
+handler calls appears under it. Functions deployed before this was added need
+one new deployment. A Python function that ships its own `opentelemetry-sdk`
+configures tracing itself.
 
 ### Go
 
@@ -214,7 +227,7 @@ same binary runs unchanged locally and in tests.
 
 ### Other apps
 
-Dockerfile builds, container images and Go apps that already use OpenTelemetry
+Apps in other languages, and any app that already uses OpenTelemetry,
 can export spans with the SDK they include. Inside the app, the standard
 OTLP/HTTP endpoint `http://127.0.0.1:4318/v1/traces` accepts them; Gregale
 sets the standard `OTEL_EXPORTER_OTLP_TRACES_*` variables so most SDKs need no

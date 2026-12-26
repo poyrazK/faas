@@ -104,6 +104,11 @@ type AIUsageRecord struct {
 	// PlatformTenantID is the platform tenant the call's
 	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
 	PlatformTenantID string
+	// AgentRun marks a hosted agent run's call. It counts toward its
+	// tenant's daily limits but not toward the per-minute rows that tenant
+	// statements bill: the run's own ledger holds its cost
+	// (ADR-20261222164500 §2).
+	AgentRun bool
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records
@@ -146,6 +151,9 @@ type AIUsageRecord struct {
 	Cached                     bool
 	CacheSavedMillicents       int64
 	PromptCacheSavedMillicents int64
+	// SupplierID is set for a Gregale-supplied model: settlement charges the
+	// account's allowance and credit and adds to the supplier's day.
+	SupplierID string
 }
 
 // AIRouteAttemptRecord is one settled attempt of a route with a canary.
@@ -959,6 +967,8 @@ type aiUsageObserver struct {
 	// runCapture keeps an agent run's call for its timeline, when its
 	// version records content.
 	runCapture *runModelCapture
+	// draft shows a conversation's turn as it is written.
+	draft *conversationDraft
 	// media is the endpoint's media kind. A JSON response larger than the
 	// parse limit is read from its tail for usage, and its images are
 	// counted by marker (ADR-997).

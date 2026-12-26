@@ -134,15 +134,15 @@ while [[ $# -gt 0 ]]; do
   case "$1" in --domain) domain=$2; shift 2 ;; --dir) dir=$2; shift 2 ;; *) exit 9 ;; esac
 done
 mkdir -p "$dir"
-printf 'AGE-SECRET-KEY-1ROTATED%s' "$(printf '%s' "$domain" | tr -d - | tr '[:lower:]' '[:upper:]')" > "$dir/$domain.age"
-printf 'age1rotated%s' "$(printf '%s' "$domain" | tr -d -)" > "$dir/$domain.age.pub"
+printf 'AGE-SECRET-KEY-PQ-1ROTATED%s' "$(printf '%s' "$domain" | tr -d - | tr '[:lower:]' '[:upper:]')" > "$dir/$domain.age"
+printf 'age1pq1rotated%s' "$(printf '%s' "$domain" | tr -d -)" > "$dir/$domain.age.pub"
 G
 chmod 0755 "$work/gregalectl"
 rot=("${base[@]}" KEY_ESCROW_GREGALECTL="$work/gregalectl")
 out=$("${rot[@]}" bash "$escrow" rotate edge_tls) || fail "rotate failed: $out"
-[[ "$(tail -n1 <<<"$out")" == age1rotatededgetls ]] || fail "rotate did not print the new recipient: $out"
+[[ "$(tail -n1 <<<"$out")" == age1pq1rotatededgetls ]] || fail "rotate did not print the new recipient: $out"
 ! grep -q 'AGE-SECRET-KEY' <<<"$out" || fail "rotate printed an identity"
-[[ "$(<"$dir/edge_tls.age")" == AGE-SECRET-KEY-1ROTATEDEDGETLS ]] || fail "rotate did not install the new identity"
+[[ "$(<"$dir/edge_tls.age")" == AGE-SECRET-KEY-PQ-1ROTATEDEDGETLS ]] || fail "rotate did not install the new identity"
 [[ "$(<"$dir/edge_tls.age.previous")" == "$(key edgetls)" ]] || fail "rotate did not keep the old identity as previous"
 if "${rot[@]}" bash "$escrow" rotate edge_tls >/dev/null 2>&1; then
   fail "a second rotate ran while the previous identity was still kept"
@@ -176,9 +176,9 @@ out=$("${base[@]}" bash "$escrow" retire edge_tls)
 # generated on the "control plane", only its recipient is printed, and CD
 # fetches and stages it for the control plane like any other domain.
 out=$("${rot[@]}" bash "$escrow" init consumer) || fail "init failed: $out"
-[[ "$(tail -n1 <<<"$out")" == age1rotatedconsumer ]] || fail "init did not print the recipient: $out"
+[[ "$(tail -n1 <<<"$out")" == age1pq1rotatedconsumer ]] || fail "init did not print the recipient: $out"
 ! grep -q 'AGE-SECRET-KEY' <<<"$out" || fail "init printed an identity"
-[[ "$(<"$dir/consumer.age")" == AGE-SECRET-KEY-1ROTATEDCONSUMER && ! -e "$dir/consumer.age.previous" ]] || fail "init did not install the identity alone"
+[[ "$(<"$dir/consumer.age")" == AGE-SECRET-KEY-PQ-1ROTATEDCONSUMER && ! -e "$dir/consumer.age.previous" ]] || fail "init did not install the identity alone"
 if "${rot[@]}" bash "$escrow" init consumer >/dev/null 2>&1; then
   fail "a second init replaced an escrowed identity"
 fi

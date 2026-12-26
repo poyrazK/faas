@@ -115,6 +115,10 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, linkedAppAccessDenied())
 		return
 	}
+	if prob := identityCopyProblem(sb, "published as a tool"); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if len(sb.Credentials) > 0 {
 		// A version starts from a checkpoint of this session, and a
 		// checkpoint start keeps the source's brokered credentials: every

@@ -50,6 +50,7 @@ type syncSandbox struct {
 	// extraManifest are lines a tampered guest adds to every manifest;
 	// onFetch runs before a fetch is answered; failSyncs fails that many
 	// pushes before applying them.
+	noDirs        bool // a session from before directory lists
 	extraManifest []api.SandboxManifestLine
 	onFetch       func()
 	failSyncs     int
@@ -162,19 +163,19 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:manifest":
 		s.manifests.Add(1)
 		var req api.SandboxManifestRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path != "app" {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path != "app" && req.Path != ".") {
 			s.t.Errorf("manifest request %+v, %v", req, err)
 		}
 		m, err := wsync.NewMatcher(req.Ignore)
 		if err != nil {
 			s.t.Errorf("ignore patterns: %v", err)
 		}
-		if _, err := s.root.Stat("app"); err != nil {
+		if _, err := s.root.Stat(req.Path); err != nil {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusNotFound, api.CodeSandboxEntryNotFound, "Not found", "app does not exist"))
 			return
 		}
-		res, err := wsync.Scan(r.Context(), s.root, "app", wsync.ScanOptions{Matcher: m, Limits: wsync.ScanLimits{MaxEntries: 100}})
+		res, err := wsync.Scan(r.Context(), s.root, req.Path, wsync.ScanOptions{Matcher: m, Dirs: req.Dirs && !s.noDirs, Limits: wsync.ScanLimits{MaxEntries: 100}})
 		if err != nil {
 			s.t.Errorf("scan: %v", err)
 		}
@@ -182,10 +183,13 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		for _, e := range res.Entries {
 			_ = enc.Encode(api.SandboxManifestLine{Path: e.Path, Type: e.Type, Mode: e.Mode, Size: e.Size, Hash: e.Hash})
 		}
+		for _, p := range res.Dirs.List() {
+			_ = enc.Encode(api.SandboxManifestLine{Path: p, Type: wsync.TypeDir})
+		}
 		for _, l := range s.extraManifest {
 			_ = enc.Encode(l)
 		}
-		_ = enc.Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: len(res.Entries), Bytes: res.Bytes}})
+		_ = enc.Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: len(res.Entries), Bytes: res.Bytes, Dirs: res.Dirs != nil}})
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:fetch":
 		s.fetches++
 		data, _ := io.ReadAll(r.Body)
@@ -997,6 +1001,35 @@ func syncFixture(t *testing.T, localFiles, remoteFiles map[string]string) (local
 	return local, remote, sb, sync, out, errOut
 }
 
+// TestSandboxSessionSyncKeepsHashes: hashes are kept between runs, and an
+// edit that keeps the size and modification time still syncs.
+func TestSandboxSessionSyncKeepsHashes(t *testing.T) {
+	local, remote, _, sync, _, stderr := syncFixture(t, map[string]string{"a.txt": "one", "b.txt": "two"}, nil)
+	time.Sleep(2100 * time.Millisecond) // hashes of files changed just now are not kept
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync: %s", stderr)
+	}
+	kept, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), "*", "*", "gregale", "sync", "*.hashes"))
+	if other, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_CACHE_HOME"), "gregale", "sync", "*.hashes")); len(kept)+len(other) == 0 {
+		t.Fatal("the sync kept no hashes")
+	}
+	file := filepath.Join(local, "a.txt")
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, local, map[string]string{"a.txt": "ONE"})
+	if err := os.Chtimes(file, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if code := sync(); code != 0 {
+		t.Fatalf("second sync: %s", stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(remote, "app", "a.txt")); string(got) != "ONE" {
+		t.Fatalf("the sandbox holds %q, want the edit", got)
+	}
+}
+
 // bulkFiles are n files with different contents under dir.
 func bulkFiles(dir string, n int) map[string]string {
 	out := map[string]string{}
@@ -1222,5 +1255,78 @@ func TestSandboxSessionSyncJSONCapsLists(t *testing.T) {
 	}
 	if len(report.Planned) != 500 || report.Totals["planned"] != 620 {
 		t.Fatalf("planned %d, totals %v", len(report.Planned), report.Totals)
+	}
+}
+
+// adr: 20261218140941 amendment 12 — empty directories follow each way, into
+// a directory the sandbox does not have yet too, and a session from before
+// directory lists syncs its files as ever.
+func TestSandboxSessionSyncEmptyDirectories(t *testing.T) {
+	sb, local, run := syncFixtureForDirs(t)
+	mkdir := func(root string, names ...string) {
+		t.Helper()
+		for _, n := range names {
+			if err := os.MkdirAll(filepath.Join(root, n), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	isDir := func(root, name string) bool {
+		info, err := os.Stat(filepath.Join(root, name))
+		return err == nil && info.IsDir()
+	}
+	app := filepath.Join(sb.root.Name(), "app")
+	mkdir(local, "mine/deep")
+	if out := run(0); !isDir(app, "mine/deep") || !strings.Contains(out, "Empty directories made or removed: 1.") {
+		t.Fatalf("the first sync: %s", out)
+	}
+	mkdir(app, "theirs")
+	if err := os.RemoveAll(filepath.Join(local, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	run(0)
+	if isDir(app, "mine") || !isDir(local, "theirs") {
+		t.Fatal("a removed and a new directory did not follow")
+	}
+	if out := run(0); !strings.Contains(out, "Already in sync") {
+		t.Fatalf("a sync with nothing to do: %s", out)
+	}
+	sb.noDirs = true
+	mkdir(local, "later")
+	writeFiles(t, local, map[string]string{"a.txt": "a"})
+	run(0)
+	if isDir(app, "later") || !isDir(local, "theirs") {
+		t.Fatal("a session from before directory lists was asked for one")
+	}
+	sb.noDirs = false
+	run(0)
+	if !isDir(app, "later") {
+		t.Fatal("the directory did not follow once the session could take it")
+	}
+}
+
+// syncFixtureForDirs is a fake session without the synced directory, an empty
+// local directory, and a sync of the two that must exit as told.
+func syncFixtureForDirs(t *testing.T) (*syncSandbox, string, func(int) string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local := t.TempDir()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	sb := &syncSandbox{t: t, root: root}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	return sb, local, func(want int) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}); code != want {
+			t.Fatalf("sync exited %d, want %d: %s %s", code, want, stdout, stderr)
+		}
+		return stdout.String()
 	}
 }

@@ -52,6 +52,8 @@ const (
 	Githubd_GetCIPullRequest_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/GetCIPullRequest"
 	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
 	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
+	Githubd_GetMergeBase_FullMethodName                = "/onebox.faas.githubd.v1.Githubd/GetMergeBase"
+	Githubd_GetPullRequestDiff_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPullRequestDiff"
 	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
 	Githubd_GetReleaseJob_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetReleaseJob"
 	Githubd_GetPushWorkflowRun_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPushWorkflowRun"
@@ -61,6 +63,9 @@ const (
 	Githubd_RetryCheckUpdate_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryCheckUpdate"
 	Githubd_RetryAppActivity_FullMethodName            = "/onebox.faas.githubd.v1.Githubd/RetryAppActivity"
 	Githubd_UpsertIssueComment_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/UpsertIssueComment"
+	Githubd_CreateAgentReview_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/CreateAgentReview"
+	Githubd_WriteAgentCheck_FullMethodName             = "/onebox.faas.githubd.v1.Githubd/WriteAgentCheck"
+	Githubd_OpenAgentPullRequest_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/OpenAgentPullRequest"
 	Githubd_PublishGitHubEvent_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/PublishGitHubEvent"
 	Githubd_EnsurePullRequestBranch_FullMethodName     = "/onebox.faas.githubd.v1.Githubd/EnsurePullRequestBranch"
 	Githubd_ClosePullRequestBranch_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ClosePullRequestBranch"
@@ -229,6 +234,15 @@ type GithubdClient interface {
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(ctx context.Context, in *GetCIChangedFilesRequest, opts ...grpc.CallOption) (*GetCIChangedFilesResponse, error)
+	// The merge base of two exact commits, whatever the size of the comparison.
+	// apid compares a pull request's context package with it when
+	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
+	// Local socket only.
+	GetMergeBase(ctx context.Context, in *GetMergeBaseRequest, opts ...grpc.CallOption) (*GetMergeBaseResponse, error)
+	// GetPullRequestDiff reads a pull request's text and its diff at one commit
+	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
+	// control-plane socket.
+	GetPullRequestDiff(ctx context.Context, in *GetPullRequestDiffRequest, opts ...grpc.CallOption) (*GetPullRequestDiffResponse, error)
 	// Read-only qualification of a classic review protection policy for an
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
@@ -269,6 +283,19 @@ type GithubdClient interface {
 	//   - UNAVAILABLE when nothing was written and a retry may succeed.
 	//   - UNKNOWN when a write may have landed and could not be confirmed.
 	UpsertIssueComment(ctx context.Context, in *UpsertIssueCommentRequest, opts ...grpc.CallOption) (*UpsertIssueCommentResponse, error)
+	// CreateAgentReview, WriteAgentCheck and OpenAgentPullRequest write an
+	// agent run's result to GitHub (ADR-20261224190100), with the errors of
+	// UpsertIssueComment. Each looks for what an earlier attempt wrote first,
+	// so repeating one after a lost answer adds nothing. Local socket only.
+	//
+	// CreateAgentReview posts one review with inline comments. A comment on a
+	// line that is not in the diff goes in the review's body.
+	CreateAgentReview(ctx context.Context, in *CreateAgentReviewRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
+	// WriteAgentCheck keeps one completed check run per marker on a commit.
+	WriteAgentCheck(ctx context.Context, in *WriteAgentCheckRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
+	// OpenAgentPullRequest commits the files on a new branch and opens a pull
+	// request. It never writes to an existing branch.
+	OpenAgentPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -524,6 +551,26 @@ func (c *githubdClient) GetCIChangedFiles(ctx context.Context, in *GetCIChangedF
 	return out, nil
 }
 
+func (c *githubdClient) GetMergeBase(ctx context.Context, in *GetMergeBaseRequest, opts ...grpc.CallOption) (*GetMergeBaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMergeBaseResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetMergeBase_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) GetPullRequestDiff(ctx context.Context, in *GetPullRequestDiffRequest, opts ...grpc.CallOption) (*GetPullRequestDiffResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPullRequestDiffResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetPullRequestDiff_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) GetProtectedBranchEvidence(ctx context.Context, in *GetProtectedBranchEvidenceRequest, opts ...grpc.CallOption) (*GetProtectedBranchEvidenceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetProtectedBranchEvidenceResponse)
@@ -608,6 +655,36 @@ func (c *githubdClient) UpsertIssueComment(ctx context.Context, in *UpsertIssueC
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UpsertIssueCommentResponse)
 	err := c.cc.Invoke(ctx, Githubd_UpsertIssueComment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) CreateAgentReview(ctx context.Context, in *CreateAgentReviewRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_CreateAgentReview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) WriteAgentCheck(ctx context.Context, in *WriteAgentCheckRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_WriteAgentCheck_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) OpenAgentPullRequest(ctx context.Context, in *OpenAgentPullRequestRequest, opts ...grpc.CallOption) (*AgentGitHubResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AgentGitHubResultResponse)
+	err := c.cc.Invoke(ctx, Githubd_OpenAgentPullRequest_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -807,6 +884,15 @@ type GithubdServer interface {
 	// Bounded exact-commit comparison for internal CI path filters. Local socket
 	// only; incomplete evidence always falls back to running CI.
 	GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error)
+	// The merge base of two exact commits, whatever the size of the comparison.
+	// apid compares a pull request's context package with it when
+	// GetCIChangedFiles cannot be complete (ADR-20261218233807, amendment 10).
+	// Local socket only.
+	GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error)
+	// GetPullRequestDiff reads a pull request's text and its diff at one commit
+	// for an agent run (ADR-20261027090010 amendment 2). Served on the local
+	// control-plane socket.
+	GetPullRequestDiff(context.Context, *GetPullRequestDiffRequest) (*GetPullRequestDiffResponse, error)
 	// Read-only qualification of a classic review protection policy for an
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
@@ -847,6 +933,19 @@ type GithubdServer interface {
 	//   - UNAVAILABLE when nothing was written and a retry may succeed.
 	//   - UNKNOWN when a write may have landed and could not be confirmed.
 	UpsertIssueComment(context.Context, *UpsertIssueCommentRequest) (*UpsertIssueCommentResponse, error)
+	// CreateAgentReview, WriteAgentCheck and OpenAgentPullRequest write an
+	// agent run's result to GitHub (ADR-20261224190100), with the errors of
+	// UpsertIssueComment. Each looks for what an earlier attempt wrote first,
+	// so repeating one after a lost answer adds nothing. Local socket only.
+	//
+	// CreateAgentReview posts one review with inline comments. A comment on a
+	// line that is not in the diff goes in the review's body.
+	CreateAgentReview(context.Context, *CreateAgentReviewRequest) (*AgentGitHubResultResponse, error)
+	// WriteAgentCheck keeps one completed check run per marker on a commit.
+	WriteAgentCheck(context.Context, *WriteAgentCheckRequest) (*AgentGitHubResultResponse, error)
+	// OpenAgentPullRequest commits the files on a new branch and opens a pull
+	// request. It never writes to an existing branch.
+	OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error)
 	// PublishGitHubEvent is served by apid's bridge, not by githubd (ADR-20261027090010
 	// §9). githubd's delivery worker hands it each pull_request delivery it
 	// forwards; apid publishes the event as a gregale.github platform event of
@@ -944,6 +1043,12 @@ func (UnimplementedGithubdServer) WritePostgresMigrationCheck(context.Context, *
 func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChangedFilesRequest) (*GetCIChangedFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCIChangedFiles not implemented")
 }
+func (UnimplementedGithubdServer) GetMergeBase(context.Context, *GetMergeBaseRequest) (*GetMergeBaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMergeBase not implemented")
+}
+func (UnimplementedGithubdServer) GetPullRequestDiff(context.Context, *GetPullRequestDiffRequest) (*GetPullRequestDiffResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPullRequestDiff not implemented")
+}
 func (UnimplementedGithubdServer) GetProtectedBranchEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetProtectedBranchEvidenceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProtectedBranchEvidence not implemented")
 }
@@ -970,6 +1075,15 @@ func (UnimplementedGithubdServer) RetryAppActivity(context.Context, *RetryAppAct
 }
 func (UnimplementedGithubdServer) UpsertIssueComment(context.Context, *UpsertIssueCommentRequest) (*UpsertIssueCommentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpsertIssueComment not implemented")
+}
+func (UnimplementedGithubdServer) CreateAgentReview(context.Context, *CreateAgentReviewRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAgentReview not implemented")
+}
+func (UnimplementedGithubdServer) WriteAgentCheck(context.Context, *WriteAgentCheckRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteAgentCheck not implemented")
+}
+func (UnimplementedGithubdServer) OpenAgentPullRequest(context.Context, *OpenAgentPullRequestRequest) (*AgentGitHubResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenAgentPullRequest not implemented")
 }
 func (UnimplementedGithubdServer) PublishGitHubEvent(context.Context, *PublishGitHubEventRequest) (*PublishGitHubEventResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishGitHubEvent not implemented")
@@ -1347,6 +1461,42 @@ func _Githubd_GetCIChangedFiles_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_GetMergeBase_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMergeBaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetMergeBase(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetMergeBase_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetMergeBase(ctx, req.(*GetMergeBaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_GetPullRequestDiff_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPullRequestDiffRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetPullRequestDiff(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetPullRequestDiff_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetPullRequestDiff(ctx, req.(*GetPullRequestDiffRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_GetProtectedBranchEvidence_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetProtectedBranchEvidenceRequest)
 	if err := dec(in); err != nil {
@@ -1509,6 +1659,60 @@ func _Githubd_UpsertIssueComment_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_CreateAgentReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAgentReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).CreateAgentReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_CreateAgentReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).CreateAgentReview(ctx, req.(*CreateAgentReviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_WriteAgentCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteAgentCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).WriteAgentCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_WriteAgentCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).WriteAgentCheck(ctx, req.(*WriteAgentCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_OpenAgentPullRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenAgentPullRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).OpenAgentPullRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_OpenAgentPullRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).OpenAgentPullRequest(ctx, req.(*OpenAgentPullRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_PublishGitHubEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PublishGitHubEventRequest)
 	if err := dec(in); err != nil {
@@ -1643,6 +1847,14 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Githubd_GetCIChangedFiles_Handler,
 		},
 		{
+			MethodName: "GetMergeBase",
+			Handler:    _Githubd_GetMergeBase_Handler,
+		},
+		{
+			MethodName: "GetPullRequestDiff",
+			Handler:    _Githubd_GetPullRequestDiff_Handler,
+		},
+		{
 			MethodName: "GetProtectedBranchEvidence",
 			Handler:    _Githubd_GetProtectedBranchEvidence_Handler,
 		},
@@ -1677,6 +1889,18 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpsertIssueComment",
 			Handler:    _Githubd_UpsertIssueComment_Handler,
+		},
+		{
+			MethodName: "CreateAgentReview",
+			Handler:    _Githubd_CreateAgentReview_Handler,
+		},
+		{
+			MethodName: "WriteAgentCheck",
+			Handler:    _Githubd_WriteAgentCheck_Handler,
+		},
+		{
+			MethodName: "OpenAgentPullRequest",
+			Handler:    _Githubd_OpenAgentPullRequest_Handler,
 		},
 		{
 			MethodName: "PublishGitHubEvent",

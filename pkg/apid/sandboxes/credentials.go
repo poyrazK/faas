@@ -226,18 +226,20 @@ func brokeredHosts(creds []api.SandboxCredential, registryHosts []string) []stri
 }
 
 // typedCredentialsAllowed refuses typed credentials (ADR-20261124075005
-// amendment 27 §2) while FAAS_AGENT_DESKTOP_TYPE_SECRET is off, and on a
-// session that is not a desktop: only a desktop types them.
+// amendment 27 §2, ADR-20261202083459 amendment 2) while the session's
+// kind has type_secret switched off, and on a session that is neither a
+// desktop nor a browser: only those type them.
 func (h *Handler) typedCredentialsAllowed(creds []api.SandboxCredential, a *agentstore.SandboxAdmission) *api.Problem {
 	for _, c := range creds {
 		if !c.Typed() {
 			continue
 		}
-		if !h.TypeSecrets {
-			return api.ErrSandboxUnsupported("credentials.use", "typed credentials are not on for this control plane yet")
+		if a.DesktopResolution == "" && !a.Browser {
+			return api.ErrValidation("a typed credential (use type) goes with a browser session (browser: true) or a desktop session " +
+				"(preset desktop), which types it")
 		}
-		if a.DesktopResolution == "" {
-			return api.ErrValidation("a typed credential (use type) goes with a desktop session (preset desktop), which types it")
+		if on := h.TypeSecrets && a.DesktopResolution != "" || h.BrowserTypeSecret && a.Browser; !on {
+			return api.ErrSandboxUnsupported("credentials.use", "typed credentials are not on for this control plane yet")
 		}
 	}
 	return nil

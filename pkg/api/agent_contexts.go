@@ -363,10 +363,12 @@ type PutAgentContextBindingRequest struct {
 	Inject  string `json:"inject,omitempty"`
 }
 
-// AgentContextBinding is the context one AI binding injects.
+// AgentContextBinding is the context one AI binding, or one hosted agent,
+// injects. Agent is set instead of App and the integration for an agent.
 type AgentContextBinding struct {
-	App             string `json:"app"`
-	IntegrationID   string `json:"integration_id"`
+	Agent           string `json:"agent,omitempty"`
+	App             string `json:"app,omitempty"`
+	IntegrationID   string `json:"integration_id,omitempty"`
 	IntegrationName string `json:"integration_name,omitempty"`
 	Context         string `json:"context"`
 	Inject          string `json:"inject"`

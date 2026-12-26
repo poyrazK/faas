@@ -21,9 +21,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
+	"github.com/onebox-faas/faas/pkg/apid/tenantconnections"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -1396,6 +1398,12 @@ func (r *server) ResumeEnvironmentAutomation(p0 http.ResponseWriter, p1 *http.Re
 func (r *server) CreateImageRun(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createImageRun(p0, p1, p2)
 }
+func (r *server) GetProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.getProjectEnvironment(p0, p1, p2)
+}
+func (r *server) UpdateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.updateProjectEnvironment(p0, p1, p2)
+}
 func (r *server) CreateProjectEnvironment(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.createProjectEnvironment(p0, p1, p2)
 }
@@ -1534,9 +1542,10 @@ func (r *server) GitOpsPreviewArchiveForTest(t *testing.T, definition, resolvedS
 	r.githubd = &environmentGitOpsClient{repositories: []Repo{{ID: 123, FullName: "example/shop"}},
 		archive: environmentGitOpsArchiveDefinition(t, definition), resolvedSHA: resolvedSHA}
 }
-func (r *server) Idempotent(p0 accountHandler) accountHandler       { return r.idempotent(p0) }
-func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler { return r.idempotentDeploy(p0) }
-func (r *server) IdempotentIntent(p0 accountHandler) accountHandler { return r.idempotentIntent(p0) }
+func (r *server) SetAIRolloutsForTest(store outboundai.RolloutStore) { r.outboundAI.Rollouts = store }
+func (r *server) Idempotent(p0 accountHandler) accountHandler        { return r.idempotent(p0) }
+func (r *server) IdempotentDeploy(p0 accountHandler) accountHandler  { return r.idempotentDeploy(p0) }
+func (r *server) IdempotentIntent(p0 accountHandler) accountHandler  { return r.idempotentIntent(p0) }
 func (r *server) ImagedMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.imagedMetricsDiscovery(p0, p1)
 }
@@ -3209,6 +3218,11 @@ func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
 	return validateSandboxRunningBillingLiveDate(value)
 }
 
+// SandboxSpendCapReachedForTest runs the sandbox spend cap gate.
+func (s *server) SandboxSpendCapReachedForTest(ctx context.Context, acct state.Account) *api.Problem {
+	return s.sandboxSpendCapReached(ctx, acct)
+}
+
 // SetSandboxBillingForTest swaps the sandbox billing store.
 func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
 
@@ -3238,3 +3252,26 @@ var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPrevie
 // DirectLoopback exposes directLoopback, the capability gateway's exemption
 // from the run-call routes' rate limit.
 var DirectLoopback = directLoopback
+
+// TenantConnectionRoutesForTest are the two kinds of API route, past the key.
+func (s *server) TenantConnectionRoutesForTest() (use, end http.HandlerFunc) {
+	serve := func(route accountHandler) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { route(w, r, state.Account{}) }
+	}
+	answer := func(_ *tenantconnections.Handler, w http.ResponseWriter, _ *http.Request, _ state.Account) {
+		w.WriteHeader(http.StatusOK)
+	}
+	return serve(s.tenantConnectionRoute(answer)), serve(s.tenantConnectionEndRoute(answer))
+}
+
+// ConfigureTenantConnectionPagesForTest mounts the connection pages on store.
+func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.Store, on bool) {
+	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
+	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
+}
+
+// ValidateSpareInstancesForTest exposes the spare_instances check (ADR-20261225153000).
+var ValidateSpareInstancesForTest = validateSpareInstances
+
+// LocalSpansWriterTarget exposes localSpansWriterTarget.
+var LocalSpansWriterTarget = localSpansWriterTarget

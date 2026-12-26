@@ -27,6 +27,11 @@ type CustomStage struct {
 	Percent     int                   `json:"percent"`
 	Duration    string                `json:"duration"` // time.ParseDuration string form
 	MirrorClean *MirrorCleanCondition `json:"mirror_clean,omitempty"`
+	// MinDuration and Audience are written by apid only
+	// (ADR-20261224150000): the pace of an adaptive stage behind a customer
+	// stage, and who the customer stage serves.
+	MinDuration string    `json:"min_duration,omitempty"`
+	Audience    *Audience `json:"audience,omitempty"`
 }
 
 // MirrorCleanCondition gates advancement out of a canary stage on a clean

@@ -116,6 +116,31 @@ func TestQueueBindingDefaultsFollowTheFunctionApp(t *testing.T) {
 	}
 }
 
+// adr: 20261214193800 amendment 1 — a function's hosted agent threads claim
+// jobs from a pull/worker binding. It has no push trigger.
+func TestFunctionPullQueueBindingForHostedAgents(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app, err := (*e.Store()).CreateApp(context.Background(), state.App{
+		AccountID: (*e.Acct()).ID, Slug: "agent-lead", Type: state.AppTypeFunction,
+		Runtime: "node22", WorkloadClass: state.WorkloadClassHTTP,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := e.Do(t, http.MethodPost, "/v1/apps/agent-lead/queue-bindings",
+		api.CreateQueueBindingRequest{Name: "jobs", QueueName: "jobs", Mode: "pull", WorkloadClass: "worker", MaxConcurrency: 4}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	triggers, err := (*e.Store()).ListTriggersForApp(context.Background(), app.ID)
+	if err != nil || len(triggers) != 0 {
+		t.Fatalf("pull binding made triggers %v, %v", triggers, err)
+	}
+	rec = e.Do(t, http.MethodPost, "/v1/apps/agent-lead/queue-bindings",
+		api.CreateQueueBindingRequest{Name: "other", QueueName: "other", Mode: "push", WorkloadClass: "worker", MaxConcurrency: 4}, nil)
+	apidserver.AssertProblem(t, rec, http.StatusBadRequest, api.CodeValidation)
+}
+
 func TestHTTPFunctionPushQueueBinding(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app, err := (*e.Store()).CreateApp(context.Background(), state.App{

@@ -30,6 +30,28 @@ The command ends when the program does and returns its exit code, after
 bringing back the files it wrote. Only the program's output goes to stdout;
 messages about the sync go to stderr.
 
+## Save the settings for your team
+
+Put the command, the ports and the session's shape in the directory's
+`gregale.yaml`, and everyone starts the project the same way:
+
+```yaml
+# gregale.yaml
+dev:
+  sandbox:
+    command: npm install && npm run dev
+    ports: [3000]
+```
+
+```sh
+gregale sandbox dev
+```
+
+The block also takes `to`, `preset`, `template`, `ram_mb`, `network` and
+`docker`, which mean what the options below do. An option, or a program after
+`--`, wins over the file. `--sync-only` runs no program. With `--session`, the
+keys that shape a new session are ignored. Deploys ignore the block.
+
 ## Work beside an agent
 
 Without a program, `sandbox dev` only syncs and prints the session ID:
@@ -80,17 +102,53 @@ gregale sandbox session undo .                 # list
 gregale sandbox session undo . --from latest   # bring back
 ```
 
+## Sync a session once
+
+These work on any session you have, without `sandbox dev`:
+
+```sh
+# Send your edits, run the tests, bring back the files they wrote
+gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
+
+# See what the sandbox would change here, then take only some of it
+gregale sandbox session sync $SANDBOX_ID . --diff
+gregale sandbox session sync $SANDBOX_ID . --only src
+```
+
+The first command exits with the program's exit code, and runs nothing when
+the first sync stops on a conflict. `--diff` changes nothing. After `--only`,
+the other changes wait for a later sync.
+
+## Try ideas in forks
+
+Fork a running session, let each fork work, then bring the best one back:
+
+```sh
+gregale sandbox session fork $SANDBOX_ID --count 3
+gregale sandbox session transfer $FORK_ID $SANDBOX_ID --dry-run
+gregale sandbox session transfer $FORK_ID $SANDBOX_ID
+```
+
+Only files the fork changed are written or deleted. A file both sessions
+changed stops the transfer, and nothing changes until you pick a side with
+`--on-conflict from` or `--on-conflict to`. The files pass through your
+computer and are not kept on it.
+
+Fork the session while it is running. A fork of a paused session has no
+recorded starting point, so every file that differs is a conflict.
+
 ## Options
 
 | Option | What it does |
 |---|---|
 | `--port N` | Forwards the same port on your computer to the sandbox. Repeat it for more ports. If the local port is taken, a free one is used and printed. |
-| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python. |
+| `--preset`, `--template` | What the session starts from. The default is `ubuntu`, with Node.js and Python, or the standard agent image where Ubuntu is not offered (as in the beta). |
 | `--ram-mb N` | The session's memory, within your plan. |
 | `--network MODE` | `registries` (default) reaches package registries and GitHub, `web` reaches the internet, `none` reaches nothing. |
 | `--docker` | Starts Docker Engine in the session. See [Run Docker in a sandbox](sandbox-docker.md). |
 | `--lifetime 2h` | Ends the session after this long. |
 | `--to DIR` | Syncs with a directory below `/workspace`. |
+| `--sync-only` | Runs no program, not even the one `gregale.yaml` names. |
 | `--git=false` | Sends the whole tree instead of letting the sandbox fetch your repository's commit from its origin. |
 
 A program runs for at most your plan's longest command time; `sandbox dev`

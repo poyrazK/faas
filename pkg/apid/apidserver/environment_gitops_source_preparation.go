@@ -8,10 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -50,6 +52,8 @@ func (s *server) prepareEnvironmentGitArchive(ctx context.Context, lease state.E
 	if err := verifyEnvironmentGitBuildArchive(archivePath, maxBytes, lease, request.Source); err != nil {
 		return artifact, err
 	}
+	// Read before canonicalization, which may leave the manifest out.
+	card := s.environmentGitAgentCard(ctx, archivePath, request)
 	contextFormat := ""
 	if request.Source.ReuseUnchangedBuild {
 		canonicalPath, canonicalBytes, err := canonicalEnvironmentBuildContext(archivePath, request.Source.BuildContext, maxBytes)
@@ -81,8 +85,36 @@ func (s *server) prepareEnvironmentGitArchive(ctx context.Context, lease state.E
 		return artifact, err
 	}
 	artifact = state.EnvironmentWorkloadSourceArtifact{ContextFormat: contextFormat, RevisionID: lease.Revision.ID, CommitSHA: lease.Revision.CommitSHA, DefinitionDigest: lease.Revision.Digest, BuildID: request.BuildID, Path: archivePath, SHA256: checksum, Bytes: bytes,
-		LogPath: filepath.Join(spoolRoot(), request.BuildID, "build.log")}
+		LogPath: filepath.Join(spoolRoot(), request.BuildID, "build.log"), AgentCard: card}
 	return artifact, nil
+}
+
+// environmentGitAgentCard reads the agent card (ADR-20261218143724 §2.1)
+// from the workload's own manifest, or the repository's. GitOps takes
+// nothing else from that file, so one it cannot use costs the card and does
+// not stop the sync.
+func (s *server) environmentGitAgentCard(ctx context.Context, archivePath string, request state.EnvironmentWorkloadSourceRequest) []byte {
+	body, name, found, err := readSourceRefManifestBytes(archivePath, request.Source.Directory)
+	if err == nil && !found {
+		return nil
+	}
+	var manifest *gregalemanifest.Manifest
+	if err == nil && strings.HasSuffix(name, ".toml") {
+		manifest, err = gregalemanifest.ParseTOMLBytes(body)
+	} else if err == nil {
+		manifest, err = gregalemanifest.ParseBytes(body)
+	}
+	var card []byte
+	if err == nil && manifest != nil {
+		card, err = manifest.AgentCard()
+	}
+	if err != nil {
+		if s.log != nil {
+			s.log.WarnContext(ctx, "GitOps workload manifest has no usable agent card", "build_id", request.BuildID, "err", err)
+		}
+		return nil
+	}
+	return card
 }
 
 func verifyEnvironmentGitBuildArchive(archivePath string, maxBytes int64, lease state.EnvironmentGitOpsLease, source api.EnvironmentWorkloadSource) error {

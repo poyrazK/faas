@@ -47,6 +47,7 @@ type contractTestStore interface {
 	state.AccountAbuseHoldStore
 	state.AccountAbuseStrikeStore
 	state.AccountSignupFactsStore
+	state.DocsFeedbackStore
 	state.AccountHeldLinkStore
 	state.AccountRiskStore
 	state.AgentClientStore

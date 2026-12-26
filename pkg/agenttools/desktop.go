@@ -184,7 +184,7 @@ func desktopAll() Tool {
 					"description": "request_help's reason: sign_in, verification_code, captcha, confirmation (only a person should give it) or other"},
 				"name": map[string]any{"type": "string", "pattern": `^[a-z0-9][a-z0-9_-]{0,63}$`,
 					"description": "type_secret's credential: the name of one of the session's credentials"},
-				"credentials": desktopCredentialsSchema(),
+				"credentials": typedCredentialsSchema(),
 				"settle_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": api.SandboxDesktopSettleMaxMS,
 					"description": fmt.Sprintf("At most this many milliseconds to wait after the action for the screen to stop changing before the screenshot; %d when omitted, none for screenshot, windows and tree; give it there to let the screen redraw after an action taken with screenshot false", api.SandboxDesktopSettleDefaultMS)},
 			},
@@ -228,8 +228,9 @@ func DesktopGateway() Tool {
 	return tool
 }
 
-// desktopCredentialsSchema is open's credentials field (amendment 27 §2).
-func desktopCredentialsSchema() map[string]any {
+// typedCredentialsSchema is open's credentials field for a desktop
+// (amendment 27 §2) and a browser (ADR-20261202083459 amendment 2).
+func typedCredentialsSchema() map[string]any {
 	return map[string]any{"type": "array", "maxItems": api.SandboxCredentialsMax,
 		"description": "open's credentials for type_secret: each a name, the sites it may be typed on, and a secret group value",
 		"items": map[string]any{"type": "object", "required": []string{"name", "sites", "secret"}, "additionalProperties": false,

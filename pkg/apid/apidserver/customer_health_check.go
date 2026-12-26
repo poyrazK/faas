@@ -12,10 +12,14 @@ import (
 // customerHealthCapability gates the health score (ADR-20261220191127 §5).
 const customerHealthCapability = "customer-health"
 
+// upgradeSignalsCapability gates upgrade signals (ADR-20261223121500 §7).
+const upgradeSignalsCapability = "upgrade-signals"
+
 // runCustomerHealthCheck scores the platform tenants of every account with
 // the customer-health capability on each CustomerHealthCheckInterval
-// (ADR-20261220191127 §2). One replica runs a pass at a time, so an event is
-// not published twice.
+// (ADR-20261220191127 §2), and publishes the upgrade signals of every account
+// with upgrade-signals (ADR-20261223121500 §5). One replica runs a pass at a
+// time, so an event is not published twice.
 func (s *server) runCustomerHealthCheck(ctx context.Context) {
 	t := time.NewTicker(api.CustomerHealthCheckInterval)
 	defer t.Stop()
@@ -61,6 +65,11 @@ func (s *server) checkCustomerHealth(ctx context.Context, now time.Time) int {
 	if _, err := st.PrunePlatformTenantHealthDays(ctx, now.AddDate(0, 0, -api.CustomerHealthHistoryDays)); err != nil {
 		s.log.Warn("customer health check: prune days", "err", err)
 	}
+	if refusals, ok := s.store.(state.PlatformTenantRefusalStore); ok {
+		if _, err := refusals.PrunePlatformTenantRefusals(ctx, now.AddDate(0, 0, -api.PlatformTenantRefusalDays)); err != nil {
+			s.log.Warn("customer health check: prune refusals", "err", err)
+		}
+	}
 	return scored
 }
 
@@ -70,7 +79,15 @@ func (s *server) checkAccountCustomerHealth(ctx context.Context, accountID strin
 		s.log.Warn("customer health check: load account", "account_id", accountID, "err", err)
 		return 0
 	}
-	if acct.Plan.ConsumerKeysPerApp() <= 0 || !s.customerHealthOn(acct) {
+	if acct.Plan.ConsumerKeysPerApp() <= 0 {
+		return 0
+	}
+	if s.customerCapabilityOn(upgradeSignalsCapability, acct) {
+		if sent, err := s.customers.PublishUpgradeSignals(ctx, acct, now); err != nil {
+			s.log.Warn("customer health check: upgrade signals", "account_id", acct.ID, "published", sent, "err", err)
+		}
+	}
+	if !s.customerCapabilityOn(customerHealthCapability, acct) {
 		return 0
 	}
 	n, err := s.customers.ScoreAccountHealth(ctx, acct, now)
@@ -80,12 +97,12 @@ func (s *server) checkAccountCustomerHealth(ctx context.Context, accountID strin
 	return n
 }
 
-// customerHealthOn decides the capability and its parent, Customer 360, for
+// customerCapabilityOn decides a capability and its parent, Customer 360, for
 // the account. Without a gate both are on.
-func (s *server) customerHealthOn(acct state.Account) bool {
+func (s *server) customerCapabilityOn(capability string, acct state.Account) bool {
 	if s.capGate == nil {
 		return true
 	}
 	subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}
-	return s.capGate.Enabled("customer-360", subject) && s.capGate.Enabled(customerHealthCapability, subject)
+	return s.capGate.Enabled("customer-360", subject) && s.capGate.Enabled(capability, subject)
 }

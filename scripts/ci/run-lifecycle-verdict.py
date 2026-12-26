@@ -290,6 +290,23 @@ def python_data_verdict(host, root, exits):
                             "fixture scan is not runtime provenance or vulnerability evidence"]}
 
 
+NETWORK_CASES = ("named_host_and_nothing_else", "another_runs_names_do_not_carry_over", "a_run_without_names_has_no_network", "payload_erasure_and_single_usage_entry")
+
+
+def network_verdict(host, root, exits):
+    validate_host(host)
+    if any(exits.get(name) != 0 for name in ("network", "leakcheck_before", "leakcheck_after")):
+        raise ValueError("network journey and both leakchecks must exit zero")
+    tests = coverage(root / "network.jsonl", SOURCE,
+        ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in NETWORK_CASES])
+    return {"schema": "gregale.run-network-functional/v1", "cohort": "network", "functional_pass": True,
+            "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
+            "host": host, "tests": tests,
+            "limitations": ["node24 on the node's own egress address; the agent gateway route is covered by sandbox evidence",
+                            "public example domains; the blocklist, connection rates and abuse hold are covered by sandbox evidence",
+                            "fixture scan is not runtime provenance or vulnerability evidence"]}
+
+
 def extended_environment_verdict(host, root, exits):
     validate_host(host)
     if any(exits.get(name) != 0 for name in ("extended_environments", "leakcheck_before", "leakcheck_after")):
@@ -441,7 +458,7 @@ def task_verdict(host, root, exits, cohort="tasks"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "python-data", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
+    parser.add_argument("--cohort", choices=("controls", "tasks", "baseline", "warm-oom", "template-clones", "native-recovery", "files-contracts", "python-data", "network", "extended-environments", "system-environments", "report-agent-json", "report-agent-files", "report-agent-hosted", "report-agent-setup", "report-agent-recovery", "report-agent-background"), default="baseline")
     args = parser.parse_args()
     root = args.directory
     try:
@@ -458,6 +475,9 @@ def main():
         elif args.cohort == "extended-environments":
             result = extended_environment_verdict(host, root, exits)
             log_names = ("extended-environments.jsonl",)
+        elif args.cohort == "network":
+            result = network_verdict(host, root, exits)
+            log_names = ("network.jsonl",)
         elif args.cohort == "python-data":
             result = python_data_verdict(host, root, exits)
             log_names = ("python-data.jsonl",)

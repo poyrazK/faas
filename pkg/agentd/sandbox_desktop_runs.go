@@ -18,7 +18,9 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +36,7 @@ type desktopRunStore interface {
 	SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string) ([]agentstore.ActingSandboxDesktopRun, error)
 	SaveSandboxDesktopRunResults(ctx context.Context, r agentstore.ActingSandboxDesktopRun, results []agentstore.SandboxDesktopRunResult,
 		done bool) (bool, error)
+	CloseSessionsOfEndedOneCallRuns(ctx context.Context, sessionIDs []string) (int, error)
 	WaitSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun, reason string) (bool, error)
 	ResumeSandboxDesktopRun(ctx context.Context, r agentstore.ActingSandboxDesktopRun) (bool, error)
 	FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error)
@@ -96,10 +99,11 @@ const (
 	desktopRunList = time.Second
 )
 
-// pumpDesktopRuns starts a worker for each acting run of a desktop session
+// pumpDesktopRuns starts a worker for each acting run of a desktop or
+// browser (sandbox_browser_runs.go) session
 // this replica holds, and for each waiting one due a check.
 func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
-	if !s.scfg.DesktopRuns {
+	if !s.scfg.DesktopRuns && !s.scfg.BrowserRuns {
 		return
 	}
 	store, ok := s.store.(desktopRunStore)
@@ -109,7 +113,7 @@ func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
 	held := map[string]*actionSession{}
 	s.actions.mu.Lock()
 	for id, as := range s.actions.sessions {
-		if as.ss.claim.DesktopResolution != "" {
+		if as.ss.claim.DesktopResolution != "" && s.scfg.DesktopRuns || as.ss.claim.Browser && s.scfg.BrowserRuns {
 			held[id] = as
 		}
 	}
@@ -120,6 +124,12 @@ func (s *Sandboxes) pumpDesktopRuns(ctx context.Context) {
 	ids := make([]string, 0, len(held))
 	for id := range held {
 		ids = append(ids, id)
+	}
+	// A one-call run's session ends with it (ADR-20261223230500 §6): at once
+	// here, so it does not bill until the sweep, which also covers sessions
+	// no replica holds.
+	if _, err := store.CloseSessionsOfEndedOneCallRuns(ctx, ids); err != nil {
+		s.log.Warn("agentd: close sessions of ended browser runs", "err", err)
 	}
 	runs, err := store.SandboxDesktopRunsToAct(ctx, ids)
 	if err != nil {
@@ -161,16 +171,24 @@ type desktopRunWork struct {
 	// screenW, screenH is the session's screen; the model sees it scaled
 	// to fit api.SandboxDesktopScaleWidth x api.SandboxDesktopScaleHeight.
 	screenW, screenH int
+	// browser is a browser session's run (ADR-20261223230500); its screen
+	// is the page's viewport. screens is its screenshots view.
+	browser, screens bool
 }
 
 // workDesktopRun runs the step's tool calls that have no result yet.
 func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, as *actionSession, r agentstore.ActingSandboxDesktopRun) {
+	browser := as.ss.claim.Browser
 	w, h, ok := desktopscale.ParseSize(as.ss.claim.DesktopResolution)
-	if !ok {
+	if !ok && !browser {
 		s.failDesktopRun(ctx, store, r.ID, api.CodeSandboxDesktopRunFailed, "the desktop's screen size is unknown")
 		return
 	}
-	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h}
+	if browser {
+		w, h = browserViewport(as.ss.claim.Device)
+	}
+	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h, browser: browser,
+		screens: browser && r.View == api.SandboxBrowserRunViewScreenshots}
 	uses, err := desktoprun.ToolUses(r.Content)
 	if err != nil {
 		s.failDesktopRun(ctx, store, r.ID, api.CodeSandboxDesktopRunFailed, "the model's turn could not be read")
@@ -204,7 +222,7 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			s.countDesktopRunAction(desktopRunNotRun)
 			continue
 		}
-		if s.scfg.DesktopRunSteps {
+		if s.scfg.DesktopRunSteps && !browser {
 			if g, ok := planDesktopRunGroup(uses, i, answered, w, h, s.scfg.DesktopRunWaitSteps); ok {
 				group := s.runDesktopRunGroup(ctx, work, uses, g)
 				if group == nil {
@@ -288,8 +306,16 @@ func desktopRunError(u desktoprun.ToolUse, text string) agentstore.SandboxDeskto
 func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork, i int, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
 	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":" + strconv.Itoa(i)
 	switch {
+	case work.browser && !work.screens && i > 0 && desktoprun.BrowserRefTool(u.Name):
+		// The turn's earlier call numbered the controls again: this ref may
+		// now name another one.
+		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
 	case u.Toolset == desktoprun.ToolsetName && u.Name == "wait":
 		return desktopRunWait(ctx, u), ""
+	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog):
+		return s.runBrowserRunMember(ctx, work, key, u), ""
+	case work.browser && u.Name != desktoprun.ToolRequestHelp:
+		return s.runBrowserRunTool(ctx, work, key, u), ""
 	case u.Toolset == desktoprun.ToolsetName:
 		return s.runDesktopRunMember(ctx, work, key, u)
 	case u.Name == desktoprun.ToolRequestHelp:
@@ -400,7 +426,7 @@ func (s *Sandboxes) desktopRunActionResult(ctx context.Context, work *desktopRun
 			detail = fmt.Sprintf("the session reached its %d actions; start a new session for more", limit)
 		}
 		if errors.Is(err, agentstore.ErrNotFound) {
-			detail = "the desktop session ended before the run did"
+			detail = "the session ended before the run did"
 		}
 		s.failDesktopRun(ctx, work.store, work.run.ID, api.CodeSandboxDesktopRunFailed, detail)
 		return agentstore.SandboxActionResult{}, 0, detail
@@ -607,6 +633,10 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 	return "", args, nil, member + " is not available on this desktop"
 }
 
+// browserHumanControl is gregale-browser act's exit code while a person has
+// control in the live view (ACT_HUMAN_CONTROL).
+const browserHumanControl = 75
+
 // runDesktopRunHelp sends a request_help call's help request; park is its
 // reason once the request went out.
 func (s *Sandboxes) runDesktopRunHelp(ctx context.Context, work *desktopRunWork, key string, u desktoprun.ToolUse) (agentstore.SandboxDesktopRunResult, string) {
@@ -614,26 +644,37 @@ func (s *Sandboxes) runDesktopRunHelp(ctx context.Context, work *desktopRunWork,
 		Reason string `json:"reason"`
 	}
 	_ = json.Unmarshal(u.Input, &in)
-	if !validHelpReason(in.Reason) {
-		return desktopRunError(u, "request_help needs a reason: sign_in, verification_code, captcha, confirmation or other"), ""
+	kind, reasons := api.SandboxDesktopActionRequestHelp, api.SandboxDesktopHelpReasons
+	if work.browser {
+		kind, reasons = api.SandboxBrowserActionRequestHelp, api.SandboxBrowserHelpReasons
 	}
-	res, _, problem := s.desktopRunActionResult(ctx, work, key, api.SandboxDesktopActionRequestHelp, agentstore.SandboxActionArgs{Text: in.Reason})
+	if !slices.Contains(reasons, in.Reason) {
+		return desktopRunError(u, "request_help needs a reason: "+strings.Join(reasons, ", ")), ""
+	}
+	if work.browser {
+		// The guest notes a hand-back only while a request is open, so it
+		// opens before the person is asked (ADR-20261223230500 §4).
+		arm, _, problem := s.desktopRunActionResult(ctx, work, key+":arm", api.SandboxBrowserActionHelpStatus,
+			agentstore.SandboxActionArgs{Text: api.SandboxBrowserHelpArm})
+		if problem != "" {
+			return agentstore.SandboxDesktopRunResult{}, ""
+		}
+		if arm.ExitCode == nil || *arm.ExitCode != 0 {
+			return desktopRunError(u, "this browser cannot wait for a person: "+desktopRunActionError(arm)), ""
+		}
+	}
+	res, _, problem := s.desktopRunActionResult(ctx, work, key, kind, agentstore.SandboxActionArgs{Text: in.Reason})
 	if problem != "" {
 		return agentstore.SandboxDesktopRunResult{}, ""
+	}
+	if work.browser && res.ExitCode != nil && *res.ExitCode == browserHumanControl {
+		// A person already has control: the run waits for their hand-back.
+		return agentstore.SandboxDesktopRunResult{}, in.Reason
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
 		return desktopRunError(u, desktopRunActionError(res)), ""
 	}
 	return agentstore.SandboxDesktopRunResult{}, in.Reason
-}
-
-func validHelpReason(r string) bool {
-	for _, v := range api.SandboxDesktopHelpReasons {
-		if r == v {
-			return true
-		}
-	}
-	return false
 }
 
 // checkDesktopHelp reads a waiting run's help request on the guest (§5).
@@ -651,8 +692,12 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	if r.HelpAskedAt != nil {
 		poll = strconv.FormatInt(int64(s.now().Sub(*r.HelpAskedAt)/time.Second)/int64(api.SandboxDesktopRunHelpPollSec), 10)
 	}
+	statusKind, session := api.SandboxDesktopActionHelpStatus, "desktop"
+	if work.browser {
+		statusKind, session = api.SandboxBrowserActionHelpStatus, "browser"
+	}
 	base := "run:" + r.ID + ":" + strconv.Itoa(r.Steps) + ":" + strconv.Itoa(i)
-	res, _, problem := s.desktopRunActionResult(ctx, work, base+":status:"+poll, api.SandboxDesktopActionHelpStatus, agentstore.SandboxActionArgs{})
+	res, _, problem := s.desktopRunActionResult(ctx, work, base+":status:"+poll, statusKind, agentstore.SandboxActionArgs{})
 	if problem != "" {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
@@ -663,7 +708,7 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	case readable && status.Ended == api.SandboxDesktopHelpHandedBack:
 	case (readable && status.Ended == api.SandboxDesktopHelpExpired) || expired:
 		s.failDesktopRun(ctx, work.store, r.ID, api.CodeSandboxDesktopRunHelpExpired,
-			fmt.Sprintf("nobody handed the desktop back within %d minutes of the run asking for help", api.SandboxDesktopHelpHoldSec/60))
+			fmt.Sprintf("nobody handed the %s back within %d minutes of the run asking for help", session, api.SandboxDesktopHelpHoldSec/60))
 		return agentstore.SandboxDesktopRunResult{}, false
 	default:
 		return agentstore.SandboxDesktopRunResult{}, false
@@ -671,12 +716,21 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	if ok, err := work.store.ResumeSandboxDesktopRun(ctx, r); err != nil || !ok {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
-	shot, _ := s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
+	var shot agentstore.SandboxDesktopRunResult
+	if work.browser {
+		shot = s.runBrowserRunAction(ctx, work, base+":back", help, "snapshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
+	} else {
+		shot, _ = s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
+	}
 	if shot.ToolUseID == "" {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
 	shot.Member, shot.IsError = help.Name, false
-	shot.Text = "The person handed the desktop back."
+	back := "The person handed the " + session + " back."
+	if work.browser && shot.Text != "" {
+		back += "\n\n" + shot.Text
+	}
+	shot.Text = back
 	return shot, true
 }
 

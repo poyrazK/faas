@@ -128,6 +128,10 @@ When the month's overage reaches the cap:
 - queued job tasks wait in the queue; they are not failed. A task already
   running finishes within the plan's task timeout;
 - new forks are refused;
+- sandbox sessions stop within about a minute: ephemeral ones close with
+  `spend_cap_reached`, persistent ones pause after their running call ends and
+  keep their disk. New sessions, resumes and agent runs are refused with the
+  same 402. An agent run already started finishes within its timeout;
 - pending invocations (crons, delayed tasks, webhooks, async invokes and event
   deliveries) wait too, without spending their retry attempts;
 - crons and recurring jobs stay due instead of queueing a run for every

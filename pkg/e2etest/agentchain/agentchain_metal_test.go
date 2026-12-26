@@ -65,7 +65,7 @@ const (
 	triagePrompt = "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". " +
 		"Do not run commands or read files. Write a JSON object with the keys \"summary\" (one sentence), \"risk\" " +
 		"(\"low\", \"medium\" or \"high\") and \"labels\" (an array of at most three short strings) to the file " +
-		"output/result.json in the current directory, and nothing else."
+		"/work/output/result.json, and nothing else."
 )
 
 // agentLayer builds the platform agent layer: drive1 holding only the agent

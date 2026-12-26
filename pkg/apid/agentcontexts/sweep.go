@@ -56,6 +56,17 @@ func SweepRunsOnce(ctx context.Context, s RunSweeper, now time.Time, log *slog.L
 			return suites.SweepSuites(ctx, now, api.AgentContextRunSweepBatch)
 		}, log)
 	}
+	if syncs, ok := s.(GitSyncSweeper); ok {
+		sweepBatches(ctx, "context git sync", func() (int64, error) {
+			return syncs.SweepGitSyncs(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
+}
+
+// GitSyncSweeper is the optional store side of the git sync retention
+// sweep (amendment 10).
+type GitSyncSweeper interface {
+	SweepGitSyncs(ctx context.Context, now time.Time, batch int) (int64, error)
 }
 
 func sweepBatches(ctx context.Context, what string, batch func() (int64, error), log *slog.Logger) {

@@ -329,7 +329,8 @@ func HasLowerPrefix(name, prefix string) bool {
 }
 
 // IsPlatformStampedHeader reports a header the gateway authors on the hop it
-// forwards: the guest identity set plus the vmmd bridge hints. A sender
+// forwards: the guest identity set, the calling sandbox and the vmmd bridge
+// hints. A sender
 // cannot make one hop-by-hop by naming it in Connection, because the gateway
 // stamps it after reading the sender's headers.
 func IsPlatformStampedHeader(name string) bool {
@@ -337,7 +338,7 @@ func IsPlatformStampedHeader(name string) bool {
 		return true
 	}
 	switch strings.ToLower(name) {
-	case "x-faas-app", "x-faas-instance", "x-faas-node":
+	case "x-faas-app", "x-faas-instance", "x-faas-node", "x-faas-caller-sandbox":
 		return true
 	default:
 		return false

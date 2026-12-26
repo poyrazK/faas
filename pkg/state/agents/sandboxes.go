@@ -55,6 +55,9 @@ func SandboxTerminal(state string) bool {
 type Sandbox struct {
 	ID              string
 	RequiresAppRead bool
+	// Identity names the session's OIDC identity (ADR-20261223213000);
+	// empty when it can mint no tokens.
+	Identity string
 	// CreatedByKeyID is the API key that created the session, empty for a
 	// sign-in or an agent tool (ADR-20261209153953 §1).
 	CreatedByKeyID string
@@ -111,8 +114,11 @@ type Sandbox struct {
 	ResumeRequestedAt *time.Time
 	PausedAt          *time.Time
 	Durability        string
-	ResumedCold       bool
-	ForkedFrom        string
+	// PauseMode is what a paused session's capture holds, api.SandboxPause*,
+	// or empty without one (ADR-20261224185300).
+	PauseMode   string
+	ResumedCold bool
+	ForkedFrom  string
 	// CheckpointID is the checkpoint the session started from
 	// (ADR-20261209094558 §1.4).
 	CheckpointID string
@@ -144,6 +150,9 @@ type Sandbox struct {
 	Credentials []api.SandboxCredentialView
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool
+	// Private is what the session may reach privately (ADR-20261223130000
+	// §1), nil for nothing. A list leaves it out.
+	Private *api.SandboxPrivate
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -157,6 +166,8 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Identity names the OIDC identity the session may mint tokens for.
+	Identity string
 	// Caps bounds the creating agent connection's and keyless run's open
 	// sessions (ADR-20261213183141); Caps.RunTokenID is recorded on the
 	// session.
@@ -169,6 +180,9 @@ type SandboxAdmission struct {
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
 	// An empty ID denotes an authenticated account session.
 	CLIAppIssuerKeyID string
+	// Private is the session's private access (ADR-20261223130000 §1). Its
+	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
+	Private *api.SandboxPrivate
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// TemplatePin is the template revision read by the admitting control plane.
@@ -259,6 +273,9 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// RecordKey is the recording's own key (amendment 1); nil stores the
+	// recording unencrypted.
+	RecordKey *BrowserRecordingKey
 	// Volumes are the named volumes the session attaches
 	// (ADR-20261209094558 §2.3), in drive order.
 	Volumes []SandboxVolumeAttach
@@ -345,11 +362,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
-	requiresAppRead := a.CLIApp != ""
-	if requiresAppRead {
-		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
-			return "", ErrSandboxCLIApp
-		}
+	callsApps := a.Private != nil && len(a.Private.Apps) > 0
+	requiresAppRead := a.CLIApp != "" || callsApps
+	if requiresAppRead && (a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID)) {
+		return "", ErrSandboxCLIApp
+	}
+	if a.CLIApp != "" {
 		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
 		if err != nil {
 			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
@@ -420,7 +438,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -446,7 +464,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", fmt.Errorf("pin sandbox registry image: %w", err)
 		}
 		jobID, valid := storagekey.JobLayerJobID(key)
-		if !valid || jobID != a.ImageJobID || key == storagekey.JobLayer(jobID) {
+		ownAttempt := valid && jobID == a.ImageJobID && key != storagekey.JobLayer(jobID)
+		if !ownAttempt && !storagekey.IsSharedImageLayer(key) {
 			return "", ErrSandboxBootImageUnavailable
 		}
 		params.PinnedRegistryRootfsKey = optText(key)
@@ -493,6 +512,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", ErrSandboxCLIApp
 		}
 	}
+	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -504,7 +526,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if a.Record {
-		if err := s.q.SetSandboxSessionRecord(ctx, tx, id); err != nil {
+		params := sqlc.SetSandboxSessionRecordParams{SessionID: id}
+		if a.RecordKey != nil {
+			params.Recipient, params.KeySealed = pgtype.Text{String: a.RecordKey.Recipient, Valid: true}, a.RecordKey.Sealed
+		}
+		if err := s.q.SetSandboxSessionRecord(ctx, tx, params); err != nil {
 			return "", fmt.Errorf("set sandbox session record: %w", err)
 		}
 	}
@@ -513,7 +539,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", fmt.Errorf("insert sandbox session: invalid port %d or visibility %q", p.Port, p.Visibility)
 		}
 		if _, err := s.q.UpsertSandboxPort(ctx, tx, sqlc.UpsertSandboxPortParams{SandboxID: id, AccountID: a.AccountID,
-			Port: int32(p.Port), Visibility: p.Visibility}); err != nil {
+			Port: int32(p.Port), Visibility: p.Visibility, AllowedIps: append([]string{}, p.AllowedIPs...)}); err != nil {
 			return "", fmt.Errorf("insert sandbox port: %w", err)
 		}
 	}
@@ -559,7 +585,12 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("read sandbox session: %w", err)
 	}
-	return sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	sb, err := sandboxFrom(sqlc.ListSandboxSessionsRow(row))
+	if err != nil {
+		return Sandbox{}, err
+	}
+	sb.Private, err = s.sandboxPrivate(ctx, db, id)
+	return sb, err
 }
 
 // Sandboxes lists the account's sessions, newest first.
@@ -644,23 +675,33 @@ var ErrSandboxVolumeVersionBehind = errors.New("the sandbox's newest named volum
 // (ADR-20261122132055 §1). A session already pausing or paused is answered
 // as it is.
 func (s *Store) PauseSandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, true, false)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{pause: true})
+}
+
+// PauseSandboxFilesystem is PauseSandbox keeping the session's disk without
+// its memory (ADR-20261224185300): the resume boots it cold.
+func (s *Store) PauseSandboxFilesystem(ctx context.Context, accountID, id string) (Sandbox, error) {
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{pause: true, diskOnly: true})
 }
 
 // ResumeSandbox asks agentd to resume a paused persistent session. A
 // session already resuming or running is answered as it is.
 func (s *Store) ResumeSandbox(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, false, false)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{})
 }
 
 // ResumeSandboxAccepting is ResumeSandbox for an owner who accepts that a
 // session refused with ErrSandboxVolumeVersionBehind boots from its written
 // volumes' newest stored versions, without its capture.
 func (s *Store) ResumeSandboxAccepting(ctx context.Context, accountID, id string) (Sandbox, error) {
-	return s.requestPauseOrResume(ctx, accountID, id, false, true)
+	return s.requestPauseOrResume(ctx, accountID, id, pauseRequest{acceptOlder: true})
 }
 
-func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, pause, acceptOlder bool) (Sandbox, error) {
+// pauseRequest is a pause (of the disk alone with diskOnly), or a resume
+// (accepting older volume versions with acceptOlder).
+type pauseRequest struct{ pause, diskOnly, acceptOlder bool }
+
+func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, req pauseRequest) (Sandbox, error) {
 	if !isUUID(id) {
 		return Sandbox{}, ErrNotFound
 	}
@@ -672,12 +713,12 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		return sb, ErrSandboxNotPausable
 	}
 	var n int64
-	if pause {
+	if req.pause {
 		switch sb.State {
 		case SandboxPausing, SandboxPaused:
 			return sb, nil
 		}
-		n, err = s.q.RequestSandboxSessionPause(ctx, s.pool, sqlc.RequestSandboxSessionPauseParams{SessionID: id, AccountID: accountID})
+		n, err = s.q.RequestSandboxSessionPause(ctx, s.pool, sqlc.RequestSandboxSessionPauseParams{DiskOnly: req.diskOnly, SessionID: id, AccountID: accountID})
 	} else {
 		switch sb.State {
 		case SandboxResuming, SandboxReady, SandboxFrozen, SandboxQueued, SandboxStarting:
@@ -690,7 +731,7 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 		if plan := api.Plan(load.Plan); !plan.Valid() || api.SandboxPersistentMax[plan.PlanIndex()] == 0 {
 			return sb, ErrSandboxPlanNoPersistent
 		}
-		if err := s.checkResumeVolumes(ctx, accountID, id, acceptOlder); err != nil {
+		if err := s.checkResumeVolumes(ctx, accountID, id, req.acceptOlder); err != nil {
 			return sb, err
 		}
 		n, err = s.q.RequestSandboxSessionResume(ctx, s.pool, sqlc.RequestSandboxSessionResumeParams{SessionID: id, AccountID: accountID})
@@ -701,7 +742,7 @@ func (s *Store) requestPauseOrResume(ctx context.Context, accountID, id string, 
 	if n == 0 {
 		return sb, ErrSandboxNotPausable
 	}
-	if pause {
+	if req.pause {
 		s.nudgeSandboxSession(ctx, id)
 	}
 	return s.Sandbox(ctx, accountID, id)
@@ -764,7 +805,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
@@ -772,7 +813,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
+		Durability: row.Durability, PauseMode: row.PauseMode, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,

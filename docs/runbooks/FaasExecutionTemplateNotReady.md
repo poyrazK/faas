@@ -52,6 +52,11 @@ captured shapes that match nothing customers send.
    that the node has finished capturing since the last release (a release
    changes the runtime base, so older templates no longer match).
 
+Runs that name hosts never use a plain template. Their shapes are in
+`faas_execution_networked_template_shapes`, and neither the readiness gauge nor
+its alert covers them: a failed capture logs `execution template publication
+failed` with `networked=true`.
+
 To capture another shape, add it to `faas_execution_template_shapes` and
 release; each shape costs one memory file of its size per compute node.
 

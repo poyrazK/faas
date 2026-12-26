@@ -1907,10 +1907,13 @@ local development, CI or a notebook (ADR-1431).
 evaluates a route target against the route's first target before any user
 sees it (ADR-1431). It waits for the verdict; `gregale ai evaluate show
 <evaluation-id>` reads it again and `gregale ai evaluate list <route-id>` lists
-a route's evaluations.
+a route's evaluations. `--every 24h` (or `PUT
+/v1/outbound/ai-routes/{route}/evaluation-schedules/{target}`) repeats it on
+newly captured calls (ADR-20261223220000): outboundd starts the due runs, and
+`gregale ai evaluate schedules <route-id>` shows why one paused or was skipped.
 
 - **Samples:** the latest captured calls of the first target's integration
-  (default 20, at most 50):
+  (default 20, at most 200):
   - with a 2xx status and a whole capture;
   - OpenAI chat completions or Responses calls;
   - sent by apps or Runs, not by replays, moderation checks or evaluations.
@@ -1936,9 +1939,10 @@ a route's evaluations.
   | `outbound_ai_evaluation_no_captures` | No sample matched. |
   | `outbound_ai_evaluation_unsupported` | The first target is not an OpenAI or Azure OpenAI integration. |
   | `outbound_ai_evaluation_target_unavailable` | The target's integration is gone. |
+  | `outbound_ai_evaluation_target_changed` | A scheduled run's target changed before it started. |
   | `outbound_ai_evaluation_judge_unavailable` | The judge's integration is gone. |
   | `outbound_ai_evaluation_judge_failed` | More than half the samples got no verdict. |
-  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes. |
+  | `outbound_ai_evaluation_interrupted` | It ran for more than 90 minutes, or than its sample size plus 10 minutes when that is longer. |
 - **Cost:** candidate and judge calls run in process through their
   integrations, so caps, rate limits and price lists apply. They appear in
   usage under the caller `evaluation`. Four samples run at a time, and each

@@ -58,7 +58,10 @@ type InstallationSyncer struct {
 	Store        InstallationSyncStore
 	Repositories InstallationRepositoryClient
 	Metrics      *InstallationSyncMetrics
-	Now          func() time.Time
+	// AgentContexts moves context packages whose installation was replaced to
+	// the one that has their repository now. Nil leaves them.
+	AgentContexts AgentContextInstallations
+	Now           func() time.Time
 }
 
 // NewInstallationSyncer constructs a reconciler with production defaults.
@@ -108,6 +111,9 @@ func (s *InstallationSyncer) SyncOnce(ctx context.Context) (InstallationSyncSumm
 		}
 
 		summary.RemoteRepositories += len(remote)
+		if err := s.adoptAgentContexts(ctx, install.InstallationID, remote); err != nil {
+			errs = append(errs, err)
+		}
 		bindings, listErr := s.Store.ListGitHubInstallBindingsForInstallation(ctx, install.InstallationID)
 		if listErr != nil {
 			summary.Failures++
@@ -181,6 +187,20 @@ func (s *InstallationSyncer) SyncOnce(ctx context.Context) (InstallationSyncSumm
 	joined := errors.Join(errs...)
 	s.observe(summary, joined)
 	return summary, joined
+}
+
+func (s *InstallationSyncer) adoptAgentContexts(ctx context.Context, installationID int64, remote []githubdgrpc.Repo) error {
+	if s.AgentContexts == nil || len(remote) == 0 {
+		return nil
+	}
+	names := make([]string, len(remote))
+	for i, repo := range remote {
+		names[i] = repo.FullName
+	}
+	if err := s.AgentContexts.AdoptInstallation(ctx, installationID, names); err != nil {
+		return fmt.Errorf("installation %d: %w", installationID, err)
+	}
+	return nil
 }
 
 func (s *InstallationSyncer) record(ctx context.Context, installationID int64, syncErr error, remote, detached int) error {

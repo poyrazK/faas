@@ -9,6 +9,26 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// adr: 747 — one failed request on a quiet app is not a fast burn.
+func TestMultiWindowBurnNeedsEnoughRequests(t *testing.T) {
+	def := state.SLO{AppID: "a", SLI: state.SLIAvailability, ObjectiveBP: 9990}
+	for _, tt := range []struct {
+		total float64
+		fires bool
+	}{{12, false}, {19, false}, {20, true}} {
+		prom := &fakeProm{fn: func(q string) (float64, error) {
+			if strings.Contains(q, "5xx") {
+				return tt.total, nil
+			}
+			return tt.total - 1, nil
+		}}
+		got, err := MultiWindowBurn(context.Background(), prom, def)
+		if err != nil || (got > 14.4) != tt.fires {
+			t.Errorf("1 of %v failed: burn %v (%v), want fires=%v", tt.total, got, err, tt.fires)
+		}
+	}
+}
+
 func TestMultiWindowBurn(t *testing.T) {
 	def := state.SLO{AppID: "a", SLI: state.SLIAvailability, ObjectiveBP: 9990} // budget 0.1%
 	tests := []struct {

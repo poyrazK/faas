@@ -52,13 +52,19 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | LangChain Deep Agents (Python) | `langchain-gregale` | A `GregaleSandbox` as the agent's backend |
 | LangChain Deep Agents (TypeScript) | `@gregale/deepagents-sandbox` | A `GregaleSandbox` as the agent's backend |
 | Mastra | `@gregale/mastra-sandbox` | A `GregaleSandbox` as the workspace sandbox |
+| An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
+| An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
+| Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
+
+For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
+[Use a sandbox from your agent framework](sandbox-agent-frameworks.md).
 
 Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
 **Installing during the beta.** The packages are not on npm or PyPI yet.
-Download them with the CLI, all at version `0.1.0-beta.1` (`0.1.0b1` for
+Download them with the CLI, all at version `0.1.0-beta.2` (`0.1.0b2` for
 Python). The CLI checks each file's checksum:
 
 ```sh
@@ -70,11 +76,11 @@ The framework packages need the E2B client at the same version, so
 install them together in one command:
 
 ```sh
-npm install ./gregale-sandbox-e2b-0.1.0-beta.1.tgz ./gregale-mastra-sandbox-0.1.0-beta.1.tgz
+npm install ./gregale-sandbox-e2b-0.1.0-beta.2.tgz ./gregale-mastra-sandbox-0.1.0-beta.2.tgz
 ```
 
 ```sh
-pip install ./gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl ./openai_agents_gregale-0.1.0b1-py3-none-any.whl
+pip install ./gregale_sandbox_e2b-0.1.0b2-py3-none-any.whl ./openai_agents_gregale-0.1.0b2-py3-none-any.whl
 ```
 
 `@gregale/agents-sandbox` stands alone and needs no E2B client file.
@@ -102,6 +108,8 @@ SDK) from their public registries.
   default. In a browser, open the URL with `?gregale_preview_token=`. From
   code, send the token as `Authorization: Bearer`. The CLI forwards a local
   port to a TCP port in the session (`gregale sandbox session port-forward`).
+  Paid plans can limit a port, or every port, to IP addresses you list
+  ([how](sandbox-migration.md#limit-who-reaches-a-port-by-ip-address)).
 - **Browser** (Hobby and up, `web` network, at least 1024 MB):
   - Chromium over CDP, and browser actions.
   - A live view you can watch or take over.
@@ -227,6 +235,20 @@ GB-hours, together with your apps. When the month's included GB-hours are
 used up, the account is suspended until the next month or an upgrade: its
 apps are parked and its sessions close with `allowance_exhausted`.
 
+On any plan, a suspended account, an account on hold for review and an
+account being deleted run no sandboxes. Ephemeral sessions close with
+`account_suspended`, `account_abuse_hold` or `account_deleted`. Persistent
+ones pause, which ends any call still running in them, and keep their disk,
+so you can resume them once the account is
+active again.
+
+When a paid account reaches its [spend cap](billing.md#spend-cap), its
+sandboxes stop within about a minute: ephemeral sessions close with
+`spend_cap_reached`, and persistent ones pause after the call running in
+them ends. New sessions, resumes and agent runs fail with
+`402 admission_refused` until you raise the cap
+(`gregale billing spend-cap <cents>`) or the next month starts.
+
 A request past a limit fails with an error that names the limit, the value
 it saw and a docs link.
 
@@ -236,8 +258,13 @@ it saw and a docs link.
 
 - Running time is compute: the session's memory (256 MB floor, plus 8 MB),
   billed per running second against your plan's included GB-hours, then at
-  $0.05 per GB-hour. It counts toward your spend cap.
+  $0.05 per GB-hour. It counts toward your spend cap, and sessions stop
+  when the cap is reached.
 - Paused and frozen time is free.
+- A hosted agent run's own VM is billed the same way, as sandbox running
+  time. A session the run opens is billed as a session.
+- Data a session sends to the internet counts toward your plan's monthly
+  [egress](plans.md), together with your apps.
 - Paused-session storage is measured but not billed yet. Once it is, storage
   beyond the free amount above costs $0.03 per GiB-month.
 
@@ -260,8 +287,10 @@ These are built but switched off. Write to us if you need one.
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
   `registries` and does not combine with an egress proxy. In the CLI:
   `gregale sandbox egress address list` and
-  `gregale sandbox session create --static-egress shared`. The list covers
-  IPv4 only; IPv6 connections leave from other addresses.
+  `gregale sandbox session create --static-egress shared`. Allow the
+  `shared` (IPv4) and `shared6` (IPv6) addresses.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

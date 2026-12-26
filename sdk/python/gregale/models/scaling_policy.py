@@ -67,6 +67,12 @@ class ScalingPolicy:
     """Requests one instance serves at once. The gateway admits at most this many to an instance and scales out on
     the next request; requests over every instance's limit wait in the warm queue (30 s unless max_queue_wait_ms is
     set). 0 uses the plan's concurrency_per_vm, which is also the upper bound."""
+    spare_instances: int | Unset = UNSET
+    """Ready instances to keep above what current requests need, while the app is serving. A burst reaches a
+    running instance instead of waiting for one to start. A quiet app drops its spare instances after about a minute
+    and still scales to zero. Pro and Scale only (at most 3 and 10); must be lower than the most instances the app
+    may run. Spare instances are billed as running instances and count toward the app's instance limit. 0 is off.
+   """
     timezone: str | Unset = UNSET
     """IANA timezone every schedule's cron expression is evaluated in. Empty means UTC. One zone per app rather
     than one per schedule: a business has a working day, not a working day per rule."""
@@ -118,6 +124,8 @@ class ScalingPolicy:
 
         per_instance_concurrency = self.per_instance_concurrency
 
+        spare_instances = self.spare_instances
+
         timezone = self.timezone
 
         schedules: list[dict[str, Any]] | Unset = UNSET
@@ -154,6 +162,8 @@ class ScalingPolicy:
             field_dict["wake_max_queue_wait_seconds"] = wake_max_queue_wait_seconds
         if per_instance_concurrency is not UNSET:
             field_dict["per_instance_concurrency"] = per_instance_concurrency
+        if spare_instances is not UNSET:
+            field_dict["spare_instances"] = spare_instances
         if timezone is not UNSET:
             field_dict["timezone"] = timezone
         if schedules is not UNSET:
@@ -218,6 +228,8 @@ class ScalingPolicy:
 
         per_instance_concurrency = d.pop("per_instance_concurrency", UNSET)
 
+        spare_instances = d.pop("spare_instances", UNSET)
+
         timezone = d.pop("timezone", UNSET)
 
         _schedules = d.pop("schedules", UNSET)
@@ -242,6 +254,7 @@ class ScalingPolicy:
             wake_max_queue_depth=wake_max_queue_depth,
             wake_max_queue_wait_seconds=wake_max_queue_wait_seconds,
             per_instance_concurrency=per_instance_concurrency,
+            spare_instances=spare_instances,
             timezone=timezone,
             schedules=schedules,
         )

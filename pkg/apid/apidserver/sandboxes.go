@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
@@ -67,6 +68,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
 		Docker:     strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER")) == "1",
+		// ADR-20261223130000 §5: private app calls and session groups, on
+		// once every node's vmmd and gatewayd-internal carry them.
+		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
+		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
@@ -88,6 +93,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// schedd and vmmd pause and resume them.
 		Persistent:  strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
+		// ADR-20261224185300: filesystem pauses, once agentd, schedd and every
+		// vmmd capture and boot the disk alone.
+		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
 		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
@@ -111,12 +119,19 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261215080439 §10: desktop runs are on once agentd and
 		// outboundd work them and the desktop image has help-status.
 		DesktopRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUNS")) == "1",
+		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
+		// and vmmd carry them and the agent base image has help_status.
+		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
 		// ADR-20261202083459 amendment 1: a browser agent's request_help is on
 		// once meterd, agentd and vmmd carry it.
 		BrowserHelp: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_HELP")) == "1",
+		// Amendment 2: its type_secret, once agentd, vmmd and the agent base
+		// image carry it. Typed credentials are brokered credentials.
+		BrowserTypeSecret: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1" &&
+			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_TYPE_SECRET")) == "1",
 		// ADR-20261214102716 §8: request rules are on once vmmd and the
 		// agent base image carry them.
 		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
@@ -135,6 +150,13 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// uploads them and agentd reserves their segments.
 		BrowserRecording: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING")) == "1",
+		// Amendment 1: a key of its own for each recording, once vmmd,
+		// schedd and agentd pass it on and every apid reads both forms.
+		RecordingKeys: sandboxes.RecordingKeys{Seal: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RECORDING_SEALED")) == "1",
+			Recipients: func() ([]*agekey.Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*agekey.Identity {
+				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
+			}},
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
@@ -146,6 +168,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
 		// with their charge but not offered until the operator turns this on.
 		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",
+		// ADR-20261224140700 §6 rollout: IP allowlists on ports are on once
+		// every gateway enforces them; an older one serves anyone.
+		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -220,6 +245,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
 		h.JobWorkflowEvents = s.store
+		h.JobWorkflows = s.store
+		h.JobWorkflowsEnabled = func() bool { return s.workflowRuntimeEnabled }
 		h.JobApp = s.store.AppByID
 		// ADR-20261220090000 rollout: static egress is on once schedd and
 		// agentd carry the field; an N-1 one would place the session anywhere.
@@ -247,6 +274,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.OpenCheckout = s.openSandboxCheckout
 	h.CheckJobCheckout = s.resolveSandboxCheckout
 	h.TriggerRepository = s.resolveTriggerRepository
+	h.JobPullRequest = s.sandboxJobPullRequest
+	h.JobSchedulesAllowed = s.agentStepsAllowed
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout
@@ -271,6 +300,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
 	h.BudgetExhausted = s.sandboxBudgetExhausted
+	// ADR-20261214155209 amendment 4: an account at its spend cap resumes no
+	// paused session.
+	h.SpendCapReached = s.sandboxSpendCapReached
 	// ADR-20261213183141 §1–§2: an agent connection, and a keyless run,
 	// hold a capped number of open sessions.
 	h.CreatorCaps = s.sandboxCreatorCaps
@@ -303,6 +335,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261202083459 amendment 1: its request_help, which needs the
 		// live view too.
 		s.agentAPI.BrowserHelp = h.BrowserHelp && h.BrowserLive
+		// Amendment 2: its type_secret, likewise.
+		s.agentAPI.BrowserTypeSecret = h.BrowserTypeSecret
 		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
 		// are on.
 		if h.DesktopBase {

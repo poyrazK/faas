@@ -9,6 +9,8 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
+import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
 
@@ -44,6 +46,14 @@ export type SandboxOpts = ConnectionOpts & {
    * or the name of a template built with `gregale sandbox template publish`.
    */
   template?: string;
+  /**
+   * Gregale only: boot an OCI image in place of a template. Its first pull can
+   * take minutes, so raise `readyTimeoutMs`.
+   */
+  image?: string;
+  /** Gregale only: domain rules for the `web` network, in force from the start. */
+  allow?: string[];
+  deny?: string[];
   /** Labels on the session. */
   metadata?: Record<string, string>;
   /**
@@ -69,7 +79,7 @@ export type SandboxOpts = ConnectionOpts & {
    * value in only on HTTPS requests to the credential's hosts. Implies
    * network web unless network is registries.
    */
-  credentials?: SandboxCredential[];
+  credentials?: (SandboxCredential | TypedCredential)[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -177,6 +187,20 @@ export type SandboxOpts = ConnectionOpts & {
   storageState?: Record<string, unknown> | string | Uint8Array;
 };
 
+/**
+ * How a pause keeps the session. mode 'full' (the default) keeps memory and
+ * files; 'filesystem' keeps the files alone, so processes start again on
+ * resume. keepMemory is E2B's older spelling; passing both is an error.
+ */
+export type PauseOpts = { mode?: 'full' | 'filesystem'; /** @deprecated Use mode. */ keepMemory?: boolean; signal?: AbortSignal };
+
+function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
+  if (opts.mode !== undefined && opts.keepMemory !== undefined) throw new InvalidArgumentError('pass mode or keepMemory, not both');
+  const mode = opts.mode ?? (opts.keepMemory === undefined ? undefined : opts.keepMemory ? 'full' : 'filesystem');
+  if (mode !== undefined && mode !== 'full' && mode !== 'filesystem') throw new InvalidArgumentError('mode must be "full" or "filesystem"');
+  return mode;
+}
+
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
@@ -233,7 +257,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string; allowed_ips?: string[] };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -324,6 +348,25 @@ export class Sandbox {
    */
   async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
     return syncWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir, runs cmd in the synced directory (cwd by
+   * default) as commands.run does, and syncs again to bring back the files it
+   * changed. Nothing runs when the first sync is not applied. A non-zero exit
+   * is returned in command, not thrown.
+   */
+  async runSynced(localDir: string, cmd: string | string[], opts?: RunSyncedOpts): Promise<RunSyncedResult> {
+    return runSynced(this.#conn, this.commands, localDir, cmd, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir as sync does, then again whenever either
+   * side changes, until stop() or the session ends. Watching does not keep
+   * the session awake; a local change resumes a paused one.
+   */
+  async syncWatch(localDir: string, opts?: SyncWatchOpts): Promise<SyncWatch> {
+    return watchWorkspace(this.#conn, localDir, opts);
   }
 
   /** Creates a session and waits until it runs. */
@@ -424,11 +467,11 @@ export class Sandbox {
   }
 
   /** Pauses a persistent session by ID; false when it was already paused. */
-  static async betaPause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
-    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).betaPause();
+  static async betaPause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
+    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).pause(opts);
   }
 
-  static async pause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
+  static async pause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
     return await Sandbox.betaPause(sandboxId, opts);
   }
 
@@ -539,8 +582,12 @@ export class Sandbox {
    * Sandbox.connect resumes it (ADR-20261122132055). Resolves once it is
    * paused; false when it already was. An ephemeral session cannot pause:
    * it freezes on its own when idle.
+   *
+   * mode: 'filesystem' keeps the files alone: it pauses faster, whatever the
+   * session's memory, and its processes start again on resume.
    */
-  async pause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async pause(opts: PauseOpts = {}): Promise<boolean> {
+    const mode = pauseMode(opts);
     const view = await this.#conn.read({ signal: opts.signal });
     if (view.kind !== 'persistent') {
       throw new UnsupportedError(
@@ -549,7 +596,7 @@ export class Sandbox {
       );
     }
     if (view.state === 'paused') return false;
-    await this.#conn.control('POST', '/pause', { signal: opts.signal });
+    await this.#conn.control('POST', '/pause', { json: mode ? { mode } : {}, signal: opts.signal });
     const deadline = Date.now() + this.#conn.readyTimeoutMs;
     for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
       const now = await this.#conn.read({ signal: opts.signal });
@@ -562,7 +609,7 @@ export class Sandbox {
     }
   }
 
-  async betaPause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async betaPause(opts: PauseOpts = {}): Promise<boolean> {
     return await this.pause(opts);
   }
 
@@ -594,12 +641,22 @@ export class Sandbox {
    * gives it up. Left out, a TCP port the port holds is kept. A public TCP
    * port is open to anyone who knows its address, whatever the visibility;
    * a paused session refuses its connections until it resumes.
+   *
+   * `allowedIps` lets only these client addresses or CIDR ranges reach the
+   * port, over its preview and its TCP port; a private port still needs its
+   * token. Left out, the port keeps its list; `[]` removes it. A network
+   * with IPv6 needs its IPv6 range in the list too.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean; allowedIps?: string[] } = {}): Promise<string> {
     const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
     if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    if (opts.allowedIps !== undefined) json.allowed_ips = opts.allowedIps;
     const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.allowedIps?.length && !view.allowed_ips?.length) {
+      // An apid that ignores allowed_ips leaves the port open.
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${port} to allowedIps; the port stays exposed without the restriction`);
+    }
     if (opts.tcp === true && !view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
     }
@@ -745,7 +802,8 @@ export class Sandbox {
    * url, ref, selector, text, submit, key, direction, values, wait_for,
    * wait_ms, paths, tab, max_chars, screenshot, full_page, dialog, button,
    * click_count, to_ref, to_selector, checked (ADR-20261211201414), and
-   * request_help's reason (ADR-20261202083459 amendment 1). For
+   * request_help's reason and type_secret's name (ADR-20261202083459
+   * amendments 1 and 2). For
    * example `browserAct('click', { selector: '#row', click_count: 2 })` or
    * `browserAct('wait', { wait_for: 'network_idle' })`.
    */
@@ -876,6 +934,11 @@ export class Sandbox {
     }
   }
 
+  /**
+   * Saves the files in /workspace and answers an id for
+   * Sandbox.create({ snapshotId }). Unlike E2B's call it keeps no memory,
+   * processes or files outside /workspace: createCheckpoint keeps those.
+   */
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
@@ -937,13 +1000,35 @@ export type SandboxCredential = {
   query?: string[];
 };
 
+/**
+ * A credential a browser or desktop session's type_secret action types by
+ * name into a page on one of its hosts (ADR-20261202083459 amendment 2). The
+ * session's agent and code are never given the value.
+ */
+export type TypedCredential = {
+  use: 'type';
+  /** The name type_secret takes: lower-case letters, digits, - and _. */
+  name: string;
+  /** The sites whose https pages it may be typed into. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** The value is a TOTP seed (base32): its current code is typed. */
+  totp?: boolean;
+};
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
+  if (opts.image && opts.template) throw new InvalidArgumentError('give a template or an image, not both');
   const source = opts.checkpoint
     ? { checkpoint: opts.checkpoint }
+    : opts.image
+    ? { image: opts.image }
     : PRESETS.has(template)
       ? { preset: template }
       : DEFAULT_TEMPLATES.has(template)
@@ -960,10 +1045,14 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
     network ??= 'web';
   }
+  if (opts.allow?.length || opts.deny?.length) {
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("allow and deny need network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined, allow: opts.allow?.length ? opts.allow : undefined, deny: opts.deny?.length ? opts.deny : undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,

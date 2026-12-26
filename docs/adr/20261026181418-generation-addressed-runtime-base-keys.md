@@ -377,3 +377,42 @@ change apart from an image change, or every release would drain.
 `TestVerifiedBaseServingReleaseKeepsANewerReleasesGuestInit` covers the three
 cases: the older serving release keeps the newer base, a release started after
 the publication rebuilds, and the pre-stage ships its own guest-init.
+
+## Amendment 2026-12-24 · A starting imaged stages a base again when another release changed it
+
+**Incident.** production-us, 2026-12-24, rc.421 rollout. bhs-2 had switched to
+rc.421 and bhs-3 still served rc.420. The two releases pin different images for
+the Debian parent and for node24. bhs-2's imaged published its parent at 11:30:27
+and started to build node24 on it. A deploy on bhs-3 then published rc.420's
+parent, at 11:30:53. At 11:31:23 the catalogue refused bhs-2's node24, whose
+parent was no longer current (`runtime inputs changed after admission`). The
+deploy path has waited out this conflict since 2026-11-27, but imaged's start
+treated it as fatal: imaged exited, the activation failed, and the rollout
+stopped with the fleet on two releases, which is what keeps the conflict going.
+systemd's next start succeeded.
+
+**Cause.** The October 31 amendment covers releases that differ only in their
+guest-init. When a release also ships new base images, both releases still
+share the catalogue's current pointer (follow-up 3), and each node's staging
+moves it.
+
+**Decision.** During its start, and in the release pre-stage, imaged stages a
+boot-critical base again when it fails on this conflict: the builder base, the
+assigned and release runtime bases, and the agent run base. It waits 5 s
+between attempts, and one 20-minute window, opened by the first conflict,
+covers the whole start. That stays inside the unit's 45-minute
+`TimeoutStartSec`. After the window, or on any other error, the start fails as
+before. One attempt that the other node does not interrupt is enough. Serving
+is unaffected meanwhile: vmmd and schedd already run.
+
+Two failures of the same race were not marked as this conflict, so the deploy
+path failed on them too. One is a parent replaced between the parent's and the
+child's stage. The other is a vmmd refusal because the parent's key already
+holds the other release's bytes. Both now carry
+`state.ErrApplicationStandardRuntimeStale`.
+
+**Residual risk.** A node that takes deploys without a pause can keep winning
+for 20 minutes. Follow-up 3 remains the fix that removes the shared pointer.
+
+`TestStartupStagesAChildAgainAfterAnotherReleaseReplacedItsParent` replays the
+incident with the real staging code and catalogue rules.

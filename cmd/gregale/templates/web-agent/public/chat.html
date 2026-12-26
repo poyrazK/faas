@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<link rel="stylesheet" href="/chat.css">
+</head>
+<body>
+<header><h1 id="name">Chat</h1><button id="reset" type="button">New chat</button></header>
+<main id="log" role="log" aria-live="polite"></main>
+<p id="status" role="status"></p>
+<form id="form">
+<textarea id="input" rows="1" maxlength="4000" placeholder="Write a message" aria-label="Message" required></textarea>
+<button id="send" type="submit">Send</button>
+</form>
+<script type="module" src="/chat.js"></script>
+</body>
+</html>

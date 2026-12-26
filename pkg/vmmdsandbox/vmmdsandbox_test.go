@@ -18,7 +18,8 @@ func TestPropertiesCarryTheProductionFilters(t *testing.T) {
 	}
 	props := Properties(unit.Render(), []string{"/scratch"})
 	for _, want := range []string{"RestrictSUIDSGID=yes", "SystemCallArchitectures=native", "LockPersonality=yes",
-		"RestrictRealtime=yes", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes"} {
+		"RestrictRealtime=yes", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
+		"ProtectKernelLogs=yes", "SystemCallErrorNumber=EPERM"} {
 		if !slices.Contains(props, want) {
 			t.Errorf("properties %v lack %s", props, want)
 		}

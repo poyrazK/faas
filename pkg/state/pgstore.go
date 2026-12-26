@@ -6137,6 +6137,9 @@ func (s *PgStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvir
 	}); err != nil {
 		return ProjectEnvironment{}, err
 	}
+	if err := checkProjectEnvironmentLimitTx(ctx, tx, env.ProjectID); err != nil {
+		return ProjectEnvironment{}, err
+	}
 	data, err := sqlc.New().CreateTrafficProjectEnvironment(ctx, tx, sqlc.CreateTrafficProjectEnvironmentParams{
 		AccountID: uuidToPgtype(env.AccountID), ProjectID: uuidToPgtype(env.ProjectID), Slug: env.Slug, Protected: env.Protected})
 	if err != nil {
@@ -7774,6 +7777,9 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, nil); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `delete from github_webhook_secrets where installation_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: delete GitHub webhook secret: %w", err)
 	}
@@ -7823,6 +7829,9 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
 		return fmt.Errorf("state: clear removed GitHub repositories: %w", err)
 	}
+	if err := failAgentContextGitSyncs(ctx, tx, installationID, repoFullNames); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("state: commit remove GitHub repositories: %w", err)
 	}
@@ -7855,6 +7864,15 @@ func (s *PgStore) RenameGitHubRepository(ctx context.Context, installationID int
 		 where install_id = $1
 		   and repo_full_name = $2`, installationID, oldRepoFullName, newRepoFullName); err != nil {
 		return fmt.Errorf("state: rename GitHub repository project: %w", err)
+	}
+	// A context package that follows a branch is found by the name in the
+	// push too (ADR-20261218233807 amendment 10).
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3, updated_at = now()
+		 where installation_id = $1
+		   and lower(repository) = lower($2)`, installationID, oldRepoFullName, newRepoFullName); err != nil {
+		return fmt.Errorf("state: rename GitHub repository context sources: %w", err)
 	}
 	// PR preview environments are keyed by repository name. Left on the old
 	// name they never close, and they keep their members from being retired
@@ -7908,6 +7926,13 @@ func (s *PgStore) RenameGitHubAccount(ctx context.Context, installationID int64,
 		 where install_id = $1
 		   and lower(split_part(repo_full_name, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
 		return fmt.Errorf("state: rename GitHub account projects: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		update agent_context_git_sources
+		   set repository = $3 || '/' || split_part(repository, '/', 2), updated_at = now()
+		 where installation_id = $1
+		   and lower(split_part(repository, '/', 1)) = lower($2)`, installationID, oldLogin, newLogin); err != nil {
+		return fmt.Errorf("state: rename GitHub account context sources: %w", err)
 	}
 	// As for a repository rename: a PR already recorded under the new name
 	// keeps that row and its old-name row is dropped.
@@ -11278,7 +11303,7 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 	if emergencyGrace != nil {
 		rolloutState := NormalizeRolloutState(dep.RolloutState)
 		if IsServiceRollout(dep) || dep.CanaryTotalSteps <= 0 || dep.CanaryStep >= dep.CanaryTotalSteps ||
-			(rolloutState != "pending" && rolloutState != "rolling_out") || dep.TrafficPercent <= 0 {
+			(rolloutState != "pending" && rolloutState != "rolling_out") || !dep.CanaryServes() {
 			return dep, 0, ErrRolloutStateInvalid
 		}
 		// Require the sole serving sibling, as the meterd circuit breaker
@@ -26398,7 +26423,7 @@ func (s *PgStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecret
 		return ErrConflict
 	}
 	if configChanged {
-		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID); err != nil {
+		if err := stampManagedBindingRuntimeConfigChange(ctx, tx, secret.AppID, secret.Scope); err != nil {
 			return err
 		}
 	}
@@ -26440,7 +26465,7 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 	if tag.RowsAffected() == 0 {
 		return mapErr(tx.Commit(ctx))
 	}
-	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID); err != nil {
+	if err := stampManagedBindingRuntimeConfigChange(ctx, tx, appID, scope); err != nil {
 		return err
 	}
 	return mapErr(tx.Commit(ctx))
@@ -26450,7 +26475,14 @@ func (s *PgStore) DeleteManagedPostgresSecret(ctx context.Context, credentialRef
 // invalidates every existing app snapshot inside the same transaction as a
 // managed PostgreSQL secret change. A later wake cannot restore credentials
 // from a snapshot captured before the binding mutation.
-func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID string) error {
+//
+// While nothing is live in a scope of its own, only that scope is touched: a
+// first production release (ADR-20261223170000) makes and removes production
+// credentials that the serving default deployments never read.
+func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
+	if done, err := stampIdleScopeBindingChange(ctx, tx, appID, scope); done || err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`insert into app_runtime_config_changes (app_id, changed_at) values ($1, now())
 		 on conflict (app_id) do update set changed_at = excluded.changed_at`,
@@ -26467,6 +26499,23 @@ func stampManagedBindingRuntimeConfigChange(ctx context.Context, tx pgx.Tx, appI
 		return mapErr(err)
 	}
 	return nil
+}
+
+// stampIdleScopeBindingChange handles a binding change in a scope other than
+// default that nothing serves from, and reports whether it did.
+func stampIdleScopeBindingChange(ctx context.Context, tx pgx.Tx, appID, scope string) (bool, error) {
+	if scope == "" || scope == DefaultEnvScope {
+		return false, nil
+	}
+	q, app := sqlc.New(), mustPgUUID(appID)
+	live, err := q.AppScopeHasLiveDeployment(ctx, tx, sqlc.AppScopeHasLiveDeploymentParams{AppID: app, Scope: scope})
+	if err != nil || live {
+		return false, mapErr(err)
+	}
+	if err := q.EnsureAppRuntimeConfigChange(ctx, tx, app); err != nil {
+		return false, mapErr(err)
+	}
+	return true, mapErr(q.InvalidateEnvBatchSnapshots(ctx, tx, sqlc.InvalidateEnvBatchSnapshotsParams{AppID: app, Scope: scope}))
 }
 
 // PutManagedObjectStorageSecret stores a sealed compute-binding value under

@@ -22,6 +22,7 @@ Operators: see the [operator guide](managed-postgres.md).
 - [Connection pooling with managed PostgreSQL](postgres-connection-pooling.md)
 - [Fix "prepared statement does not exist" behind PgBouncer](pgbouncer-prepared-statements.md)
 - [Run database migrations on deploy](postgres-migrations.md)
+- [Move an existing PostgreSQL database to Gregale](https://gregale.dev/docs/postgres-import)
 - [Rotate managed PostgreSQL credentials](postgres-rotate-credentials.md)
 - [Diagnose a PostgreSQL connection with doctor](postgres-doctor.md)
 - [Scale-to-zero settings for managed PostgreSQL](postgres-scale-to-zero.md)

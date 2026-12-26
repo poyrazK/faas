@@ -111,8 +111,24 @@ func (s *server) appScopeFromQuery(r *http.Request, app state.App, allowAll bool
 	if prob != nil || isAll {
 		return scope, isAll, prob
 	}
-	scope, prob = s.appValueScope(r.Context(), app, scope)
+	scope, prob = s.requestedAppScope(r.Context(), app, r.URL.Query().Get(scopeQueryParam))
 	return scope, false, prob
+}
+
+// requestedAppScope resolves the scope a request names for an app's values;
+// requested is empty when it names none, and is otherwise valid.
+func (s *server) requestedAppScope(ctx context.Context, app state.App, requested string) (string, *api.Problem) {
+	if requested != "" {
+		return s.appValueScope(ctx, app, requested)
+	}
+	released, err := state.AppInProductionRelease(ctx, s.store, app)
+	if err != nil {
+		return "", api.ErrCapacity("could not resolve the production environment's scope")
+	}
+	if released {
+		return "production", nil
+	}
+	return defaultEnvScope, nil
 }
 
 // appValueScope resolves a value scope named by a request (query or body)

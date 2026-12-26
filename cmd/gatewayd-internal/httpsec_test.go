@@ -18,6 +18,7 @@ package main
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -212,6 +213,35 @@ func TestHttpsec_DashboardCSPOnlyOnPlatformHosts(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			if got := rec.Header().Get("Content-Security-Policy") != ""; got != tc.want {
 				t.Fatalf("CSP present = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A browser enforces every policy it receives, so a second one from the edge
+// blocked what apid's own page allows.
+func TestHttpsec_ApidPolicyReplacesTheEdges(t *testing.T) {
+	const own = "default-src 'none'; form-action 'self' https:"
+	apid := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/connect" {
+			w.Header().Set("Content-Security-Policy", own)
+		}
+	}))
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	t.Cleanup(apid.Close)
+	for _, tc := range []struct{ name, target, path, want string }{
+		{"apid's own", apid.URL, "/oauth/connect", own},
+		{"apid sent none", apid.URL, "/login", "default-src 'self'"},
+		{"apid is down", down.URL, "/oauth/connect", "default-src 'self'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := httpsec.Nonce(dashboardCSPGate, newApidProxy(tc.target, http.NotFoundHandler(), slog.New(slog.NewTextHandler(io.Discard, nil))))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			got := rec.Header().Values("Content-Security-Policy")
+			if len(got) != 1 || !strings.HasPrefix(got[0], tc.want) {
+				t.Fatalf("policies = %q, want one starting %q", got, tc.want)
 			}
 		})
 	}

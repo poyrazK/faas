@@ -53,6 +53,15 @@ func TestSandboxStaticEgressPlacement(t *testing.T) {
 		Kind: state.StaticEgressKindSandboxPool}); err != nil {
 		t.Fatal(err)
 	}
+	// An IPv6 pool address on another node does not put that node in the pool.
+	v6Only, err := store.ComputeNodeByName(ctx, "agents-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: netip.MustParseAddr("2001:db8::"), NodeID: v6Only.ID,
+		Kind: state.StaticEgressKindSandboxPool}); err != nil {
+		t.Fatal(err)
+	}
 	for range 4 {
 		placement, err := runStaticEgressSession(t, runner, a)
 		if err != nil || placement.NodeID != pool.ID {

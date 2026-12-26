@@ -99,6 +99,7 @@ func appSettingsFieldLabels(request api.UpdateAppRequest) []string {
 var appSettingsAdditionalLabels = map[string]string{
 	"visibility":                      "Public edge exposure",
 	"allowed_service_callers":         "Allowed service callers",
+	"sandbox_caller_environments":     "Environments that accept sandbox calls",
 	"allowed_service_call_scopes":     "Allowed service call scopes",
 	"service_binding_targets":         "Service binding targets",
 	"service_reliability":             "Service dependency reliability",

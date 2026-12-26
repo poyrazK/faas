@@ -105,8 +105,16 @@ func TestContextRunTimelineDiffOutcomeAndSweep(t *testing.T) {
 	if _, err := s.SetOutcome(ctx, acct, "sess-1", api.AgentContextOutcomeRequest{Result: "maybe"}); !errors.Is(err, agentcontexts.ErrInvalidRun) {
 		t.Fatalf("bad outcome: %v", err)
 	}
-	if _, err := s.SetOutcome(ctx, other, "sess-1", api.AgentContextOutcomeRequest{Result: "success"}); !errors.Is(err, agentcontexts.ErrNotFound) {
-		t.Fatalf("other account sees the run: %v", err)
+	// A run whose first call failed has only its outcome; the same key of
+	// another account is another run.
+	if made, err := s.SetOutcome(ctx, other, "sess-1", api.AgentContextOutcomeRequest{Result: "failure"}); err != nil || made.Outcome == nil ||
+		made.Outcome.Result != "failure" || made.Turns != 0 || made.Context != "" {
+		t.Fatalf("outcome of an unrecorded run = %+v, %v", made, err)
+	}
+	for _, key := range []string{"agent-run:x", "run:x", "suite-x-1", "a/b"} {
+		if _, err := s.SetOutcome(ctx, acct, key, api.AgentContextOutcomeRequest{Result: "success"}); !errors.Is(err, agentcontexts.ErrNotFound) {
+			t.Fatalf("outcome made a run under %q: %v", key, err)
+		}
 	}
 
 	page, err := s.ListRuns(ctx, acct, "", 1)

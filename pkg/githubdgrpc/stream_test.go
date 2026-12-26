@@ -91,7 +91,7 @@ func (s *streamSvc) GetProtectedBranchEvidence(_ context.Context, accountID stri
 
 // newStreamServer wires streamSvc into a bufconn listener and returns
 // both the proto client and the high-level Client for round-trip tests.
-func newStreamServer(t *testing.T, svc *streamSvc) (githubdpb.GithubdClient, *githubdgrpc.Client) {
+func newStreamServer(t *testing.T, svc githubdgrpc.Service) (githubdpb.GithubdClient, *githubdgrpc.Client) {
 	t.Helper()
 	srv := grpc.NewServer()
 	githubdgrpc.New(svc, wire.NewOpsMetrics("githubd_stream"), nil).Register(srv)

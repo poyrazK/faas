@@ -10,15 +10,18 @@ from ...client import AuthenticatedClient, Client
 from ...models.ai_comparison import AIComparison
 from ...models.ai_comparison_request import AIComparisonRequest
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     route: UUID,
     *,
     body: AIComparisonRequest,
+    idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = idempotency_key
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -108,14 +111,16 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AIComparisonRequest,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AIComparison | Any | Problem]:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
+        idempotency_key (str | Unset):
         body (AIComparisonRequest): Supply text fixtures or select logged calls by app and
             optional feature. Omit quote to preview.
 
@@ -130,6 +135,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         route=route,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -144,14 +150,16 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: AIComparisonRequest,
+    idempotency_key: str | Unset = UNSET,
 ) -> AIComparison | Any | Problem | None:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
+        idempotency_key (str | Unset):
         body (AIComparisonRequest): Supply text fixtures or select logged calls by app and
             optional feature. Omit quote to preview.
 
@@ -167,6 +175,7 @@ def sync(
         route=route,
         client=client,
         body=body,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -175,14 +184,16 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: AIComparisonRequest,
+    idempotency_key: str | Unset = UNSET,
 ) -> Response[AIComparison | Any | Problem]:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
+        idempotency_key (str | Unset):
         body (AIComparisonRequest): Supply text fixtures or select logged calls by app and
             optional feature. Omit quote to preview.
 
@@ -197,6 +208,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         route=route,
         body=body,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -209,14 +221,16 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: AIComparisonRequest,
+    idempotency_key: str | Unset = UNSET,
 ) -> AIComparison | Any | Problem | None:
     """Inspect a comparison or approve a quoted test run.
 
-     Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a
-    quote no inference occurs. Prices use USD millicents.
+     Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD
+    millicents.
 
     Args:
         route (UUID):
+        idempotency_key (str | Unset):
         body (AIComparisonRequest): Supply text fixtures or select logged calls by app and
             optional feature. Omit quote to preview.
 
@@ -233,5 +247,6 @@ async def asyncio(
             route=route,
             client=client,
             body=body,
+            idempotency_key=idempotency_key,
         )
     ).parsed

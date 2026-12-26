@@ -2,6 +2,11 @@ function:
   runtime: binary
   handler: handler
 
+# Your backend reads GET /threads/:id with the app's own AGENT_READ_TOKEN. A
+# private app would ask for a Gregale API key instead. The handler refuses
+# every other outside request.
+access: public
+
 # The agent inbox (ADR-20261030125501 §2): one channel, one consumer group
 # that delivers a thread's messages one at a time and in order, and a
 # trigger that runs this function for each message. Publish to agent-inbox

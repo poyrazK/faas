@@ -218,7 +218,9 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-context|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    # Agents on any site (ADR-20261223163000).
+    (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
+    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -284,6 +286,7 @@ RULES = [
     (r"logs?$|^log-|log-archive|tail|logarchive|/logs", "Logs, tail"),
     (r"metrics|analytics|request-telemetry|telemetry|long-lived-latency", "App, service and account metrics"),
     # --- data
+    (r"gregale-models|ai-models?-|ai-models$|^ai-supplied-|aimodels", "AI models supplied by Gregale"),
     (r"ai-gateway|ai-access|aigateway|^ai$|llm|moderation|prompt", "AI gateway"),
     (r"outbound|integration", "Outbound integrations"),
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
@@ -420,7 +423,7 @@ RULES = [
 # infra list would misfile.
 PRIORITY_RULES = [
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
-    (r"^customer-360$|^customer-health$|^platform[-_]tenant[-_]health(_days)?$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
+    (r"^customer-360$|^customer-health$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -442,7 +445,8 @@ PRIORITY_RULES = [
     # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
     # development credentials and CI, task studies and canaries, agent
     # checks and support trials are AI gateway extensions.
-    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
+    (r"ai-development|ai-model-comparisons|ai-task-(studies|canaries)|ai-rollouts|^ai (dev|studies|task-canaries)|"
+     r"ai-routes/.*/comparisons|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI evaluation"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
@@ -537,6 +541,9 @@ INFRA_RULES = [
     # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
     # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
     r"^openat2$",
+    # ADR-20261225110748: who gets an email about an organization member's work,
+    # shared by the agent approval and agent schedule emails.
+    r"^noticerecipients$",
 ]
 
 

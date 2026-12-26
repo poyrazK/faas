@@ -23,6 +23,9 @@ class SetReleaseApprovalPolicyRequest:
     """
 
     required_approvals: int
+    notify_channels: list[str]
+    """Names of Slack or email notification channels; at least one is needed, so the approvers learn a release
+    waits, and PagerDuty channels are refused. Slack messages link to the approval page."""
     after_stage: int | Unset = UNSET
     """Default 1."""
     timeout_minutes: int | Unset = UNSET
@@ -33,13 +36,12 @@ class SetReleaseApprovalPolicyRequest:
     """Default false; always true for an app outside an organization."""
     require_passing_sandbox_suite: bool | Unset = UNSET
     """Opt in to the sandbox suite requirement. Omit to keep the current setting."""
-    notify_channels: list[str] | Unset = UNSET
-    """Names of Slack or email notification channels; at least one is needed, so the approvers learn a release
-    waits, and PagerDuty channels are refused. Slack messages link to the approval page."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         required_approvals = self.required_approvals
+
+        notify_channels = self.notify_channels
 
         after_stage = self.after_stage
 
@@ -53,15 +55,12 @@ class SetReleaseApprovalPolicyRequest:
 
         require_passing_sandbox_suite = self.require_passing_sandbox_suite
 
-        notify_channels: list[str] | Unset = UNSET
-        if not isinstance(self.notify_channels, Unset):
-            notify_channels = self.notify_channels
-
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "required_approvals": required_approvals,
+                "notify_channels": notify_channels,
             }
         )
         if after_stage is not UNSET:
@@ -74,8 +73,6 @@ class SetReleaseApprovalPolicyRequest:
             field_dict["allow_self_approval"] = allow_self_approval
         if require_passing_sandbox_suite is not UNSET:
             field_dict["require_passing_sandbox_suite"] = require_passing_sandbox_suite
-        if notify_channels is not UNSET:
-            field_dict["notify_channels"] = notify_channels
 
         return field_dict
 
@@ -83,6 +80,8 @@ class SetReleaseApprovalPolicyRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         required_approvals = d.pop("required_approvals")
+
+        notify_channels = cast(list[str], d.pop("notify_channels"))
 
         after_stage = d.pop("after_stage", UNSET)
 
@@ -99,16 +98,14 @@ class SetReleaseApprovalPolicyRequest:
 
         require_passing_sandbox_suite = d.pop("require_passing_sandbox_suite", UNSET)
 
-        notify_channels = cast(list[str], d.pop("notify_channels", UNSET))
-
         set_release_approval_policy_request = cls(
             required_approvals=required_approvals,
+            notify_channels=notify_channels,
             after_stage=after_stage,
             timeout_minutes=timeout_minutes,
             approvers=approvers,
             allow_self_approval=allow_self_approval,
             require_passing_sandbox_suite=require_passing_sandbox_suite,
-            notify_channels=notify_channels,
         )
 
         set_release_approval_policy_request.additional_properties = d

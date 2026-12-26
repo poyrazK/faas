@@ -13,6 +13,119 @@ while it handles requests and parks it in between, so an idle agent costs
 nothing to keep deployed; model tokens are billed by the model provider per
 request.
 
+To add a chat to a website without writing the server, start from
+[Put an agent on your website](#put-an-agent-on-your-website).
+
+## Put an agent on your website
+
+One command gives you an agent with a chat page, a script tag for your site and
+limits for anonymous visitors. It needs an Anthropic key and no database. Free
+runs one agent, with up to 1,000 model calls a day and 2 at the same time, as
+this becomes available to your account; Hobby, Pro and Scale run more:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+gregale agent create support --site https://www.example.com
+```
+
+It writes the agent to `./support`, reads the public pages of your site so the
+agent can answer from them, deploys it as a public app, and prints its URL and
+the line to add to your pages:
+
+```html
+<script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
+```
+
+[Add your agent to a website or app](add-agent-to-site.md) says where the line goes
+in WordPress, Shopify, Webflow, Framer, Squarespace and Wix, and covers React,
+Next.js, desktop and mobile apps.
+
+Then make it yours: write its instructions in `agent.md`, put what it should
+know in `knowledge/`, add functions in `tools.js`, and run
+`gregale deploy --rollout immediate` in that directory. Without the flag, an
+update on a paid plan reaches visitors gradually. `--prompt` sets the
+instructions from the start. To allow another site, add it to
+`allowed_origins` in `agent.json` and deploy.
+
+**Let it learn your site.** The pages are read from your machine, without a
+model, and saved as text in `knowledge/site/`. The agent searches them when a
+visitor asks, so a large site does not make each message cost more. In the
+agent's directory:
+
+```bash
+gregale agent knowledge import                            # refresh the pages
+gregale agent knowledge import https://help.example.com   # add another site
+gregale deploy --rollout immediate
+```
+
+A refresh keeps pages you edited or deleted, and removes pages that are gone from
+the site. It reads up to 100 pages (`--max-pages` raises that to 1,000), obeys
+`robots.txt`, and cannot read pages behind a sign-in or drawn with JavaScript.
+Look the pages over before you deploy: the agent can repeat all of them. To
+start without your site, pass `--no-learn`.
+
+**Let it act on your site.** Give the agent functions of your page. They run in
+the visitor's browser with the visitor's own session, and the chat asks the
+visitor before each one, unless you mark it `readOnly`:
+
+```html
+<script>
+  (window.gregaleAgent ||= []).push((agent) => {
+    agent.tool("add_to_cart", {
+      description: "Add a product to the visitor's cart.",
+      input: { sku: "The product's SKU" },
+    }, ({ sku }) => cart.add(sku));
+  });
+</script>
+```
+
+**Tell it who is signed in.** A short-lived token from your backend names the
+user, and your tools in `tools.js` can then look up that person's own records.
+The README in your agent's directory covers both.
+
+**Keep it up to date.** New CLI versions bring a newer agent. In the agent's
+directory:
+
+```bash
+gregale agent update --dry-run   # what would change
+gregale agent update
+gregale deploy --rollout immediate
+```
+
+Your instructions, knowledge, settings and tools stay as they are. If you
+edited the agent's own code, the command changes nothing and names the files;
+`--replace-changed` replaces them and keeps your versions beside them.
+
+**What it can cost you.** The key goes to the [AI gateway](ai-gateway.md), not
+into the app, and the agent stops at $5 a day in all and 200,000 tokens a day
+per visitor. Set your own with `--daily-cost` and `--visitor-daily-tokens`, or
+later:
+
+```bash
+gregale ai policy <integration-id> --daily-cost 25 --user-daily-tokens 100000
+gregale ai users <integration-id>    # who used how much today
+gregale ai traces <integration-id>   # one line per answer, with its cost and tool calls
+```
+
+**No provider key.** As models supplied by Gregale become available to your
+account, a paid plan can run the agent on one of them, without an account
+elsewhere. Calls are paid from your plan's allowance and your credit:
+
+```bash
+gregale ai model list
+gregale agent create support --site https://www.example.com --model <model>
+```
+
+All your apps share one connection to these models, so the agent gets a daily
+token cap of its own, worth `--daily-cost` at most. `gregale ai app-limit set`
+changes it.
+
+If the command stops halfway, run it again: it continues where it stopped. To
+set up the steps yourself, start from `gregale init --template web-agent` and
+follow its README.
+
+The rest of this page covers an agent API you write yourself.
+
 ## Prepare the app
 
 - **A health path that never calls the model.** Health checks run often;

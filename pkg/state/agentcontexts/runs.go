@@ -171,7 +171,9 @@ func (s *Store) event(ctx context.Context, tx pgx.Tx, runID pgtype.UUID, kind st
 		Package: truncate(pkg, 64), Version: int32(version), Path: truncate(path, 512)})
 }
 
-// SetOutcome records a run's outcome; a later one replaces it.
+// SetOutcome records a run's outcome; a later one replaces it. A run whose
+// every call failed was never recorded, so its outcome makes it, except under
+// a key the platform gives its own runs.
 func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req api.AgentContextOutcomeRequest) (api.AgentContextRun, error) {
 	switch req.Result {
 	case api.AgentContextOutcomeSuccess, api.AgentContextOutcomeFailure, api.AgentContextOutcomeAbandoned:
@@ -182,7 +184,8 @@ func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req ap
 		return api.AgentContextRun{}, ErrInvalidRun
 	}
 	acct, row, err := s.runRow(ctx, accountID, runKey)
-	if err != nil {
+	missing := errors.Is(err, ErrNotFound) && agentcontext.ValidRunKey(runKey) && !agentcontext.HostedKey(runKey)
+	if err != nil && !missing {
 		return api.AgentContextRun{}, err
 	}
 	var score pgtype.Float8
@@ -190,6 +193,13 @@ func (s *Store) SetOutcome(ctx context.Context, accountID, runKey string, req ap
 		score = pgtype.Float8{Float64: *req.Score, Valid: true}
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if missing {
+			run, err := s.q.TouchRun(ctx, tx, sqlc.TouchRunParams{AccountID: acct, RunKey: runKey, Source: api.AgentContextRunSourceHeader})
+			if err != nil {
+				return err
+			}
+			row.ID = run.ID
+		}
 		if _, err := s.q.UpsertOutcome(ctx, tx, sqlc.UpsertOutcomeParams{RunID: row.ID, Result: req.Result, Score: score, Note: req.Note}); err != nil {
 			return err
 		}

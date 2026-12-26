@@ -662,6 +662,12 @@ type Event struct {
 	// event type so order.created can populate invoice history before payment.
 	Invoice *InvoiceData
 
+	// AICreditPackCents is set for an order of an AI credit pack: a one-time
+	// purchase, never a subscription payment. AICreditAccountID is the
+	// account that started the checkout.
+	AICreditPackCents int64
+	AICreditAccountID string
+
 	// HoldDunning marks a payment success whose subscription the provider
 	// still reports as past due: a late or out-of-order delivery for an
 	// earlier payment. The payment stands (invoice, credits, plan), but it
