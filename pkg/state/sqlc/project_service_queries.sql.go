@@ -306,6 +306,23 @@ func (q *Queries) LockProjectReleaseStartBuckets(ctx context.Context, db DBTX, a
 	return err
 }
 
+const lockProjectReleaseStartSyncs = `-- name: LockProjectReleaseStartSyncs :exec
+SELECT y.id FROM secret_syncs y JOIN apps a ON a.id = y.app_id
+WHERE a.account_id = $1::uuid AND a.project_id = $2::uuid AND y.scope = 'default'
+ORDER BY y.id FOR NO KEY UPDATE OF y
+`
+
+type LockProjectReleaseStartSyncsParams struct {
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
+// Holds off runs, which lease the sync first, until the release commits.
+func (q *Queries) LockProjectReleaseStartSyncs(ctx context.Context, db DBTX, arg LockProjectReleaseStartSyncsParams) error {
+	_, err := db.Exec(ctx, lockProjectReleaseStartSyncs, arg.AccountID, arg.ProjectID)
+	return err
+}
+
 const markProjectReleaseStartBindingsDeleting = `-- name: MarkProjectReleaseStartBindingsDeleting :exec
 UPDATE managed_postgres_bindings SET state = 'deleting', attempt_count = 0, last_error_code = NULL, retry_at = clock_timestamp(), updated_at = clock_timestamp()
 WHERE id = ANY($1::uuid[]) AND account_id = $2::uuid AND scope = 'production' AND state NOT IN ('deleting', 'deleted')
@@ -331,6 +348,23 @@ WHERE app_id = ANY($1::uuid[]) AND scope = 'default' AND state NOT IN ('deleting
 // Deploys, clones and new bindings look for a bucket in their own scope.
 func (q *Queries) MoveProjectReleaseStartBuckets(ctx context.Context, db DBTX, appIds []pgtype.UUID) error {
 	_, err := db.Exec(ctx, moveProjectReleaseStartBuckets, appIds)
+	return err
+}
+
+const moveProjectReleaseStartSyncs = `-- name: MoveProjectReleaseStartSyncs :exec
+WITH moved AS (
+  UPDATE secret_syncs SET scope = 'production', updated_at = now()
+  WHERE app_id = ANY($1::uuid[]) AND scope = 'default'
+  RETURNING id, app_id
+)
+UPDATE secret_sync_keys k SET target = 'app:' || moved.app_id::text || ':production'
+FROM moved WHERE k.sync_id = moved.id AND k.target = 'app:' || moved.app_id::text || ':default'
+`
+
+// A sync's values are ordinary secrets the start already copied; from here on
+// it owns and updates the production ones.
+func (q *Queries) MoveProjectReleaseStartSyncs(ctx context.Context, db DBTX, appIds []pgtype.UUID) error {
+	_, err := db.Exec(ctx, moveProjectReleaseStartSyncs, appIds)
 	return err
 }
 
@@ -495,9 +529,10 @@ SELECT a.id::text AS app_id, a.slug,
     AND (EXISTS (SELECT 1 FROM object_bucket_write_fences f WHERE f.bucket_id = d.id)
       OR EXISTS (SELECT 1 FROM project_environment_clone_operations o WHERE o.project_id = a.project_id AND o.source_environment IN ('default', 'production')
         AND o.status IN ('pending', 'capturing', 'copying', 'publishing', 'compensating')))) AS buckets_cloning,
+  coalesce((SELECT jsonb_agg(jsonb_build_object('id', y.id, 'scope', y.scope, 'source', y.source_ref,
+      'running', y.lease_until IS NOT NULL AND y.lease_until > clock_timestamp()) ORDER BY y.id)
+    FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')), '[]'::jsonb)::jsonb AS secret_syncs,
   array_remove(ARRAY[
-    CASE WHEN EXISTS (SELECT 1 FROM secret_group_links l WHERE l.app_id = a.id AND l.scope IN ('default', 'production')) THEN 'secret_group' END,
-    CASE WHEN EXISTS (SELECT 1 FROM secret_syncs y WHERE y.app_id = a.id AND y.scope IN ('default', 'production')) THEN 'secret_sync' END,
     CASE WHEN EXISTS (SELECT 1 FROM customer_operation_definitions o WHERE o.app_id = a.id AND o.scope = 'default') THEN 'operations' END,
     CASE WHEN EXISTS (SELECT 1 FROM app_mcp_readiness_policies p WHERE p.app_id = a.id) THEN 'mcp_readiness' END,
     CASE WHEN EXISTS (SELECT 1 FROM app_binding_release_policies p WHERE p.app_id = a.id AND p.scope IN ('default', 'production') AND p.mode = 'enforce') THEN 'binding_policy' END
@@ -529,6 +564,7 @@ type ReadProjectReleaseStartRow struct {
 	BucketBindings       []byte
 	BucketClashes        []string
 	BucketsCloning       bool
+	SecretSyncs          []byte
 	Connections          []string
 }
 
@@ -557,6 +593,7 @@ func (q *Queries) ReadProjectReleaseStart(ctx context.Context, db DBTX, arg Read
 			&i.BucketBindings,
 			&i.BucketClashes,
 			&i.BucketsCloning,
+			&i.SecretSyncs,
 			&i.Connections,
 		); err != nil {
 			return nil, err

@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Status: Accepted (2026-12-23); slice 1 and the
-Postgres and bucket parts of slice 2 built, dark behind `project_release_start_enabled`
+Postgres, bucket, secret group and secret sync parts of slice 2 built, dark behind `project_release_start_enabled`
 
 ## Context
 
@@ -87,7 +87,7 @@ Option 3, as `gregale environment release-sets start <project>`:
 - Old `default` values stay for the release's retention time and are then
   removed. Until then they count toward the plan's limits, so the plan checks
   that the copies fit.
-- A database, bucket or secret group bound in `default` gets a new binding to
+- A database or bucket bound in `default` gets a new binding to
   the same resource in `production`. Data is never copied. For Postgres that
   is a new login with the same access, made before the copies start and
   deleted if the start fails, unless another start published meanwhile. If
@@ -113,6 +113,15 @@ Option 3, as `gregale environment release-sets start <project>`:
   The bucket list names that environment in `default_scope`, for clients that
   look a bucket up by name. A keyless binding then answers only deployments of
   its own scope, so revoking the production one ends production's access.
+- A secret group linked to an app already reaches both production scopes, so
+  its link stays as it is.
+- A secret sync's values are copied like other secrets. The switch then moves
+  the sync itself, with the keys it owns, to `production`; the old `default`
+  values stay as ordinary secrets until slice 3. A run in progress could still
+  write `default`, so the switch answers 409 while one holds the sync, and new
+  syncs and runs wait until it commits. A sync saved for `default` just after
+  the switch is removed again with 409. A sync that already writes
+  `production` stops the plan.
 - It cannot be undone. Deactivating a release set needs an older weighted
   `production` deployment, which the first release does not have. The command
   says so before it starts.
@@ -123,10 +132,10 @@ Option 3, as `gregale environment release-sets start <project>`:
 ## Slices
 
 1. Variables and customer secrets (built, switch off).
-2. Bindings. Managed Postgres and buckets are built. A Data API or Auth login, a binding
-   with its own timeouts, a secret group or sync, operations, an MCP readiness
-   policy and an enforced binding policy still stop the plan. Secret groups and
-   syncs come next.
+2. Bindings. Managed Postgres, buckets, secret groups and secret syncs are
+   built. A Data API or Auth login, a binding with its own timeouts,
+   operations, an MCP readiness policy and an enforced binding policy still
+   stop the plan.
 3. Remove the old `default` values and bindings after the retention time.
 
 ## Consequences
@@ -159,9 +168,10 @@ Every app needs a [revision pin window](../service-release-graphs.md#keep-client
 `gregale app shop-api --revision-pin-ttl 1h`. An app bound to a managed
 Postgres database gets a new login on the same database, and an app bound to a
 bucket gets a new key on the same bucket; no data is copied. The buckets then
-belong to `production` instead of `default`. An app that uses the Data API, a
-database binding with its own timeouts, a secret group, a secret sync or
-operations cannot start releases yet; the plan names it.
+belong to `production` instead of `default`. Linked secret groups keep working,
+and a secret sync writes the production secrets from then on. An app that uses
+the Data API, a database binding with its own timeouts or operations cannot
+start releases yet; the plan names it.
 
 After the start, a variable or secret saved without `--env` goes to
 production. The old copies in `default` stay and count toward the plan's

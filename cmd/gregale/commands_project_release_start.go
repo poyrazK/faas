@@ -92,7 +92,7 @@ func renderProjectReleaseStart(w io.Writer, plan api.ProjectReleaseStartPlan) {
 		for _, line := range []struct {
 			label string
 			keys  []string
-		}{{"copy variables", app.Variables}, {"copy secrets", app.Secrets}, {"new login on the same database", app.PostgresBindings}, {"new key on the same bucket", app.BucketBindings}, {"replace variables", app.ReplacedVariables}, {"replace secrets", app.ReplacedSecrets}} {
+		}{{"copy variables", app.Variables}, {"copy secrets", app.Secrets}, {"new login on the same database", app.PostgresBindings}, {"new key on the same bucket", app.BucketBindings}, {"secret syncs that move to production", app.SecretSyncs}, {"replace variables", app.ReplacedVariables}, {"replace secrets", app.ReplacedSecrets}} {
 			if len(line.keys) > 0 {
 				_, _ = fmt.Fprintf(w, "    %s: %s\n", line.label, strings.Join(line.keys, ", "))
 			}

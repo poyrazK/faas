@@ -37,7 +37,7 @@ func TestProjectReleaseStart(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 			t.Setenv("FAAS_TOKEN", "test-token")
 			plan := api.ProjectReleaseStartPlan{ProjectSlug: "shop", Environment: "production", Ready: !tc.blocked, PlanHash: "hash",
-				Apps: []api.ProjectReleaseStartApp{{App: "api", DeploymentID: "d1", Variables: []string{"MODE"}, PostgresBindings: []string{"DATABASE_URL"}, BucketBindings: []string{"ASSETS"}, Checked: true}}}
+				Apps: []api.ProjectReleaseStartApp{{App: "api", DeploymentID: "d1", Variables: []string{"MODE"}, PostgresBindings: []string{"DATABASE_URL"}, BucketBindings: []string{"ASSETS"}, SecretSyncs: []string{"doppler:shop/prd"}, Checked: true}}}
 			if tc.blocked {
 				plan.Blockers = []api.ProjectReleaseStartBlocker{{Code: "retention_required", App: "api", Message: "set a pin window"}}
 			}

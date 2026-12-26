@@ -44,6 +44,9 @@ type ProjectReleaseStartApp struct {
 	// BucketBindings are the variable prefixes of the bucket bindings that get
 	// a production key on the same bucket.
 	BucketBindings []string `json:"bucket_bindings,omitempty"`
+	// SecretSyncs are the sources of the secret syncs that write production
+	// from the start on.
+	SecretSyncs []string `json:"secret_syncs,omitempty"`
 	// ReplacedVariables and ReplacedSecrets are production values that no
 	// deployment reads today and that a start replaces when asked to.
 	ReplacedVariables []string `json:"replaced_variables,omitempty"`

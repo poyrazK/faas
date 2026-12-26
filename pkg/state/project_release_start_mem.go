@@ -64,6 +64,7 @@ func (m *MemStore) projectReleaseStartLocked(accountID, projectID string) (Proje
 		}
 		row.connections = m.releaseStartConnectionsLocked(appID)
 		row.buckets, row.bucketClashes = m.releaseStartBucketsLocked(appID)
+		row.syncs = m.releaseStartSyncsLocked(appID)
 		row.bucketsCloning = m.releaseStartBucketsCloningLocked(projectID, appID)
 		rows = append(rows, row)
 	}
@@ -134,18 +135,33 @@ func releaseStartMovesBucket(b ObjectBucket, appID string) bool {
 	return b.AppID == appID && b.Scope == DefaultEnvScope && b.State != "deleting" && b.State != "deleted"
 }
 
+func (m *MemStore) releaseStartSyncsLocked(appID string) (out []releaseStartSync) {
+	for id, y := range m.secretSyncs {
+		if y.AppID == appID && (y.Scope == DefaultEnvScope || y.Scope == "production") {
+			out = append(out, releaseStartSync{ID: id, Scope: y.Scope, Source: y.SourceRef, Running: m.secretSyncLeases[id].until.After(time.Now())})
+		}
+	}
+	return out
+}
+
+// moveReleaseStartSyncsLocked makes the app's default syncs write production.
+func (m *MemStore) moveReleaseStartSyncsLocked(app ProjectReleaseStartApp) {
+	target := SecretSyncAppTarget(app.AppID, "production")
+	for _, item := range app.Syncs {
+		y := m.secretSyncs[item.ID]
+		y.Scope, y.UpdatedAt = "production", time.Now().UTC()
+		m.secretSyncs[item.ID] = y
+		for ref, owner := range m.secretSyncKeys {
+			if owner.syncID == item.ID {
+				delete(m.secretSyncKeys, ref)
+				m.secretSyncKeys[memSecretSyncKeyRef{target, ref.key}] = memSecretSyncKey{syncID: item.ID, target: target}
+			}
+		}
+	}
+}
+
 func (m *MemStore) releaseStartConnectionsLocked(appID string) []string {
 	found := map[string]bool{}
-	for _, l := range m.secretGroupLinks {
-		if _, production := releaseStartScope(l.Target.Scope); l.Target.AppID == appID && production {
-			found["secret_group"] = true
-		}
-	}
-	for _, y := range m.secretSyncs {
-		if _, production := releaseStartScope(y.Scope); y.AppID == appID && production {
-			found["secret_sync"] = true
-		}
-	}
 	for key, p := range m.bindingReleasePolicies {
 		if _, production := releaseStartScope(key.scope); key.appID == appID && production && p.Mode == "enforce" {
 			found["binding_policy"] = true
@@ -230,6 +246,9 @@ func (m *MemStore) PublishFirstProjectRelease(ctx context.Context, accountID, pr
 			b.Scope = "production"
 			m.objectBuckets[id] = b
 		}
+	}
+	for _, app := range plan.Apps {
+		m.moveReleaseStartSyncsLocked(app)
 	}
 	for _, member := range release.Members {
 		for id, d := range m.deployments {

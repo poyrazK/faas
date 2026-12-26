@@ -47,7 +47,7 @@ func TestBlockers(t *testing.T) {
 		{name: "not deployed", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 0 }), want: []string{"not_deployed"}},
 		{name: "split traffic", start: ready(func(a *state.ProjectReleaseStartApp) { a.SourceDeploymentID, a.RoutedDeployments = "", 2 }), want: []string{"rollout_in_progress"}},
 		{name: "no pin window", start: ready(func(a *state.ProjectReleaseStartApp) { a.RetentionSeconds = 0 }), want: []string{"retention_required"}},
-		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"secret_sync", "secret_group"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
+		{name: "managed connections", start: ready(func(a *state.ProjectReleaseStartApp) { a.Connections = []string{"operations", "mcp_readiness"} }), want: []string{"connection_not_supported", "connection_not_supported"}},
 		{name: "database", start: database("", 2)},
 		{name: "platform database login", start: database(state.ReleaseStartBindingAccess, 2), want: []string{"connection_not_supported"}},
 		{name: "database timeouts", start: database(state.ReleaseStartBindingTimeouts, 2), want: []string{"connection_not_supported"}},
@@ -65,6 +65,12 @@ func TestBlockers(t *testing.T) {
 		{name: "no room for two bucket keys", start: buckets(api.MaxObjectS3CredentialsPerBucket-1, state.ProjectReleaseStartBucket{SourceID: "b"}, state.ProjectReleaseStartBucket{SourceID: "c"}), want: []string{"bucket_key_limit"}},
 		{name: "no new bucket key at the limit", start: buckets(api.MaxObjectS3CredentialsPerBucket, state.ProjectReleaseStartBucket{SourceID: "b", ProductionID: "p"})},
 		{name: "production bucket of the same name", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketClashes = []string{"assets"} }), want: []string{"production_bucket_exists"}},
+		{name: "secret sync", start: ready(func(a *state.ProjectReleaseStartApp) {
+			a.Syncs = []state.ProjectReleaseStartSync{{ID: "y", Running: true}}
+		})},
+		{name: "production secret sync", start: ready(func(a *state.ProjectReleaseStartApp) {
+			a.Syncs = []state.ProjectReleaseStartSync{{ID: "y", Production: true}}
+		}), want: []string{"production_sync_exists"}},
 		{name: "buckets being cloned", start: ready(func(a *state.ProjectReleaseStartApp) { a.BucketsCloning = true }), want: []string{"environment_clone_running"}},
 		{name: "other production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), want: []string{"production_values_differ"}},
 		{name: "replaced production values", start: ready(func(a *state.ProjectReleaseStartApp) { a.ChangedSecrets = []string{"TOKEN"} }), replace: true},

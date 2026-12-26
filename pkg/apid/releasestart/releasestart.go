@@ -127,6 +127,11 @@ func (s Service) Preview(ctx context.Context, project state.Project, limits api.
 				view.BucketBindings = append(view.BucketBindings, b.Prefix)
 			}
 		}
+		for _, y := range item.Syncs {
+			if !y.Production {
+				view.SecretSyncs = append(view.SecretSyncs, y.Source)
+			}
+		}
 		if replace {
 			view.ReplacedVariables, view.ReplacedSecrets = item.ChangedVariables, item.ChangedSecrets
 		}
@@ -153,8 +158,8 @@ func checkable(app state.App) bool {
 
 var connectionNames = map[string]string{
 	"managed_secret": "a managed secret",
-	"secret_group":   "a secret group", "secret_sync": "a secret sync", "operations": "operations",
-	"mcp_readiness": "an MCP readiness policy", "binding_policy": "an enforced binding policy",
+	"operations":     "operations",
+	"mcp_readiness":  "an MCP readiness policy", "binding_policy": "an enforced binding policy",
 }
 
 func blockers(start state.ProjectReleaseStart, limits api.Limits, replace bool) []api.ProjectReleaseStartBlocker {
@@ -200,6 +205,11 @@ func appBlockers(app state.ProjectReleaseStartApp, limits api.Limits, replace bo
 	}
 	postgresBlockers(app, limits, add)
 	bucketBlockers(app, add)
+	for _, y := range app.Syncs {
+		if y.Production {
+			add("production_sync_exists", app.Slug, "the secret sync %s from %s writes production, which no deployment reads today; delete it first and let the one that serves production move there", y.ID, y.Source)
+		}
+	}
 	if changed := append(append([]string{}, app.ChangedVariables...), app.ChangedSecrets...); len(changed) > 0 && !replace {
 		add("production_values_differ", app.Slug, "production has other values for %s, which no deployment reads today; replace them with --replace-production-values", strings.Join(changed, ", "))
 	}
@@ -271,7 +281,7 @@ func bucketKeyBlockers(start state.ProjectReleaseStart, add func(code, app, form
 
 func changedProblem() *api.Problem {
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production changed",
-		"an app, value or deployment changed after the plan; production still serves as before. Plan again")
+		"an app, value or deployment changed after the plan, or a secret sync is running; production still serves as before. Plan again")
 }
 
 // Apply runs a ready preview. Until the final transaction production keeps

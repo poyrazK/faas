@@ -152762,6 +152762,10 @@ components:
           type: array
           description: Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are not copied.
           items: { type: string }
+        secret_syncs:
+          type: array
+          description: Sources of the secret syncs that write the production secrets after the start.
+          items: { type: string }
         replaced_variables:
           type: array
           description: Names of the unused production variables the start replaces or removes.
