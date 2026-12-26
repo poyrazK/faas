@@ -418,6 +418,7 @@ func appScaleCLIFlags() []cliFlag {
 		{Name: "undo-split", Short: "reverse a finished route split", Value: "ID", Capability: "route-resource-peaks"},
 		{Name: "cpu-millicores", Short: "cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped", Value: "250|500|1000", ClosedSet: []string{"250", "500", "1000"}},
 		{Name: "max-concurrency", Short: "maximum instances (replicas) the app scales to", Value: "N"},
+		{Name: "spare-instances", Short: "ready instances to keep above current demand while serving (Pro and Scale)", Value: "N"},
 		{Name: "concurrency-overflow", Short: "saturated concurrency behavior", Value: "POLICY", ClosedSet: []string{"queue", "drop"}},
 		{Name: "max-queue-depth", Short: "maximum queued requests at warm saturation", Value: "N"},
 		{Name: "max-queue-wait", Short: "maximum warm-saturation wait", Value: "DURATION"},
@@ -2437,6 +2438,7 @@ var cliCommands = []cliCommand{
 			{Name: "ram", Group: "Resources and scaling", Short: "set RAM in MB", Value: "MB"},
 			{Name: "cpu-millicores", Group: "Resources and scaling", Short: "cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped", Value: "250|500|1000", ClosedSet: []string{"250", "500", "1000"}},
 			{Name: "max-concurrency", Group: "Resources and scaling", Short: "set the maximum instances (replicas) the app scales to", Value: "N"},
+			{Name: "spare-instances", Group: "Resources and scaling", Short: "keep N ready instances above current demand while serving; billed as running (Pro and Scale)", Value: "N"},
 			{Name: "concurrency-overflow", Group: "Queues and timeouts", Short: "set saturated concurrency behavior", ClosedSet: []string{"queue", "drop"}},
 			{Name: "max-queue-depth", Group: "Queues and timeouts", Short: "set maximum queued requests (0 uses plan default)", Value: "N"},
 			{Name: "max-queue-wait", Group: "Queues and timeouts", Short: "set queue wait, e.g. 750ms (0 uses plan default); excludes --max-queue-wait-ms", Value: "DURATION"},
@@ -7171,14 +7173,18 @@ var cliCommands = []cliCommand{
 			{Name: subCreate, Short: "Create and deploy an agent with a chat page and spending caps", Positionals: []string{"<name>"},
 				Notes: []string{
 					"Writes the agent to ./<name>, creates its app and an AI integration of its own, caps what it may spend, and deploys it.",
+					"It reads up to 100 public pages of the first --site from this machine, so the agent can answer from them, and takes the site's name and color. --no-learn skips this.",
 					"The app is public: visitors have no Gregale key. The caps and the starter's limits protect it.",
 					"The Anthropic key comes from ANTHROPIC_API_KEY, a key flag or a hidden prompt. It goes to the AI gateway, not into the app.",
+					"With a --model that Gregale supplies there is no key: calls are paid from your plan's allowance and your credit.",
 					"If it stops halfway, run the same command again.",
 				},
 				Flags: []cliFlag{
 					{Name: "path", Short: "project directory (default ./<name>)", Value: "DIR"},
 					{Name: "prompt", Short: "the agent's instructions, written to agent.md", Value: "TEXT"},
 					{Name: "site", Short: "site that may show the chat, such as https://www.example.com (repeat)", Value: "ORIGIN"},
+					{Name: "model", Short: "a Claude model, or one Gregale supplies (gregale ai model list), which needs no key", Value: "NAME"},
+					{Name: "no-learn", Short: "do not read the site's pages into the agent", Bool: true},
 					{Name: "daily-cost", Short: "what the agent may spend per UTC day, in USD (default 5)", Value: "USD"},
 					{Name: "visitor-daily-tokens", Short: "tokens one visitor may use per UTC day (default 200000)", Value: "N"},
 					{Name: "key-env", Short: "environment variable holding the Anthropic key", Value: "NAME"},
@@ -7202,6 +7208,20 @@ var cliCommands = []cliCommand{
 					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},
 				},
 				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
+			{Name: "knowledge", Short: "What the agent knows about your site", Subcommands: []cliSub{
+				{Name: "import", Short: "Read a website's public pages into the agent, or refresh the ones it has", Positionals: []string{"[<url>]"},
+					Notes: []string{
+						"Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.",
+						"Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.",
+						"It follows links and the sitemap on that site only, obeys robots.txt, and does not run JavaScript. A URL with a path reads that section.",
+						"Deploy the agent afterwards.",
+					},
+					Flags: []cliFlag{
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+						{Name: "max-pages", Short: "how many pages to read from a site, up to 1000 (default 100)", Value: "N"},
+					},
+					Examples: []string{"gregale agent knowledge import https://www.example.com", "gregale agent knowledge import", "gregale agent knowledge import https://www.example.com/docs --max-pages 300"}},
+			}},
 		},
 	},
 	{
@@ -10934,11 +10954,11 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
-			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Notes: []string{"Qualify binds probes to release, config and secret revisions."}, Subcommands: []cliSub{
+			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "from", Short: "source environment to clone", Value: "ENV"},
-					{Name: "protected", Short: "protect the environment from promotion", Bool: true},
+					{Name: "protected", Short: "require a signed-in approval to promote into the environment", Bool: true},
 					{Name: "share-resources", Short: "explicitly share managed database and object-storage data", Bool: true},
 				}},
 				{Name: "delete", Short: "Delete a non-production environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{{Name: "yes", Bool: true, Short: "delete, stopping and removing the environment's deployments; without it the command lists what would go"}}},
@@ -11030,7 +11050,7 @@ var cliCommands = []cliCommand{
 					{Name: "deactivate", Short: "Atomically return to qualified fallback routes and record deactivation", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{{Name: "file", Value: "FILE", Req: true, Short: "prepared deactivation manifest JSON"}}},
 				}, Flags: []cliFlag{{Name: "before", Value: "CURSOR", Short: "alias for --cursor"}, {Name: "cursor", Value: "CURSOR", Short: "opaque continuation cursor"}, {Name: "all", Short: "walk every page"}, {Name: "limit", Value: "N", Short: "page size"}}},
 				{Name: "releases", Aliases: []string{"release"}, Short: "List live workload deployments"},
-				{Name: "qualify", Short: "Run health and smoke probes against the active release set", Notes: []string{"Probes are GET requests to exact release-set deployments."}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
+				{Name: "qualify", Short: "Run health and smoke probes against the active release set", Notes: []string{"Probes are GET requests to exact release-set deployments, bound to release, config and secret revisions."}, Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
 					{Name: "profile", Short: "YAML probe profile defining every release-set workload", Value: "FILE", Req: true},
 				}},
 				{Name: "preflight", Short: "Qualify the source release and check promotion readiness for CI", Positionals: []string{"<project-slug>"}, Flags: []cliFlag{
@@ -11099,10 +11119,10 @@ var cliCommands = []cliCommand{
 				{Name: "preview", Aliases: []string{"promotion-preview"}, Short: "Plan a promotion", Flags: []cliFlag{
 					{Name: "from", Short: "source environment", Value: "ENV", Req: true},
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
-					{Name: "sync-config", Short: "include non-secret source config in the promotion preview"},
-					{Name: "backup-max-age", Value: "DURATION", Short: "include advisory destination portable backup freshness (for example, 24h)"},
-					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed destination PostgreSQL schema manifest"},
-					{Name: "postgres-writer-evidence", Value: "FILE", Short: "manifest selecting retained PostgreSQL writer evidence"},
+					{Name: "sync-config", Short: "include non-secret source config in the promotion preview", Capability: "environment-release-sets"},
+					{Name: "backup-max-age", Value: "DURATION", Short: "include advisory destination portable backup freshness (for example, 24h)", Capability: "native-postgres-operations"},
+					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed destination PostgreSQL schema manifest", Capability: "native-postgres-operations"},
+					{Name: "postgres-writer-evidence", Value: "FILE", Short: "manifest selecting retained PostgreSQL writer evidence", Capability: "native-postgres-operations"},
 				}},
 				{Name: "writer-evidence", Short: "Check or save PostgreSQL writer evidence for current releases", Positionals: []string{"<project-slug>"}, Flags: []cliFlag{
 					{Name: "from", Short: "source environment", Value: "ENV", Req: true},
@@ -11117,14 +11137,14 @@ var cliCommands = []cliCommand{
 					{Name: "interactive", Short: "choose source and destination, review changes, confirm, and follow progress", Bool: true},
 					{Name: "from", Short: "source environment (required unless interactive)", Value: "ENV"},
 					{Name: "to", Short: "target environment (required unless interactive)", Value: "ENV"},
-					{Name: "sync-config", Short: "copy source non-secret environment configuration to the target"},
-					{Name: "verify", Short: "require destination HTTP health (requires --sync-config)"},
-					{Name: "migrate", Short: "run one backward-compatible destination release command"},
-					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed PostgreSQL schema manifest to check at promotion admission and queued dispatch"},
-					{Name: "postgres-writer-evidence", Value: "FILE", Short: "reviewed PostgreSQL writer evidence to check at promotion admission and queued dispatch"},
-					{Name: "workers", Short: "promote production push workers together"},
-					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH"},
-					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID"},
+					{Name: "sync-config", Short: "copy source non-secret environment configuration to the target", Capability: "environment-release-sets"},
+					{Name: "verify", Short: "require destination HTTP health (requires --sync-config)", Capability: "environment-release-sets"},
+					{Name: "migrate", Short: "run one backward-compatible destination release command", Capability: "environment-release-sets"},
+					{Name: "postgres-schema-baselines", Value: "FILE", Short: "reviewed PostgreSQL schema manifest to check at promotion admission and queued dispatch", Capability: "native-postgres-operations"},
+					{Name: "postgres-writer-evidence", Value: "FILE", Short: "reviewed PostgreSQL writer evidence to check at promotion admission and queued dispatch", Capability: "native-postgres-operations"},
+					{Name: "workers", Short: "promote production push workers together", Capability: "environment-release-sets"},
+					{Name: "release-secrets-file", Short: "complete production secret snapshots by workload (requires --sync-config --verify --yes)", Value: "PATH", Capability: "environment-release-sets"},
+					{Name: "release-secrets-request-id", Short: "replay the printed encrypted staging request", Value: "ID", Capability: "environment-release-sets"},
 					{Name: "override-freeze", Short: "promote into production during a deploy freeze; the reason is audited", Value: "REASON"},
 					{Name: "skip-release-command", Short: "promote although the target does not run the services' release commands"},
 					{Name: "yes", Short: "confirm the promotion"},

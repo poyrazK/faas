@@ -22197,6 +22197,8 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+	// ADR-20261201081510 amendment 1: the stored archive is encrypted to its session's record_recipient (object storage_key.age); bytes and sha256 stay the archive's own.
+	Sealed bool
 }
 
 type SandboxCachePolicy struct {
@@ -22824,6 +22826,10 @@ type SandboxSession struct {
 	IdentityName             pgtype.Text
 	// ADR-20261224185300: the requested pause keeps the disk alone; read only while pause_requested_at is set.
 	PauseDiskOnly bool
+	// ADR-20261201081510 amendment 1: the public age key vmmd encrypts the session's recording to; NULL stores it unencrypted. apid writes it at create.
+	RecordRecipient pgtype.Text
+	// ADR-20261201081510 amendment 1: record_recipient's private key, sealed to the account domain; only apid opens it, to serve the recording.
+	RecordKeySealed []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

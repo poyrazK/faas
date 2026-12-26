@@ -273,6 +273,9 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// RecordKey is the recording's own key (amendment 1); nil stores the
+	// recording unencrypted.
+	RecordKey *BrowserRecordingKey
 	// Volumes are the named volumes the session attaches
 	// (ADR-20261209094558 §2.3), in drive order.
 	Volumes []SandboxVolumeAttach
@@ -523,7 +526,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if a.Record {
-		if err := s.q.SetSandboxSessionRecord(ctx, tx, id); err != nil {
+		params := sqlc.SetSandboxSessionRecordParams{SessionID: id}
+		if a.RecordKey != nil {
+			params.Recipient, params.KeySealed = pgtype.Text{String: a.RecordKey.Recipient, Valid: true}, a.RecordKey.Sealed
+		}
+		if err := s.q.SetSandboxSessionRecord(ctx, tx, params); err != nil {
 			return "", fmt.Errorf("set sandbox session record: %w", err)
 		}
 	}
