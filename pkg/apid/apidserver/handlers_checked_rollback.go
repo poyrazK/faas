@@ -138,6 +138,15 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 	if !ok {
 		return api.RollbackOperation{}, target, api.ErrCapacity("checked rollback store is unavailable")
 	}
+	if req.Progressive {
+		// Its stages split traffic between the target and the serving release.
+		if p := s.trafficIngressProblem(ctx, app, target, 1); p != nil {
+			if p.Code == api.CodeReleaseIngressMismatch {
+				p = p.WithHint("Roll back without progressive stages; that moves all traffic at once.")
+			}
+			return api.RollbackOperation{}, target, p
+		}
+	}
 	if req.Verify {
 		if target.Scope != api.DefaultEnvScope || req.HealthPolicy == nil {
 			return api.RollbackOperation{}, target, api.ErrValidation("production verification requires a checked rollback in the default scope")

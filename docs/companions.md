@@ -203,8 +203,10 @@ before anything is built. Move all traffic at once instead:
 gregale deploy --rollout immediate
 ```
 
-The same check covers `gregale release traffic set`, scheduled releases and automatic
-promotion. A new image or environment for the same companion and port can use a
+The same check covers `gregale release traffic set`, scheduled releases,
+automatic promotion and progressive rollbacks. It runs again when a build
+finishes: if another release took the traffic meanwhile and its proxy differs,
+the new release fails with the same code and the serving one stays. A new image or environment for the same companion and port can use a
 canary as usual. If the app requires release approvals, which need a canary,
 turn the approval policy off for this one deploy.
 
