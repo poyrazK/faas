@@ -10,6 +10,7 @@ package fcvm
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,20 @@ func TestSandboxTypedCredential(t *testing.T) {
 		if err != nil || value != want || len(sites) != 1 || code != (name == "acme-2fa") {
 			t.Fatalf("%s: %q %v %v; want %q", name, value, sites, err, want)
 		}
+	}
+	// Typed credentials need no broker: this manager has no egress gateway.
+	req.Network = api.SandboxNetworkWeb
+	if creds, err := m.openSandboxCredentials(req); err != nil || creds != nil {
+		t.Fatalf("typed only, no gateway: %+v %v; want no broker", creds, err)
+	}
+	brokered, _ := json.Marshal(api.SandboxCredentialsSealed{Credentials: []api.SandboxSealedCredential{{Env: "TOKEN"}}})
+	blob, err := secretbox.SealBytes(fleet.Recipient(), ns, brokered, api.SandboxCredentialsSealedPlainMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.openSandboxCredentials(SandboxWakeRequest{CredentialsSealed: blob, CredentialsSet: set, Network: api.SandboxNetworkWeb}); !errors.Is(err, ErrCredentialBrokerUnsupported) ||
+		!strings.Contains(err.Error(), "no agent egress proxy") {
+		t.Fatalf("brokered, no gateway: %v", err)
 	}
 	if _, _, _, err := m.SandboxTypedCredential(req, "other", time.Now()); !errors.Is(err, ErrTypedCredentialUnknown) {
 		t.Fatalf("unknown name: %v", err)

@@ -1,4 +1,4 @@
--- filename: 20261226143152200_agent_mission_task_records.sql
+-- filename: 20261226204220200_agent_mission_task_records.sql
 -- migration-compat: expand
 -- ADR-20261225073835 slice 1: a mission's tasks, their claims and their
 -- threads. A claim row keeps who held the task and the cost it reported.

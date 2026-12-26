@@ -3712,6 +3712,10 @@ var cliCommands = []cliCommand{
 				{Name: "check", Bool: true, Short: "verify the original GET after an accepted promotion"},
 				{Name: "yes", Bool: true, Short: "confirm the reviewed promotion"},
 			}},
+			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
+				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},
@@ -6062,7 +6066,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
@@ -6448,6 +6452,15 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{{Name: "out", Short: "create a new local path here", Value: "PATH", Req: true},
 					{Name: "directory", Short: "export a directory and its contents", Bool: true}},
 				Examples: []string{"gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory"}},
+			{Name: "folder", Short: "Save a workspace folder and mount copies of it in other sessions", Subcommands: []cliSub{
+				{Name: "save", Short: "Save one workspace folder as a snapshot", Positionals: []string{"<id>", "<path>"},
+					Notes:    []string{"Prints the snapshot ID. Snapshots expire after the plan's retention and count toward its snapshot storage."},
+					Examples: []string{"gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules"}},
+				{Name: "mount", Short: "Unpack a saved folder into a running session", Positionals: []string{"<id>", "<snapshot-id>"},
+					Flags:    []cliFlag{{Name: "to", Short: "new or empty directory inside the sandbox workspace", Value: "PATH", Req: true}},
+					Notes:    []string{"The session gets its own writable copy. Its changes never reach the snapshot or another session."},
+					Examples: []string{"gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules"}},
+			}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
 				{Name: "paused", Short: "only paused persistent sessions", Bool: true},
 				{Name: "state", Short: "only sessions in this state", Value: "STATE"},
