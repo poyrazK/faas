@@ -90,6 +90,7 @@ gregale run --runtime node22 --file handler.js --input '{"url":"https://example.
 gregale run --runtime node22 --file handler.js --follow
 gregale run --runtime node22 --file handler.js --follow --json
 gregale run --runtime node22 --dir . --entrypoint src/index.mjs --wait
+gregale run --runtime node24 --file handler.ts --wait
 gregale sandbox list --status running --json
 gregale sandbox list --workflow-id incident-42 --json
 gregale sandbox workflow incident-42 --json
@@ -115,6 +116,32 @@ relative path present in the bundle. Repeat `--artifact-input
 RUN_ID:ARTIFACT_NAME=DESTINATION_PATH` with `--dir` to stage successful
 same-account run artifacts in that bundle. Use `--json` for a machine-readable
 receipt.
+
+### TypeScript
+
+`node22` and `node24` run TypeScript without a build step:
+
+```ts
+// handler.ts
+export default async (input: { value: number }): Promise<number> => input.value + 1;
+```
+
+```sh
+gregale run --runtime node24 --file handler.ts --input '{"value":41}' --wait
+gregale run --runtime node24 --dir . --entrypoint src/main.ts --wait
+```
+
+Node removes the types and runs what is left:
+
+- Types are not checked. Run `tsc --noEmit` first if you need that.
+- `enum`, namespaces with code, parameter properties and `.tsx` files are not
+  supported.
+- Imports name the file with its extension, as in `import { add } from
+  './lib.ts'`, and import types with `import type` or `type`.
+
+`--source` and the API's `source` field are always JavaScript. Over the API, send
+TypeScript as `files` with an `entrypoint` that ends in `.ts`. An older CLI also
+sends `--file` as JavaScript; use `--dir` there.
 
 ### Retry a source Run submission
 

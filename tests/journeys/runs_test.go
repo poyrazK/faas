@@ -94,6 +94,20 @@ func TestDisposableCodeRuns(t *testing.T) {
 		})
 	}
 
+	s.check("typescript_file", func(t *testing.T) {
+		src := "export default (input: { n: number }): void => { console.log('" + marker + "-ts', input.n + 1) }\n"
+		file := filepath.Join(t.TempDir(), "job.ts")
+		if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range []string{"node22", "node24"} {
+			doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt, "--file", file, "--input", `{"n":41}`, "--wait").stdout)
+			if str(doc, "status") != "succeeded" || !strings.Contains(str(doc, "stdout"), marker+"-ts 42") {
+				t.Fatalf("%s TypeScript run = %s", rt, compact(doc))
+			}
+		}
+	})
+
 	s.check("default_runs_start_from_templates", func(t *testing.T) {
 		// ADR-171 amendments 5 and 6: nodes capture a template for the default
 		// shape of every runtime, and a receipt's start_path says whether the

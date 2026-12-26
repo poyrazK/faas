@@ -6062,7 +6062,7 @@ var cliCommands = []cliCommand{
 			{Name: "profile", Short: "preinstalled dependencies (data requires python313)", Value: "P", ClosedSet: []string{"standard", "python-data-v1"}},
 			{Name: "runtime", Short: "runtime (node22|node24|python312|python313)", Value: "R", ClosedSet: []string{"node22", "node24", "python312", "python313"}},
 			{Name: "source", Short: "inline source code", Value: "CODE"},
-			{Name: "file", Short: "source file (regular file only)", Value: "PATH"},
+			{Name: "file", Short: "source file (regular file only); on Node a .ts file runs as TypeScript", Value: "PATH"},
 			{Name: "input", Short: "JSON input (inline | @file | -)", Value: "J|@file|-"},
 			{Name: "timeout-ms", Short: "execution timeout", Value: "N"},
 			{Name: "memory-mb", Short: "memory limit", Value: "N"},
