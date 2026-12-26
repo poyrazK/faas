@@ -6,21 +6,22 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/outbound"
 )
-
-// agentContextQueryWorkers is how many searches' queries are embedded at
-// once. One worker indexes files.
-const agentContextQueryWorkers = 4
 
 // startAgentContextEmbeddingWorkers runs the workers of search by meaning
 // (ADR-20261218233807 amendment 13), woken by agent_context_embedding and
 // polling as a fallback.
 func startAgentContextEmbeddingWorkers(ctx context.Context, pool *pgxpool.Pool, store outbound.AgentContextEmbeddingStore, handler *outbound.Handler, log *slog.Logger) {
-	wake := map[string]chan struct{}{
-		outbound.AgentContextEmbedFile:  make(chan struct{}, 1),
-		outbound.AgentContextEmbedQuery: make(chan struct{}, agentContextQueryWorkers),
+	workers := map[string]int{
+		outbound.AgentContextEmbedFile:  api.AgentContextEmbedFileWorkers,
+		outbound.AgentContextEmbedQuery: api.AgentContextEmbedQueryWorkers,
+	}
+	wake := map[string]chan struct{}{}
+	for kind, n := range workers {
+		wake[kind] = make(chan struct{}, n)
 	}
 	if notes, err := db.SubscribeWithReconnect(ctx, pool, []string{db.NotifyAgentContextEmbedding}, log); err != nil {
 		log.Warn("outboundd: agent context embeddings are picked up by polling only", "err", err)
@@ -34,12 +35,11 @@ func startAgentContextEmbeddingWorkers(ctx context.Context, pool *pgxpool.Pool, 
 			}
 		}()
 	}
-	run := func(kind string) {
-		w := &outbound.AgentContextEmbeddingWorker{Store: store, Handler: handler, Kind: kind, Wake: wake[kind], Log: log}
-		go w.Run(ctx)
-	}
-	run(outbound.AgentContextEmbedFile)
-	for range agentContextQueryWorkers {
-		run(outbound.AgentContextEmbedQuery)
+	for kind, n := range workers {
+		busy := &outbound.EmbeddingAccounts{}
+		for range n {
+			w := &outbound.AgentContextEmbeddingWorker{Store: store, Handler: handler, Kind: kind, Busy: busy, Wake: wake[kind], Log: log}
+			go w.Run(ctx)
+		}
 	}
 }

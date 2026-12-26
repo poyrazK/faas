@@ -184,7 +184,7 @@ gregale agent package semantic status shop
   package's files and your agents' searches are sent to that provider, and
   the calls count in the integration's spending and limits.
 - Nothing changes in your agent. Its searches return keyword matches and
-  matches by meaning together, best first.
+  matches by meaning together, best first. At most 10 come from meaning alone.
 - Files are indexed once and again only when their text changes. Until a file
   is indexed, keywords still find it. If the provider does not answer a
   search within 2.5 seconds, keywords answer alone; the result's `mode` says

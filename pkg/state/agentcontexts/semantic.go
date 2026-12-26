@@ -191,7 +191,7 @@ func (s *Store) NearestChunks(ctx context.Context, accountID string, res api.Age
 			files = append(files, agentcontext.FileVectors{Path: f.Path, Dimensions: int(v.Dimensions), Lines: v.Lines, Vectors: v.Vectors})
 		}
 	}
-	out.Hits = agentcontext.Nearest(vector, files, api.AgentContextSearchHitsMax)
+	out.Hits = agentcontext.Nearest(vector, files, api.AgentContextSearchSemanticHitsMax)
 	return out, nil
 }
 

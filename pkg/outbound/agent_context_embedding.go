@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
@@ -52,19 +54,57 @@ type AgentContextEmbedding struct {
 
 // AgentContextEmbeddingStore hands texts to the workers.
 type AgentContextEmbeddingStore interface {
-	ClaimAgentContextEmbeddings(ctx context.Context, kind string) (AgentContextEmbeddingJob, bool, error)
+	// ClaimAgentContextEmbeddings leaves out the busy accounts.
+	ClaimAgentContextEmbeddings(ctx context.Context, kind string, busy []string) (AgentContextEmbeddingJob, bool, error)
 	FinishAgentContextEmbeddings(ctx context.Context, job AgentContextEmbeddingJob, done []AgentContextEmbedding) error
 	// FailAgentContextEmbeddings ends the texts with code, or, unless final,
 	// lets them be tried again.
 	FailAgentContextEmbeddings(ctx context.Context, job AgentContextEmbeddingJob, code string, final bool) error
+	// ReleaseAgentContextEmbeddings gives back texts that were not sent. It
+	// does not count as a try.
+	ReleaseAgentContextEmbeddings(ctx context.Context, job AgentContextEmbeddingJob) error
+}
+
+// EmbeddingAccounts are the accounts whose texts the workers of one kind
+// embed now. Each has one worker at most, so a provider that answers slowly
+// holds up its own account and no other.
+type EmbeddingAccounts struct {
+	mu   sync.Mutex
+	busy map[string]bool
+}
+
+// embeddingClaimTimeout ends a claim that hangs, as others wait for it.
+const embeddingClaimTimeout = 10 * time.Second
+
+func (a *EmbeddingAccounts) claim(ctx context.Context, s AgentContextEmbeddingStore, kind string) (AgentContextEmbeddingJob, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, embeddingClaimTimeout)
+	defer cancel()
+	job, ok, err := s.ClaimAgentContextEmbeddings(ctx, kind, slices.Collect(maps.Keys(a.busy)))
+	if err == nil && ok {
+		if a.busy == nil {
+			a.busy = map[string]bool{}
+		}
+		a.busy[job.AccountID] = true
+	}
+	return job, ok, err
+}
+
+func (a *EmbeddingAccounts) done(accountID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.busy, accountID)
 }
 
 // AgentContextEmbeddingWorker embeds texts of one kind, so that indexing a
 // package never holds up a search.
 type AgentContextEmbeddingWorker struct {
-	Store    AgentContextEmbeddingStore
-	Handler  *Handler
-	Kind     string
+	Store   AgentContextEmbeddingStore
+	Handler *Handler
+	Kind    string
+	// Busy is shared by the workers of the kind.
+	Busy     *EmbeddingAccounts
 	Wake     <-chan struct{}
 	Interval time.Duration
 	Log      *slog.Logger
@@ -96,28 +136,46 @@ func (w *AgentContextEmbeddingWorker) Run(ctx context.Context) {
 // ProcessOne embeds at most one claim. One cut short by ctx stays claimed
 // until its lease ends.
 func (w *AgentContextEmbeddingWorker) ProcessOne(ctx context.Context) (bool, error) {
-	job, ok, err := w.Store.ClaimAgentContextEmbeddings(ctx, w.Kind)
+	job, ok, err := w.Busy.claim(ctx, w.Store, w.Kind)
 	if err != nil || !ok {
 		return false, err
 	}
+	defer w.Busy.done(job.AccountID)
 	callCtx, cancel := context.WithTimeout(ctx, (api.AgentContextEmbedLeaseSeconds-30)*time.Second)
 	defer cancel()
-	done, code, final := w.embed(callCtx, job)
+	out := w.embed(callCtx, job)
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	if code != "" {
-		return true, w.Store.FailAgentContextEmbeddings(ctx, job, code, final)
+	// A call that failed costs only the texts that were in it.
+	if len(out.done) > 0 {
+		err = w.Store.FinishAgentContextEmbeddings(ctx, job, out.done)
 	}
-	return true, w.Store.FinishAgentContextEmbeddings(ctx, job, done)
+	if job.Texts = out.failed; len(job.Texts) > 0 {
+		err = errors.Join(err, w.Store.FailAgentContextEmbeddings(ctx, job, out.code, out.final))
+	}
+	if job.Texts = out.unsent; len(job.Texts) > 0 {
+		err = errors.Join(err, w.Store.ReleaseAgentContextEmbeddings(ctx, job))
+	}
+	return true, err
 }
 
-func (w *AgentContextEmbeddingWorker) embed(ctx context.Context, job AgentContextEmbeddingJob) (done []AgentContextEmbedding, code string, final bool) {
+// embedOutcome sorts a job's texts: done, failed with code, and not sent
+// because a call before theirs failed.
+type embedOutcome struct {
+	done           []AgentContextEmbedding
+	failed, unsent []AgentContextEmbeddingText
+	code           string
+	final          bool
+}
+
+func (w *AgentContextEmbeddingWorker) embed(ctx context.Context, job AgentContextEmbeddingJob) embedOutcome {
 	integration, err := w.Handler.Resolver.Integration(ctx, job.IntegrationID)
 	if err != nil || !internalAllowed(integration, internalPrincipal{accountID: job.AccountID}) ||
 		!slices.Contains(api.OutboundAISemanticCacheEmbeddingProviders, integration.AIProvider) {
-		return nil, embedErrUnavailable, true
+		return embedOutcome{failed: job.Texts, code: embedErrUnavailable, final: true}
 	}
+	var done []AgentContextEmbedding
 	var inputs []string
 	var owner []int // the text each input is a chunk of
 	for i, t := range job.Texts {
@@ -134,19 +192,47 @@ func (w *AgentContextEmbeddingWorker) embed(ctx context.Context, job AgentContex
 	for start := 0; start < len(inputs); start += api.AgentContextEmbedBatchChunks {
 		batch := inputs[start:min(start+api.AgentContextEmbedBatchChunks, len(inputs))]
 		vectors, err := w.call(ctx, integration, job, batch)
-		if err != nil {
-			return nil, embedErrCallFailed, false
+		if err == nil {
+			err = addVectors(done, owner[start:], vectors)
 		}
-		for i, v := range vectors {
-			d := &done[owner[start+i]]
-			if d.Dimensions != 0 && d.Dimensions != len(v) {
-				return nil, embedErrCallFailed, false
-			}
-			d.Dimensions = len(v)
-			d.Vectors = append(d.Vectors, agentcontext.Quantize(v)...)
+		if err != nil {
+			return failedBatch(job.Texts, done, owner, start, start+len(batch))
 		}
 	}
-	return done, "", false
+	return embedOutcome{done: done}
+}
+
+func addVectors(done []AgentContextEmbedding, owner []int, vectors [][]float32) error {
+	for i, v := range vectors {
+		d := &done[owner[i]]
+		if d.Dimensions != 0 && d.Dimensions != len(v) {
+			return errors.New("outbound: the vectors of one text have different lengths")
+		}
+		d.Dimensions = len(v)
+		d.Vectors = append(d.Vectors, agentcontext.Quantize(v)...)
+	}
+	return nil
+}
+
+// failedBatch sorts the texts when the call with inputs start to end failed.
+func failedBatch(texts []AgentContextEmbeddingText, done []AgentContextEmbedding, owner []int, start, end int) embedOutcome {
+	out := embedOutcome{code: embedErrCallFailed}
+	for i, t := range texts {
+		first := slices.Index(owner, i)
+		last := first
+		for last >= 0 && last+1 < len(owner) && owner[last+1] == i {
+			last++
+		}
+		switch {
+		case last < start: // Also a blank text, which has no input.
+			out.done = append(out.done, done[i])
+		case first >= end:
+			out.unsent = append(out.unsent, t)
+		default:
+			out.failed = append(out.failed, t)
+		}
+	}
+	return out
 }
 
 func (w *AgentContextEmbeddingWorker) call(ctx context.Context, integration Integration, job AgentContextEmbeddingJob, inputs []string) ([][]float32, error) {
@@ -158,9 +244,13 @@ func (w *AgentContextEmbeddingWorker) call(ctx context.Context, integration Inte
 	if err != nil {
 		return nil, err
 	}
+	timeout := api.AgentContextEmbedCallTimeoutSeconds * time.Second
+	if job.Kind == AgentContextEmbedQuery {
+		timeout = api.AgentContextEmbedQueryCallTimeoutS * time.Second // The search has given up by then.
+	}
 	call := w.Handler.internalCall(ctx, internalPrincipal{accountID: job.AccountID, caller: AIUsageCallerContextSearch}, integration.ID,
 		replayAttempt{path: translation.path, rawQuery: translation.rawQuery, body: translation.body, translator: translation.translator,
-			model: job.Model, maxResponse: api.AgentContextEmbedResponseMaxBytes}, api.AgentContextEmbedCallTimeoutSeconds*time.Second)
+			model: job.Model, maxResponse: api.AgentContextEmbedResponseMaxBytes}, timeout)
 	if !call.succeeded() {
 		return nil, errors.New("outbound: the embedding call failed")
 	}

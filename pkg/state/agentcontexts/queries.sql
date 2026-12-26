@@ -947,9 +947,18 @@ DELETE FROM agent_context_semantic_search WHERE package_id = @package_id;
 
 -- name: RequestEmbeddings :execrows
 -- Asks for texts that have no vector, again for one that failed long enough
--- ago, and notes once a day that a vector is still used.
+-- ago, and notes once a day that a vector is still used. ON CONFLICT locks
+-- every row it meets, so rows that need nothing are left out first: a search
+-- waits for no other, nor for the worker. The rest are locked in the order
+-- the worker uses.
 INSERT INTO agent_context_embeddings AS e (integration_id, model, kind, sha256, account_id, query)
-SELECT @integration_id, @model, @kind, sha, @account_id, @query FROM unnest(@shas::text[]) AS sha
+SELECT @integration_id, @model, @kind, w.sha, @account_id, @query FROM unnest(@shas::text[]) AS w(sha)
+WHERE NOT EXISTS (
+  SELECT 1 FROM agent_context_embeddings k
+  WHERE k.integration_id = @integration_id AND k.model = @model AND k.kind = @kind AND k.sha256 = w.sha
+    AND NOT (k.state = 'failed' AND k.updated_at < now() - make_interval(secs => @retry_seconds::int))
+    AND NOT (k.state = 'done' AND k.used_at < now() - interval '1 day'))
+ORDER BY w.sha
 ON CONFLICT (integration_id, model, kind, sha256) DO UPDATE SET used_at = now(),
   state = CASE WHEN e.state = 'failed' THEN 'pending' ELSE e.state END,
   attempts = CASE WHEN e.state = 'failed' THEN 0 ELSE e.attempts END,

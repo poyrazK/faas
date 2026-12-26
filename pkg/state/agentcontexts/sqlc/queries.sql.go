@@ -3937,7 +3937,13 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 
 const requestEmbeddings = `-- name: RequestEmbeddings :execrows
 INSERT INTO agent_context_embeddings AS e (integration_id, model, kind, sha256, account_id, query)
-SELECT $1, $2, $3, sha, $4, $5 FROM unnest($6::text[]) AS sha
+SELECT $1, $2, $3, w.sha, $4, $5 FROM unnest($6::text[]) AS w(sha)
+WHERE NOT EXISTS (
+  SELECT 1 FROM agent_context_embeddings k
+  WHERE k.integration_id = $1 AND k.model = $2 AND k.kind = $3 AND k.sha256 = w.sha
+    AND NOT (k.state = 'failed' AND k.updated_at < now() - make_interval(secs => $7::int))
+    AND NOT (k.state = 'done' AND k.used_at < now() - interval '1 day'))
+ORDER BY w.sha
 ON CONFLICT (integration_id, model, kind, sha256) DO UPDATE SET used_at = now(),
   state = CASE WHEN e.state = 'failed' THEN 'pending' ELSE e.state END,
   attempts = CASE WHEN e.state = 'failed' THEN 0 ELSE e.attempts END,
@@ -3957,7 +3963,10 @@ type RequestEmbeddingsParams struct {
 }
 
 // Asks for texts that have no vector, again for one that failed long enough
-// ago, and notes once a day that a vector is still used.
+// ago, and notes once a day that a vector is still used. ON CONFLICT locks
+// every row it meets, so rows that need nothing are left out first: a search
+// waits for no other, nor for the worker. The rest are locked in the order
+// the worker uses.
 func (q *Queries) RequestEmbeddings(ctx context.Context, db DBTX, arg RequestEmbeddingsParams) (int64, error) {
 	result, err := db.Exec(ctx, requestEmbeddings,
 		arg.IntegrationID,

@@ -15,13 +15,17 @@ import (
 )
 
 type fakeEmbeddingStore struct {
-	jobs  []AgentContextEmbeddingJob
-	done  []AgentContextEmbedding
-	code  string
-	final bool
+	jobs []AgentContextEmbeddingJob
+	busy []string
+	done []AgentContextEmbedding
+	// failed and released are texts' digests.
+	failed, released string
+	code             string
+	final            bool
 }
 
-func (f *fakeEmbeddingStore) ClaimAgentContextEmbeddings(_ context.Context, kind string) (AgentContextEmbeddingJob, bool, error) {
+func (f *fakeEmbeddingStore) ClaimAgentContextEmbeddings(_ context.Context, kind string, busy []string) (AgentContextEmbeddingJob, bool, error) {
+	f.busy = busy
 	if len(f.jobs) == 0 || f.jobs[0].Kind != kind {
 		return AgentContextEmbeddingJob{}, false, nil
 	}
@@ -35,14 +39,19 @@ func (f *fakeEmbeddingStore) FinishAgentContextEmbeddings(_ context.Context, _ A
 	return nil
 }
 
-func (f *fakeEmbeddingStore) FailAgentContextEmbeddings(_ context.Context, _ AgentContextEmbeddingJob, code string, final bool) error {
-	f.code, f.final = code, final
+func (f *fakeEmbeddingStore) FailAgentContextEmbeddings(_ context.Context, job AgentContextEmbeddingJob, code string, final bool) error {
+	f.code, f.final, f.failed = code, final, strings.Join(embeddingDigests(job), "")
+	return nil
+}
+
+func (f *fakeEmbeddingStore) ReleaseAgentContextEmbeddings(_ context.Context, job AgentContextEmbeddingJob) error {
+	f.released = strings.Join(embeddingDigests(job), "")
 	return nil
 }
 
 func TestAgentContextEmbeddingWorker(t *testing.T) {
 	const dimensions = 1536 // a batch of these is far over a captured response's bound
-	status, calls := http.StatusOK, 0
+	status, calls, failFrom := http.StatusOK, 0, 0
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var req struct {
@@ -66,6 +75,10 @@ func TestAgentContextEmbeddingWorker(t *testing.T) {
 			data = append(data, map[string]any{"index": i, "embedding": v})
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if failFrom > 0 && calls >= failFrom {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "usage": map[string]any{"prompt_tokens": 4, "total_tokens": 4}})
 	}))
@@ -95,7 +108,7 @@ func TestAgentContextEmbeddingWorker(t *testing.T) {
 			job.Texts = append(job.Texts, AgentContextEmbeddingText{SHA256: string(rune('a' + i)), Text: s})
 		}
 		s := &fakeEmbeddingStore{jobs: []AgentContextEmbeddingJob{job}}
-		if ok, err := (&AgentContextEmbeddingWorker{Store: s, Handler: handler, Kind: kind}).ProcessOne(t.Context()); !ok || err != nil {
+		if ok, err := (&AgentContextEmbeddingWorker{Store: s, Handler: handler, Kind: kind, Busy: &EmbeddingAccounts{}}).ProcessOne(t.Context()); !ok || err != nil {
 			t.Fatalf("process: %v %v", ok, err)
 		}
 		return s
@@ -110,7 +123,15 @@ func TestAgentContextEmbeddingWorker(t *testing.T) {
 	if len(s.done) != 1 || len(s.done[0].Vectors) != dimensions || int8(s.done[0].Vectors[0]) != -127 || int8(s.done[0].Vectors[1]) != 127 {
 		t.Fatalf("query: %s %+v", s.code, len(s.done))
 	}
-	calls = 0
+	// The second call fails: a, wholly in the first, and the blank c are kept,
+	// b and d were in it, and e was not sent.
+	calls, failFrom = 0, 2
+	many := strings.Repeat(strings.Repeat("x", 1400)+"\n", api.AgentContextEmbedBatchChunks)
+	s = run(AgentContextEmbedFile, integration.AccountID, "small\n", many, "", many, many)
+	if len(s.done) != 2 || s.done[0].SHA256 != "a" || s.done[1].SHA256 != "c" || s.failed != "bd" || s.released != "e" || s.code != embedErrCallFailed || s.final {
+		t.Fatalf("a call in the middle: %d done, failed %q, released %q, %s", len(s.done), s.failed, s.released, s.code)
+	}
+	calls, failFrom = 0, 0
 	if s = run(AgentContextEmbedQuery, uuid.NewString(), "a query"); s.code != embedErrUnavailable || !s.final || calls != 0 {
 		t.Fatalf("another account's integration: %s, %d calls", s.code, calls)
 	}
@@ -125,5 +146,21 @@ func TestEmbeddingVectorsRefusesGaps(t *testing.T) {
 		if v, err := embeddingVectors([]byte(body), 1); err == nil {
 			t.Errorf("%s gave %v", body, v)
 		}
+	}
+}
+
+// An account has one worker at a time, so a slow provider holds up no other
+// account.
+func TestEmbeddingAccountsAreClaimedOnce(t *testing.T) {
+	s := &fakeEmbeddingStore{jobs: []AgentContextEmbeddingJob{{Kind: AgentContextEmbedQuery, AccountID: "a"}, {Kind: AgentContextEmbedQuery, AccountID: "b"}}}
+	accounts := &EmbeddingAccounts{}
+	for _, want := range []string{"", "a"} {
+		if _, ok, err := accounts.claim(t.Context(), s, AgentContextEmbedQuery); !ok || err != nil || strings.Join(s.busy, ",") != want {
+			t.Fatalf("claim without %v, want %q (%v %v)", s.busy, want, ok, err)
+		}
+	}
+	accounts.done("a")
+	if _, ok, err := accounts.claim(t.Context(), s, AgentContextEmbedQuery); ok || err != nil || strings.Join(s.busy, ",") != "b" {
+		t.Fatalf("claim without %v (%v %v)", s.busy, ok, err)
 	}
 }

@@ -64,7 +64,7 @@ func TestHandlerSemanticSearch(t *testing.T) {
 	}
 	// embed plays outboundd: money and refunds point one way, parcels another.
 	embed := func(kind string) {
-		job, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), kind)
+		job, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), kind, nil)
 		if err != nil || !ok || job.AccountID != acctID || job.IntegrationID != openai || job.Model != "embedder" {
 			t.Errorf("claim %s: %+v %v %v", kind, job, ok, err)
 			return
@@ -81,8 +81,11 @@ func TestHandlerSemanticSearch(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if _, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile, []string{acctID}); ok || err != nil {
+		t.Fatalf("a busy account's files were claimed: %v %v", ok, err)
+	}
 	embed(outbound.AgentContextEmbedFile)
-	if _, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile); ok || err != nil {
+	if _, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile, nil); ok || err != nil {
 		t.Fatalf("a second claim: %v %v", ok, err)
 	}
 	if resp, body := do(t, "GET", base+"/semantic-search", nil, &s); resp.StatusCode != http.StatusOK || s.Indexed != 2 {
@@ -113,6 +116,21 @@ func TestHandlerSemanticSearch(t *testing.T) {
 	if out := search(`{"query":"money  back"}`); out.Mode != api.AgentContextSearchHybrid { // from the stored vector
 		t.Fatalf("again: %+v", out)
 	}
+	// A search locks no vector that it only reads.
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM agent_context_embeddings FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if out := search(`{"query":"money back"}`); out.Mode != api.AgentContextSearchHybrid || time.Since(began) > 2*time.Second {
+		t.Fatalf("while the vectors are locked: %+v after %s", out, time.Since(began))
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if out := search(`{"query":"money back","mode":"keyword"}`); out.Mode != api.AgentContextSearchKeyword || len(out.Hits) != 0 {
 		t.Fatalf("keyword only: %+v", out)
 	}
@@ -120,7 +138,7 @@ func TestHandlerSemanticSearch(t *testing.T) {
 	if out := search(`{"query":"parcels"}`); out.Mode != api.AgentContextSearchKeyword || len(out.Hits) != 1 {
 		t.Fatalf("no answer in time: %+v", out)
 	}
-	job, _, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedQuery)
+	job, _, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedQuery, nil)
 	if err != nil || len(job.Texts) != 1 || job.Texts[0].Text != "parcels" {
 		t.Fatalf("claim: %+v %v", job, err)
 	}
@@ -161,7 +179,7 @@ func TestEmbeddingRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for try, want := range []int{2, 1, 1, 1, 1} { // together once, then alone
-		job, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile)
+		job, ok, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile, nil)
 		if err != nil || !ok || len(job.Texts) != want {
 			t.Fatalf("try %d claimed %d, %v; want %d", try, len(job.Texts), err, want)
 		}
@@ -171,6 +189,24 @@ func TestEmbeddingRetries(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `UPDATE agent_context_embeddings SET claimed_until = now() - interval '1 second' WHERE state = 'pending'`); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Texts given back were not tried.
+	if _, err := pool.Exec(t.Context(), `UPDATE agent_context_embeddings SET state = 'pending', attempts = 0, claimed_until = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := backend.ClaimAgentContextEmbeddings(t.Context(), outbound.AgentContextEmbedFile, nil)
+	if err != nil || len(job.Texts) != 2 {
+		t.Fatalf("claim: %+v %v", job, err)
+	}
+	if err := backend.ReleaseAgentContextEmbeddings(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	var waiting int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM agent_context_embeddings WHERE state = 'pending' AND attempts = 0 AND claimed_until > now()`).Scan(&waiting); err != nil || waiting != 2 {
+		t.Fatalf("%d texts wait untried, %v", waiting, err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE agent_context_embeddings SET state = 'failed', error_code = 'agent_context_embedding_call_failed', claimed_until = NULL`); err != nil {
+		t.Fatal(err)
 	}
 	var s api.AgentContextSemanticSearch
 	if do(t, "GET", base+"/semantic-search", nil, &s); s.Failed != 2 || s.ErrorCode != "agent_context_embedding_call_failed" {
