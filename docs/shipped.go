@@ -341,6 +341,7 @@ import "embed"
 //go:embed registry-credentials.md
 //go:embed release-command-failures.md
 //go:embed release-controls.md
+//go:embed release-report.md
 //go:embed releases.md
 //go:embed releases-diff.md
 //go:embed compliance/responsible-disclosure.md
@@ -791,6 +792,7 @@ var Shipped = []ShippedPage{
 	{Slug: "registry-credentials", File: "registry-credentials.md"},
 	{Slug: "release-command-failures", File: "release-command-failures.md"},
 	{Slug: "release-controls", File: "release-controls.md"},
+	{Slug: "release-report", File: "release-report.md"},
 	{Slug: "releases", File: "releases.md"},
 	{Slug: "releases-diff", File: "releases-diff.md"},
 	{Slug: "responsible-disclosure", File: "compliance/responsible-disclosure.md"},

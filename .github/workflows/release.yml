@@ -1154,8 +1154,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$OUT_DIR"
           # Runtime base images contain their Dockerfile layers, the shared
-          # rootfs skeleton and the profiling bootstraps. Runtime control-plane
-          # code is shipped in
+          # rootfs skeleton and the profiling and tracing bootstraps
+          # (scripts/ci/release_runtime_inputs_test.py compares this list with
+          # the Dockerfiles). Runtime control-plane code is shipped in
           # this signed daemon bundle, so a change under pkg/imaged,
           # pkg/builderd, or guest/runners must not force a release to wait for
           # eight byte-identical images to be republished. Select the newest
@@ -1169,8 +1170,10 @@ jobs:
             images/runner-python313.Dockerfile \
             images/runner-go124.Dockerfile \
             images/runner-go124-alpine.Dockerfile \
+            images/runner-python312-pip.txt \
             images/rootfs-skel \
             guest/profiling \
+            guest/tracing \
             images/Dockerfile.lock \
             scripts/ci/install-grype.sh \
             scripts/ci/update-grype-db.sh \
