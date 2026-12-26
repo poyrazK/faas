@@ -147,7 +147,7 @@ func (s *Service) PutOffer(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	warnings, prob := s.checkOfferConnections(r.Context(), store, acct, r.PathValue("agent"), body.Connections)
+	warnings, prob := s.checkOfferConnections(r.Context(), store, acct, r.PathValue("agent"), body.Connections, nil)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

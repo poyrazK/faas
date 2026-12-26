@@ -45,6 +45,9 @@ type chatExtras struct {
 	secret string
 	badURL bool
 
+	storeErr  error
+	abandoned []string
+
 	stale   []agentstore.StaleOffer
 	applied []string
 }
@@ -53,7 +56,7 @@ func (f *fake) ChatOn(state.Account) bool { return !f.chatOff }
 func (f *fake) StoreRunFiles(_ context.Context, _ string, _ agentstore.RunSource, archive io.Reader) error {
 	raw, err := io.ReadAll(archive)
 	f.archive = raw
-	return err
+	return errors.Join(err, f.storeErr)
 }
 func (f *fake) RemoveRunFiles(context.Context, string, string) error { return nil }
 func (f *fake) Webhooks() state.CustomerAgentWebhookStore            { return fakeHooks{f} }
@@ -94,6 +97,10 @@ func (s fakeStore) CompleteCustomerFiles(_ context.Context, id string) error {
 		return errors.New("completed before its archive was stored")
 	}
 	s.f.completed = append(s.f.completed, id)
+	return nil
+}
+func (s fakeStore) AbandonCustomerFiles(_ context.Context, id string) error {
+	s.f.abandoned = append(s.f.abandoned, id)
 	return nil
 }
 func (s fakeStore) RecordCustomerLimit(_ context.Context, _, _, _ string, refusal error) error {
@@ -222,7 +229,12 @@ func TestUploadRefusals(t *testing.T) {
 	if rec := postForm(&fake{}, "application/json", strings.NewReader("{}")); rec.Code >= 500 || rec.Code < 400 {
 		t.Errorf("not a form: %d", rec.Code)
 	}
-	f := &fake{err: agentstore.ErrCustomerFilesOff}
+	f := &fake{}
+	f.storeErr = errors.New("storage is down")
+	if rec := upload(t, f, map[string]string{"a": "x"}); rec.Code < 500 || !slices.Equal(f.abandoned, []string{"up"}) || f.completed != nil {
+		t.Errorf("not stored: %d, abandoned %v", rec.Code, f.abandoned)
+	}
+	f = &fake{err: agentstore.ErrCustomerFilesOff}
 	if rec := upload(t, f, map[string]string{"a": "x"}); rec.Code != http.StatusConflict || f.archive != nil {
 		t.Errorf("an agent without files: %d %s", rec.Code, rec.Body)
 	}
@@ -337,8 +349,38 @@ func TestReleasedOffersAreApplied(t *testing.T) {
 	if s.ApplyReleasedOffers(context.Background()); !slices.Equal(f.applied, []string{"gone"}) {
 		t.Errorf("applied %v while offers are off", f.applied)
 	}
-	if _, prob := s.DeployedOffer(context.Background(), state.Account{ID: "a"}, "triage", api.AgentOfferRequest{}); prob == nil {
+	if _, prob := s.DeployedOffer(context.Background(), state.Account{ID: "a"}, "triage", map[string]*api.AgentOfferRequest{"triage": {}}); prob == nil {
 		t.Error("a deploy took an offer while offers are off")
+	}
+}
+
+// One file can ask for access that no single connection gives.
+func TestDeployedOffersShareAConnection(t *testing.T) {
+	price := int64(1)
+	block := func(scope string) *api.AgentOfferRequest {
+		return &api.AgentOfferRequest{Title: "A", Pricing: api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price},
+			Connections: []api.AgentOfferConnection{{Provider: "github", Scopes: []string{scope}}}}
+	}
+	stored := func(managed int) agentstore.Offer {
+		return agentstore.Offer{AgentName: "b", ManagedVersion: managed, OfferSpec: agentstore.OfferSpec{Connections: `[{"provider":"github","scopes":["app_permissions"]}]`}}
+	}
+	for name, tc := range map[string]struct {
+		stored   []agentstore.Offer
+		deployed map[string]*api.AgentOfferRequest
+		ok       bool
+	}{
+		"alone":                       {deployed: map[string]*api.AgentOfferRequest{"a": block("repo")}, ok: true},
+		"with the file's other agent": {deployed: map[string]*api.AgentOfferRequest{"a": block("repo"), "b": block("app_permissions")}},
+		"with a stored offer":         {stored: []agentstore.Offer{stored(0)}, deployed: map[string]*api.AgentOfferRequest{"a": block("repo")}},
+		"which the file changes":      {stored: []agentstore.Offer{stored(1)}, deployed: map[string]*api.AgentOfferRequest{"a": block("repo"), "b": block("repo")}, ok: true},
+		"which the file drops":        {stored: []agentstore.Offer{stored(1)}, deployed: map[string]*api.AgentOfferRequest{"a": block("repo"), "b": nil}, ok: true},
+		"made through the API":        {stored: []agentstore.Offer{stored(0)}, deployed: map[string]*api.AgentOfferRequest{"a": block("repo"), "b": nil}},
+	} {
+		f := &fake{}
+		f.offers = tc.stored
+		if _, prob := (&agentoffers.Service{Host: f}).DeployedOffer(context.Background(), state.Account{ID: "a", Plan: api.PlanPro}, "a", tc.deployed); (prob == nil) != tc.ok {
+			t.Errorf("%s: %+v", name, prob)
+		}
 	}
 }
 

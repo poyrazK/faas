@@ -164,7 +164,8 @@ func (s *Store) putOffer(ctx context.Context, tx pgx.Tx, accountID string, agent
 		if err != nil {
 			return fmt.Errorf("count agent offers: %w", err)
 		}
-		if int(others) >= maxOffers {
+		// A changed offer adds none.
+		if !active && int(others) >= maxOffers {
 			return &LimitError{Limit: "AgentOffersPerAccount", Max: maxOffers, Observed: int(others) + 1}
 		}
 		revision, err := s.q.UpsertAgentOffer(ctx, tx, sqlc.UpsertAgentOfferParams{AgentID: agent.ID, AccountID: accountID, ManagedVersion: optInt(managed)})

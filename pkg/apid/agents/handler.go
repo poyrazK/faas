@@ -123,8 +123,9 @@ type Handler struct {
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
 	// CheckOffer checks the offer block of an agent a deployment declares;
-	// nil refuses the block.
-	CheckOffer func(ctx context.Context, acct state.Account, agent string, in api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
+	// nil refuses the block. deployed holds every declared agent, with nil for
+	// one that has no block.
+	CheckOffer func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
 	Now        func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.

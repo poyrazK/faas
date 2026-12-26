@@ -53,7 +53,7 @@ func TestResolveDeploymentBuildsTheVersion(t *testing.T) {
 	if prob != nil || string(pins) != `{"triage":1}` {
 		t.Fatalf("pins %s, problem %+v", pins, prob)
 	}
-	if store.target != (agentstore.DeployTarget{AccountID: "acct", AppID: "app", Scope: "default"}) || store.maxAgents != api.AgentsPerAccount[api.PlanPro.PlanIndex()] {
+	if store.target != (agentstore.DeployTarget{AccountID: "acct", AppID: "app", Scope: "default", MaxOffers: api.AgentOffersPerAccount[api.PlanPro.PlanIndex()]}) || store.maxAgents != api.AgentsPerAccount[api.PlanPro.PlanIndex()] {
 		t.Fatalf("target %+v, max %d", store.target, store.maxAgents)
 	}
 	got := store.declared[0]
@@ -145,9 +145,9 @@ func TestResolveDeploymentOffer(t *testing.T) {
 	if prob := resolve(sold); prob == nil || !strings.Contains(prob.Detail, "agents.triage.offer") || store.declared != nil {
 		t.Fatalf("an offer where none can be made: %+v", prob)
 	}
-	h.CheckOffer = func(_ context.Context, _ state.Account, agent string, in api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
-		asked = in
-		return agentstore.OfferSpec{Title: agent + in.Title}, nil
+	h.CheckOffer = func(_ context.Context, _ state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		asked = *deployed[agent]
+		return agentstore.OfferSpec{Title: agent + asked.Title}, nil
 	}
 	if prob := resolve(sold); prob != nil || *asked.Pricing.PriceMillicents != 50_000 || asked.TrialRuns != 2 || store.declared[0].Spec.Offer.Title != "triageTriage" {
 		t.Fatalf("%+v, asked %+v", prob, asked)
@@ -155,7 +155,7 @@ func TestResolveDeploymentOffer(t *testing.T) {
 	if prob := resolve(agentsYAML); prob != nil || store.declared[0].Spec.Offer != nil {
 		t.Fatalf("an agent that is not sold: %+v, %+v", prob, store.declared[0].Spec.Offer)
 	}
-	h.CheckOffer = func(context.Context, state.Account, string, api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+	h.CheckOffer = func(context.Context, state.Account, string, map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
 		return agentstore.OfferSpec{}, api.ErrValidation("no")
 	}
 	store.declared = nil

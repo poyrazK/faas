@@ -201,9 +201,10 @@ func aiBudget(claim agentstore.Claim) int64 {
 
 // customerFilesNote tells the harness which files the customer sent and where
 // they are (ADR-20261222164500 amendment 9). The names are the customer's, so
-// they are quoted as JSON.
+// they are quoted as JSON. A continued run gets the note too: only a resumed
+// session still holds it, and that takes the new prompt alone.
 func customerFilesNote(claim agentstore.Claim) string {
-	if claim.Source == nil || claim.Continue != nil || len(claim.CustomerFiles) == 0 {
+	if claim.Source == nil || len(claim.CustomerFiles) == 0 {
 		return ""
 	}
 	names := make([]string, 0, len(claim.CustomerFiles))

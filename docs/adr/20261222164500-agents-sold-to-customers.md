@@ -729,6 +729,10 @@ receivers get `platform_tenant.agent_run.finished`,
 - A customer's event says what its own API says of a run: no model, cost, log
   or delivery of the seller's. A run whose only failure was the seller's
   delivery reads `succeeded`.
+- Like `agent_run.finished`, the events stay out of the public API spec and the
+  SDKs while `agent-offers` is internal. Before it opens, both `event_filter`
+  enums of the platform-tenant webhooks need them: an SDK that checks enums
+  cannot list a tenant's webhooks once the customer has set its own.
 - A limit is announced once per UTC day, or month for the monthly limit. A
   limit on concurrent runs is not announced: it passes by itself.
 
@@ -737,7 +741,9 @@ block. It is part of the agent version's content, so a changed price makes a
 new version, and the released version's block is the agent's offer.
 
 - A deploy makes every check `PUT /v1/agent-offers/{agent}` makes and fails
-  with the same answers. It changes no offer. A worker applies the block within
+  with the same answers. It checks the file's offers together: their number
+  against the plan, and the access they ask for at each provider. It changes
+  no offer. A worker applies the block within
   a minute of the release, so a deployment that never goes live changes
   nothing a customer sees, and a rollback restores the old offer.
 - While the app sets the offer, the API and the CLI refuse to change it

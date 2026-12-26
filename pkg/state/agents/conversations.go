@@ -752,6 +752,9 @@ func (s *Store) advance(ctx context.Context, accountID, id string) error {
 func queueFull(err error) bool {
 	var limit *LimitError
 	var customer *CustomerLimitError
+	if errors.Is(err, ErrCustomerDayFull) {
+		return false
+	}
 	if errors.Is(err, ErrCustomerShareFull) || errors.As(err, &customer) && customer.Limit == CustomerLimitAgentConcurrent {
 		return true
 	}
@@ -780,7 +783,7 @@ func refusalCode(err error) string {
 	case errors.Is(err, ErrCustomerStartOff), errors.Is(err, ErrCustomerChatOff), errors.Is(err, ErrPlanExcludesAgent),
 		errors.Is(err, ErrCustomerFilesOff), errors.Is(err, ErrCustomerFilesRequired):
 		return "offer_unavailable"
-	case errors.As(err, &limit):
+	case errors.As(err, &limit), errors.Is(err, ErrCustomerDayFull):
 		return "limit_reached"
 	case errors.As(err, &spendCap):
 		return "spend_cap_reached"

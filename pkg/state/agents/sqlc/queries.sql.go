@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const abandonCustomerFiles = `-- name: AbandonCustomerFiles :exec
+UPDATE agent_customer_files SET expires_at=now() WHERE id=$1::text::uuid AND ready_at IS NULL
+`
+
+func (q *Queries) AbandonCustomerFiles(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, abandonCustomerFiles, id)
+	return err
+}
+
 const abandonObjectImportBatch = `-- name: AbandonObjectImportBatch :exec
 DELETE FROM agent_object_import_batches WHERE id=$1 AND items IS NULL
 `
@@ -7660,6 +7669,34 @@ func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db
 	return column_1, err
 }
 
+const countOffersAfterDeploy = `-- name: CountOffersAfterDeploy :one
+SELECT (count(*) FILTER (WHERE a.name=ANY($1::text[])))::integer AS active,
+  (count(*) FILTER (WHERE a.name<>ALL($1::text[])
+    AND NOT (o.managed_version IS NOT NULL AND a.app_id IS NOT DISTINCT FROM $2::text::uuid)))::integer AS others
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id
+ WHERE o.account_id=$3::text::uuid AND o.state='active' AND a.state='active'
+`
+
+type CountOffersAfterDeployParams struct {
+	Offered   []string
+	AppID     string
+	AccountID string
+}
+
+type CountOffersAfterDeployRow struct {
+	Active int32
+	Others int32
+}
+
+// How many of the offered agents are offered now, and the offers that stay
+// besides them: one the app's gregale.yaml set goes when its block does.
+func (q *Queries) CountOffersAfterDeploy(ctx context.Context, db DBTX, arg CountOffersAfterDeployParams) (CountOffersAfterDeployRow, error) {
+	row := db.QueryRow(ctx, countOffersAfterDeploy, arg.Offered, arg.AppID, arg.AccountID)
+	var i CountOffersAfterDeployRow
+	err := row.Scan(&i.Active, &i.Others)
+	return i, err
+}
+
 const countOpenA2ATasks = `-- name: CountOpenA2ATasks :one
 SELECT count(*)::integer FROM agent_handoffs
  WHERE a2a_consumer_id = $1 AND listing_id = $2 AND finished_at IS NULL
@@ -8277,7 +8314,7 @@ func (q *Queries) CustomerEmailConfirmations(ctx context.Context, db DBTX, arg C
 const customerFileUse = `-- name: CustomerFileUse :one
 
 SELECT coalesce(sum(bytes) FILTER (WHERE tenant_id=$1::text::uuid), 0)::bigint AS tenant_bytes, coalesce(sum(bytes), 0)::bigint AS account_bytes
- FROM agent_customer_files WHERE account_id=$2::text::uuid
+ FROM agent_customer_files WHERE account_id=$2::text::uuid AND (ready_at IS NOT NULL OR expires_at>now())
 `
 
 type CustomerFileUseParams struct {

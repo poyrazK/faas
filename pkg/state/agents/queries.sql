@@ -8445,6 +8445,15 @@ SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.ti
 SELECT count(*)::integer FROM agent_offers o JOIN agents a ON a.id=o.agent_id
  WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active' AND o.agent_id<>sqlc.arg(agent_id)::text::uuid;
 
+-- name: CountOffersAfterDeploy :one
+-- How many of the offered agents are offered now, and the offers that stay
+-- besides them: one the app's gregale.yaml set goes when its block does.
+SELECT (count(*) FILTER (WHERE a.name=ANY(sqlc.arg(offered)::text[])))::integer AS active,
+  (count(*) FILTER (WHERE a.name<>ALL(sqlc.arg(offered)::text[])
+    AND NOT (o.managed_version IS NOT NULL AND a.app_id IS NOT DISTINCT FROM sqlc.arg(app_id)::text::uuid)))::integer AS others
+ FROM agent_offers o JOIN agents a ON a.id=o.agent_id
+ WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active';
+
 -- name: UpsertAgentOffer :one
 INSERT INTO agent_offers (agent_id,account_id,managed_version)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(account_id)::text::uuid,sqlc.narg(managed_version)::integer)
@@ -9382,7 +9391,7 @@ DELETE FROM agent_conversations WHERE id=sqlc.arg(conversation_id)::text::uuid;
 -- name: CustomerFileUse :one
 -- The bytes a tenant and its seller's customers have stored.
 SELECT coalesce(sum(bytes) FILTER (WHERE tenant_id=sqlc.arg(tenant_id)::text::uuid), 0)::bigint AS tenant_bytes, coalesce(sum(bytes), 0)::bigint AS account_bytes
- FROM agent_customer_files WHERE account_id=sqlc.arg(account_id)::text::uuid;
+ FROM agent_customer_files WHERE account_id=sqlc.arg(account_id)::text::uuid AND (ready_at IS NOT NULL OR expires_at>now());
 
 -- name: InsertCustomerFiles :one
 INSERT INTO agent_customer_files (account_id, tenant_id, sha256, bytes, files, expires_at)
@@ -9392,6 +9401,9 @@ INSERT INTO agent_customer_files (account_id, tenant_id, sha256, bytes, files, e
 
 -- name: CompleteCustomerFiles :execrows
 UPDATE agent_customer_files SET ready_at=now() WHERE id=sqlc.arg(id)::text::uuid;
+
+-- name: AbandonCustomerFiles :exec
+UPDATE agent_customer_files SET expires_at=now() WHERE id=sqlc.arg(id)::text::uuid AND ready_at IS NULL;
 
 -- name: UseCustomerFiles :one
 -- Keeps the files at least another while, so the sweep never meets a run

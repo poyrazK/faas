@@ -489,14 +489,7 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	// Only a succeeded run delivers its result (ADR-20261027090010 §8); any other end
 	// is announced with its state and outcome alone.
 	if run.State == StateSucceeded {
-		if len(out.Result) > 0 && len(out.Result) <= api.AgentRunWebhookResultMaxBytes {
-			payload.Result = out.Result
-		} else if len(out.Result) > 0 {
-			payload.ResultOmitted = true
-		}
-		for _, file := range out.Files {
-			payload.Files = append(payload.Files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
-		}
+		payload.Result, payload.ResultOmitted, payload.Files = announcedOutputs(out)
 	}
 	if payload.Deliveries, err = s.runDeliveries(ctx, tx, accountID, runID); err != nil {
 		return err
@@ -509,7 +502,19 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
-	return s.announceCustomerRun(ctx, tx, accountID, run, payload)
+	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
+}
+
+// announcedOutputs is what an event holds of a run's outputs. A result too
+// large for one is left out, and omitted says so.
+func announcedOutputs(out Outputs) (result json.RawMessage, omitted bool, files []api.AgentOutputFile) {
+	if omitted = len(out.Result) > api.AgentRunWebhookResultMaxBytes; !omitted && len(out.Result) > 0 {
+		result = out.Result
+	}
+	for _, file := range out.Files {
+		files = append(files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
+	}
+	return result, omitted, files
 }
 
 // Reasons a run's attempt was lost (ADR-20261224110000).

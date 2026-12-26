@@ -68,6 +68,21 @@ func TestCustomerFiles(t *testing.T) {
 	if _, err := startWithFiles(s, tenant, pending.ID); !errors.Is(err, agents.ErrCustomerFilesNotFound) {
 		t.Fatalf("an upload that is not stored yet: %v", err)
 	}
+	// One that was never stored frees its bytes and is swept.
+	if err := s.AbandonCustomerFiles(ctx, pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.ReserveCustomerFiles(ctx, account, tenant, newFiles("ab", 40)); err != nil {
+		t.Fatal(err)
+	} else if err := s.AbandonCustomerFiles(ctx, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SweepCustomerFiles(ctx, 10, func(context.Context, string, string) error { return nil }); err != nil || n != 2 {
+		t.Fatalf("swept %d uploads that were given up, %v", n, err)
+	}
+	if pending, err = s.ReserveCustomerFiles(ctx, account, tenant, newFiles("aa", 40)); err != nil {
+		t.Fatal(err)
+	}
 	files := sendFiles(t, s, tenant, "bb")
 	for name, id := range map[string]string{"another customer's": sendFiles(t, s, neighbor, "cc"), "no upload": uuid.NewString(), "not an ID": "x"} {
 		if _, err := startWithFiles(s, tenant, id); !errors.Is(err, agents.ErrCustomerFilesNotFound) {
@@ -130,6 +145,9 @@ func TestCustomerConversations(t *testing.T) {
 	}
 	offerWith(t, s, func(o *agents.OfferSpec) { o.Chat, o.Files = true, api.AgentOfferFilesOptional })
 	files := sendFiles(t, s, tenant, "bb")
+	if _, err := openChat(s, tenant, "hello", "abc"); !errors.Is(err, agents.ErrCustomerFilesNotFound) {
+		t.Fatalf("an upload ID that is none: %v", err)
+	}
 	chat, err := openChat(s, tenant, "hello", files)
 	if err != nil || !chat.CustomerStarted || chat.TenantID != tenant || chat.Title != "Triage" || chat.RunID == "" {
 		t.Fatalf("conversation = %+v, %v", chat, err)
@@ -275,6 +293,30 @@ func TestCustomerWebhookEvents(t *testing.T) {
 	}
 }
 
+// A delivery of the seller's that failed is not the customer's problem.
+func TestCustomerHearsTheResultOfAnUndeliveredRun(t *testing.T) {
+	s, pool := selling(t, 0, agents.PlanAgentSpec{})
+	c := conversationTest{T: t, ctx: context.Background(), pool: pool, s: s, account: account}
+	c.exec(`INSERT INTO app_webhooks (id, account_id, scope, event_filter, platform_tenant_id) VALUES
+		(gen_random_uuid(), $1, 'account', $2, NULL), (gen_random_uuid(), $1, 'platform_tenant', $3, $4)`, account, api.AllowedAccountAgentWebhookEvents, api.CustomerAgentWebhookEvents, tenant)
+	run, _, err := start(s, tenant, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(c.ctx, account, run.ID, c.claim().LeaseToken, agents.Finish{State: agents.StateFailed, OutcomeCode: "delivery_failed", Result: json.RawMessage(`{"a":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	got := deliveries(t, pool)
+	var finished api.CustomerAgentRunFinishedPayload
+	if err := json.Unmarshal(got[api.CustomerAgentRunFinishedWebhookEvent], &finished); err != nil || finished.State != api.CustomerRunSucceeded || len(finished.Result) == 0 {
+		t.Errorf("the customer hears %s, %v", got[api.CustomerAgentRunFinishedWebhookEvent], err)
+	}
+	var seller api.AgentRunFinishedWebhookPayload
+	if err := json.Unmarshal(got[api.AgentRunFinishedWebhookEvent], &seller); err != nil || seller.Result != nil {
+		t.Errorf("the seller hears %s, %v", got[api.AgentRunFinishedWebhookEvent], err)
+	}
+}
+
 func TestPausedScheduleIsAnnounced(t *testing.T) {
 	s, pool := selling(t, 0, agents.PlanAgentSpec{})
 	ctx := context.Background()
@@ -313,7 +355,7 @@ func TestReleasedOffers(t *testing.T) {
 		t.Helper()
 		d := declared(prompt)
 		d[0].Spec.Offer = o
-		pins, err := s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
+		pins, err := s.ResolveDeployment(ctx, agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default", MaxOffers: 1}, d, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -385,4 +427,38 @@ func TestReleasedOffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply(0)
+	// A second offer is refused at the deploy, not after it.
+	more := declared("one")
+	more[0].Name, more[0].Spec.Offer = "second", &cheap
+	target := agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default", MaxOffers: 1}
+	var limit *agents.LimitError
+	if _, err := s.ResolveDeployment(ctx, target, more, 10); !errors.As(err, &limit) || limit.Limit != "AgentOffersPerAccount" || limit.Observed != 2 {
+		t.Errorf("a deploy past the offers of the plan: %v", err)
+	}
+	target.MaxOffers = 2
+	if _, err := s.ResolveDeployment(ctx, target, more, 10); err != nil {
+		t.Errorf("a deploy within the offers of the plan: %v", err)
+	}
+}
+
+// The customers' share of a day comes back at midnight, so a message does not
+// wait for it.
+func TestWaitingMessageMeetsTheShareOfTheDay(t *testing.T) {
+	s, pool := selling(t, 0, agents.PlanAgentSpec{})
+	c := conversationTest{T: t, ctx: context.Background(), pool: pool, s: s, account: account, limits: agents.ConversationPlanLimits(api.PlanPro)}
+	offerWith(t, s, func(o *agents.OfferSpec) { o.Chat = true })
+	chat, err := openChat(s, tenant, "hello", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SendMessage(c.ctx, account, chat.ID, agents.NewMessage{Content: "second", TenantID: tenant}, c.limits); err != nil {
+		t.Fatal(err)
+	}
+	c.exec(`INSERT INTO agent_runs (account_id, agent_id, agent_version, tenant_id, trigger, state, ram_mb, timeout_sec, customer_started, offer_revision, finished_at, inputs)
+		SELECT account_id, agent_id, agent_version, '`+neighbor+`', trigger, 'succeeded', ram_mb, timeout_sec, true, offer_revision, now(), inputs
+		FROM agent_runs, generate_series(1, $1)`, api.AgentCustomerShare(c.limits.Runs.RunsPerDay))
+	c.end(c.claim(), agents.StateSucceeded, "hi", false)
+	if got := c.transcript(chat.ID); !strings.Contains(got, "user:second:limit_reached") {
+		t.Fatalf("transcript = %s", got)
+	}
 }

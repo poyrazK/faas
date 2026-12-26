@@ -28,6 +28,28 @@ func (s *Store) checkDeployedOffer(ctx context.Context, tx pgx.Tx, accountID, ag
 	return s.offerable(ctx, tx, accountID, agentID, *offer, version)
 }
 
+// checkDeployedOfferCount refuses a deployment that adds offers past the
+// account's limit: its release could not apply them.
+func (s *Store) checkDeployedOfferCount(ctx context.Context, tx pgx.Tx, t DeployTarget, declared []DeployedAgent) error {
+	var offered []string
+	for _, d := range declared {
+		if d.Spec.Offer != nil {
+			offered = append(offered, d.Name)
+		}
+	}
+	if len(offered) == 0 {
+		return nil
+	}
+	n, err := s.q.CountOffersAfterDeploy(ctx, tx, sqlc.CountOffersAfterDeployParams{AccountID: t.AccountID, AppID: t.AppID, Offered: offered})
+	if err != nil {
+		return fmt.Errorf("count agent offers: %w", err)
+	}
+	if total := int(n.Others) + len(offered); int(n.Active) < len(offered) && total > t.MaxOffers {
+		return &LimitError{Limit: "AgentOffersPerAccount", Max: t.MaxOffers, Observed: total}
+	}
+	return nil
+}
+
 // offerEditable refuses an API change to an offer that gregale.yaml sets.
 // With its app gone, nothing sets it any more.
 func (s *Store) offerEditable(ctx context.Context, tx pgx.Tx, accountID string, agent Agent) error {

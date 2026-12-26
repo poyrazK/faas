@@ -20,12 +20,17 @@ type ManagedStore interface {
 
 const managedBatch = 50
 
-// DeployedOffer checks the offer block of an agent a deployment declares.
-func (s *Service) DeployedOffer(ctx context.Context, acct state.Account, agent string, body api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+// DeployedOffer checks the offer block of agent, one of the agents a
+// deployment declares. deployed holds the block of each, nil for one without.
+func (s *Service) DeployedOffer(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+	body := deployed[agent]
+	if body == nil {
+		return agentstore.OfferSpec{}, api.ErrValidation("the agent has no offer block")
+	}
 	if !s.Host.OffersOn(acct) {
 		return agentstore.OfferSpec{}, api.ErrValidation("offer is not available on this account yet; remove the block")
 	}
-	spec, prob := OfferSpec(body)
+	spec, prob := OfferSpec(*body)
 	if prob != nil {
 		return spec, prob
 	}
@@ -33,7 +38,7 @@ func (s *Service) DeployedOffer(ctx context.Context, acct state.Account, agent s
 	if store == nil {
 		return spec, api.ErrCapacity("the agent API is unavailable on this control-plane host")
 	}
-	_, prob = s.checkOfferConnections(ctx, store, acct, agent, body.Connections)
+	_, prob = s.checkOfferConnections(ctx, store, acct, agent, body.Connections, deployed)
 	return spec, prob
 }
 

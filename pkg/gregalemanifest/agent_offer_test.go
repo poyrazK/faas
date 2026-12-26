@@ -73,6 +73,13 @@ func TestAgentOfferUsagePricing(t *testing.T) {
 	}
 }
 
+func TestAgentOfferSchemaKeepsDates(t *testing.T) {
+	o, err := offerConfig(t, "title: A\nprice_usd: 1\ninput_schema: {enum: [2026-01-01, \"2026-04-01\", 2026-01-01T10:00:00Z]}\n")
+	if err != nil || string(o.InputSchema) != `{"enum":["2026-01-01","2026-04-01","2026-01-01T10:00:00Z"]}` {
+		t.Errorf("schema = %s, %v", o.InputSchema, err)
+	}
+}
+
 func TestAgentOfferRefusals(t *testing.T) {
 	for name, text := range map[string]string{
 		"no price":        "title: A\n",

@@ -103,6 +103,15 @@ func (s *Store) CompleteCustomerFiles(ctx context.Context, id string) error {
 	return nil
 }
 
+// AbandonCustomerFiles gives up an upload whose archive was not stored: it no
+// longer counts, and the sweep removes what there is of it.
+func (s *Store) AbandonCustomerFiles(ctx context.Context, id string) error {
+	if err := s.q.AbandonCustomerFiles(ctx, s.pool, id); err != nil {
+		return fmt.Errorf("abandon the upload: %w", err)
+	}
+	return nil
+}
+
 // SweepCustomerFiles removes up to limit expired uploads, each archive while
 // its row is locked and in a transaction of its own, as SweepDevSources does.
 func (s *Store) SweepCustomerFiles(ctx context.Context, limit int, remove DevSourceRemover) (int, error) {

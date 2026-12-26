@@ -258,8 +258,8 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
-	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, in api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
-		return s.agentOffers.DeployedOffer(ctx, acct, agent, in)
+	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
 	}
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations

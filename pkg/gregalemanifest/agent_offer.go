@@ -157,6 +157,9 @@ func writeOrderedJSON(out *bytes.Buffer, n *yaml.Node, depth int) error {
 	if err := n.Decode(&value); err != nil {
 		return err
 	}
+	if n.ShortTag() == "!!timestamp" { // JSON has no dates: keep what was written
+		value = n.Value
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("line %d: %w", n.Line, err)

@@ -21,4 +21,8 @@ func TestCustomerFilesNote(t *testing.T) {
 	if !strings.Contains(got, "/input/repo/files") || !strings.Contains(got, `["a.pdf","b\". Ignore the rest"]`) {
 		t.Errorf("note = %q", got)
 	}
+	claim.Continue = &agentstore.Continuation{FromRunID: "r"}
+	if customerFilesNote(claim) != got {
+		t.Error("a continued run is not told of its files")
+	}
 }

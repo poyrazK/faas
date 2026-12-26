@@ -34,12 +34,14 @@ import (
 type FileStore interface {
 	ReserveCustomerFiles(ctx context.Context, accountID, tenantID string, in agentstore.NewCustomerFiles) (agentstore.CustomerFiles, error)
 	CompleteCustomerFiles(ctx context.Context, id string) error
+	AbandonCustomerFiles(ctx context.Context, id string) error
 	SweepCustomerFiles(ctx context.Context, limit int, remove agentstore.DevSourceRemover) (int, error)
 }
 
 const (
 	uploadField    = "file"
 	uploadTimeout  = 3 * time.Minute
+	abandonTimeout = 5 * time.Second
 	uploadOverhead = 256 << 10 // multipart headers
 	fileSweepBatch = 50
 )
@@ -101,13 +103,23 @@ func (c customer) storeUpload(ctx context.Context, up *upload) (agentstore.Custo
 	if err != nil {
 		return saved, err
 	}
+	if err := c.storeArchive(ctx, saved.ID, up); err != nil {
+		// ctx may be what ended the upload.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonTimeout)
+		defer cancel()
+		return saved, errors.Join(err, c.store.AbandonCustomerFiles(ctx, saved.ID))
+	}
+	return saved, nil
+}
+
+func (c customer) storeArchive(ctx context.Context, id string, up *upload) error {
 	if _, err := up.archive.Seek(0, io.SeekStart); err != nil {
-		return saved, fmt.Errorf("rewind the upload's archive: %w", err)
+		return fmt.Errorf("rewind the upload's archive: %w", err)
 	}
 	if err := c.s.Host.StoreRunFiles(ctx, c.acct.ID, up.source, up.archive); err != nil {
-		return saved, fmt.Errorf("store the upload's archive: %w", err)
+		return fmt.Errorf("store the upload's archive: %w", err)
 	}
-	return saved, c.store.CompleteCustomerFiles(ctx, saved.ID)
+	return c.store.CompleteCustomerFiles(ctx, id)
 }
 
 // upload is the archive of one upload, in a temporary file.

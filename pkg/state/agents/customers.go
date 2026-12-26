@@ -34,6 +34,9 @@ var (
 	// ErrCustomerShareFull means customers' runs already take their share of
 	// the account's queue or day.
 	ErrCustomerShareFull = errors.New("agents: customers' runs use their share of the account")
+	// ErrCustomerDayFull is that share of the account's runs a day: it is free
+	// again at midnight UTC, not when a run ends.
+	ErrCustomerDayFull = fmt.Errorf("%w today", ErrCustomerShareFull)
 	// ErrCustomerRunNotOwn means the seller started the run, so only the
 	// seller cancels it.
 	ErrCustomerRunNotOwn = errors.New("agents: the run was not started by the customer")
@@ -229,7 +232,10 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 			return &CustomerLimitError{Limit: l.name, Max: int64(l.max), Observed: int64(l.count) + 1}
 		}
 	}
-	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) || int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
+	if int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
+		return ErrCustomerDayFull
+	}
+	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) {
 		return ErrCustomerShareFull
 	}
 	if maxRun == 0 {

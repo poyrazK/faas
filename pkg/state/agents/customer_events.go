@@ -39,7 +39,7 @@ func CustomerRunState(state, outcome string) string {
 
 // announceCustomerRun tells the tenant's receivers that a run of an offered
 // agent finished, in the transaction that finishes it.
-func (s *Store) announceCustomerRun(ctx context.Context, tx pgx.Tx, accountID string, run Run, seller api.AgentRunFinishedWebhookPayload) error {
+func (s *Store) announceCustomerRun(ctx context.Context, tx pgx.Tx, accountID string, run Run, finishedAt time.Time, out Outputs) error {
 	if run.TenantID == "" {
 		return nil
 	}
@@ -52,9 +52,9 @@ func (s *Store) announceCustomerRun(ctx context.Context, tx pgx.Tx, accountID st
 	}
 	payload := api.CustomerAgentRunFinishedPayload{RunID: run.ID, Agent: run.AgentName, Title: row.Title,
 		State: CustomerRunState(row.State, row.OutcomeCode), StartedByCustomer: row.CustomerStarted,
-		Scheduled: strings.HasPrefix(row.DedupeKey, scheduleDedupePrefix), ConversationID: row.ConversationID, FinishedAt: seller.FinishedAt}
+		Scheduled: strings.HasPrefix(row.DedupeKey, scheduleDedupePrefix), ConversationID: row.ConversationID, FinishedAt: finishedAt}
 	if payload.State == api.CustomerRunSucceeded {
-		payload.Result, payload.ResultOmitted, payload.Files = seller.Result, seller.ResultOmitted, seller.Files
+		payload.Result, payload.ResultOmitted, payload.Files = announcedOutputs(out)
 	}
 	return s.tellTenant(ctx, tx, accountID, row.TenantID, api.CustomerAgentRunFinishedWebhookEvent, run.ID, payload)
 }

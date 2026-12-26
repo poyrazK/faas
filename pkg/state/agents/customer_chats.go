@@ -53,6 +53,9 @@ func (s *Store) checkCustomerChat(ctx context.Context, tx pgx.Tx, n NewConversat
 	if !offer.Chat {
 		return ErrCustomerChatOff
 	}
+	if n.Customer.FilesID != "" && !isUUID(n.Customer.FilesID) {
+		return ErrCustomerFilesNotFound
+	}
 	if err := n.Customer.CheckInputs(offer.InputSchema); err != nil {
 		return err
 	}
