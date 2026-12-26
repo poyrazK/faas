@@ -15,6 +15,8 @@ export const limits = {
   pageToolChars: 20_000,
   pageResultChars: 20_000,
   concurrentPerVisitor: 2,
+  mcpCallsPerMinute: 120, // from one address; an AI app may serve many people from one
+  mcpConcurrent: 10,
 };
 
 // setLimits applies the limits agent.json names.

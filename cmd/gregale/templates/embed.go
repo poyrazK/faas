@@ -192,7 +192,7 @@ var generatedDotfiles = map[string]map[string]string{
 		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
 	"web-agent": {
-		".gregale/env.json": "{\"optional\":[\"AGENT_USER_SECRET\"]}\n",
+		".gregale/env.json": "{\"optional\":[\"AGENT_USER_SECRET\",\"SLACK_SIGNING_SECRET\",\"SLACK_BOT_TOKEN\",\"DISCORD_PUBLIC_KEY\"]}\n",
 		".gitignore":        "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
 		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
