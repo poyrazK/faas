@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -373,12 +375,56 @@ func TestVMMClient_RestoreExecutionNeedsItsAllowlistApplied(t *testing.T) {
 	for name, edit := range map[string]func(*sched.ExecutionRestoreRequest){
 		"names without the mode": func(r *sched.ExecutionRestoreRequest) { r.NetworkMode = api.ExecutionNetworkNone },
 		"mode without names":     func(r *sched.ExecutionRestoreRequest) { r.NetworkAllow = nil },
-		"snapshot":               func(r *sched.ExecutionRestoreRequest) { r.Snapshot.StorageKey = "snap/x/mem" },
+		"snapshot": func(r *sched.ExecutionRestoreRequest) {
+			r.Snapshot = sched.SnapshotRef{StorageKey: "snap/x/mem", Networkless: true}
+		},
+		"networked snapshot without names": func(r *sched.ExecutionRestoreRequest) {
+			r.NetworkMode, r.NetworkAllow = api.ExecutionNetworkNone, nil
+			r.Snapshot = sched.SnapshotRef{StorageKey: "snap/x/mem"}
+		},
 	} {
 		bad := req
 		edit(&bad)
 		if _, err := c.RestoreExecution(context.Background(), bad); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// adr: 20261224160000 — amendment 1: a networked template reaches vmmd, and a
+// vmmd from before it, which refuses names with a snapshot, is asked again for
+// a cold boot.
+func TestVMMClient_RestoreExecutionNetworkedTemplate(t *testing.T) {
+	req := sched.ExecutionRestoreRequest{
+		ID: "exec-net", AccountID: "acct-1", Plan: api.PlanPro, Runtime: api.ExecutionRuntimeNode22,
+		KernelKey: "kernel/node22", BaseKey: "base/node22", LayerKey: "layer/execution",
+		VcpuCount: 1, MemSizeMiB: 128, CPUMillicores: 250,
+		NetworkMode: api.ExecutionNetworkAllowlist, NetworkAllow: []string{"api.example.com"},
+		Snapshot: sched.SnapshotRef{StorageKey: "snap/x/mem", VMStateStorageKey: "snap/x/vmstate"},
+	}
+	for _, old := range []bool{false, true} {
+		var restored []bool
+		fake := &fakeVMM{wakeExecutionFn: func(_ context.Context, r fcvm.ExecutionWakeRequest) (*fcvm.Instance, error) {
+			restored = append(restored, r.Snapshot != nil)
+			if r.Snapshot != nil && r.Snapshot.Networkless {
+				t.Fatalf("vmmd got a networkless snapshot for an allowlist run")
+			}
+			if old && r.Snapshot != nil {
+				return nil, api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid execution restore request", "an allowlist execution cannot restore a networkless snapshot")
+			}
+			inst := &fcvm.Instance{Lease: fcvm.Lease{Instance: r.Instance}}
+			inst.Net.SandboxWeb = true
+			return inst, nil
+		}}
+		if _, err := newClient(t, fake).RestoreExecution(t.Context(), req); err != nil {
+			t.Fatalf("old vmmd %t: %v", old, err)
+		}
+		want := []bool{true}
+		if old {
+			want = []bool{true, false}
+		}
+		if !slices.Equal(restored, want) {
+			t.Fatalf("old vmmd %t: snapshot sent = %v, want %v", old, restored, want)
 		}
 	}
 }

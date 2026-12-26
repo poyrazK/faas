@@ -56,14 +56,14 @@ func (p *ExecutionTemplatePublisher) Ensure(ctx context.Context, spec ExecutionT
 	if err := ctx.Err(); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	shape := api.ExecutionSnapshotShape{Profile: spec.Identity.Profile, Runtime: spec.Identity.Runtime, MemoryMB: spec.Identity.MemoryMB, EphemeralDiskMB: spec.Identity.EphemeralDiskMB}
-	if uuid.Validate(spec.AccountID) != nil || spec.NodeID == "" || spec.Identity.FormatVersion != 2 || !strings.HasPrefix(spec.Artifacts.BaseKey, "base/") || !strings.HasPrefix(spec.Artifacts.LayerKey, "layers/run-") {
+	shape := api.ExecutionSnapshotShape{Profile: spec.Identity.Profile, Runtime: spec.Identity.Runtime, MemoryMB: spec.Identity.MemoryMB, EphemeralDiskMB: spec.Identity.EphemeralDiskMB, Networked: spec.Identity.Networked()}
+	if uuid.Validate(spec.AccountID) != nil || spec.NodeID == "" || !bundledRuntimeSnapshotFormat(spec.Identity.FormatVersion) || !strings.HasPrefix(spec.Artifacts.BaseKey, "base/") || !strings.HasPrefix(spec.Artifacts.LayerKey, "layers/run-") {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotInvalid
 	}
 	if err := spec.Artifacts.validate(spec.Identity.Runtime, shape); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: 2, NodeID: spec.Identity.NodeID}.Identity()
+	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: RuntimeSnapshotFormat(shape), NodeID: spec.Identity.NodeID}.Identity()
 	if !want.equal(spec.Identity) || (spec.Identity.NodeID != "" && spec.Identity.NodeID != spec.NodeID) {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotInvalid
 	}
@@ -91,7 +91,8 @@ func (p *ExecutionTemplatePublisher) Ensure(ctx context.Context, spec ExecutionT
 		return p.capturer.RetireExecutionTemplate(cleanup, capture)
 	}
 	entry := RuntimeSnapshot{Identity: spec.Identity, StorageKey: capture.Snapshot.StorageKey, MemBytes: capture.Snapshot.MemBytes, VMStateBytes: capture.VMStateBytes, Sanitized: true, PayloadFree: true, State: RuntimeSnapshotReady, CreatedAt: time.Now().UTC()}
-	if !capture.Snapshot.Networkless || capture.Snapshot.FCVersion != spec.Artifacts.FCVersion {
+	// A vmmd from before networked templates answers with a networkless one.
+	if capture.Snapshot.Networkless == spec.Identity.Networked() || capture.Snapshot.FCVersion != spec.Artifacts.FCVersion {
 		return RuntimeSnapshot{}, errors.Join(ErrRuntimeSnapshotInvalid, retire())
 	}
 	entry.SnapshotDigest, err = RuntimeSnapshotBundleDigest(ctx, p.backend, entry)

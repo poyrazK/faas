@@ -14,12 +14,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// checkExecutionEgress refuses an allowlist wake that names no valid policy,
-// or restores a snapshot: templates are captured without a network device.
+// executionTemplateEgress is a networked template capture's whole policy. An
+// empty list would allow every public name, and this one never resolves
+// (RFC 6761), so the guest reaches nothing (amendment 1). Each Run restored
+// from the template gets a namespace of its own with its own names.
+var executionTemplateEgress = []string{"template.invalid"}
+
+// checkExecutionEgress refuses an allowlist wake that names no valid policy.
 func checkExecutionEgress(req ExecutionWakeRequest) error {
-	if req.Snapshot != nil {
-		return errors.New("fcvm: an allowlist execution cannot restore a networkless snapshot")
-	}
 	allow, err := api.NormalizeExecutionNetworkAllow(req.EgressAllow)
 	if err != nil {
 		return fmt.Errorf("fcvm: execution egress: %w", err)
@@ -33,16 +35,21 @@ func checkExecutionEgress(req ExecutionWakeRequest) error {
 // confirmExecutionNetwork destroys a guest whose network is not the one its
 // request asked for, before any caller code reaches it.
 func (m *Manager) confirmExecutionNetwork(ctx context.Context, req ExecutionWakeRequest, inst *Instance) (*Instance, error) {
-	networked := len(req.EgressAllow) > 0
 	if inst == nil {
 		return nil, nil
 	}
-	if inst.Lease.Networkless != networked && inst.Net.SandboxWeb == networked && (!networked || inst.Net.DNSGated) {
+	if executionNetworkIs(inst, len(req.EgressAllow) > 0) {
 		return inst, nil
 	}
 	destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), executionDestroyTimeout)
 	defer cancel()
 	return nil, errors.Join(errors.New("fcvm: execution wake did not produce the requested network"), m.Destroy(destroyCtx, req.Instance))
+}
+
+// executionNetworkIs reports whether an execution guest has exactly the
+// network asked for: none, or a web-mode session's DNS-gated one.
+func executionNetworkIs(inst *Instance, networked bool) bool {
+	return inst.Lease.Networkless != networked && inst.Net.SandboxWeb == networked && (!networked || inst.Net.DNSGated)
 }
 
 // agentEgressSession names the VM an agent gateway address belongs to: its
