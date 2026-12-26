@@ -44,7 +44,7 @@ func TestReleaseOutcomes(t *testing.T) {
 			second := release("b", "default", true)
 			release("c", "default", false) // Never served.
 			release("d", "staging", true)  // Not production.
-			query := state.ReleaseOutcomeQuery{AccountID: account.ID, From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Limit: 10}
+			query := state.ReleaseOutcomeQuery{AppIDs: []string{app.ID}, From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Limit: 10}
 			read := func(when string, releases, failed int) {
 				t.Helper()
 				got, err := s.ReleaseOutcomes(ctx, query)
@@ -84,9 +84,19 @@ func TestReleaseOutcomes(t *testing.T) {
 				t.Fatal(err)
 			}
 			read("a finished rollback", 2, 1)
-			query.AppID = uuid.NewString()
+			forward, err := s.RecordRollbackRequest(ctx, state.RollbackRecord{ID: uuid.NewString(), AccountID: account.ID, AppID: app.ID, Scope: "default",
+				TargetDeploymentID: second, FromDeploymentID: first, Trigger: state.RollbackTriggerManual})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.FinishRollback(ctx, forward.ID, state.RollbackOutcome{Status: state.RollbackStatusComplete, FinishedAt: time.Now().UTC(), RecoveryMS: &recovery,
+				Audit: state.DeploymentAudit{Kind: state.DeployTrafficChanged, Actor: "test:rollback"}}); err != nil {
+				t.Fatal(err)
+			}
+			read("going forward again", 2, 1)
+			query.AppIDs = []string{uuid.NewString()}
 			read("another app", 0, 0)
-			query.AppID, query.Limit = app.ID, 1
+			query.AppIDs, query.Limit = []string{app.ID}, 1
 			read("limited to the newest", 1, 1)
 		})
 	}

@@ -9,6 +9,8 @@ gregale release report                          # every app, last 30 days
 gregale release report --app my-api --days 14
 ```
 
+The report for every app covers the apps you can see in `gregale app list`.
+
 The same report is at `GET /v1/release-report?app=my-api&days=14`. A period is
 1 to 90 days.
 
@@ -26,14 +28,14 @@ The same report is at `GET /v1/release-report?app=my-api&days=14`. A period is
 - A canary that a newer release replaced. It did not finish, but nothing was
   wrong with it.
 - Going back to an earlier release. It marks the release you left as failed and
-  is not a release of its own.
+  is not a release of its own. Undoing that rollback marks nothing as failed.
 - Previews, other environments and deleted apps.
 
 An error or alert after a release does not make it a failed release unless it
 was rolled back. A release counts in the period in which it first took traffic,
 even when it was rolled back later.
 
-A report reads the newest 10,000 releases of the account and says when there
+A report reads the newest 10,000 releases and says when there
 were more.
 
 ## Related
