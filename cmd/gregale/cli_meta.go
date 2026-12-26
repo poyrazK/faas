@@ -1956,7 +1956,7 @@ var cliCommands = []cliCommand{
 				}},
 			}},
 			{Name: "enroll", Short: "Enroll a declared update-only table", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "table", Value: "TABLE", Req: true, Short: "qualified table"}, {Name: "fields", Value: "COLUMNS", Req: true, Short: "comma-separated repairable columns"}}},
-			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
+			{Name: "serve", Short: "Start an authenticated operator executor and review UI", Flags: []cliFlag{{Name: "database-env", Value: "NAME", Short: "database URL environment variable"}, {Name: "scope-file", Value: "PATH", Req: true, Short: "fixed authenticated executor scope"}, {Name: "actor", Value: "NAME", Req: true, Short: "recorded operator identity"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "listen", Value: "ADDRESS", Short: "default 127.0.0.1:8796"}, {Name: "pg-dump", Value: "PATH", Short: "pg_dump executable"}, {Name: "checks-file", Value: "PATH", Short: "reviewed SQL SELECT returning one boolean"}, {Name: "checks-policy-file", Value: "PATH", Short: "version 1 JSON policy containing named SQL checks"}, {Name: "snapshot-exclude-tables", Value: "TABLES", Short: "comma-separated tables the rehearsal snapshot leaves out"}, {Name: "managed-coordinator", Short: "trust the managed API approval actor"}, {Name: "sandbox-image", Value: "IMAGE", Short: "pre-pulled digest-pinned PostgreSQL image"}}},
 			{Name: "plan", Positionals: []string{"<operation-id>"}, Short: "Prepare an immutable candidate/conflict plan", Flags: []cliFlag{{Name: "repair-operation", Value: "UUID", Short: "saved identity required for hosted preparation"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "get", Positionals: []string{"<plan-id>"}, Short: "Inspect a plan and its durable apply receipt", Flags: []cliFlag{{Name: "source", Value: "UUID", Short: "original source for read-only hosted recovery after execution history expires"}, {Name: "environment", Value: "NAME", Short: "configured environment with --source"}, {Name: "customer", Value: "UUID", Short: "configured customer with --source; empty selects account scope"}, {Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}}},
 			{Name: "validate", Positionals: []string{"<plan-id>"}, Short: "Read current drift without changing a saved plan or approval", Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "use the hosted API and normal login"}, {Name: "url", Value: "URL", Short: "executor URL"}, {Name: "token-env", Value: "NAME", Short: "executor token environment variable"}, {Name: "digest", Value: "SHA256", Req: true, Short: "exact plan digest"}}},
@@ -6681,10 +6681,21 @@ var cliCommands = []cliCommand{
 				{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 				}, Examples: []string{"gregale agent package read frontend instructions/ui.md"}},
-				{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+				{Name: "search", Short: "Search a version's resolution by keyword, and by meaning if it is on", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
 					{Name: "version", Short: "version number, or live (default)", Value: "N"},
 					{Name: "limit", Short: "most hits to show", Value: "N"},
+					{Name: "keyword", Short: "use keywords only", Bool: true},
 				}, Examples: []string{"gregale agent package search frontend mobile navigation"}},
+				// ADR-20261218233807 amendment 13.
+				{Name: "semantic", Short: "Search a package by meaning, with your own AI integration", Subcommands: []cliSub{
+					{Name: "enable", Short: "Turn it on and index the live version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "integration", Short: "the ID of an OpenAI or Gemini integration", Value: "INTEGRATION_ID", Req: true},
+						{Name: "model", Short: "the embedding model", Value: "MODEL", Req: true},
+					}, Notes: []string{"The package's files and its searches are sent to that provider, on your key."},
+						Examples: []string{"gregale agent package semantic enable shop --integration 6f1c... --model text-embedding-3-small"}},
+					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
+					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
+				}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},

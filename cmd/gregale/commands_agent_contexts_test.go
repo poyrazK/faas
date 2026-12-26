@@ -69,6 +69,16 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 		case "POST /v1/agent-context-packages/broken/git/sync":
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(api.AgentContextGitSource{Package: "broken", State: "failed", ErrorCode: "agent_context_empty", Error: "no files"})
+		case "PUT /v1/agent-context-packages/frontend/semantic-search":
+			var req api.AgentContextSemanticSearchRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.IntegrationID + "|" + req.Model
+			_ = json.NewEncoder(w).Encode(api.AgentContextSemanticSearch{Package: "frontend", IntegrationID: req.IntegrationID, Model: req.Model, Files: 3})
+		case "GET /v1/agent-context-packages/frontend/semantic-search":
+			_ = json.NewEncoder(w).Encode(api.AgentContextSemanticSearch{Package: "frontend", Model: "m", Files: 3, Indexed: 2, Failed: 1, ErrorCode: "call_failed"})
+		case "DELETE /v1/agent-context-packages/frontend/semantic-search":
+			f.query = "deleted"
+			w.WriteHeader(http.StatusNoContent)
 		case "DELETE /v1/agent-context-packages/frontend/git":
 			w.WriteHeader(http.StatusNoContent)
 		case "PUT /v1/agent-context-agent-bindings/pr-triage":
