@@ -138,7 +138,8 @@ func TestDebugger(t *testing.T) {
 		doc := j.read(t, "debug", "issue", "list", slug)
 		items, _ := field(doc, "items").([]any)
 		for _, it := range items {
-			if strings.Contains(str(it, "title"), "/status") && num(it, "event_count") >= 1 {
+			// Server errors are grouped by status, not by path (#8553).
+			if strings.Contains(str(it, "title"), "HTTP 500") && num(it, "event_count") >= 1 {
 				return
 			}
 		}
