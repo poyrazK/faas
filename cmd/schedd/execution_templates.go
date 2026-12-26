@@ -21,7 +21,7 @@ import (
 
 // Template warmup is an explicit release rollout switch. Cold Run admission
 // never waits for it; absence of a ready catalog row remains a cold boot.
-func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver, ops *wire.OpsMetrics) error {
+func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state.PgStore, backend storage.StorageBackend, checks *sched.RuntimeSnapshotVerificationCache, router *sched.VMMRouter, nodeID string, artifacts sched.ExecutionRuntimeArtifactsResolver, ops *wire.OpsMetrics) error {
 	if os.Getenv("FAAS_EXECUTION_TEMPLATE_CAPTURE") != "1" {
 		return nil
 	}
@@ -68,7 +68,7 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 		}
 		return specs
 	}
-	publisher := sched.NewExecutionTemplatePublisher(store, backend, router)
+	publisher := sched.NewExecutionTemplatePublisher(store, backend, router).WithVerificationCache(checks)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
