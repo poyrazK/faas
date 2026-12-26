@@ -20,12 +20,12 @@ func (s *Store) Stats(ctx context.Context, accountID, name string, since time.Ti
 	}
 	from := pgtype.Timestamptz{Time: since, Valid: true}
 	versions, err := s.q.AgentStatsByVersion(ctx, s.pool, sqlc.AgentStatsByVersionParams{AccountID: accountID, AgentID: agent.ID, Since: from,
-		MaxRuns: api.AgentStatsRunsMax, JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+		MaxRuns: int32(api.AgentStatsRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes()})
 	if err != nil {
 		return api.AgentStats{}, fmt.Errorf("read agent stats: %w", err)
 	}
 	tools, err := s.q.AgentStatsTools(ctx, s.pool, sqlc.AgentStatsToolsParams{AccountID: accountID, AgentID: agent.ID, Since: from,
-		MaxRuns: api.AgentStatsToolRunsMax, MaxEvents: api.AgentStatsToolRunEventsMax, MaxRows: api.AgentStatsToolsMax})
+		MaxRuns: int32(api.AgentStatsToolRunsMax), MaxEvents: int32(api.AgentStatsToolRunEventsMax), MaxRows: int32(api.AgentStatsToolsMax)})
 	if err != nil {
 		return api.AgentStats{}, fmt.Errorf("read agent tool stats: %w", err)
 	}
