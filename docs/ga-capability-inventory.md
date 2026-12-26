@@ -150,7 +150,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 35 | Traffic mirroring | `mirrors`, `gregale mirror`, `gregale traffic` | **MISSING** | — | preview |
 | 36 | Critical route health during canaries | `route-health` | `route-health-canary-guard` preview | — | preview |
 | 177 | Verification contracts: `gregale.verify.yaml` HTTP, MCP and read-only SQL checks run against a candidate before it takes traffic (ADR-20261122220000) | `verification-contract`, `verification-contracts`, `app_verification_contracts`, `gregale release check` | `verification-contracts` preview | `verification_contracts` platform flag (off) | preview |
-| 37 | Alert-triggered rollbacks | `alert-rollbacks` | **MISSING** | — | preview |
+| 37 | Alert-triggered rollbacks | `alert-rollbacks` | `alert-rollbacks` beta | — | beta |
 
 ## C. Runtime and compute
 
@@ -269,21 +269,21 @@ internal hosting service and Gregale Agents are already unreachable.
 | 121 | App, service and account metrics; request analytics | `metrics`, `gregale analytics` | **MISSING** | — | GA |
 | 122 | Custom metrics and OTLP metric ingest | `custom-metrics`, `otlp` | **MISSING** | — | beta |
 | 123 | Custom metric history | | `custom-metric-history` internal | env flag | internal |
-| 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | **MISSING** | `pf: guest_tracing` | preview |
+| 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | `tracing` beta | `pf: guest_tracing` | beta |
 | 125 | Alerts, notification channels, alert presets | `alerts`, `notification-channels`, `alert-presets` | **MISSING** | — | beta |
 | 126 | Anomaly (baseline) alerts | | `anomaly-alerts` internal | `pf: anomaly_alerts` | internal |
 | 127 | Issues: error grouping, SDK/REST/OTLP ingest, automatic HTTP 5xx issues, triage, alert policies, ownership, saved views, split rules, errors view (beta, ADR-20261207194149) | `issues`, `errors` | `issues`, `issue-ingest`, `issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules` beta | — | beta |
 | 180 | Issue tracker integrations: GitHub and Linear tickets and sync (ADR-20261207194149, ADR-20261218081654) | `/oauth/linear`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
 | 182 | Issue Slack alerts: Slack installation, routing, response buttons and native alerts (ADR-20261218081654) | `/integrations/slack`, `/oauth/slack`, `/dashboard/apps/{}/issues/slack-routing` | `issue-slack` preview (child of `issues`) | — | preview |
-| 128 | SLOs and error budgets | `slos` | `custom-slos` preview | — | preview |
-| 129 | Synthetic checks | `synthetics` | `synthetic-checks` preview | — | preview |
+| 128 | SLOs and error budgets | `slos` | `custom-slos` beta | — | beta |
+| 129 | Synthetic checks | `synthetics` | `synthetic-checks` beta | — | beta |
 | 130 | Traffic profiles: routes, request mix, attribution | `profiles`, dashboard `profile_*` | **MISSING** | — | internal |
 | 131 | Continuous profiling | | `continuous-profiling` internal | env flag | internal |
 | 168 | On-demand profile captures: CPU, heap, stacks, Go locks; automatic captures; capture diff | `profiles/captures`, `gregale debug capture`, dashboard `profile_capture*` | `profile-captures` preview | `pf: profile_captures`, `env: FAAS_PROFILING_ON_DEMAND` | preview |
 | 132 | Service map | | `service-map` internal | `pf: service_map` | internal |
 | 133 | Change timeline | `changes` | `change-timeline` internal | `pf: change_timeline` | internal |
 | 134 | Debug: debug bundle and telemetry, dependency view, post-deploy regressions | `debug`, `gregale debug` | **MISSING** | — | beta |
-| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer, `/v1/apps/{slug}/replay-comparisons/{comparison}/draft` and draft verification | **MISSING** | — | preview |
+| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer, `/v1/apps/{slug}/replay-comparisons/{comparison}/draft` and draft verification | `production-debugger` beta | — | beta |
 | 136 | Wake timeline | `wake-timeline` | **MISSING** | — | GA |
 | 137 | App health assessment, read without waking the app | `/v1/apps/{slug}/health` | **MISSING** | — | beta |
 | 138 | Audit log | `audit-events` | **MISSING** | — | GA |
