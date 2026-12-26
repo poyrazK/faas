@@ -226,7 +226,7 @@ func TestUpdateNetworkCannotDenyAKeptForward(t *testing.T) {
 	}
 	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
 	var p api.Problem
-	if code := patchNetwork(t, f, sb.ID, `{"network":{"deny":["approve.example.com"]}}`, &p); code != http.StatusUnprocessableEntity ||
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"deny":["approve.example.com"]}}`, &p); code != http.StatusBadRequest ||
 		!strings.Contains(p.Detail, "approve.example.com") {
 		t.Fatalf("deny the forward's service = %d %+v", code, p)
 	}
