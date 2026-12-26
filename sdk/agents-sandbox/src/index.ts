@@ -37,5 +37,6 @@ export {
   type GregaleDesktopRunState,
   type RunWaitOptions,
 } from './desktop-runs.js';
+export { DesktopOneCallRuns, type GregaleDesktopOneCallRunOptions } from './desktop-one-call-runs.js';
 export { BrowserRuns, type GregaleBrowserRunCredential, type GregaleBrowserRunOptions } from './browser-runs.js';
 export { DEFAULT_API_BASE, GregaleApiError, type ApiOptions, type Problem, type SandboxPortView, type SandboxView } from './api.js';

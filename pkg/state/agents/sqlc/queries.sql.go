@@ -7149,7 +7149,7 @@ func (q *Queries) CloseQueuedSandboxSessionsOfEndedRuns(ctx context.Context, db 
 
 const closeQueuedSessionsOfEndedOneCallRuns = `-- name: CloseQueuedSessionsOfEndedOneCallRuns :execrows
 UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
-  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+  outcome_message = 'the run that opened this session ended', closed_at = now(), updated_at = now()
  WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
    WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'))
 `
@@ -29702,7 +29702,7 @@ func (q *Queries) RequestSandboxSnapshotDelete(ctx context.Context, db DBTX, arg
 
 const requestSessionsCloseOfEndedOneCallRuns = `-- name: RequestSessionsCloseOfEndedOneCallRuns :many
 UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
-  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+  close_reason_message = 'the run that opened this session ended', updated_at = now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
  AND (cardinality($1::text[]) = 0 OR sb.id = ANY($1::text[]::uuid[]))
  AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r

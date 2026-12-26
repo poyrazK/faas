@@ -7733,9 +7733,9 @@ Delete a profile; refused while a live session holds it
 
 #### sandbox desktop run
 
-Give a desktop session a goal for a model and print its answer
+Give a model a goal on a desktop and print its answer
 
-`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] <sandbox-id>`
+`gregale sandbox desktop run [--goal <TEXT>] [--integration <ID>] [--model <MODEL>] [--schema <JSON>] [--max-steps <N>] [--no-wait] [--resolution <WxH>] [--profile <NAME>] [--profile-mode <MODE>] [--network <MODE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>] [--type-credential-value <NAME=ENV@SITES[:totp]>] [--record] [--lifetime <DURATION>] [--label <K=V>] [<sandbox-id>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -7745,12 +7745,24 @@ Give a desktop session a goal for a model and print its answer
 | `--schema <JSON>` | the answer&#39;s JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer) |  |
 | `--max-steps <N>` | the model turns the run may take, 1-100 (default 40) |  |
 | `--no-wait` | print the queued run and return |  |
+| `--resolution <WxH>` | the new desktop&#39;s screen (default 1024x768) |  |
+| `--profile <NAME>` | start the new desktop from this saved desktop profile |  |
+| `--profile-mode <MODE>` | read_write (default) or read_only |  |
+| `--network <MODE>` | the new desktop&#39;s network: web (default) or none |  |
+| `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a login the run may type and never sees, from a secret group (repeatable) |  |
+| `--type-credential-value <NAME=ENV@SITES[:totp]>` | the same, from the local variable ENV (repeatable) |  |
+| `--record` | record the new desktop |  |
+| `--lifetime <DURATION>` | end the run and its desktop after this long (default: the plan&#39;s longest) |  |
+| `--label <K=V>` | label for the new desktop (repeatable) |  |
 
 Examples:
 
 ```sh
+gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Open example.com and tell me the page's heading"
 gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal "Export last month's leads as CSV to ~/Downloads"
 ```
+
+Without a sandbox ID the run opens a desktop of its own and closes it when it ends. The flags that shape that desktop go only with such a run.
 
 The model is called through one of the account&#39;s Anthropic or OpenAI AI gateway integrations; the provider bills that integration&#39;s account, and its budgets and guardrails apply.
 

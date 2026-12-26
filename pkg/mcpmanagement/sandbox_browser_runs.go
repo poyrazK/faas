@@ -79,12 +79,9 @@ func browserRunRequest(a browserRunStartArgs) (api.SandboxBrowserRunRequest, err
 	if a.BrowserProfile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: a.BrowserProfile, Mode: a.BrowserProfileMode}
 	}
-	for _, c := range a.Credentials {
-		if c.Group == "" || c.Key == "" {
-			return req, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
-		}
-		req.Credentials = append(req.Credentials, api.SandboxCredential{Use: api.SandboxCredentialUseType, Name: c.Name, TOTP: c.TOTP,
-			Hosts: c.Hosts, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+	var err error
+	if req.Credentials, err = runCredentials(a.Credentials); err != nil {
+		return req, err
 	}
 	if problem := api.ValidateSandboxBrowserRunRequest(&req.SandboxDesktopRunRequest); problem != "" {
 		return req, invalid("invalid_argument", problem)
@@ -93,4 +90,17 @@ func browserRunRequest(a browserRunStartArgs) (api.SandboxBrowserRunRequest, err
 		return req, invalid("invalid_argument", problem)
 	}
 	return req, nil
+}
+
+// runCredentials are the typed credentials of a run that opens its session.
+func runCredentials(args []browserRunCredentialArgs) ([]api.SandboxCredential, error) {
+	var out []api.SandboxCredential
+	for _, c := range args {
+		if c.Group == "" || c.Key == "" {
+			return nil, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
+		}
+		out = append(out, api.SandboxCredential{Use: api.SandboxCredentialUseType, Name: c.Name, TOTP: c.TOTP,
+			Hosts: c.Hosts, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+	}
+	return out, nil
 }

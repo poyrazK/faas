@@ -286,7 +286,7 @@ func (s *Store) CloseSessionsOfEndedOneCallRuns(ctx context.Context, sessionIDs 
 func (s *Store) requestOneCallCloses(ctx context.Context, sessionIDs []string) (int, error) {
 	ids, err := s.q.RequestSessionsCloseOfEndedOneCallRuns(ctx, s.pool, sessionIDs)
 	if err != nil {
-		return 0, fmt.Errorf("ask sessions of ended browser runs to close: %w", err)
+		return 0, fmt.Errorf("ask sessions of ended one-call runs to close: %w", err)
 	}
 	for _, id := range ids {
 		s.nudgeSandboxSession(ctx, id)

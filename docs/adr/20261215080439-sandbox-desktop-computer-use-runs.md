@@ -507,3 +507,32 @@ the chain, so that turn ran as three actions instead of one.
 2. **A request can open a turn.** A turn whose only call is `request_help`
    parks with an empty result list. It was stored as JSON `null`, which the
    column refuses, so the run never reached `waiting_for_person`.
+
+## Amendment 7 (2026-12-27): a run that opens its own desktop
+
+`POST /v1/desktop-runs` takes a goal and what shapes a desktop, and answers
+the queued run. It is ADR-20261223230500 §6 for desktops.
+
+1. **One transaction.** The session is admitted as `POST /v1/sandboxes` with
+   preset `desktop` admits it, with the same plan checks, and its run is
+   queued with it: past `SandboxDesktopRunsActiveMax` neither exists. The run
+   waits for the session to be ready.
+2. **The session ends with the run**, whether it succeeds, fails or is
+   cancelled: agentd closes it with outcome `run_ended`. It lives as long as
+   the plan allows unless `lifetime_s` says less, and otherwise closes when
+   idle as `gregale_desktop`'s does.
+3. **The live views stay exposed.** A browser session's live view is served
+   without a preview port; a desktop's is ports 6080 and 6081, and a run that
+   asks for help needs a person to open one. They are private, as on every
+   desktop.
+4. **Session fields.** `resolution`, `desktop_profile`, `network` (`web` by
+   default, or `none`), `locale`, `timezone`, `ram_mb`, `record`,
+   `lifetime_s`, `labels` and typed `credentials`. Brokered credentials are
+   refused, as a run cannot use one. So are the browser run's `view`,
+   `confirm`, `recipe`, `inputs` and `skip_answer`.
+5. **Switches and plans.** The `desktop-runs` capability and
+   `FAAS_SANDBOX_DESKTOP_RUNS` govern both ways to start a run. Reading and
+   cancelling use the session's run routes.
+6. **Clients.** `gregale sandbox desktop run` without a sandbox ID,
+   `gregale_start_sandbox_desktop_run` without `sandbox_id`, and
+   `client.desktopRuns` in the agents SDK.

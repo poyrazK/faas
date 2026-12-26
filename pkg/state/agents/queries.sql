@@ -6917,7 +6917,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id;
 -- ADR-20261223230500 §6: a session a one-call run opened ends with the run.
 -- A queued one has no VM, so it closes here.
 UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
-  outcome_message = 'the browser run that opened this session ended', closed_at = now(), updated_at = now()
+  outcome_message = 'the run that opened this session ended', closed_at = now(), updated_at = now()
  WHERE sb.state = 'queued' AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
    WHERE r.session_id = sb.id AND r.closes_session AND r.state IN ('succeeded', 'failed', 'cancelled'));
 
@@ -6926,7 +6926,7 @@ UPDATE sandbox_sessions sb SET state = 'closed', outcome_code = 'run_ended',
 -- session_ids narrows the pass to the sessions a replica holds; empty is
 -- every live session.
 UPDATE sandbox_sessions sb SET close_requested_at = now(), close_reason_code = 'run_ended',
-  close_reason_message = 'the browser run that opened this session ended', updated_at = now()
+  close_reason_message = 'the run that opened this session ended', updated_at = now()
  WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting', 'ready', 'frozen')
  AND (cardinality(sqlc.arg(session_ids)::text[]) = 0 OR sb.id = ANY(sqlc.arg(session_ids)::text[]::uuid[]))
  AND EXISTS (SELECT 1 FROM sandbox_desktop_runs r
