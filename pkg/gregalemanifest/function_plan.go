@@ -198,7 +198,7 @@ func (m *Manifest) FunctionRealtimeTriggers(p FunctionPlan) *Manifest {
 }
 
 // AppSettingsUpdate is the app PATCH that brings an app to the function's
-// declared RAM, request timeout and concurrency. An omitted key leaves the
+// declared RAM, request timeout, concurrency and image. An omitted key leaves the
 // app's setting alone (ADR-1342).
 func (fn FunctionSpec) AppSettingsUpdate(app api.AppResponse) (api.UpdateAppRequest, bool) {
 	var update api.UpdateAppRequest
@@ -214,6 +214,9 @@ func (fn FunctionSpec) AppSettingsUpdate(app api.AppResponse) (api.UpdateAppRequ
 	if fn.Concurrency != 0 && max(app.FunctionConcurrency, 1) != fn.Concurrency {
 		concurrency := fn.Concurrency
 		update.FunctionConcurrency, changed = &concurrency, true
+	}
+	if fn.Image != nil && !fn.Image.Equal(app.FunctionImage) {
+		update.FunctionImage, changed = fn.Image, true
 	}
 	return update, changed
 }

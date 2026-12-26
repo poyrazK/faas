@@ -2027,6 +2027,9 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
+	if err := functionImageRailpackConfig(config, m); err != nil {
+		return nil, err
+	}
 	if err := devWatchRailpackConfig(config, m); err != nil {
 		return nil, err
 	}
@@ -2674,6 +2677,7 @@ func writeBuildDone(m api.BuildManifest, runErr error, logTail string, timings *
 		done.PublicBuildURLsSHA256 = api.PublicBuildURLsSHA256(m.PublicBuildURLs)
 		done.DockerfileBuildSHA256 = dockerfileBuildAcknowledgement(m)
 		done.GoCommand = goCommandAcknowledgement(m)
+		done.FunctionImageSHA256 = m.FunctionImage.SHA256()
 		done.BuildDependencyDigest = m.BuildDependencyDigest
 		done.DependencyCacheUnchanged = m.DependencyCache && dependencyCacheKept(m.OutDir)
 		done.DependencyCacheDeferred = deferCacheExport(m) && !done.DependencyCacheUnchanged

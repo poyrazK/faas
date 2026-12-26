@@ -413,6 +413,9 @@ POST /v1/sandboxes
 
 ## Build a template
 
+To write the image in your program instead, as with E2B's `Template()`, see
+[Write a sandbox image in code](sandbox-images-in-code.md).
+
 Run `gregale sandbox template publish` in a directory with an `e2b.Dockerfile` (or a `Dockerfile`) and, optionally, an `e2b.toml`:
 
 ```bash

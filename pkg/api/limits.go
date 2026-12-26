@@ -19322,6 +19322,16 @@ func FunctionExecutionLeaseDuration(plan Plan, foreground time.Duration) time.Du
 // per worker.
 const FunctionConcurrencyEnv = "FAAS_FUNCTION_CONCURRENCY"
 
+// A function's image in code (ADR-20261225170000): the system packages and
+// commands a function may add to its runtime's base, on every plan. The app
+// layer limit bounds what they add.
+const (
+	FunctionImageMaxPackages     = 64
+	FunctionImagePackageMaxBytes = 128
+	FunctionImageMaxCommands     = 32
+	FunctionImageCommandMaxBytes = 4096
+)
+
 // FunctionWorkflowEnv marks a workflow function's build
 // (ADR-20261113120824 amendment 1): its adapter answers every request that is
 // not a workflow call with a 404 problem.

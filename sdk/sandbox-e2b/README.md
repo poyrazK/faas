@@ -34,6 +34,7 @@ await sbx.kill();
 - `files.watchDir` streams changes inside /workspace once the watch is ready (ADR-20261212122259); `timeoutMs` defaults to 60 s, and 0 watches as long as the plan lets one command run.
 - Gregale only: `Sandbox.create({ browser: true, network: 'web', ramMb: 1024 })` boots with Chromium running; `await sandbox.browser()` answers `{ cdpUrl, headers }` for Playwright's `connectOverCDP`, and `browserAct`, `browserScreenshot`, `browserPdf`, `browserNetwork`, `browserConsole`, `browserHar`, `browserAnswerDialog`, `browserLoadStorageState`/`browserStorageState`, `browserExtract` and `setBrowserRequestRules` drive it through the actions API, as the Python shim's `browser_*` calls do.
 - `getMetrics({ start, end })` returns a running session's 5-second samples of the last hour (CPU, memory, disk at the guest's last answer); a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
+- `Template()` writes an image in code: `Sandbox.create(Template().fromPythonImage('3.13').aptInstall('ffmpeg'))` builds it the first time and reuses it after that. `Template.build(template, name)`, `list`, `exists` and `delete` manage templates. Building needs a key with `deploy:write`.
 - Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 
 Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

@@ -1001,6 +1001,7 @@ export type { FlagsConfig } from './FlagsConfig.js';
 export type { FlagsEnvironment } from './FlagsEnvironment.js';
 export type { FlagsKey } from './FlagsKey.js';
 export type { FlagsProjectSlug } from './FlagsProjectSlug.js';
+export type { FunctionImage } from './FunctionImage.js';
 export type { FunnelAlertHistoryEntry } from './FunnelAlertHistoryEntry.js';
 export type { FunnelAlertHistoryPage } from './FunnelAlertHistoryPage.js';
 export type { FunnelAlertReleaseTimeline } from './FunnelAlertReleaseTimeline.js';

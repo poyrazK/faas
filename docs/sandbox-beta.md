@@ -118,7 +118,8 @@ SDK) from their public registries.
 - **Docker** (`docker: true`, at least 1024 MB): Docker Engine with compose and
   buildx.
 - **Templates.** Build one from a Dockerfile with
-  `gregale sandbox template publish`, or start from your own OCI image.
+  `gregale sandbox template publish`, [write the image in
+  code](sandbox-images-in-code.md), or start from your own OCI image.
 - **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
   logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows

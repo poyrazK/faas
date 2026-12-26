@@ -38,6 +38,7 @@ from .sync import SyncResult, sync_workspace
 from .syncrun import RunSyncedResult, run_synced
 from .wsync import Selected as SyncSelected
 from .syncwatch import SyncWatch, watch_workspace
+from .template import Template, resolve_template
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -225,7 +226,7 @@ class Sandbox:
 
     def __init__(
         self,
-        template: Optional[str] = None,
+        template: Union[str, Template, None] = None,
         timeout: Optional[float] = None,
         metadata: Optional[Dict[str, str]] = None,
         envs: Optional[Dict[str, str]] = None,
@@ -281,8 +282,9 @@ class Sandbox:
         if _conn is not None:
             self._attach(_conn)
             return
+        connection = {"api_key": api_key, "api_base": api_base, "request_timeout": request_timeout, "transport": transport}
         body = _create_body(
-            template,
+            resolve_template(template, connection),
             image=image,
             allow=allow,
             deny=deny,
@@ -388,12 +390,13 @@ class Sandbox:
         self._code = CodeInterpreter(conn)
 
     @classmethod
-    def create(cls, template: Optional[str] = None, **opts: Any) -> "Sandbox":
+    def create(cls, template: Union[str, Template, None] = None, **opts: Any) -> "Sandbox":
         """Creates a session and waits until it runs.
 
         template is a preset (codex, opencode, claude-code), "base" for the
-        default preset, or the name of a template built with
-        `gregale sandbox template publish`. image (Gregale only) boots an OCI
+        default preset, the name of a template built with
+        `gregale sandbox template publish`, or a Template(), which is built
+        the first time its content is used and reused after that. image (Gregale only) boots an OCI
         image instead; its first pull can take minutes, so raise
         ready_timeout. allow and deny (Gregale only) are domain rules for the
         web network, in force from the start. timeout is the idle time in
@@ -407,7 +410,7 @@ class Sandbox:
     def create_many(
         cls,
         count: int,
-        template: Optional[str] = None,
+        template: Union[str, Template, None] = None,
         *,
         envs: Optional[Dict[str, str]] = None,
         ports: Optional[List[int]] = None,
@@ -431,7 +434,8 @@ class Sandbox:
         storage_state = opts.pop("storage_state", None)
         if storage_state is not None and not opts.get("browser"):
             raise InvalidArgumentException("storage_state needs browser=True")
-        body = {**_create_body(template, **opts), "count": count}
+        connection = {"api_key": api_key, "api_base": api_base, "request_timeout": request_timeout, "transport": transport}
+        body = {**_create_body(resolve_template(template, connection), **opts), "count": count}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)

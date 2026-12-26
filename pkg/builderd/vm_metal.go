@@ -239,6 +239,7 @@ func buildManifestForRequest(req VMRequest, timeoutSec int) (api.BuildManifest, 
 		PublicBuildURLs:       req.PublicBuildURLs,
 		DockerfileBuild:       req.DockerfileBuild.Clone(),
 		GoCommand:             req.GoCommand,
+		FunctionImage:         req.FunctionImage,
 		BuildDependencyDigest: req.BuildDependencyDigest,
 		SchemaVersion:         1,
 		BuildID:               req.BuildID,
@@ -833,6 +834,7 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 		res.PublicBuildURLsSHA256 = done.PublicBuildURLsSHA256
 		res.DockerfileBuildSHA256 = done.DockerfileBuildSHA256
 		res.GoCommand = done.GoCommand
+		res.FunctionImageSHA256 = done.FunctionImageSHA256
 		res.BuildDependencyDigest = done.BuildDependencyDigest
 		res.LogTailBytes = int64(len(done.LogTail))
 		res.LogTail = done.LogTail

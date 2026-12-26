@@ -7,6 +7,7 @@
 import { Connection } from './connection.js';
 import { CommandExitError, InvalidArgumentError } from './errors.js';
 import { Sandbox, type SandboxOpts } from './sandbox.js';
+import { TemplateBuilder } from './template.js';
 
 /** The guest ports of the interactive and the view-only noVNC views. */
 export const DESKTOP_VIEW_PORT = 6080;
@@ -105,8 +106,9 @@ export class Desktop extends Sandbox {
 
   /** Creates a desktop session (Pro and Scale) and waits until it runs. */
   static override async create<S extends typeof Sandbox>(this: S, opts?: DesktopOpts): Promise<InstanceType<S>>;
-  static override async create<S extends typeof Sandbox>(this: S, template: string, opts?: DesktopOpts): Promise<InstanceType<S>>;
-  static override async create<S extends typeof Sandbox>(this: S, a?: string | DesktopOpts, b?: DesktopOpts): Promise<InstanceType<S>> {
+  static override async create<S extends typeof Sandbox>(this: S, template: string | TemplateBuilder, opts?: DesktopOpts): Promise<InstanceType<S>>;
+  static override async create<S extends typeof Sandbox>(this: S, a?: string | TemplateBuilder | DesktopOpts, b?: DesktopOpts): Promise<InstanceType<S>> {
+    if (a instanceof TemplateBuilder) throw new InvalidArgumentError('a desktop runs its own image; use Sandbox.create for a template');
     const opts: DesktopOpts = (typeof a === 'string' ? b : a) ?? {};
     const create = Sandbox.create as (this: S, opts: SandboxOpts) => Promise<InstanceType<S>>;
     return await create.call(this, { ...opts, template: 'desktop' });
