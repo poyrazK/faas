@@ -24383,7 +24383,7 @@ Deploy the agent afterwards.
 
 ### agent run
 
-approval · approve · deny
+approval · approve · deny · steps · rewind
 
 #### agent run approval
 
@@ -24444,6 +24444,50 @@ Examples:
 ```sh
 gregale agent run deny run_0123 apr_0456 --note "wrong repository"
 ```
+
+#### agent run steps
+
+List the steps a run can be taken back to
+
+`gregale agent run steps [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run steps run_0123
+```
+
+A step is a model call. The agent version must set checkpoints, and steps are kept for up to 7 days.
+
+TOOLS CALLED AFTER IT are calls through Gregale, before the next step; what the agent ran inside its own machine is not listed.
+
+#### agent run rewind
+
+Start a new run from a step of a finished one
+
+`gregale agent run rewind --step <N> --prompt <TEXT> [--wait] [--yes] [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--step <N>` | step to go back to | required |
+| `--prompt <TEXT>` | what the agent should do from there | required |
+| `--wait` | follow the new run and print its result |  |
+| `--yes` | do not ask |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run rewind run_0123 --step 5 --prompt "Keep the old API and add a new one"
+```
+
+The new run gets the files and the conversation from just before that model call was answered, and your prompt as the next message. The finished run does not change.
+
+Tool calls the run made after the step are not undone; they are listed first, and the command asks before it starts.
 
 ### agent input
 

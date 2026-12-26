@@ -1759,6 +1759,7 @@ export type { HostedAgentDecision } from './models/HostedAgentDecision.js';
 export type { HostedAgentOutcome } from './models/HostedAgentOutcome.js';
 export type { HostedAgentOutputs } from './models/HostedAgentOutputs.js';
 export type { HostedAgentRun } from './models/HostedAgentRun.js';
+export type { HostedAgentRunCheckpoints } from './models/HostedAgentRunCheckpoints.js';
 export type { HostedAgentRunEvent } from './models/HostedAgentRunEvent.js';
 export type { HostedAgentRunEventContent } from './models/HostedAgentRunEventContent.js';
 export type { HostedAgentRunEventList } from './models/HostedAgentRunEventList.js';

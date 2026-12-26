@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -96,6 +97,9 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if timeout == 0 || timeout > timeoutMax {
 		return agentstore.VersionSpec{}, api.ErrAgentLimit(plan, "AgentRunTimeoutMaxSec", timeoutMax, max(timeout, 1))
 	}
+	if prob := validCheckpoints(in, harness); prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
 	integrations, prob := validIntegrations(in.Integrations, harness.Models)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -122,7 +126,23 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, ResultSchema: schema}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, Checkpoints: in.Checkpoints, ResultSchema: schema}, nil
+}
+
+// validCheckpoints refuses checkpoints for a version whose runs would take
+// none: only a preset's own command has a session to go back to.
+func validCheckpoints(in api.AgentVersionSpec, harness agentstore.Harness) *api.Problem {
+	if !in.Checkpoints {
+		return nil
+	}
+	if !in.KeepWorkspace {
+		return api.ErrValidation("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(harness.Preset)
+	if !ok || !slices.Equal(harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return api.ErrValidation("checkpoints needs a preset harness with its own command; omit harness.run")
+	}
+	return nil
 }
 
 // validDeliveries allows each known destination once. Every destination but a
@@ -275,11 +295,14 @@ var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
 	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
 		InputUntrusted: in.InputUntrusted}
+	if in.FromStep != nil && (in.ContinueFrom == "" || *in.FromStep < 0) {
+		return a, api.ErrValidation("from_step is a step of the run in continue_from, from 0")
+	}
 	if in.ContinueFrom != "" {
 		if prob := validContinuation(in); prob != nil {
 			return a, prob
 		}
-		a.ContinueFrom = strings.ToLower(in.ContinueFrom)
+		a.ContinueFrom, a.FromStep = strings.ToLower(in.ContinueFrom), in.FromStep
 	}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")

@@ -115,7 +115,7 @@ func NewRelayServer(handler http.Handler, verifier RelayIdentityVerifier, readHe
 			for _, name := range relayIdentityHeaders {
 				r.Header.Del(name)
 			}
-			handler.ServeHTTP(w, r)
+			handler.ServeHTTP(w, takeAgentRunStep(r))
 		}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,

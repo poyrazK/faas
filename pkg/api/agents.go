@@ -50,6 +50,12 @@ const (
 	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
 	// workspaces on this platform yet.
 	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentRunCheckpointUnavailable: the run in continue_from has no
+	// checkpoint of from_step, or it expired.
+	CodeAgentRunCheckpointUnavailable = "agent_run_checkpoint_unavailable"
+	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
+	// back to a step on this platform yet.
+	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -221,6 +227,11 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// Checkpoints also keeps the files and the session as they were before
+	// each model call, so a new run can go back to one of them with from_step
+	// (ADR-20261224211500). It needs KeepWorkspace and a preset harness with
+	// its own command. Off by default.
+	Checkpoints bool `json:"checkpoints,omitempty"`
 	// ResultSchema is a JSON Schema (Draft 2020-12) that result.json must
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
@@ -584,6 +595,10 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// FromStep goes back to a step of that run instead of its end: the new
+	// run starts from the files and the conversation as they were just before
+	// that model call was answered (ADR-20261224211500).
+	FromStep *int `json:"from_step,omitempty"`
 	// AIBudgetMillicents caps this run's model spend in place of its
 	// version's cap, for example to continue a run that reached it.
 	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
@@ -598,6 +613,16 @@ type AgentRunWorkspace struct {
 	// Session: the harness's conversation was kept too, so a follow-up run
 	// resumes it. Otherwise a follow-up starts a new one on the same files.
 	Session   bool       `json:"session,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// AgentRunCheckpoints are the steps a run can be taken back to with
+// from_step (ADR-20261224211500). A step is a model call, numbered from 1; 0
+// is the run's start. Stopped says why a run took no more before it ended:
+// max_steps, too_large, timeout or failed.
+type AgentRunCheckpoints struct {
+	Steps     []int      `json:"steps"`
+	Stopped   string     `json:"stopped,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -681,6 +706,15 @@ type AgentRun struct {
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`
 	Workspace     *AgentRunWorkspace `json:"workspace,omitempty"`
+	// ContinuedFromStep is the step of ContinuedFrom this run went back to.
+	// ToolCallsAfterStep counts the tool calls that run finished after the
+	// step, which going back did not undo; it is absent when its timeline
+	// cannot tell.
+	ContinuedFromStep  *int   `json:"continued_from_step,omitempty"`
+	ToolCallsAfterStep *int64 `json:"tool_calls_after_step,omitempty"`
+	// Checkpoints are the steps this run can be taken back to; only reading
+	// one run sets them.
+	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
 }

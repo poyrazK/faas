@@ -7,6 +7,7 @@
 package agentd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,10 @@ type Config struct {
 	// (ADR-20261027090010 amendment 2). It stays off until every node's
 	// schedd, vmmd and guest know the request field.
 	PartialOutputs bool
+	// Checkpoints takes a run's checkpoints when its version asks for them
+	// (ADR-20261224211500). It needs kept workspaces, and stays off until
+	// every node's schedd, vmmd and guest know the request field.
+	Checkpoints bool
 	// RunResults lets a preset's agent fix a result its schema refuses, and
 	// collects a checkout's changes for a pull request (ADR-20261224190100).
 	// It stays off for the same reason.
@@ -454,6 +459,8 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// checkpoints stores the run's checkpoints; only receive uses it.
+	checkpoints checkpointSaver
 	// reply is the standard output of a conversation's turn; only receive
 	// uses it.
 	reply tailBuffer
@@ -489,6 +496,16 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
 			a.addPullRequest(ctx, claim, &req)
 			return nil
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
+	if claim.Continue != nil && claim.Continue.Rewind != nil {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			from, err := a.rewindImage(ctx, claim)
+			claim.Continue = &from
+			return err
 		}); err != nil {
 			a.checkoutFailed(ctx, claim, err)
 			return
@@ -544,6 +561,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	}
 	r := &run{a: a, claim: claim, stream: stream, stopRun: stop, aiBudget: aiBudget(claim), ramMB: machine.RAMMB, opened: opened,
 		runCtx: runCtx}
+	r.checkpoints.run = r
 	var deadlineSec int32
 	if a.cfg.ApprovalDeadlineCredit && a.creditStore() != nil {
 		if r.creditMaxSec, req.TimeoutSec = deadlineCredit(claim); r.creditMaxSec > 0 {
@@ -746,6 +764,7 @@ func (r *run) keepLease(ctx context.Context) {
 
 func (r *run) receive(ctx context.Context) {
 	defer r.dropWorkspaceSpool()
+	defer r.checkpoints.drop()
 	for {
 		event, err := r.stream.Recv()
 		if err != nil {
@@ -765,6 +784,8 @@ func (r *run) receive(ctx context.Context) {
 			}
 		case event.GetOutput().GetStream() == agentrunproto.StreamWorkspace:
 			r.spoolWorkspace(event.GetOutput().GetChunk())
+		case event.GetOutput().GetStream() == agentrunproto.StreamCheckpoint || event.GetOutput().GetStream() == agentrunproto.StreamCheckpointData:
+			r.checkpoints.receive(ctx, event.GetOutput().GetStream(), event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
 			r.noteReply(event.GetOutput().GetStream(), event.GetOutput().GetChunk())
@@ -841,7 +862,10 @@ func (r *run) result(ctx context.Context, body []byte) {
 		f.Signal = &signal
 	}
 	f.Reply = savedReply(result.Result, r.reply.buf, r.reply.dropped)
-	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
+	stopped := r.checkpoints.finish(workspaceStoreTimeout)
+	if f.Workspace = r.keepWorkspace(ctx, result.Workspace); f.Workspace != nil {
+		f.Workspace.CheckpointsStopped = cmp.Or(stopped, result.CheckpointsStopped)
+	}
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil && result.Status != agentrunproto.StatusSucceeded {
@@ -883,6 +907,7 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 	code := status.Code(err)
 	switch {
 	case cancelled && (code == codes.Aborted || !running):
+		r.checkpoints.finish(workspaceStoreTimeout)
 		r.finish(ctx, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled", LogTail: r.tail.String()})
 	case running:
 		// The seller sees a generic outcome; schedd's cause, which can name a
@@ -891,6 +916,7 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 		if r.restart(ctx) {
 			return
 		}
+		r.checkpoints.finish(workspaceStoreTimeout) // those that arrived can still be gone back to
 		r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: agentstore.LostTransport,
 			OutcomeMessage: "the run's stream ended before its result", LogTail: r.tail.String(), LogTruncated: r.tail.dropped})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:

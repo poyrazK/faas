@@ -42,6 +42,9 @@ type Preset struct {
 	// hold that session (ADR-20261223080000). Both or neither.
 	Continue     []string `json:"continue,omitempty"`
 	SessionPaths []string `json:"session_paths,omitempty"`
+	// SessionResultKey is set for a harness that writes its session after it
+	// has sent the next model call; see agentrunproto.Checkpoints.
+	SessionResultKey string `json:"session_result_key,omitempty"`
 	// Models maps a model provider to the base-URL variable the harness
 	// reads; the run's environment points it at the relay.
 	Models map[string]string `json:"models"`

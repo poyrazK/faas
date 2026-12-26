@@ -393,6 +393,17 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	}
 }
 
+// adr: 20261224211500 — a turn takes no checkpoints, or a removed
+// conversation would leave its files behind.
+func TestConversationTurnsTakeNoCheckpoints(t *testing.T) {
+	c := openConversations(t)
+	c.exec(`UPDATE agent_versions SET keep_workspace=true, checkpoints=true`)
+	c.start("hello")
+	if claim := c.claim(); !claim.KeepWorkspace || claim.Checkpoints || claim.ConversationID == "" {
+		t.Fatalf("claim keeps %v, checkpoints %v, conversation %q", claim.KeepWorkspace, claim.Checkpoints, claim.ConversationID)
+	}
+}
+
 func TestConversationTokens(t *testing.T) {
 	c := openConversations(t)
 	conv, other := c.start(""), c.start("")

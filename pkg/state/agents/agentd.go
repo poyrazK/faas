@@ -79,6 +79,7 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
+	Checkpoints   bool
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	Continue       *Continuation
@@ -601,6 +602,9 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
 	}
+	if err := s.q.ExpireAgentRunCheckpoints(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("expire the lost attempt's checkpoints: %w", err)
+	}
 	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
 		Attempt: attempt, Reason: reason}); err != nil {
 		return false, fmt.Errorf("record the restart: %w", err)
@@ -682,7 +686,7 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}

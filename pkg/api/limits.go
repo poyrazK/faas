@@ -14354,6 +14354,11 @@ var (
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
+	// AgentRunCheckpointsMaxBytes caps all of one run's checkpoints together,
+	// compressed (ADR-20261224211500); past it the run takes no more. They
+	// must fit one input drive. An account keeps those of its newest
+	// AgentRunWorkspacesKept runs.
+	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
 	// AgentConversationsPerAccount is how many conversations with hosted
 	// agents an account may have open (ADR-20261224213000), and
@@ -14647,6 +14652,18 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// AgentRunCheckpointsMax caps a run's checkpoints, one per model call,
+	// and AgentRunCheckpointFreezeMaxMillis how long one may stop the
+	// harness; past it the run takes no more (ADR-20261224211500).
+	// AgentRunCheckpointSessionMaxMillis is how long a model call waits for
+	// the harness to write its session; past it that call has none.
+	AgentRunCheckpointsMax             = 500
+	AgentRunCheckpointFreezeMaxMillis  = 2000
+	AgentRunCheckpointSessionMaxMillis = 1000
+	// AgentRunCheckpointOverlapMaxMillis is how long a model call waits for
+	// the one before it to end; past it they overlap, and it gets no
+	// checkpoint.
+	AgentRunCheckpointOverlapMaxMillis = 100
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running

@@ -14,6 +14,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // The input drive (ADR-20261027090010 §3) is a raw, read-only block device: one
@@ -52,12 +54,18 @@ type Checkout struct {
 	Bytes             int64  `json:"bytes"`
 	MaxExtractedBytes int64  `json:"max_extracted_bytes"`
 	MaxEntries        int    `json:"max_entries"`
+	// Layers is how many workspace archives follow one another, each applied
+	// over the ones before (ADR-20261224211500). Zero: one.
+	Layers int `json:"layers,omitempty"`
 }
 
 // Validate checks the request's checkout before anything reads the drive.
 func (c Checkout) Validate() error {
 	if raw, err := hex.DecodeString(c.SHA256); err != nil || len(raw) != sha256.Size || c.SHA256 != strings.ToLower(c.SHA256) {
 		return fmt.Errorf("%w: checkout sha256 is not a lowercase hex digest", ErrInvalidRequest)
+	}
+	if c.Layers < 0 || c.Layers > api.AgentRunCheckpointsMax+1 {
+		return fmt.Errorf("%w: too many workspace archives", ErrInvalidRequest)
 	}
 	if c.Bytes < 1 || c.MaxExtractedBytes < 1 || c.MaxEntries < 1 {
 		return fmt.Errorf("%w: checkout sizes must be positive", ErrInvalidRequest)

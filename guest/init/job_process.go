@@ -24,6 +24,9 @@ type jobProcess struct {
 	Env        []string
 	Dir        string
 	Credential *syscall.Credential
+	// Cgroup is the directory of the cgroup the process starts in; empty:
+	// guest-init's own.
+	Cgroup string
 }
 
 // guestJobProcess is the process of an ordinary job: its command with the

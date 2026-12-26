@@ -1,0 +1,276 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/api"
+	"golang.org/x/sys/unix"
+)
+
+// agentCheckpointSpool holds archives until they are sent. It is on the
+// run's disk, not in memory, and closed to the harness.
+const agentCheckpointSpool = "/.gregale-checkpoints"
+
+// agentCheckpoints takes a run's checkpoints (ADR-20261224211500): one
+// before the harness starts, then what changed before each model call.
+type agentCheckpoints struct {
+	log   *slog.Logger
+	asked agentrunproto.Checkpoints
+	keep  agentrunproto.KeepWorkspace
+	dirs  agentrunproto.WorkspaceDirs
+	send  func(context.Context, agentrunproto.Checkpoint, io.Reader) error
+	spool string
+	// freeze stops the harness until thaw is called.
+	freeze func(deadline time.Time) (thaw func(), err error)
+	// session follows a harness that writes its session late; nil: it does
+	// not.
+	session *sessionResults
+
+	mu      sync.Mutex
+	state   *agentrunproto.WorkspaceState
+	step    int // model calls so far
+	open    int // model calls waiting for their answer
+	taken   int
+	used    int64
+	stopped string // why no further checkpoint is taken
+
+	ready chan spooledCheckpoint
+	sent  chan struct{}
+	stop  context.CancelFunc
+}
+
+type spooledCheckpoint struct {
+	agentrunproto.Checkpoint
+	file *os.File
+}
+
+// startAgentCheckpoints takes the first checkpoint, which the harness must
+// not have started for. A failure costs the run its checkpoints only.
+func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunproto.Request, dirs agentrunproto.WorkspaceDirs, spool string,
+	freeze func(time.Time) (func(), error)) *agentCheckpoints {
+	ctx, stop := context.WithCancel(ctx)
+	c := &agentCheckpoints{log: log, asked: *req.Checkpoints, keep: *req.KeepWorkspace, dirs: dirs, send: req.SendCheckpoint, spool: spool, freeze: freeze,
+		ready: make(chan spooledCheckpoint, req.Checkpoints.MaxSteps+1), sent: make(chan struct{}), stop: stop}
+	if key := req.Checkpoints.SessionResultKey; key != "" {
+		c.session = newSessionResults(key, dirs.Home, req.KeepWorkspace.HomePaths)
+	}
+	go c.sendAll(ctx)
+	if err := os.Mkdir(spool, 0o700); err != nil {
+		c.halt(0, err)
+		return c
+	}
+	if err := c.archive(0, time.Now().Add(api.AgentRunWorkspaceSaveSec*time.Second)); err != nil {
+		c.halt(0, err)
+	}
+	return c
+}
+
+// beforeModelCall takes the checkpoint of a model call that is about to
+// leave, and returns what to call once it is over. A call made while another
+// one stays open gets none: the harness is then in the middle of a step. Nor
+// does one whose results the harness does not write in time.
+func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.step++
+	r.Header.Set(api.AgentRunStepHeader, strconv.Itoa(c.step)) // the timeline names the step
+	if c.stopped == "" && c.session != nil {
+		c.session.expect(r)
+	}
+	if c.stopped == "" && c.alone(c.step, api.AgentRunCheckpointOverlapMaxMillis*time.Millisecond) {
+		begun := time.Now()
+		if c.session != nil && !c.session.wait(api.AgentRunCheckpointSessionMaxMillis*time.Millisecond) {
+			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", c.step)
+		} else if err := c.take(c.step, time.Since(begun)); err != nil {
+			c.halt(c.step, err)
+		}
+	}
+	c.open++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.open--
+	}
+}
+
+// alone waits, with c.mu released, for the calls before step to end, and
+// reports whether they did. A harness has the end of an answer, and may make
+// its next call, a moment before the relay is done with the last one.
+func (c *agentCheckpoints) alone(step int, limit time.Duration) bool {
+	for deadline := time.Now().Add(limit); c.open > 0 && c.step == step && time.Now().Before(deadline); {
+		c.mu.Unlock()
+		time.Sleep(time.Millisecond)
+		c.mu.Lock()
+	}
+	return c.open == 0 && c.step == step && c.stopped == ""
+}
+
+var errCheckpointsMaxSteps = errors.New("the run has as many checkpoints as it may keep")
+
+func (c *agentCheckpoints) take(step int, waited time.Duration) error {
+	if c.taken > c.asked.MaxSteps { // the first is not a step
+		return errCheckpointsMaxSteps
+	}
+	begun := time.Now()
+	deadline := begun.Add(api.AgentRunCheckpointFreezeMaxMillis * time.Millisecond)
+	thaw, err := c.freeze(deadline)
+	if err != nil {
+		return err
+	}
+	frozen := time.Now()
+	err = c.archive(step, deadline)
+	thaw()
+	c.log.Info("agent run: checkpoint", "step", step, "session_wait_us", waited.Microseconds(), "freeze_us", frozen.Sub(begun).Microseconds(), "copy_us", time.Since(frozen).Microseconds(),
+		"bytes_so_far", c.used, "err", err)
+	return err
+}
+
+// archive spools the changes since the last checkpoint and queues them.
+func (c *agentCheckpoints) archive(step int, deadline time.Time) error {
+	//nolint:forbidigo // guest-init's own spool on the run's disk.
+	f, err := os.CreateTemp(c.spool, "step-")
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	out := &checkpointWriter{w: io.MultiWriter(f, hash), left: c.asked.MaxBytes - c.used}
+	state, err := agentrunproto.WriteWorkspaceChanges(out, c.dirs, c.keep, agentWorkspaceSkip, c.state, deadline)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		dropSpooled(f)
+		return err
+	}
+	c.state = state
+	c.taken++
+	c.used += out.n
+	c.ready <- spooledCheckpoint{file: f, Checkpoint: agentrunproto.Checkpoint{Step: step, SHA256: hex.EncodeToString(hash.Sum(nil)),
+		Bytes: out.n, Session: state.Session()}} // never blocks: the buffer holds every checkpoint
+	return nil
+}
+
+func (c *agentCheckpoints) halt(step int, err error) {
+	switch {
+	case errors.Is(err, errCheckpointsMaxSteps):
+		c.stopped = agentrunproto.CheckpointsMaxSteps
+	case errors.Is(err, agentrunproto.ErrWorkspaceTooLarge):
+		c.stopped = agentrunproto.CheckpointsTooLarge
+	case errors.Is(err, agentrunproto.ErrWorkspaceTimeout):
+		c.stopped = agentrunproto.CheckpointsTimeout
+	default:
+		c.stopped = agentrunproto.CheckpointsFailed
+	}
+	c.log.Warn("agent run: no further checkpoints", "step", step, "reason", c.stopped, "err", err)
+}
+
+func (c *agentCheckpoints) sendAll(ctx context.Context) {
+	defer close(c.sent)
+	for cp := range c.ready {
+		if ctx.Err() == nil {
+			if err := c.send(ctx, cp.Checkpoint, cp.file); err != nil {
+				c.log.Warn("agent run: send checkpoint", "step", cp.Step, "err", err)
+				c.stop() // the next one would follow a cut archive
+			}
+		}
+		dropSpooled(cp.file)
+	}
+}
+
+func dropSpooled(f *os.File) {
+	_ = f.Close()
+	_ = os.Remove(f.Name())
+}
+
+// finish waits, for up to wait, until every checkpoint is sent, and returns
+// why the run stopped taking them. The harness must have exited.
+func (c *agentCheckpoints) finish(wait time.Duration) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	reason := c.stopped
+	c.stopped = agentrunproto.CheckpointsFailed // a call still open takes none
+	close(c.ready)
+	timer := time.AfterFunc(wait, c.stop)
+	defer timer.Stop()
+	<-c.sent
+	c.stop()
+	return reason
+}
+
+// checkpointWriter fails once more than left bytes were written.
+type checkpointWriter struct {
+	w       io.Writer
+	n, left int64
+}
+
+func (c *checkpointWriter) Write(p []byte) (int, error) {
+	if c.left -= int64(len(p)); c.left < 0 {
+		return 0, agentrunproto.ErrWorkspaceTooLarge
+	}
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// agentHarnessCgroup makes the cgroup the harness runs in, so all it starts
+// can be frozen together.
+func agentHarnessCgroup() (string, error) {
+	if err := ensureCgroup2(cgroupRoot); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cgroupRoot, "agent-harness")
+	//nolint:forbidigo // the guest's own cgroup2 mount
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("create harness cgroup: %w", err)
+	}
+	return dir, nil
+}
+
+// cgroupFreezer freezes the cgroup at dir.
+func cgroupFreezer(dir string) func(time.Time) (func(), error) {
+	return func(deadline time.Time) (func(), error) {
+		set := func(state string) error {
+			//nolint:forbidigo // the guest's own cgroup2 mount
+			return os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte(state), 0o644)
+		}
+		thaw := func() {
+			if err := set("0"); err != nil {
+				slog.Error("agent run: thaw the harness", "err", err)
+			}
+		}
+		if err := set("1"); err != nil {
+			return nil, fmt.Errorf("freeze the harness: %w", err)
+		}
+		for {
+			//nolint:forbidigo // the guest's own cgroup2 mount
+			events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+			if err == nil && bytes.Contains(events, []byte("frozen 1")) {
+				return thaw, nil
+			}
+			if err == nil && !time.Now().Before(deadline) {
+				err = agentrunproto.ErrWorkspaceTimeout
+			}
+			if err != nil {
+				thaw()
+				return nil, fmt.Errorf("freeze the harness: %w", err)
+			}
+			_ = unix.Nanosleep(&unix.Timespec{Nsec: 200_000}, nil)
+		}
+	}
+}

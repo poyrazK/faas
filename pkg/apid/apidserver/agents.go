@@ -258,6 +258,8 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	// ADR-20261224211500: likewise their checkpoints, and going back to one.
+	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations
 	}

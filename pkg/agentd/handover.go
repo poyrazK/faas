@@ -94,6 +94,9 @@ type handoverState struct {
 	ConversationID string `json:"conversation_id,omitempty"`
 	Reply          []byte `json:"reply,omitempty"`
 	ReplyDropped   bool   `json:"reply_dropped,omitempty"`
+	// CheckpointsStopped is why no further checkpoint may be stored: one is
+	// missing (ADR-20261224211500).
+	CheckpointsStopped string `json:"checkpoints_stopped,omitempty"`
 }
 
 func (r *run) state() handoverState {
@@ -103,7 +106,8 @@ func (r *run) state() handoverState {
 		RecordContent: r.claim.RecordContent, KeepWorkspace: r.claim.KeepWorkspace, HasContext: r.claim.Context != nil,
 		ResultSchema: r.claim.ResultSchema, Log: r.tail.buf, LogDropped: r.tail.dropped, OutputBytes: r.output.bytes,
 		OutputText: r.output.text, OutputCut: r.output.cut, OutputNotedAt: r.output.notedAt, LateUsage: r.lateUsage,
-		ConversationID: r.claim.ConversationID, Reply: r.reply.buf, ReplyDropped: r.reply.dropped}
+		ConversationID: r.claim.ConversationID, Reply: r.reply.buf, ReplyDropped: r.reply.dropped,
+		CheckpointsStopped: r.checkpoints.reason()}
 }
 
 func (r *run) restore(s handoverState) {
@@ -119,6 +123,7 @@ func (r *run) restore(s handoverState) {
 	r.lateUsage = s.LateUsage
 	r.claim.ConversationID, r.claim.Attempt = s.ConversationID, s.Attempt
 	r.reply = tailBuffer{max: replyOutputBytes, buf: s.Reply, dropped: s.ReplyDropped}
+	r.checkpoints.stopped = s.CheckpointsStopped
 }
 
 // shutdown starts a run's hand-over because the replica stops. A run schedd
@@ -160,6 +165,7 @@ func (r *run) handOver(ctx context.Context) {
 }
 
 func (r *run) tryHandOver(ctx context.Context) error {
+	r.checkpoints.leave()
 	body, err := json.Marshal(r.state())
 	if err != nil {
 		return fmt.Errorf("encode state: %w", err)
@@ -227,6 +233,7 @@ func (a *Agentd) resume(ctx context.Context, handed agentstore.HandedRun) {
 	defer stop()
 	r := &run{a: a, claim: agentstore.Claim{RunID: handed.RunID, AccountID: handed.AccountID, LeaseToken: handed.LeaseToken},
 		stopRun: stop, runCtx: runCtx, running: true, proceeded: true}
+	r.checkpoints.run = r
 	r.startLease(runCtx)
 	if err := r.attach(ctx); err != nil {
 		r.notAttached(ctx, err)
