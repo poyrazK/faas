@@ -5,6 +5,7 @@ package secretd_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type fakeStorageStore struct {
 	templates   map[[2]string]bool   // {app, node id}
 	pinned      map[[2]string]string // {rootfs, node id} to account
 	acctImages  map[[2]string]bool   // {app, node name}: prepares an image in app's account
+	sharedBuild map[[2]string]bool   // {shared image, node name}: is building it
 	records     []secretd.StorageGrantRecord
 	failRecord  bool
 }
@@ -64,6 +66,9 @@ func (f *fakeStorageStore) SandboxTemplateBootOwner(_ context.Context, key, node
 }
 func (f *fakeStorageStore) NodeRunsJob(_ context.Context, job, node, sandboxBootKey string) (bool, error) {
 	return f.jobs[[2]string{job, node}] || (sandboxBootKey != "" && f.pinned[[2]string{sandboxBootKey, node}] != ""), nil
+}
+func (f *fakeStorageStore) NodeBuildsSharedImage(_ context.Context, id, name string) (bool, error) {
+	return f.sharedBuild[[2]string{id, name}], nil
 }
 func (f *fakeStorageStore) RecordStorageGrant(_ context.Context, r secretd.StorageGrantRecord) error {
 	if f.failRecord {
@@ -244,6 +249,38 @@ func TestGrantStorageObjects_AuditAndOrder(t *testing.T) {
 	sig.signed = nil
 	if _, code := grant(f, get(mem)); code != codes.Unavailable || len(sig.signed) != 0 {
 		t.Fatalf("unrecordable grant: code %v, signed %d; want Unavailable and nothing signed", code, len(sig.signed))
+	}
+}
+
+// Every account may boot a shared image, so any node reads it, but only the
+// node building it creates it and nobody replaces it (ADR-20261225133000).
+func TestGrantStorageObjects_SharedImage(t *testing.T) {
+	key := "jobs/shared-" + jobJ + ".ext4"
+	sig := "sigs/" + key + ".sig"
+	build := func(st *fakeStorageStore) { st.sharedBuild = map[[2]string]bool{{jobJ, "peer-node"}: true} }
+	written := []secretd.StorageGrantRecord{{NodeID: "n-peer", Class: "platform", SubjectID: jobJ, Access: "write", Objects: 2}}
+	for name, tc := range map[string]struct {
+		caller string
+		objs   []*secretdpb.StorageObjectRequest
+		want   codes.Code
+		audit  []secretd.StorageGrantRecord
+	}{
+		"any node reads":            {"other-node", []*secretdpb.StorageObjectRequest{get(key), get(sig)}, codes.OK, nil},
+		"the builder creates":       {"peer-node", []*secretdpb.StorageObjectRequest{create(key), create(sig)}, codes.OK, written},
+		"another node cannot":       {"other-node", []*secretdpb.StorageObjectRequest{create(key)}, codes.PermissionDenied, nil},
+		"the builder can't replace": {"peer-node", []*secretdpb.StorageObjectRequest{{Key: key, Op: "replace", Etag: `"e"`}}, codes.PermissionDenied, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, st, _ := storageFixture(t)
+			build(st)
+			f.caller = tc.caller
+			if _, code := grant(f, tc.objs...); code != tc.want {
+				t.Fatalf("code = %v, want %v", code, tc.want)
+			}
+			if !slices.Equal(st.records, tc.audit) {
+				t.Fatalf("audit = %+v, want %+v", st.records, tc.audit)
+			}
+		})
 	}
 }
 

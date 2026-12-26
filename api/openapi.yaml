@@ -67110,11 +67110,12 @@ paths:
     post:
       tags: [queues]
       operationId: queueSend
-      summary: Enqueue a row on the per-app FIFO queue.
+      summary: Send a message to one of the app's queues.
       description: |
-        Cap-checked against the plan's MaxQueueDepth (Hobby 5, Pro 25,
-        Scale 100). The drain re-checks at dispatch tick. API keys require
-        `queues:send`, `deploy:write`, or `admin`.
+        Refused with 429 when the app's pending messages are at the plan's
+        limit (Hobby 10,000, Pro 100,000, Scale 1,000,000) or the account's
+        pending bytes are. API keys require `queues:send`, `deploy:write`,
+        or `admin`.
       x-faas-queue-leases: false
       parameters:
         - $ref: '#/components/parameters/Slug'
@@ -67132,8 +67133,15 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/send-batch:
     post:
@@ -67163,8 +67171,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/QueueSendBatchResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/PlanSourceBytes' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/postgres-changes:
     get:
@@ -67583,9 +67597,11 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings:
     description: Production queue bindings. Stage environment or scope queries are rejected before production access or idempotent replay. Stage definitions use the project environment workload queue-bindings endpoint.
@@ -67616,8 +67632,10 @@ paths:
                 items: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags: [queues]
       operationId: createQueueBinding
@@ -67638,9 +67656,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings/{id}:
     description: Production queue binding identity. Stage environment or scope queries are rejected; stage definitions use logical names in the project environment workload queue-bindings endpoint.
@@ -67659,8 +67680,10 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     patch:
       tags: [queues]
       operationId: updateQueueBinding
@@ -67678,9 +67701,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [queues]
       operationId: deleteQueueBinding
@@ -67689,8 +67715,11 @@ paths:
         '204': { description: Queue binding deleted. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queue-bindings/{id}/status:
     description: Production consumer status. Stage environment or scope queries are rejected before reading production counters.
@@ -67716,8 +67745,11 @@ paths:
               schema: { $ref: '#/components/schemas/QueueBindingStatusResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/receive:
     post:
@@ -67738,9 +67770,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/QueueReceiveResponse' }
         '204': { description: No row dispatched within the budget. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{id}/ack:
     post:
@@ -67754,9 +67791,13 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '204': { description: No body. The ack (or a re-ack) was accepted. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # ADR-1140 — pull leases for worker and job consumers.
   /v1/apps/{slug}/queues/{queue}/leases:
@@ -67791,9 +67832,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:ack:
     post:
@@ -67817,8 +67861,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:nack:
     post:
@@ -67847,8 +67895,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/{queue}/leases:extend:
     post:
@@ -67872,8 +67924,12 @@ paths:
               schema: { $ref: '#/components/schemas/QueueLeaseReceiptsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403': { $ref: '#/components/responses/PlanFeatureGated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # Issue #394 — queue introspection (read-only).
   /v1/apps/{slug}/queues/state:
@@ -67895,9 +67951,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueStateResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/peek:
     get:
@@ -67922,9 +67982,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueuePeekResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/dead_letter:
     get:
@@ -67949,9 +68013,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/QueueDeadLetterResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/apps/{slug}/queues/dead_letter/{id}/replay:
     post:
@@ -67985,9 +68053,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AsyncInvokeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   # Issue #1278 — unified app-scoped dead-letter ledger. The legacy
   # queue-specific and trigger-specific DLQ routes remain supported.
@@ -82255,7 +82327,7 @@ paths:
       tags: [flags]
       operationId: postAnalyticsEvents
       summary: Send analytics events with an ingest key.
-      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
       security:
         - analyticsIngestKey: []
       requestBody:
@@ -93952,10 +94024,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueSendResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -93993,10 +94072,16 @@ paths:
                 $ref: '#/components/schemas/QueueSendBatchResponse'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413':
           $ref: '#/components/responses/PlanSourceBytes'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94049,10 +94134,12 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     post:
       tags:
       - queues
@@ -94078,12 +94165,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Create a first-class queue binding. Owners, admins and developers can configure
         and operate queues. Requires current membership and the corresponding credential scope. Mutations require
         organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94124,10 +94214,12 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Get one queue binding. Owners, admins, developers and viewers can read metadata.
         Requires current membership and the corresponding credential scope. Mutations require organization billing
         adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94153,12 +94245,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Update one queue binding. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94174,10 +94269,13 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Delete one queue binding. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94224,10 +94322,13 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/orgs/{organization}/apps/{slug}/queues/receive:
     post:
       tags:
@@ -94254,12 +94355,17 @@ paths:
                 $ref: '#/components/schemas/QueueReceiveResponse'
         '204':
           description: 'Organization queues: Long-poll for the next dispatched row. No row dispatched within the budget.'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94282,12 +94388,16 @@ paths:
       responses:
         '204':
           description: 'Organization queues: Ack a queue row (idempotent). No body. The ack (or a re-ack) was accepted.'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Ack a queue row (idempotent). Owners, admins and developers can configure
         and operate queues. Requires current membership and the corresponding credential scope. Mutations require
         organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94346,12 +94456,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94388,10 +94501,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Complete leased messages. Owners, admins and developers can configure and
         operate queues. Requires current membership and the corresponding credential scope. Mutations require organization
         billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94440,10 +94557,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94479,10 +94600,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
         '403':
           $ref: '#/components/responses/PlanFeatureGated'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
       description: 'Organization queues: Extend the visibility timeout of leased messages. Owners, admins and developers
         can configure and operate queues. Requires current membership and the corresponding credential scope. Mutations
         require organization billing adoption. IDs, messages, retries and receipts survive creator erasure. '
@@ -94517,12 +94642,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueStateResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94557,12 +94686,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueuePeekResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94597,12 +94730,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QueueDeadLetterResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -94661,12 +94798,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AsyncInvokeResponse'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           $ref: '#/components/responses/NotFound'
+        '409': { $ref: '#/components/responses/Conflict' }
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     parameters:
     - name: organization
       in: path
@@ -118136,7 +118277,7 @@ components:
       properties:
         request_events: { type: boolean }
     IngestEvent:
-      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
+      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref. A browser key may leave both out when subject is set, for a visitor who has not signed up."
       type: object
       additionalProperties: false
       required: [name]
@@ -118231,12 +118372,12 @@ components:
     AnalyticsExportEvent:
       description: One exported analytics event (an NDJSON line).
       type: object
-      required: [id, name, at, customer_id, value, properties, flags, source]
+      required: [id, name, at, value, properties, flags, source]
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
         at: { type: string, format: date-time }
-        customer_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid, description: Absent on an anonymous visitor's event. }
         subject_hash: { type: string }
         value: { type: integer, format: int64 }
         properties: { type: object, additionalProperties: { type: string } }
@@ -124113,6 +124254,7 @@ components:
         default_region: { type: string }
         max_upload_bytes: { type: integer, format: int64 }
         max_buckets_per_app: { type: integer }
+        default_scope: { type: string, description: Environment of a bucket created without one. It is production for an app in a production release. }
         max_single_put_bytes: { type: integer, format: int64, description: Largest single PUT accepted by the configured upload profile. }
         max_part_bytes: { type: integer, format: int64, description: Largest multipart part accepted by the configured upload profile. }
         transfer_timeout_seconds: { type: integer, format: int64, description: Combined request staging and forwarding deadline in seconds. }
@@ -152616,6 +152758,10 @@ components:
           type: array
           description: Environment keys of the managed Postgres bindings that get their own production login on the same database. Data is not copied.
           items: { type: string }
+        bucket_bindings:
+          type: array
+          description: Variable prefixes of the bucket bindings that get their own production key on the same bucket. Objects are not copied.
+          items: { type: string }
         replaced_variables:
           type: array
           description: Names of the unused production variables the start replaces or removes.
@@ -159814,6 +159960,8 @@ components:
             - boot_failures
             - job_failures
             - cron_missed_runs
+            - agent_run_failures
+            - agent_missed_runs
             - cache_memory_used_pct
             - cache_evicted_keys
             - cache_resets
@@ -159849,6 +159997,10 @@ components:
           type: string
           format: uuid
           description: 'The cron a cron_missed_runs rule, or a failed_invocations rule with failure_source cron, watches; absent when it watches every cron of the app.'
+        agent_name:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{0,62}$'
+          description: 'The agent an agent_run_failures or agent_missed_runs rule watches; absent when it watches every agent the rule may see.'
         slo_id:
           type: string
           format: uuid
@@ -159935,7 +160087,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -159970,6 +160122,10 @@ components:
           type: string
           format: uuid
           description: 'cron_missed_runs rules and failed_invocations rules with failure_source cron only. Watch only this cron; omitted watches every cron of the app. The cron must belong to the app.'
+        agent_name:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{0,62}$'
+          description: 'agent_run_failures and agent_missed_runs rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
         slo_id:
           type: string
           format: uuid
@@ -160042,12 +160198,16 @@ components:
         cron_id:
           type: string
           description: 'Change the cron filter of a cron_missed_runs rule or a failed_invocations rule with failure_source cron (a cron id). Omission preserves it and an empty string clears it.'
+        agent_name:
+          type: string
+          maxLength: 63
+          description: 'Change the agent filter of an agent_run_failures or agent_missed_runs rule. Omission preserves it and an empty string clears it.'
         name: { type: string }
         enabled: { type: boolean }
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: { type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline] }
         threshold: { type: number, format: double }
         window_spec: { type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d'] }
@@ -170741,8 +170901,8 @@ components:
         environment: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$', description: "Original environment of the completed invocation in this queue feed." }
         queue_binding_id: { type: string, description: "Retained binding identity of the completed queue invocation; absent for legacy work." }
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
-        payload: { type: object, additionalProperties: true }
-        result: { type: object, additionalProperties: true }
+        payload: { description: "The message as sent; any JSON value, including null." }
+        result: { description: "What the handler returned; any JSON value, including null." }
         state: { type: string, description: "How the message settled: completed, failed or cancelled. A failed or cancelled message's result is its error." }
         trace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
         traceparent: { type: string, description: "W3C traceparent propagated from the producer." }
@@ -170762,7 +170922,7 @@ components:
       properties:
         id: { type: string }
         receipt: { type: string, description: "Opaque; acts only while this lease is current." }
-        payload: { type: object, additionalProperties: true }
+        payload: { description: "The leased message as sent; any JSON value, including null." }
         headers: { type: object, additionalProperties: { type: string } }
         attempt: { type: integer, minimum: 1 }
         enqueued_at: { type: string, format: date-time }

@@ -92,6 +92,15 @@ func (s *PgStore) CreateObjectS3ComputeBinding(ctx context.Context, req ObjectS3
 	if _, err := q.ObjectS3CredentialLockBucket(ctx, tx, sqlc.ObjectS3CredentialLockBucketParams{ID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)}); err != nil {
 		return ObjectS3Credential{}, mapErr(err)
 	}
+	if req.BucketScope != "" {
+		scope, err := q.ObjectBucketScope(ctx, tx, mustPgUUID(c.BucketID))
+		if err != nil {
+			return ObjectS3Credential{}, mapErr(err)
+		}
+		if scope != req.BucketScope {
+			return ObjectS3Credential{}, ErrConflict
+		}
+	}
 	if req.Borrowed {
 		if _, err := q.ObjectS3BindingLockBorrower(ctx, tx, sqlc.ObjectS3BindingLockBorrowerParams{AppID: mustPgUUID(c.ManagedAppID), AccountID: mustPgUUID(c.AccountID), BucketID: mustPgUUID(c.BucketID)}); err != nil {
 			return ObjectS3Credential{}, mapErr(err)
@@ -143,14 +152,24 @@ func insertObjectS3ComputeBindingTx(ctx context.Context, tx pgx.Tx, req ObjectS3
 		}
 	}
 	if invalidateRuntime {
-		if err := q.ObjectS3BindingStampRuntime(ctx, tx, mustPgUUID(c.ManagedAppID)); err != nil {
-			return ObjectS3Credential{}, mapErr(err)
-		}
-		if err := q.ObjectS3BindingStaleSnapshots(ctx, tx, mustPgUUID(c.ManagedAppID)); err != nil {
-			return ObjectS3Credential{}, mapErr(err)
+		if err := stampObjectS3BindingChange(ctx, tx, c.ManagedAppID, c.ManagedScope); err != nil {
+			return ObjectS3Credential{}, err
 		}
 	}
 	return objectS3CredentialFromSQL(row), nil
+}
+
+// stampObjectS3BindingChange makes the snapshots a binding's variables feed
+// stale: the app's, or only the scope's while nothing serves from it.
+func stampObjectS3BindingChange(ctx context.Context, tx pgx.Tx, appID, scope string) error {
+	if done, err := stampIdleScopeBindingChange(ctx, tx, appID, scope); done || err != nil {
+		return err
+	}
+	q := sqlc.New()
+	if err := q.ObjectS3BindingStampRuntime(ctx, tx, mustPgUUID(appID)); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(q.ObjectS3BindingStaleSnapshots(ctx, tx, mustPgUUID(appID)))
 }
 
 func (s *PgStore) ListObjectS3Credentials(ctx context.Context, accountID, bucketID string) ([]ObjectS3Credential, error) {
@@ -188,6 +207,17 @@ func (s *PgStore) RevokeObjectS3ComputeBinding(ctx context.Context, accountID, b
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	changed, err := revokeObjectS3ComputeBindingTx(ctx, tx, accountID, bucketID, bindingID)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, mapErr(err)
+	}
+	return changed, nil
+}
+
+func revokeObjectS3ComputeBindingTx(ctx context.Context, tx pgx.Tx, accountID, bucketID, bindingID string) (bool, error) {
 	q := sqlc.New()
 	parent, err := q.ObjectS3BindingRevokeLock(ctx, tx, sqlc.ObjectS3BindingRevokeLockParams{
 		ID: mustPgUUID(bindingID), AccountID: mustPgUUID(accountID), BucketID: mustPgUUID(bucketID),
@@ -207,15 +237,9 @@ func (s *PgStore) RevokeObjectS3ComputeBinding(ctx context.Context, accountID, b
 	}
 	changed := revoked > 0 || secrets > 0
 	if changed {
-		if err := q.ObjectS3BindingStampRuntime(ctx, tx, parent.ManagedAppID); err != nil {
-			return false, mapErr(err)
+		if err := stampObjectS3BindingChange(ctx, tx, pgUUIDString(parent.ManagedAppID), parent.ManagedScope.String); err != nil {
+			return false, err
 		}
-		if err := q.ObjectS3BindingStaleSnapshots(ctx, tx, parent.ManagedAppID); err != nil {
-			return false, mapErr(err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, mapErr(err)
 	}
 	return changed, nil
 }

@@ -876,6 +876,7 @@ type AgentRun struct {
 	WorkflowRunID               pgtype.UUID
 	WorkflowStep                pgtype.Text
 	WorkflowEvent               pgtype.Text
+	WorkflowWaitUntil           pgtype.Timestamptz
 	InputUntrusted              bool
 	SourceSha256                pgtype.Text
 	SourceBytes                 pgtype.Int8
@@ -1630,6 +1631,8 @@ type SandboxDesktopRun struct {
 	FinishedAt       pgtype.Timestamptz
 	View             pgtype.Text
 	Confirm          pgtype.Text
+	StartUrl         pgtype.Text
+	ClosesSession    bool
 }
 
 type SandboxDesktopRunStep struct {
@@ -1951,6 +1954,13 @@ type SandboxPort struct {
 	Visibility    string
 	CreatedAt     pgtype.Timestamptz
 	TcpPublicPort pgtype.Int4
+	AllowedIps    []string
+}
+
+type SandboxPreviewPolicy struct {
+	AccountID  pgtype.UUID
+	AllowedIps []string
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SandboxPrivateApp struct {
@@ -2044,6 +2054,7 @@ type SandboxSession struct {
 	CheckpointDiskOnly          bool
 	CheckpointDiskOnlyBooted    bool
 	PauseRequestedAt            pgtype.Timestamptz
+	PauseDiskOnly               bool
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz
 	Durability                  pgtype.Text
@@ -2121,6 +2132,7 @@ type SandboxSessionCapture struct {
 	CheckedAt         pgtype.Timestamptz
 	DeltaBase         pgtype.UUID
 	DeltaDepth        int16
+	DiskOnly          bool
 }
 
 type SandboxSessionDomain struct {
@@ -2128,6 +2140,18 @@ type SandboxSessionDomain struct {
 	Domain    string
 	Refused   string
 	FirstSeen pgtype.Timestamptz
+}
+
+type SandboxSessionEgress struct {
+	SandboxID              pgtype.UUID
+	AccountID              pgtype.UUID
+	NodeID                 string
+	CounterTxBytes         int64
+	CounterInternalTxBytes int64
+	TxBytes                int64
+	InternalTxBytes        int64
+	MeteredTxBytes         int64
+	ObservedAt             pgtype.Timestamptz
 }
 
 type SandboxSessionUsage struct {
@@ -2446,6 +2470,7 @@ type UsageMinute struct {
 	InstanceID pgtype.UUID
 	Minute     pgtype.Timestamptz
 	MbSeconds  int64
+	NetTxBytes int64
 	MeterKind  string
 	SandboxID  pgtype.UUID
 }

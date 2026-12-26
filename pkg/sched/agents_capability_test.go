@@ -1,4 +1,4 @@
-// adr: 20261027090010 — schedd holds agent work while the internal agents
+// adr: 20261027090010 — schedd holds agent work while the agents
 // capability (ADR-20261023115741) is off for the app's account: an
 // agent-target trigger is not polled, and a run with an agent step is put
 // back undispatched. Held work resumes when the capability is released.
@@ -19,6 +19,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+// agentsOff is a snapshot in which an operator turned agents off; beta
+// capabilities are on by default.
+func agentsOff() *platformflags.Snapshot {
+	key := platformflags.CapabilityFlagKey("agents")
+	return platformflags.Compile(map[string]platformflags.Definition{key: {Enabled: true, Default: false}}, map[string]int64{key: 1}, nil, 0)
+}
 
 func TestAgentTriggerHeldWhileAgentsIsOff(t *testing.T) {
 	ctx := context.Background()
@@ -41,8 +48,7 @@ func TestAgentTriggerHeldWhileAgentsIsOff(t *testing.T) {
 		t.Fatal("an agent-target trigger was polled while agents is off")
 		return nil, nil
 	})
-	// agents is internal: with no operator value it is off for everyone.
-	capabilities, err := capflags.Load(nil)
+	capabilities, err := capflags.Load(agentsOff)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +67,7 @@ func TestWorkflowRunWithAgentStepHeldWhileAgentsIsOff(t *testing.T) {
 	sched.GuardOrchestrationStores(t, func(t *testing.T, store state.Store) {
 		ctx := context.Background()
 		run := agentStepRun(t, store)
-		capabilities, err := capflags.Load(nil)
+		capabilities, err := capflags.Load(agentsOff)
 		if err != nil {
 			t.Fatal(err)
 		}
