@@ -631,3 +631,23 @@ func TestControlPlaneProxyTransportsApidGatewayErrorsAcrossWorker(t *testing.T) 
 		})
 	}
 }
+
+// adr: 20261226130000 — the browsers' key directory is apid's on the API host
+// and the app's on every other.
+func TestControlPlaneProxyRoutesBrowserKeyDirectory(t *testing.T) {
+	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "apid") }))
+	t.Cleanup(controlPlane.Close)
+	app := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "app") })
+	handler, err := newControlPlaneProxy(controlPlane.URL, app, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{"api.gregale.dev": "apid", "demo.gregale.dev": "app", "customer.example": "app"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://"+host+"/.well-known/http-message-signatures-directory", nil))
+		if got := rec.Body.String(); got != want {
+			t.Errorf("%s reached %q, want %q", host, got, want)
+		}
+	}
+}
