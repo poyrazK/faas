@@ -338,7 +338,7 @@ func TestPipelineAlertConcurrentMonitorExpiredLeaseAndCancellation(t *testing.T)
 	if len(alertHistory(t, t.Context(), store, p)) != 1 {
 		t.Fatal("concurrent monitors duplicated incident")
 	}
-	accounts, _ := w.accounts()
+	accounts, _ := w.accounts(false)
 	now := time.Now()
 	d, err := store.q.PipelineAlertClaimDelivery(t.Context(), store.pool, sqlc.PipelineAlertClaimDeliveryParams{Accounts: accounts, NowAt: alertTime(now), LeaseToken: "crashed-worker", LeaseUntil: alertTime(now.Add(-time.Second))})
 	if err != nil {
@@ -386,7 +386,7 @@ func TestPipelineAlertLostAcknowledgmentKeepsEventIdentity(t *testing.T) {
 		ids = append(ids, r.Header.Get("X-Faas-Delivery-Id"))
 		return &http.Response{StatusCode: 204, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 	})}, w.Log)
-	accounts, _ := w.accounts()
+	accounts, _ := w.accounts(false)
 	now := time.Now()
 	d, err := store.q.PipelineAlertClaimDelivery(t.Context(), store.pool, sqlc.PipelineAlertClaimDeliveryParams{Accounts: accounts, NowAt: alertTime(now), LeaseToken: "lost-ack", LeaseUntil: alertTime(now.Add(api.DataPipelineAlertLease))})
 	if err != nil {
@@ -499,8 +499,32 @@ func TestPipelineAlertWorkerRefreshesAccountScope(t *testing.T) {
 	if more, err := worker.CheckTick(t.Context()); err != nil || !more {
 		t.Fatal("new account was not monitored", more, err)
 	}
+	// An unreadable configuration must not hide an incident. It sends nothing:
+	// the operator may have removed the account.
 	scopeErr = errors.New("invalid pilot config")
-	if more, err := worker.CheckTick(t.Context()); more || !errors.Is(err, ErrUnavailable) {
-		t.Fatal("invalid config kept monitoring", more, err)
+	alertDue(t, t.Context(), worker, p, false)
+	if _, err := worker.DeliveryTick(t.Context()); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("delivered with an unreadable scope", err)
+	}
+	now := time.Now()
+	worker.Now = func() time.Time { return now.Add(api.DataPipelineAlertScopeGrace + time.Minute) }
+	if _, err := worker.CheckTick(t.Context()); !errors.Is(err, ErrAlertScopeLost) {
+		t.Fatal("monitored an old scope after its grace", err)
+	}
+	if err := worker.loop(t.Context(), worker.Log, true); !errors.Is(err, ErrAlertScopeLost) {
+		t.Fatal("the worker did not stop for systemd to report it", err)
+	}
+	scopeErr = nil
+	if _, err := worker.CheckTick(t.Context()); err != nil {
+		t.Fatal("a readable configuration did not resume monitoring", err)
+	}
+	// Turning the pilot off stops at once and forgets the scope.
+	scopeErr = ErrAlertsDisabled
+	if _, err := worker.CheckTick(t.Context()); !errors.Is(err, ErrAlertsDisabled) {
+		t.Fatal("monitored a disabled pilot", err)
+	}
+	scopeErr = errors.New("invalid pilot config")
+	if _, err := worker.CheckTick(t.Context()); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("a disabled pilot came back through a broken configuration", err)
 	}
 }
