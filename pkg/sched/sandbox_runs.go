@@ -234,7 +234,7 @@ type SandboxResume struct {
 	// ForkedFrom is the fork's source session, which its guest learns.
 	ForkedFrom string
 	// DiskOnly boots the capture's disk without its memory
-	// (ADR-20261218142233 §5).
+	// (ADR-20261218142233 §5), also when it has none (ADR-20261224185300).
 	DiskOnly bool
 	// WarmNodeIDs recently started sessions from the same checkpoint: their
 	// node caches likely hold the capture, so placement prefers them too
@@ -282,6 +282,9 @@ type SandboxPaused struct {
 	// DeltaBaseKey is the base vmmd handed the memory upload, or empty when
 	// it uploads whole (memory delta amendment).
 	DeltaBaseKey string
+	// DiskOnly: the capture holds the session's disk alone
+	// (ADR-20261224185300).
+	DiskOnly bool
 }
 
 // SandboxTask is a sandbox task as vmmd runs it.
@@ -563,6 +566,9 @@ type SandboxControl struct {
 	// CutCalls makes a pause end the calls in flight instead of being
 	// refused while one runs (ADR-20261224160500).
 	CutCalls bool
+	// DiskOnly asks a pause for the disk without the memory
+	// (ADR-20261224185300).
+	DiskOnly bool
 	// Network is a live network update (ADR-20261210094342 §3).
 	Network *SandboxNetworkUpdate
 }
@@ -673,6 +679,8 @@ type SandboxPersistGrant struct {
 	MaxBytes        int64
 	ExpiresAtUnixMs int64
 	Refusal         []byte
+	// SealRecipient is the public key a recording segment is encrypted to.
+	SealRecipient string
 }
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
@@ -685,6 +693,8 @@ type SandboxPersistDone struct {
 	UnpackedBytes *int64
 	// SealedKey is a browser profile save's sealed crashcrypt key.
 	SealedKey []byte
+	// Sealed: a recording segment was encrypted to the grant's SealRecipient.
+	Sealed bool
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -898,9 +908,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
-		spec.Snapshot, spec.SessionCapture = &snap, true
+		spec.Snapshot, spec.SessionCapture, spec.DiskOnly = &snap, true, a.Resume.DiskOnly
 		if a.Resume.Fork {
-			spec.ForkedFrom, spec.DiskOnly = a.Resume.ForkedFrom, a.Resume.DiskOnly
+			spec.ForkedFrom = a.Resume.ForkedFrom
 		}
 		// A resumed session is never a warm capture's proof, and its capture
 		// is not the warm cache's to drop.
@@ -1225,7 +1235,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes, Sealed: d.GetSealed()})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -1255,7 +1265,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Paused(ctx, SandboxPaused{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: p.GetVmstateBytes(), PauseMs: p.GetPauseMs(), HasBacking: p.GetHasBacking(),
-					VolumeBackupID: p.GetVolumeBackupId(), DeltaBaseKey: p.GetDeltaBaseKey()})
+					VolumeBackupID: p.GetVolumeBackupId(), DeltaBaseKey: p.GetDeltaBaseKey(), DiskOnly: p.GetDiskOnly()})
 			}
 		case event.GetVolumeBackup() != nil:
 			if hooks.VolumeBackup != nil {
@@ -1312,7 +1322,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		if g := req.PersistGrant; g != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_PersistGrant{PersistGrant: &vmmdpb.RunSandboxPersistGrant{
 				RequestId: g.RequestID, SnapshotId: g.SnapshotID, StorageKey: g.StorageKey, MaxBytes: g.MaxBytes,
-				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal}}}
+				ExpiresAtUnixMs: g.ExpiresAtUnixMs, Refusal: g.Refusal, SealRecipient: g.SealRecipient}}}
 		}
 	case SandboxOpPersistRecorded:
 		if r := req.PersistRecorded; r != nil {
@@ -1322,7 +1332,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 	case SandboxOpPause:
 		if req.CaptureID != "" {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey,
-				CutCalls: req.CutCalls}}}
+				CutCalls: req.CutCalls, DiskOnly: req.DiskOnly}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {

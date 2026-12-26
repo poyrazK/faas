@@ -46,7 +46,8 @@ approval in a protected environment.
 
 ## Deploy to a named environment
 
-For an existing stage:
+For an existing [project environment](project-environments.md), called a stage
+below:
 
 ```sh
 gregale deploy --project --env staging

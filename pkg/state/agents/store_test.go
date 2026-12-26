@@ -138,7 +138,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261226005632100_sandbox_recording_keys.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
 		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -245,6 +245,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
+		"20261225202438100_sandbox_port_allowed_ips.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -263,8 +264,12 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225022833100_sandbox_session_identity.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql"} {
-
+		"20261225144905100_agent_run_results.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
+		// ADR-20261223230500 §6: a browser run in one call.
+		"20261225223134100_sandbox_browser_run_one_call.sql",
+	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

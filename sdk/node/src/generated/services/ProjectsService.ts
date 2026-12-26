@@ -6091,11 +6091,11 @@ export class ProjectsService {
      */
     from: string,
     /**
-     * Opt in to copying the source's non-secret configuration atomically with the target release graph.
+     * Preview, not covered by the beta. Opt in to copying the source's non-secret configuration atomically with the target release graph.
      */
     syncConfig?: boolean,
     /**
-     * Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
+     * Preview, not covered by the beta. Require destination HTTP probes before cutover and success; requires snapshot-aware sync_config and qualified operator admission.
      */
     verify?: boolean,
     /**

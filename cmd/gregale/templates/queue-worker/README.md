@@ -29,8 +29,8 @@ The handler receives the parsed JSON payload as `event.body` (or a raw JSON
 string) and returns `202` after
 accepting it. Keep the business operation idempotent because retries and
 redelivery are normal queue behavior. Exhausted messages are visible with
-`gregale dlq list orders-worker` and can be replayed after the underlying error is
-fixed.
+`gregale queue dlq list orders-worker`; after fixing the underlying error, send
+one again with `gregale queue dlq replay orders-worker <row-id>`.
 
 ## Verify handler completion before release
 

@@ -390,6 +390,24 @@
     "kind": "operational"
   },
   {
+    "table": "agent_schedule_health",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "attempts",
+      "changed_at",
+      "due_at",
+      "lease_until",
+      "notice",
+      "notice_body",
+      "notice_subject",
+      "state",
+      "stopped_notice_at",
+      "workflow_names"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_pause_notifications",
     "columns": [
       "account_id",
@@ -1331,6 +1349,7 @@
     "columns": [
       "account_id",
       "action",
+      "agent_name",
       "anomaly_checked_at",
       "anomaly_episode_channels",
       "app_id",
@@ -21300,6 +21319,7 @@
     "table": "sandbox_ports",
     "columns": [
       "account_id",
+      "allowed_ips",
       "created_at",
       "port",
       "sandbox_id",
@@ -21792,6 +21812,7 @@
       "node_id",
       "outcome_code",
       "outcome_message",
+      "pause_disk_only",
       "pause_requested_at",
       "paused_at",
       "pinned_registry_rootfs_key",
@@ -21804,6 +21825,8 @@
       "preset",
       "ram_mb",
       "record",
+      "record_key_sealed",
+      "record_recipient",
       "requires_app_read",
       "resume_not_before",
       "resume_requested_at",
@@ -21843,6 +21866,7 @@
       "created_at",
       "delta_base",
       "delta_depth",
+      "disk_only",
       "fc_version",
       "has_backing",
       "id",
@@ -22209,6 +22233,15 @@
       "provider",
       "updated_at",
       "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_preview_policies",
+    "columns": [
+      "account_id",
+      "allowed_ips",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -25811,6 +25844,7 @@
       "last_admitted_at",
       "last_evaluated_at",
       "last_run_id",
+      "schedule_since",
       "scheduled_for",
       "status",
       "trigger_snapshot",
@@ -27126,6 +27160,7 @@
       "cache_read_tokens",
       "calls",
       "claimed_at",
+      "closes_session",
       "confirm",
       "created_at",
       "data",
@@ -27144,6 +27179,7 @@
       "output_tokens",
       "schema",
       "session_id",
+      "start_url",
       "state",
       "steps",
       "typed_credentials",
@@ -28610,6 +28646,7 @@
     "table": "flag_event_usage",
     "columns": [
       "accepted",
+      "accepted_anonymous",
       "account_id",
       "dropped",
       "month"
@@ -29555,6 +29592,7 @@
       "n",
       "recording_id",
       "reserved_bytes",
+      "sealed",
       "sha256",
       "start_ms",
       "state",

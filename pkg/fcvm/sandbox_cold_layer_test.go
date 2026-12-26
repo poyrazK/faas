@@ -23,6 +23,9 @@ func TestSandboxColdFallbackKeepsTheCapturedDisk(t *testing.T) {
 	}{
 		{name: "session capture", req: SandboxWakeRequest{LayerKey: "layer", Snapshot: snap, SessionCapture: true}, want: drive},
 		{name: "with a workspace volume", req: SandboxWakeRequest{LayerKey: "layer", Snapshot: snap, SessionCapture: true, Volume: "/vol"}, want: "layer"},
+		// adr: 20261224185300 — a filesystem pause resumes on the captured
+		// disk, with its volume beside it.
+		{name: "disk only with a workspace volume", req: SandboxWakeRequest{LayerKey: "layer", Snapshot: snap, SessionCapture: true, DiskOnly: true, Volume: "/vol"}, want: drive},
 		{name: "warm template snapshot", req: SandboxWakeRequest{LayerKey: "layer", Snapshot: snap}, want: "layer"},
 		{name: "new session", req: SandboxWakeRequest{LayerKey: "layer"}, want: "layer"},
 	}

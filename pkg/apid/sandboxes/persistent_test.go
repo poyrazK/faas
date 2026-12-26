@@ -93,6 +93,38 @@ func TestUpdatePersistentRefusesTimeouts(t *testing.T) {
 	}
 }
 
+// adr: 20261224185300 — a pause names what it keeps; filesystem waits for
+// the operator's switch.
+func TestPauseMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		on         bool
+		status     int
+		code, mode string
+	}{
+		{"no body", "", true, http.StatusAccepted, "", ""},
+		{"an empty body", "{}", true, http.StatusAccepted, "", ""},
+		{"full", `{"mode":"full"}`, false, http.StatusAccepted, "", ""},
+		{"filesystem", `{"mode":"filesystem"}`, true, http.StatusAccepted, "", api.SandboxPauseFilesystem},
+		{"filesystem while off", `{"mode":"filesystem"}`, false, http.StatusUnprocessableEntity, api.CodeSandboxUnsupported, ""},
+		{"an unknown mode", `{"mode":"disk"}`, true, http.StatusBadRequest, api.CodeValidation, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.h.Persistent, f.h.FilesystemPause = true, tc.on
+			sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent"}`)
+			f.store.sessions[0].State = agentstore.SandboxReady
+			var got struct {
+				api.Sandbox
+				Code string `json:"code"`
+			}
+			if code := f.call(t, f.h.Pause, pro(), http.MethodPost, "", tc.body, sb.ID, &got); code != tc.status || got.Code != tc.code || got.PauseMode != tc.mode {
+				t.Fatalf("pause = %d %+v", code, got)
+			}
+		})
+	}
+}
+
 func TestPauseAndResume(t *testing.T) {
 	f := newFixture(t)
 	f.h.Persistent = true

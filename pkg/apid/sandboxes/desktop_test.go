@@ -8,6 +8,7 @@ package sandboxes_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -54,8 +55,7 @@ func TestCreateDesktop(t *testing.T) {
 		{Port: api.SandboxDesktopViewOnlyPort, Visibility: api.SandboxPortPrivate},
 		{Port: api.SandboxDesktopViewPort, Visibility: api.SandboxPortPrivate},
 	}
-	if a := f.store.admitted; a.DesktopResolution != "1280x800" || len(a.Ports) != len(want) ||
-		a.Ports[0] != want[0] || a.Ports[1] != want[1] || a.Ports[2] != want[2] {
+	if a := f.store.admitted; a.DesktopResolution != "1280x800" || !reflect.DeepEqual(a.Ports, want) {
 		t.Fatalf("admitted %+v; want 1280x800 and ports %+v", a, want)
 	}
 }
