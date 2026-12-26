@@ -461,8 +461,9 @@ which gives apid its secretd leaf. Before the switch:
   `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
   and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
   step 5). Without the gateway switch vmmd refuses every session with
-  credentials, typed ones included (`credential_broker_unsupported`), even
-  though agentproxyd is running;
+  brokered credentials (`credential_broker_unsupported`), even though
+  agentproxyd is running. A session with typed credentials only needs neither:
+  vmmd types them itself;
 - apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
   identities, as for sealed app secrets.
 
@@ -773,6 +774,8 @@ route, table and outboundd worker (section 7). Before turning them on:
 - `faas_sandbox_browser_help` and the live view are on.
 - `faas_sandbox_browser_type_secret` lets runs sign in with the session's
   typed credentials. It is separate: runs work without it, and ask a person.
+  It needs `faas_sandbox_credentials` (section 8); without that a run started
+  with credentials is refused (422).
 - The `browser_runs` platform flag owns `POST /v1/browser-runs`. It is internal,
   so no account has it until a rule names one; its rules must include Hobby
   before Hobby accounts can start a run.
