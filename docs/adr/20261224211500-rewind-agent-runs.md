@@ -179,8 +179,8 @@ Not covered: parallel model calls, and a real model.
 - **CLI:** `gregale agent run steps` and `gregale agent run rewind`. The second asks only
   when there are tool calls to show or the timeline cannot tell; `--yes` skips it.
 - **Refused:** `checkpoints` without `keep_workspace` or with an own command, and either
-  field while the flag is off. `gregale agent pull` refuses a version with checkpoints, as it
-  does one that keeps workspaces: gregale.yaml has neither setting.
+  field while the flag is off. `gregale agent pull` refuses a version with checkpoints,
+  because gregale.yaml has no setting for them yet.
 - **Rollout:** outboundd first, then the order of ADR-20261223080000, then the flag. An
   older outboundd passes the header on to the provider.
 

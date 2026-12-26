@@ -39,7 +39,7 @@ func TestWriteMemoryMaxWritesBytesPlusOverhead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	// 128 plan MB + 8 MB PerVMOverheadMB + 24 MB AppVMHeadroomMB = 160 MiB.
+	// 128 plan MB + 8 MB PerVMOverheadMB + 24 MB AppVMHeadroomMinMB = 160 MiB.
 	const want = (128 + 8 + 24) << 20
 	got := strings.TrimSpace(string(body))
 	if got != itoa(want) {

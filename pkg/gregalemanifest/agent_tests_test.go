@@ -10,20 +10,29 @@ import (
 )
 
 func TestAgentTestCases(t *testing.T) {
+	const commit = "0123456789abcdef0123456789abcdef01234567"
 	const tools = "    tools: { gregale_browse: allow }\n"
+	const connection = "    connections: [{ name: billing, integration: billing-mcp, path: /mcp, tools: [{ name: refund }, { name: drop, mode: deny }] }]\n"
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"file and checks":     {yaml: "    tests:\n      - name: one\n        inputs: agents/tests/one.json\n        expect:\n          - { pointer: /a, equals: 1 }\n          - { pointer: /b, contains: x }\n          - { pointer: /c, exists: false }\n"},
-		"inline inputs":       {yaml: "    tests: [{ name: one, inputs: { pr: 7 }, advisory: true }]\n"},
-		"allowed tool":        {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_browse] }]\n"},
-		"tool not declared":   {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_sandbox] }]\n", want: "allow_tools"},
-		"bad name":            {yaml: "    tests: [{ name: One }]\n", want: "tests[0].name"},
-		"same name twice":     {yaml: "    tests: [{ name: one }, { name: one }]\n", want: "declared twice"},
-		"file outside":        {yaml: "    tests: [{ name: one, inputs: ../x.json }]\n", want: "inputs"},
-		"inputs not object":   {yaml: "    tests: [{ name: one, inputs: [1] }]\n", want: "JSON object"},
-		"no check in expect":  {yaml: "    tests: [{ name: one, expect: [{ pointer: /a }] }]\n", want: "exactly one"},
-		"two checks in one":   {yaml: "    tests: [{ name: one, expect: [{ pointer: /a, equals: 1, exists: true }] }]\n", want: "exactly one"},
-		"pointer not rooted":  {yaml: "    tests: [{ name: one, expect: [{ pointer: a, exists: true }] }]\n", want: "pointer"},
-		"unknown key in case": {yaml: "    tests: [{ name: one, tool: x }]\n", want: "tool"},
+		"file and checks":      {yaml: "    tests:\n      - name: one\n        inputs: agents/tests/one.json\n        expect:\n          - { pointer: /a, equals: 1 }\n          - { pointer: /b, contains: x }\n          - { pointer: /c, exists: false }\n"},
+		"inline inputs":        {yaml: "    tests: [{ name: one, inputs: { pr: 7 }, advisory: true }]\n"},
+		"allowed tool":         {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_browse] }]\n"},
+		"checkout":             {yaml: "    tests: [{ name: one, checkout: acme/shop@" + commit + " }]\n"},
+		"managed user":         {yaml: "    tests: [{ name: one, checkout: jane_acme/.github@" + commit + " }]\n"},
+		"checkout of dots":     {yaml: "    tests: [{ name: one, checkout: ../shop@" + commit + " }]\n", want: "checkout"},
+		"checkout of a branch": {yaml: "    tests: [{ name: one, checkout: acme/shop@main }]\n", want: "checkout"},
+		"tool not declared":    {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_sandbox] }]\n", want: "allow_tools"},
+		"connection tool":      {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__refund] }]\n"},
+		"denied connection":    {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__drop] }]\n", want: "allow_tools"},
+		"unlisted connection":  {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__other] }]\n", want: "allow_tools"},
+		"bad name":             {yaml: "    tests: [{ name: One }]\n", want: "tests[0].name"},
+		"same name twice":      {yaml: "    tests: [{ name: one }, { name: one }]\n", want: "declared twice"},
+		"file outside":         {yaml: "    tests: [{ name: one, inputs: ../x.json }]\n", want: "inputs"},
+		"inputs not object":    {yaml: "    tests: [{ name: one, inputs: [1] }]\n", want: "JSON object"},
+		"no check in expect":   {yaml: "    tests: [{ name: one, expect: [{ pointer: /a }] }]\n", want: "exactly one"},
+		"two checks in one":    {yaml: "    tests: [{ name: one, expect: [{ pointer: /a, equals: 1, exists: true }] }]\n", want: "exactly one"},
+		"pointer not rooted":   {yaml: "    tests: [{ name: one, expect: [{ pointer: a, exists: true }] }]\n", want: "pointer"},
+		"unknown key in case":  {yaml: "    tests: [{ name: one, tool: x }]\n", want: "tool"},
 		"too many": {yaml: "    tests:\n" + strings.Repeat("      - { name: x }\n", api.AgentTestsPerAgent+1),
 			want: "exceed the limit"},
 	} {
@@ -41,7 +50,7 @@ func TestAgentTestCases(t *testing.T) {
 
 func TestResolveAgentTestInputs(t *testing.T) {
 	parse := func() *gregalemanifest.Manifest {
-		m, err := gregalemanifest.ParseBytes([]byte(oneAgent("    tests:\n      - { name: one, inputs: agents/tests/one.json, expect: [{ pointer: /ok, equals: true }] }\n      - { name: two, inputs: { pr: 7 } }\n")))
+		m, err := gregalemanifest.ParseBytes([]byte(oneAgent("    tests:\n      - { name: one, inputs: agents/tests/one.json, expect: [{ pointer: /ok, equals: true }] }\n      - { name: two, inputs: { pr: 7 }, checkout: acme/shop@0123456789abcdef0123456789abcdef01234567 }\n")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,6 +76,9 @@ func TestResolveAgentTestInputs(t *testing.T) {
 	cases, err := m.Agents[0].AgentTests()
 	if err != nil || len(cases) != 2 || string(cases[0].Inputs) != `{"pr":9}` || string(cases[1].Inputs) != `{"pr":7}` || string(cases[0].Expect[0].Equals) != "true" {
 		t.Fatalf("cases = %+v, %v", cases, err)
+	}
+	if c := cases[1].Checkout; cases[0].Checkout != nil || c == nil || c.Repository != "acme/shop" || c.Commit != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("checkouts = %+v, %+v", cases[0].Checkout, c)
 	}
 	for _, body := range []string{"", "[1]", "not json"} {
 		files["agents/tests/one.json"] = body

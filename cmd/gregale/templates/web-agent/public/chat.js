@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const key = "web-agent";
 const toolTimeout = 120_000;
 const maxResultChars = 20_000;
-let config = { name: "Chat", greeting: "" };
+let config = { name: "Chat", greeting: "", links: [] };
 // chat.turn is an answer that waits for tools in the page around this frame.
 let chat = load();
 let busy = false;
@@ -32,10 +32,22 @@ function save() {
 function show(role, text) {
   const el = document.createElement("div");
   el.className = `msg ${role}`;
-  el.textContent = text;
+  write(el, text);
   $("log").append(el);
   el.scrollIntoView({ block: "end" });
   return el;
+}
+
+// write sets text and turns the addresses of your own site into links. Any
+// other address stays text: something the agent read may have put it there.
+function write(el, text) {
+  const parts = text.split(/(https?:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?])/);
+  el.replaceChildren(...parts.map((part, i) => {
+    if (i % 2 === 0 || !config.links.some((origin) => part === origin || part.startsWith(`${origin}/`))) return part;
+    const link = document.createElement("a");
+    Object.assign(link, { href: part, textContent: part, target: "_blank", rel: "noopener" });
+    return link;
+  }));
 }
 
 function render() {
@@ -197,7 +209,7 @@ async function stream(body, turn) {
         $("status").textContent = "";
         turn.reply += data.text;
         if (!turn.bubble?.isConnected) turn.bubble = show("agent", "");
-        turn.bubble.textContent = turn.reply.slice(turn.shown).trimStart();
+        write(turn.bubble, turn.reply.slice(turn.shown).trimStart());
         turn.bubble.scrollIntoView({ block: "end" });
       } else if (name === "tool") {
         $("status").textContent = "Looking that up…";
@@ -291,6 +303,9 @@ render();
 // the page.
 fetch("/config.json").then((r) => r.json()).then((c) => {
   config = c;
+  if (c.color) document.documentElement.style.setProperty("--accent", c.color);
   document.title = $("name").textContent = c.name;
+  // What was shown before this answer has no links yet.
+  for (const el of document.querySelectorAll(".msg.agent")) write(el, el.textContent);
   if (c.greeting) $("log").prepend(show("agent", c.greeting));
 }).catch(() => {});
