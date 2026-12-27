@@ -127,6 +127,7 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 func TestPullRefusesWhatTheFileCannotSay(t *testing.T) {
 	for want, change := range map[string]func(*api.Agent){
 		"harness.build": func(a *api.Agent) { a.Version.Harness = api.AgentHarness{Image: "x@sha256:1"} },
+		"checkpoints":   func(a *api.Agent) { a.Version.Checkpoints = true },
 		"int-8": func(a *api.Agent) {
 			a.Version.CapabilityPolicy.Data = &api.AgentCapabilityData{Connections: []api.AgentConnection{{Name: "billing", Integration: "int-8", Path: "/mcp", Tools: []api.AgentConnectionTool{{Name: "lookup"}}}}}
 		},

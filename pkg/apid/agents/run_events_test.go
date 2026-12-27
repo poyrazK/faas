@@ -3,6 +3,7 @@ package agents_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,15 @@ func (f *fakeStore) RunEvents(_ context.Context, _, _ string, after int64, limit
 
 func (f *fakeStore) RunTotals(context.Context, string, string) (agentstore.RunTotals, error) {
 	return f.totals, f.err
+}
+
+func (f *fakeStore) RunSteps(context.Context, string, string) (agentstore.RunSteps, error) {
+	return f.steps, f.err
+}
+
+func (f *fakeStore) ToolCallsAfterStep(_ context.Context, _, runID string, step int) (*int64, error) {
+	f.countedAfter = fmt.Sprintf("%s/%d", runID, step)
+	return new(int64(3)), f.countErr
 }
 
 func stateEvent(seq int64, s string) agentstore.RunEvent {

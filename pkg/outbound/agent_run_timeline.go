@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +46,9 @@ type modelCallEvent struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	// Step numbers the call as guest-init counted it, for a run with
+	// checkpoints. The guest names it, so it is a label only.
+	Step int32 `json:"step,omitempty"`
 }
 
 // How a tool call ended, as tool_finished reports it.
@@ -105,6 +110,25 @@ func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, 
 	}
 }
 
+type agentRunStepKey struct{}
+
+// takeAgentRunStep moves the step header of an agent run's model call to the
+// request's context, so no provider sees it.
+func takeAgentRunStep(r *http.Request) *http.Request {
+	raw := r.Header.Get(api.AgentRunStepHeader)
+	r.Header.Del(api.AgentRunStepHeader)
+	step, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || step < 1 {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), agentRunStepKey{}, int32(step)))
+}
+
+func agentRunStep(ctx context.Context) int32 {
+	step, _ := ctx.Value(agentRunStepKey{}).(int32)
+	return step
+}
+
 // noteModelCall records a run's settled model call at the cost its spend cap
 // was charged. capture is nil unless the run's version records content.
 func (h *Handler) noteModelCall(ctx context.Context, integration Integration, usage AIUsage, outcome AIUsageOutcome, cost int64,
@@ -117,7 +141,8 @@ func (h *Handler) noteModelCall(ctx context.Context, integration Integration, us
 	model := strings.ReplaceAll(strings.ToValidUTF8(usage.Model, ""), "\x00", "")
 	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, modelCallEvent{Provider: string(integration.AIProvider),
 		Model: safetext.Truncate(model, runEventModelMax), Outcome: string(outcome),
-		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0)}, capture.content())
+		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0),
+		Step: agentRunStep(ctx)}, capture.content())
 }
 
 // AppendRunEvent adds one event to the run's timeline; a full timeline counts

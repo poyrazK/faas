@@ -1,0 +1,75 @@
+// Whitebox `package fcvm` (matches every existing pkg/fcvm test).
+//
+// adr: 20261224200000 §7 — vmmd passes rules, npm and forwards to the proxy
+// behind its marker, gives the guest nothing for npm and forwards, and
+// refuses a set that needs something it does not know.
+
+package fcvm
+
+import (
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/secretbox"
+)
+
+func TestOpenSandboxCredentialUses(t *testing.T) {
+	fleet, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	withAgentProxy(t, m, &fakeAgentProxy{unregistered: make(chan netip.Addr, 2)})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
+	set := "4f0c8a52-6a8e-4f2e-9a43-1d2c3b4a5f61"
+	caCert, caKey, err := agentproxy.NewSessionCA(set, []string{"api.example.com", "registry.npmjs.org"}, time.Now(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(creds ...api.SandboxSealedCredential) (*sandboxCredentials, error) {
+		plain, _ := json.Marshal(api.SandboxCredentialsSealed{CACertPEM: caCert, CAKeyPEM: caKey, Credentials: creds})
+		blob, err := secretbox.SealBytes(fleet.Recipient(), api.SandboxCredentialsNamespace(set), plain, api.SandboxCredentialsSealedPlainMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.openSandboxCredentials(SandboxWakeRequest{CredentialsSealed: blob, CredentialsSet: set, Network: api.SandboxNetworkWeb})
+	}
+	marker := api.SandboxSealedCredential{Requires: api.SandboxRequestRulesFeature}
+	ruled := api.SandboxSealedCredential{Env: "KEY", Placeholder: "gregale_ph_abcdefghijklmnopqrstuvwxyz234567", Value: "value-0001",
+		Hosts: []string{"api.example.com"}, Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}, Vars: map[string]string{"BASE_URL": "https://api.example.com"}}
+	npm := api.SandboxSealedCredential{Use: api.SandboxCredentialUseNPM, Placeholder: "gregale_ph_234567abcdefghijklmnopqrstuvwxyz",
+		Value: "npm-token-1", Hosts: []string{"registry.npmjs.org"}}
+	forward := api.SandboxSealedCredential{Use: api.SandboxCredentialUseForward, Placeholder: "gregale_ph_bbcdefghijklmnopqrstuvwxyz234567",
+		Value: "fwd-token-1", Hosts: []string{"api.example.com"}, URL: "https://hook.example.com"}
+
+	creds, err := open(marker, ruled, npm, forward)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(creds.env) != 2 || creds.env["KEY"] != ruled.Placeholder || creds.env["BASE_URL"] != "https://api.example.com" {
+		t.Fatalf("the guest gets %v", creds.env)
+	}
+	b := creds.broker.Credentials
+	if len(b) != 4 || b[0].Requires != api.SandboxRequestRulesFeature || b[1].Name != "KEY" || len(b[1].Allow) != 1 ||
+		b[2].Use != api.SandboxCredentialUseNPM || b[3].URL != "https://hook.example.com" {
+		t.Fatalf("the proxy gets %+v", b)
+	}
+	named := npm
+	named.Env = "NPM_TOKEN"
+	for name, set := range map[string][]api.SandboxSealedCredential{
+		"rules without the marker": {ruled},
+		"an unknown requirement":   {{Requires: "later"}, ruled},
+		"npm with a variable":      {marker, named},
+		"no placeholder":           {marker, {Env: "KEY", Value: "value-0001", Hosts: []string{"api.example.com"}}},
+	} {
+		if _, err := open(set...); !errors.Is(err, ErrCredentialBrokerUnsupported) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

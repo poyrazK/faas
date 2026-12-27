@@ -284,6 +284,16 @@ func TestPgAgentUsageCharges(t *testing.T) {
 		t.Fatalf("charged %d, %v; want %d", n, err, len(want))
 	}
 	exec(`UPDATE agent_run_ai_reservations SET expires_at = now() - interval '1 second'`)
+	// adr: 20261223121730 — a call of a lost gateway host still settles from its lease.
+	lease := uuid.NewString()
+	exec(`INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst, max_in_flight, request_timeout_ms)
+		VALUES ($1, $2, 'llm', 'https://api.openai.com', sha256('t'), 1, 1, 1, 1000)`, lease, account.ID)
+	exec(`INSERT INTO outbound_admission_leases (lease_id, integration_id, expires_at, ai_call) VALUES ($1, $1, now(), '{}')`, lease)
+	exec(`UPDATE agent_run_ai_reservations SET lease_id = $1`, lease)
+	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != 0 {
+		t.Fatalf("charged %d before the lost call settled, %v", n, err)
+	}
+	exec(`DELETE FROM outbound_admission_leases`)
 	if n, err := s.ChargeFinishedAgentRuns(ctx, 100); err != nil || n != 1 {
 		t.Fatalf("charged %d once the call lapsed, %v", n, err)
 	}
