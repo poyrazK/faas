@@ -23,7 +23,7 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 - `POST /v1/apps/{slug}/issues/{issue_id}/fixes` with `{explanation_id}` answers 202. One fix runs per issue; a second request while one is unfinished answers 200 with that one. `IssueFixesPerDay` bounds an account.
 - `GET .../fixes/{id}` returns the state, the summary, `changes_sha256`, the changed files with their diff, and the pull request once it exists. `GET .../fixes` lists the newest ten without digest and files, because each diff downloads the repository.
 - `POST .../fixes/{id}/pull-request` with `{changes_sha256}` opens it. The digest must be the one the reader was shown, or the request is refused with `issue_fix_changed`. Asking again returns the same pull request.
-- Starting a fix and opening a pull request need deploy-write scope and MFA. Reading needs read scope.
+- Starting a fix and opening a pull request need deploy-write scope and MFA. Listing needs read scope. Reading one needs read scope and MFA, as the files of an agent run do, because its diff is the repository's source.
 - CLI: `gregale debug issue fix start`, `list`, `get` and `open-pr`. `open-pr` prints the diff and asks for confirmation; `--yes` needs `--changes-sha256`.
 
 ## The run
@@ -37,6 +37,8 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 
 - Gregale computes it. guest-init records which files changed and their new content; apid reads the old content of those files at the source commit through githubd. The model's own account of its change is shown as text and is never the diff.
 - `changes_sha256` is the digest of the stored file list. When the source commit cannot be read there is no diff, so the digest is left out and the fix cannot be opened.
+- A GitHub archive is not the commit: `.gitattributes` leaves files out (`export-ignore`) or rewrites them. githubd's `GetAgentSourceBlobs` names the Git objects at the changed paths, and a file whose archived content has another ID is listed as `source_differs`. Such a fix has no digest.
+- Old content is held up to `IssueFixSourceMaxBytes` for one answer; files past it are listed as `too_large`.
 - Text in the diff is untrusted: control and invisible characters are shown as escapes, so they cannot hide a change. Binary files are listed by name and size, and so is a file whose diff does not fit in `IssueFixPatchMaxBytes`; both say why there is no diff.
 - Limits are those of `AgentRepositoryChanges*`. Changes over the limit fail the fix; they are never cut.
 - A fix with no changes ends as `no_changes`, with the run's explanation.
@@ -44,6 +46,8 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 ## The pull request
 
 - githubd gains `OpenAgentDraftPullRequest`, with the request of `OpenAgentPullRequest`. It is an RPC of its own because an older githubd would ignore a field and open a ready pull request. The branch is `gregale/agent/issue-fix-<run id>`. The base is the app's production branch, or the repository's default branch.
+- The failing commit must be in the base branch. Otherwise the pull request would also bring that branch's other commits, which the diff does not show, and githubd refuses before it writes anything. The diff stays readable.
+- The app's current installation of the GitHub App is used while the app is connected to the same repository, because reinstalling the App changes the ID.
 - Its rules hold: a new branch only, and no change to GitHub Actions workflows.
 - GitHub refuses drafts in a private repository on its free plan. The request then fails and names the branch that holds the changes. Gregale does not open a ready pull request instead.
 - The title and commit message are fixed text with the issue's ID. The model's summary goes in the body as a code block, so it cannot mention anyone, close an issue or format the page.

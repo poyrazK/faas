@@ -20190,6 +20190,12 @@ const (
 	// IssueFixPatchMaxBytes bounds the patches of one answer; a file past it
 	// is listed without one.
 	IssueFixPatchMaxBytes = 4 << 20
+	// IssueFixSourceMaxBytes bounds the old file content held for one diff.
+	IssueFixSourceMaxBytes = 8 << 20
+	// IssueFixGitHubTimeout bounds reading a fix's source or opening its pull
+	// request, below apid's write timeout; a client waits a little longer.
+	IssueFixGitHubTimeout = 3 * time.Minute
+	IssueFixClientTimeout = IssueFixGitHubTimeout + 30*time.Second
 	// IssueFixGitHubMax bounds the fixes one apid replica reads from or opens
 	// on GitHub at once; each download is a whole repository.
 	IssueFixGitHubMax = 8

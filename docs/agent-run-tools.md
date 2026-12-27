@@ -379,6 +379,12 @@ production branch, and Gregale never merges it. In a script, pass `--yes` with
   25 on Pro and 100 on Scale.
 - The Gregale GitHub App needs write access to contents and pull requests. A
   fix cannot change GitHub Actions workflows.
+- The commit that failed must be in your production branch. A fix for a failure
+  in another branch shows its diff, but Gregale does not open it: the pull
+  request would also bring that branch's other commits.
+- A file that `.gitattributes` leaves out of source archives, or rewrites in
+  them, shows `source_differs` instead of a diff. A fix that changes one cannot
+  be opened.
 - GitHub has no draft pull requests in private repositories on its free plan.
   The changes are then left on the branch, and the error names it.
 - Deleting the issue erases its fixes. A pull request stays on GitHub.

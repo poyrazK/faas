@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -43,6 +42,9 @@ type IssueFixGitHub struct {
 	// Archive streams a commit; truncated is valid after the body is read
 	// and closed.
 	Archive func(ctx context.Context, accountID string, installationID int64, repository, commit string, max int64) (body io.ReadCloser, truncated func() bool, err error)
+	// Objects answers the ID of the Git object at each path that is taken in
+	// the target's commit.
+	Objects func(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error)
 	Open    func(ctx context.Context, t githubdgrpc.AgentTarget, pr githubdgrpc.AgentPullRequest) (githubdgrpc.AgentResult, error)
 }
 
@@ -51,13 +53,22 @@ type IssueFixGitHub struct {
 type IssueToFix struct {
 	AppID, AppSlug string
 	IDs            []string
+	// Repository is what the app is connected to now, and Branch the one that
+	// goes to production; both may be empty.
+	Repository, Branch string
+	InstallationID     int64
 }
 
-const (
-	opIssueFix = "agent_run.fix_issue"
-	// issueFixGitHubTimeout is below apid's write timeout.
-	issueFixGitHubTimeout = 3 * time.Minute
-)
+// installation reads run's repository: the one the app uses now, because
+// reinstalling the GitHub App gives it another ID, or else the run's own.
+func (i IssueToFix) installation(run agentstore.IssueRun) int64 {
+	if i.InstallationID > 0 && strings.EqualFold(i.Repository, run.CheckoutRepository) {
+		return i.InstallationID
+	}
+	return run.InstallationID
+}
+
+const opIssueFix = "agent_run.fix_issue"
 
 // issueFixSlots bounds the repositories being downloaded and the pull
 // requests being opened: IssueFixGitHubMax, and one of each account.
@@ -175,7 +186,7 @@ func (h *Handler) fixAdmission(ctx context.Context, store IssueFixStore, acct st
 		return agentstore.Admission{}, api.NewProblem(http.StatusConflict, api.CodeIssueFixExplanation, "Explanation cannot be fixed from",
 			"a fix starts from an explanation that succeeded and read the source; explain the issue again with the app's repository connected")
 	}
-	checkout, prob := validCheckout(api.AgentCheckout{Repository: from.CheckoutRepository, Commit: from.CheckoutCommit, InstallationID: from.InstallationID})
+	checkout, prob := validCheckout(api.AgentCheckout{Repository: from.CheckoutRepository, Commit: from.CheckoutCommit, InstallationID: issue.installation(from)})
 	if prob != nil {
 		return agentstore.Admission{}, fixSourceUnavailable()
 	}
@@ -213,8 +224,8 @@ func (h *Handler) ListIssueFixes(w http.ResponseWriter, r *http.Request, acct st
 		// A manifest this small may say that nothing, or too much, changed.
 		if f, found := changesFile(run); fix.State == api.IssueExplanationSucceeded && (!found || f.Size <= smallChangesBytes) {
 			if _, err := h.readChanges(r.Context(), run, &fix); err != nil {
-				api.WriteProblem(w, h.changesUnreadable(run, err))
-				return
+				// The others are still worth listing, and reading this one says why.
+				_ = h.changesUnreadable(run, err)
 			}
 		}
 		out.Items = append(out.Items, fix)
@@ -249,14 +260,14 @@ func (h *Handler) GetIssueFix(w http.ResponseWriter, r *http.Request, acct state
 			return
 		}
 		defer h.fixSlots.give(acct.ID)
-		source, err := h.fixSource(r.Context(), acct, run, changes)
+		source, err := h.fixSource(r.Context(), acct, issue.installation(run), run, changes)
 		if err != nil {
 			h.Log.WarnContext(r.Context(), "agents: read the source of an issue fix", "run_id", run.RunID, "err", err)
 		}
 		fix.Files = fixFiles(changes, source)
-		// Without a diff nobody has seen the changes, so there is no digest
-		// to open them with.
-		if err == nil {
+		// Without a true diff nobody has seen the changes, so there is no
+		// digest to open them with.
+		if err == nil && !slices.ContainsFunc(fix.Files, func(f api.IssueFixFile) bool { return f.PatchOmitted == api.IssueFixPatchSourceDiffers }) {
 			f, _ := changesFile(run)
 			fix.ChangesSHA256 = strings.TrimPrefix(f.SHA256, "sha256:")
 		}
@@ -278,22 +289,31 @@ func (h *Handler) findFix(w http.ResponseWriter, r *http.Request, acct state.Acc
 }
 
 // fixSource reads the old content of the files a fix changed.
-func (h *Handler) fixSource(ctx context.Context, acct state.Account, run agentstore.IssueRun, changes []agentrunproto.RepositoryChange) (map[string]sourceFile, error) {
-	if h.IssueFixGitHub == nil || h.IssueFixGitHub.Archive == nil {
+func (h *Handler) fixSource(ctx context.Context, acct state.Account, installation int64, run agentstore.IssueRun, changes []agentrunproto.RepositoryChange) (map[string]sourceFile, error) {
+	if h.IssueFixGitHub == nil || h.IssueFixGitHub.Archive == nil || h.IssueFixGitHub.Objects == nil {
 		return nil, errors.New("githubd is not configured")
 	}
-	ctx, cancel := context.WithTimeout(ctx, issueFixGitHubTimeout)
+	ctx, cancel := context.WithTimeout(ctx, api.IssueFixGitHubTimeout)
 	defer cancel()
-	body, truncated, err := h.IssueFixGitHub.Archive(ctx, acct.ID, run.InstallationID, run.CheckoutRepository, run.CheckoutCommit,
+	want, paths := make(map[string]bool, len(changes)), make([]string, 0, len(changes))
+	for _, c := range changes {
+		want[c.Path], paths = true, append(paths, c.Path)
+	}
+	objects, err := h.IssueFixGitHub.Objects(ctx, fixTarget(acct, installation, run), paths)
+	if err != nil {
+		return nil, err
+	}
+	body, truncated, err := h.IssueFixGitHub.Archive(ctx, acct.ID, installation, run.CheckoutRepository, run.CheckoutCommit,
 		api.AgentCheckoutArchiveMaxBytes[acct.Plan.PlanIndex()])
 	if err != nil {
 		return nil, err
 	}
-	want := make(map[string]bool, len(changes))
-	for _, c := range changes {
-		want[c.Path] = true
-	}
 	files, err := readSourceFiles(ctx, body, want, api.AgentCheckoutExtractedMaxBytes[acct.Plan.PlanIndex()])
+	if err == nil {
+		// Closing a stream before its last frame cancels it, which reads as a
+		// failure and loses truncated.
+		_, err = io.Copy(io.Discard, io.LimitReader(body, 1<<20))
+	}
 	closeErr := body.Close()
 	switch {
 	case err != nil:
@@ -303,7 +323,18 @@ func (h *Handler) fixSource(ctx context.Context, acct state.Account, run agentst
 	case truncated():
 		return nil, errors.New("the source archive is over the limit")
 	}
+	// An archive leaves out files marked export-ignore and rewrites others.
+	for _, p := range paths {
+		if f := files[p]; f.object != objects[p] {
+			files[p] = sourceFile{mode: f.mode, differs: true}
+		}
+	}
 	return files, nil
+}
+
+func fixTarget(acct state.Account, installation int64, run agentstore.IssueRun) githubdgrpc.AgentTarget {
+	return githubdgrpc.AgentTarget{AccountID: acct.ID, InstallationID: installation, Repository: run.CheckoutRepository,
+		Commit: run.CheckoutCommit, Marker: "issue-fix-" + run.RunID}
 }
 
 func changesFile(run agentstore.IssueRun) (agentstore.OutputFile, bool) {
@@ -360,8 +391,8 @@ func (h *Handler) changesUnreadable(run agentstore.IssueRun, err error) *api.Pro
 }
 
 // OpenIssueFixPullRequest pushes a fix to a branch of its own and opens it
-// as a draft pull request to base. Asking again answers the same one.
-func (h *Handler) OpenIssueFixPullRequest(w http.ResponseWriter, r *http.Request, acct state.Account, issue IssueToFix, id string, repository, base string) {
+// as a draft pull request to the app's branch. Asking again answers the same one.
+func (h *Handler) OpenIssueFixPullRequest(w http.ResponseWriter, r *http.Request, acct state.Account, issue IssueToFix, id string) {
 	store, ok := h.issueFixes(w)
 	if !ok {
 		return
@@ -393,7 +424,7 @@ func (h *Handler) OpenIssueFixPullRequest(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrCapacity("pull requests are unavailable on this control-plane host"))
 		return
 	}
-	if !strings.EqualFold(repository, run.CheckoutRepository) {
+	if !strings.EqualFold(issue.Repository, run.CheckoutRepository) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeIssueFixSource, "Repository changed",
 			"the app is not connected to the repository this fix was made for any more"))
 		return
@@ -411,10 +442,9 @@ func (h *Handler) OpenIssueFixPullRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer h.fixSlots.give(acct.ID)
-	ctx, cancel := context.WithTimeout(r.Context(), issueFixGitHubTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), api.IssueFixGitHubTimeout)
 	defer cancel()
-	opened, err := h.IssueFixGitHub.Open(ctx, githubdgrpc.AgentTarget{AccountID: acct.ID, InstallationID: run.InstallationID,
-		Repository: run.CheckoutRepository, Commit: run.CheckoutCommit, Marker: "issue-fix-" + run.RunID}, fixPullRequest(run, fix, issue.AppSlug, base, changes))
+	opened, err := h.IssueFixGitHub.Open(ctx, fixTarget(acct, issue.installation(run), run), fixPullRequest(run, fix, issue.AppSlug, issue.Branch, changes))
 	if err != nil {
 		h.Log.WarnContext(ctx, "agents: open the pull request of an issue fix", "run_id", run.RunID, "err", err)
 		api.WriteProblem(w, fixPullRequestProblem(err))
@@ -473,7 +503,7 @@ func fixPullRequestProblem(err error) *api.Problem {
 	case codes.Unimplemented:
 		return api.ErrCapacity("draft pull requests are unavailable on this control-plane host")
 	}
-	return api.NewProblem(http.StatusBadGateway, api.CodeIssueFixGitHub, "GitHub unavailable", "GitHub could not be reached; try again")
+	return api.NewProblem(http.StatusBadGateway, api.CodeIssueFixGitHub, "GitHub unavailable", "GitHub could not be reached. Try again; if it keeps failing, check that the Gregale GitHub App is still installed on the repository's owner and link the app again")
 }
 
 func fixJSON(run agentstore.IssueRun) api.IssueFix {

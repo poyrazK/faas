@@ -62,6 +62,9 @@ const (
 	IssueFixPatchModeOnly          = "mode_only"
 	IssueFixPatchEmpty             = "empty_file"
 	IssueFixPatchSourceUnavailable = "source_unavailable"
+	// IssueFixPatchSourceDiffers: the commit has other content at this path
+	// than its source archive, which the run worked from (.gitattributes).
+	IssueFixPatchSourceDiffers = "source_differs"
 )
 
 // IssueFixFile is one changed file. Gregale computes the patch from the
@@ -135,12 +138,19 @@ func (c *Client) ListIssueFixes(ctx context.Context, slug, issueID string) (Issu
 // GetIssueFix reads one fix with its diff.
 func (c *Client) GetIssueFix(ctx context.Context, slug, issueID, id string) (IssueFix, error) {
 	var out IssueFix
-	return out, c.do(ctx, http.MethodGet, issueFixesPath(slug, issueID)+"/"+url.PathEscape(id), nil, &out)
+	return out, c.doIssueFix(ctx, http.MethodGet, issueFixesPath(slug, issueID)+"/"+url.PathEscape(id), nil, &out)
 }
 
 // OpenIssueFixPullRequest opens the draft pull request that holds a fix, or
 // returns the one it has.
 func (c *Client) OpenIssueFixPullRequest(ctx context.Context, slug, issueID, id string, req OpenIssueFixPullRequestRequest) (IssueFix, error) {
 	var out IssueFix
-	return out, c.do(ctx, http.MethodPost, issueFixesPath(slug, issueID)+"/"+url.PathEscape(id)+"/pull-request", req, &out)
+	return out, c.doIssueFix(ctx, http.MethodPost, issueFixesPath(slug, issueID)+"/"+url.PathEscape(id)+"/pull-request", req, &out)
+}
+
+// doIssueFix waits for a server that downloads the repository, or writes to
+// it, before it answers.
+func (c *Client) doIssueFix(ctx context.Context, method, path string, in, out any) error {
+	ctx = context.WithValue(ctx, longAnswerKey{}, true)
+	return c.doWithClientAndIdempotencyKey(ctx, c.operationHTTP(IssueFixClientTimeout), method, path, in, out, "")
 }

@@ -1,8 +1,10 @@
 package githubd
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -94,6 +96,11 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 	if err != nil {
 		return githubdgrpc.AgentResult{}, err
 	}
+	if pr.Draft {
+		if err := g.requireInBase(ctx, t.Commit, base); err != nil {
+			return githubdgrpc.AgentResult{}, err
+		}
+	}
 	if err := g.ensureAgentBranch(ctx, t.Commit, pr); err != nil {
 		return githubdgrpc.AgentResult{}, err
 	}
@@ -102,8 +109,14 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 		"head": pr.Branch, "base": base, "maintainer_can_modify": true, "draft": pr.Draft}, &written)
 	if pr.Draft && refusedWith(err, http.StatusUnprocessableEntity) {
 		// Never fall back to one that is ready for review.
-		return githubdgrpc.AgentResult{}, status.Errorf(codes.FailedPrecondition, "githubd: GitHub refused the draft pull request; "+
-			"a private repository on GitHub's free plan cannot have drafts. The changes are on the branch %s", pr.Branch)
+		var refused refusedStatus
+		errors.As(err, &refused)
+		why := cmp.Or(refused.reason, "it gave no reason")
+		if strings.Contains(strings.ToLower(why), "draft") {
+			why += "; a private repository on GitHub's free plan cannot have drafts"
+		}
+		return githubdgrpc.AgentResult{}, status.Errorf(codes.FailedPrecondition, "githubd: GitHub refused the draft pull request (%s). "+
+			"The changes are on the branch %s", why, pr.Branch)
 	}
 	if err == nil && written.Number <= 0 {
 		err = status.Error(codes.Unknown, "githubd: GitHub's answer to the pull request was unreadable")
@@ -144,6 +157,78 @@ func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTar
 		return "", status.Error(codes.FailedPrecondition, "githubd: the repository has no default branch")
 	}
 	return repo.DefaultBranch, nil
+}
+
+// requireInBase refuses a commit that base does not hold: the pull request
+// would also bring the commits between them, which nobody was shown.
+func (g agentGitHub) requireInBase(ctx context.Context, commit, base string) error {
+	var compared struct {
+		MergeBase gitHubObject `json:"merge_base_commit"`
+	}
+	// The changed files, with their patches, are on the first page only.
+	err := g.call(ctx, http.MethodGet, "/compare/"+url.PathEscape(base)+"..."+commit+"?per_page=1&page=2", "comparing the commit with its base", nil, &compared)
+	switch {
+	case refusedWith(err, http.StatusNotFound):
+		return status.Errorf(codes.FailedPrecondition, "githubd: the repository has no branch %s that shares history with commit %s", base, commit)
+	case err != nil:
+		return err
+	case !strings.EqualFold(compared.MergeBase.SHA, commit):
+		return status.Errorf(codes.FailedPrecondition, "githubd: commit %s is not in the branch %s, so the pull request would also bring its other commits; "+
+			"merge that work first, or apply the change by hand", commit, base)
+	}
+	return nil
+}
+
+// AgentSourceBlobs lists only the directories the paths are in: a listing of
+// the whole tree is cut off in a large repository.
+func (c *httpAgentResults) AgentSourceBlobs(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
+	g, err := c.open(ctx, t, "Contents read access")
+	if err != nil {
+		return nil, err
+	}
+	type entry struct{ Path, Type, SHA string }
+	trees := map[string]map[string]entry{} // by object ID
+	list := func(sha string) (map[string]entry, error) {
+		if tree, ok := trees[sha]; ok {
+			return tree, nil
+		}
+		var listed struct {
+			Tree      []entry `json:"tree"`
+			Truncated bool    `json:"truncated"`
+		}
+		if err := g.call(ctx, http.MethodGet, "/git/trees/"+sha, "listing the commit's files", nil, &listed); err != nil {
+			return nil, err
+		}
+		if listed.Truncated {
+			return nil, status.Error(codes.FailedPrecondition, "githubd: a directory of the commit has too many files to list")
+		}
+		tree := make(map[string]entry, len(listed.Tree))
+		for _, e := range listed.Tree {
+			tree[e.Path] = e
+		}
+		trees[sha] = tree
+		return tree, nil
+	}
+	out := map[string]string{}
+	for _, name := range paths {
+		at, parts := t.Commit, strings.Split(name, "/")
+		for i, part := range parts {
+			tree, err := list(at)
+			if err != nil {
+				return nil, err
+			}
+			e, ok := tree[part]
+			if !ok {
+				break
+			}
+			if i == len(parts)-1 || e.Type != "tree" {
+				out[name] = e.SHA
+				break
+			}
+			at = e.SHA
+		}
+	}
+	return out, nil
 }
 
 // ensureAgentBranch commits the changes on top of commit and points the new

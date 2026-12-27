@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha1" //nolint:gosec // Git's object IDs
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,12 +105,72 @@ func sourceArchive(t *testing.T, files ...archived) []byte {
 	return out.Bytes()
 }
 
+// archiveBody is a stream whose Close answers what closed says of the bytes
+// that were read.
+type archiveBody struct {
+	io.Reader
+	read   int64
+	closed func(read int64) error
+}
+
+func (b *archiveBody) Read(p []byte) (int, error) {
+	// One small chunk at a time, as the stream from githubd.
+	n, err := b.Reader.Read(p[:min(len(p), 16)])
+	b.read += int64(n)
+	if err == io.EOF {
+		b.read++
+	}
+	return n, err
+}
+
+func (b *archiveBody) Close() error {
+	if b.closed == nil {
+		return nil
+	}
+	return b.closed(b.read)
+}
+
+func gitObject(content string) string {
+	sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(content), content))) //nolint:gosec // Git's object IDs
+	return hex.EncodeToString(sum[:])
+}
+
+func archiveObjects(t *testing.T, archive []byte, paths []string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return out // a test without a source
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, name, _ := strings.Cut(h.Name, "/"); slices.Contains(paths, name) {
+			out[name] = gitObject(string(content) + h.Linkname)
+		}
+	}
+}
+
 // fixes is a handler over one explanation and one finished fix.
 type fixes struct {
+	issue      agents.IssueToFix
 	h          *agents.Handler
 	store      *fixStore
 	archive    []byte
 	archiveErr error
+	closed     func(read int64) error // the end of the stream
+	objects    map[string]string      // the commit's; nil: those of the archive
+	installs   []int64                // each GitHub call's
 	openErr    error
 	target     githubdgrpc.AgentTarget
 	opened     []githubdgrpc.AgentPullRequest
@@ -122,7 +186,7 @@ func newFixes(t *testing.T, changes agentrunproto.RepositoryChanges) *fixes {
 	explanation := agentstore.IssueRun{RunID: explanationRun, IssueID: "issue", State: agentstore.StateSucceeded, DeploymentID: "d1",
 		CheckoutRepository: "acme/shop", CheckoutCommit: fixCommit, InstallationID: 7, Inputs: json.RawMessage(`{"id":"issue","title":"boom","source_commit":"` + fixCommit + `"}`),
 		Result: json.RawMessage(`{"summary":"s","cause":"c","confidence":"high","evidence":[{"source":"code","reference":"a.go:1","detail":"d"}]}`)}
-	f := &fixes{store: &fixStore{explainStore: explainStore{run: explanation,
+	f := &fixes{issue: fixIssue, store: &fixStore{explainStore: explainStore{run: explanation,
 		integrations: []agentstore.ModelIntegration{{ID: openaiIntegration, Provider: api.AgentModelOpenAI}}}}}
 	f.store.fix = agentstore.IssueRun{RunID: fixRun, IssueID: "issue", ExplanationRunID: explanationRun, State: agentstore.StateSucceeded, QueuedAt: time.Now(),
 		CheckoutRepository: "acme/shop", CheckoutCommit: fixCommit, InstallationID: 7,
@@ -132,12 +196,21 @@ func newFixes(t *testing.T, changes agentrunproto.RepositoryChanges) *fixes {
 	f.h.Store, f.h.Files = f.store, mapFiles{"changes": raw}
 	f.h.IssueFixGitHub = &agents.IssueFixGitHub{
 		Archive: func(_ context.Context, _ string, installation int64, repository, commit string, _ int64) (io.ReadCloser, func() bool, error) {
-			if installation != 7 || repository != "acme/shop" || commit != fixCommit {
+			if repository != "acme/shop" || commit != fixCommit {
 				t.Errorf("archive of %s@%s through %d", repository, commit, installation)
 			}
-			return io.NopCloser(bytes.NewReader(f.archive)), func() bool { return false }, f.archiveErr
+			f.installs = append(f.installs, installation)
+			return &archiveBody{Reader: bytes.NewReader(f.archive), closed: f.closed}, func() bool { return false }, f.archiveErr
+		},
+		Objects: func(_ context.Context, target githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
+			f.installs = append(f.installs, target.InstallationID)
+			if f.objects != nil {
+				return f.objects, nil
+			}
+			return archiveObjects(t, f.archive, paths), nil
 		},
 		Open: func(_ context.Context, target githubdgrpc.AgentTarget, pr githubdgrpc.AgentPullRequest) (githubdgrpc.AgentResult, error) {
+			f.installs = append(f.installs, target.InstallationID)
 			f.target, f.opened = target, append(f.opened, pr)
 			return githubdgrpc.AgentResult{ID: 12, URL: "https://github.com/acme/shop/pull/12"}, f.openErr
 		},
@@ -147,7 +220,7 @@ func newFixes(t *testing.T, changes agentrunproto.RepositoryChanges) *fixes {
 
 var (
 	fixAccount = state.Account{ID: "acct", Plan: api.PlanPro}
-	fixIssue   = agents.IssueToFix{AppID: "app", AppSlug: "shop", IDs: []string{"issue"}}
+	fixIssue   = agents.IssueToFix{AppID: "app", AppSlug: "shop", IDs: []string{"issue"}, Repository: "Acme/Shop", Branch: "main", InstallationID: 7}
 )
 
 func (f *fixes) call(t *testing.T, want int, body any, serve func(w http.ResponseWriter, r *http.Request)) (fix api.IssueFix, code string) {
@@ -172,20 +245,20 @@ func (f *fixes) call(t *testing.T, want int, body any, serve func(w http.Respons
 func (f *fixes) create(t *testing.T, want int) (api.IssueFix, string) {
 	t.Helper()
 	return f.call(t, want, api.CreateIssueFixRequest{ExplanationID: explanationRun}, func(w http.ResponseWriter, r *http.Request) {
-		f.h.CreateIssueFix(w, r, fixAccount, fixIssue)
+		f.h.CreateIssueFix(w, r, fixAccount, f.issue)
 	})
 }
 
 func (f *fixes) get(t *testing.T) api.IssueFix {
 	t.Helper()
-	fix, _ := f.call(t, http.StatusOK, nil, func(w http.ResponseWriter, r *http.Request) { f.h.GetIssueFix(w, r, fixAccount, fixIssue, fixRun) })
+	fix, _ := f.call(t, http.StatusOK, nil, func(w http.ResponseWriter, r *http.Request) { f.h.GetIssueFix(w, r, fixAccount, f.issue, fixRun) })
 	return fix
 }
 
 func (f *fixes) open(t *testing.T, want int, digest string) (api.IssueFix, string) {
 	t.Helper()
 	return f.call(t, want, api.OpenIssueFixPullRequestRequest{ChangesSHA256: digest}, func(w http.ResponseWriter, r *http.Request) {
-		f.h.OpenIssueFixPullRequest(w, r, fixAccount, fixIssue, fixRun, "Acme/Shop", "main")
+		f.h.OpenIssueFixPullRequest(w, r, fixAccount, f.issue, fixRun)
 	})
 }
 
@@ -355,9 +428,94 @@ func TestOpenIssueFixPullRequestFailures(t *testing.T) {
 	}
 	f := newFixes(t, agentrunproto.RepositoryChanges{Files: []agentrunproto.RepositoryChange{{Path: "a.js", Mode: agentrunproto.ModeFile, Content: []byte("x")}}})
 	_, code := f.call(t, http.StatusConflict, api.OpenIssueFixPullRequestRequest{ChangesSHA256: f.store.fix.Files[0].SHA256}, func(w http.ResponseWriter, r *http.Request) {
-		f.h.OpenIssueFixPullRequest(w, r, fixAccount, fixIssue, fixRun, "acme/other", "main")
+		elsewhere := fixIssue
+		elsewhere.Repository = "acme/other"
+		f.h.OpenIssueFixPullRequest(w, r, fixAccount, elsewhere, fixRun)
 	})
 	if code != api.CodeIssueFixSource || len(f.opened) != 0 {
 		t.Errorf("an app linked elsewhere: %s, opened %d", code, len(f.opened))
+	}
+}
+
+func oneChange(path, content string) agentrunproto.RepositoryChanges {
+	return agentrunproto.RepositoryChanges{Files: []agentrunproto.RepositoryChange{{Path: path, Mode: agentrunproto.ModeFile, Content: []byte(content)}}}
+}
+
+// Closing the stream before its last frame cancels it, so the source is read
+// to its end first.
+func TestIssueFixReadsTheSourceToItsEnd(t *testing.T) {
+	f := newFixes(t, oneChange("a.js", "new\n"))
+	f.archive = sourceArchive(t, archived{name: "a.js", content: "old\n"})
+	f.closed = func(read int64) error {
+		if read <= int64(len(f.archive)) {
+			return status.Error(codes.Canceled, "context canceled")
+		}
+		return nil
+	}
+	if fix := f.get(t); fix.ChangesSHA256 == "" || !strings.Contains(fix.Files[0].Patch, "-old\n+new\n") {
+		t.Fatalf("fix %+v", fix)
+	}
+}
+
+// An archive leaves out or rewrites files that .gitattributes marks. The pull
+// request would replace what the diff does not show.
+func TestIssueFixOfAFileTheArchiveHides(t *testing.T) {
+	for name, tc := range map[string]struct {
+		archive []archived
+		objects map[string]string
+	}{
+		"left out":  {nil, map[string]string{"a.js": gitObject("hidden")}},
+		"rewritten": {[]archived{{name: "a.js", content: "v1.2"}}, map[string]string{"a.js": gitObject("$Format:%D$")}},
+	} {
+		f := newFixes(t, oneChange("a.js", "new\n"))
+		f.archive, f.objects = sourceArchive(t, tc.archive...), tc.objects
+		fix := f.get(t)
+		if got := fix.Files[0]; fix.ChangesSHA256 != "" || got.Change != api.IssueFixFileModified || got.PatchOmitted != api.IssueFixPatchSourceDiffers || got.Patch != "" {
+			t.Errorf("%s: %+v", name, fix)
+		}
+	}
+}
+
+func TestIssueFixHoldsABoundedAmountOfOldContent(t *testing.T) {
+	var changes agentrunproto.RepositoryChanges
+	var files []archived
+	size := api.AgentRepositoryChangesMaxBytes - 1
+	for i := range api.IssueFixSourceMaxBytes/size + 1 {
+		name := fmt.Sprintf("f%d.js", i)
+		changes.Files = append(changes.Files, agentrunproto.RepositoryChange{Path: name, Deleted: true})
+		files = append(files, archived{name: name, content: strings.Repeat("a", size)})
+	}
+	f := newFixes(t, changes)
+	f.archive = sourceArchive(t, files...)
+	fix := f.get(t)
+	if last := fix.Files[len(fix.Files)-1]; last.PatchOmitted != api.IssueFixPatchTooLarge || last.Change != api.IssueFixFileDeleted || fix.ChangesSHA256 == "" {
+		t.Fatalf("last %s %s %d bytes, digest %q", last.Change, last.PatchOmitted, len(last.Patch), fix.ChangesSHA256)
+	}
+}
+
+// The GitHub App gets another installation ID when it is installed again.
+func TestIssueFixUsesTheAppsCurrentInstallation(t *testing.T) {
+	f := newFixes(t, oneChange("a.js", "new\n"))
+	f.archive = sourceArchive(t, archived{name: "a.js", content: "old\n"})
+	f.issue.InstallationID = 9
+	f.create(t, http.StatusAccepted)
+	f.open(t, http.StatusOK, f.get(t).ChangesSHA256)
+	if got := f.store.admissions[0].Checkout.InstallationID; got != 9 || !slices.Equal(f.installs, []int64{9, 9, 9}) {
+		t.Fatalf("run through %d, GitHub through %v", got, f.installs)
+	}
+	// An app that is linked elsewhere still shows its old fixes.
+	f.issue.Repository, f.installs = "acme/other", nil
+	if f.get(t); !slices.Equal(f.installs, []int64{7, 7}) {
+		t.Fatalf("linked elsewhere: through %v", f.installs)
+	}
+}
+
+func TestIssueFixListOutlivesAnUnreadableFix(t *testing.T) {
+	f := newFixes(t, agentrunproto.RepositoryChanges{})
+	f.h.Files = mapFiles{}
+	w := httptest.NewRecorder()
+	f.h.ListIssueFixes(w, httptest.NewRequest(http.MethodGet, "/", nil), fixAccount, fixIssue)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), fixRun) {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

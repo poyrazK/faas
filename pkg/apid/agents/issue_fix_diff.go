@@ -6,8 +6,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha1" //nolint:gosec // Git's object IDs, see gitBlob
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"strconv"
 	"strings"
@@ -21,37 +24,56 @@ import (
 )
 
 // sourceFile is a file of the commit a fix changes. Its content is nil when
-// it is over the limit a patch is made for.
+// it is large, over a limit a patch is made for.
 type sourceFile struct {
 	mode    string
 	content []byte
 	large   bool
+	// object is the Git ID of the content, and differs says that the commit
+	// has something else at the path.
+	object  string
+	differs bool
+}
+
+// gitBlob hashes a file of size bytes into its Git object ID.
+func gitBlob(size int64) hash.Hash {
+	h := sha1.New() //nolint:gosec // Git's object IDs are SHA-1; changes_sha256 is what authorizes a pull request.
+	_, _ = fmt.Fprintf(h, "blob %d\x00", size)
+	return h
 }
 
 // readSourceFiles reads the files of a GitHub archive that want names. GitHub
-// puts everything in one top-level directory.
+// puts everything in one top-level directory. maxBytes counts the files alone,
+// as the run's checkout does.
 func readSourceFiles(ctx context.Context, archive io.Reader, want map[string]bool, maxBytes int64) (map[string]sourceFile, error) {
 	gz, err := gzip.NewReader(archive)
 	if err != nil {
 		return nil, fmt.Errorf("read the source archive: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
-	limited := &io.LimitedReader{R: gz, N: maxBytes + 1}
-	tr := tar.NewReader(limited)
+	tr := tar.NewReader(gz)
 	out := make(map[string]sourceFile, len(want))
+	entries, total, kept := 0, int64(0), int64(0)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		h, err := tr.Next()
 		switch {
-		case limited.N <= 0: // Also where it falls between two files and reads as the end.
-			return nil, errors.New("the source archive is over the limit")
 		case errors.Is(err, io.EOF):
 			return out, nil
 		case err != nil:
 			return nil, fmt.Errorf("read the source archive: %w", err)
-		case h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink:
+		case h.Typeflag == tar.TypeXGlobalHeader:
+			continue
+		}
+		if h.Typeflag == tar.TypeReg {
+			total += h.Size
+		}
+		if entries++; entries > api.AgentCheckoutEntriesMax || total > maxBytes {
+			return nil, errors.New("the source archive is over the limit")
+		}
+		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink {
 			continue
 		}
 		_, name, _ := strings.Cut(strings.TrimPrefix(h.Name, "./"), "/")
@@ -62,12 +84,22 @@ func readSourceFiles(ctx context.Context, archive io.Reader, want map[string]boo
 		switch {
 		case h.Typeflag == tar.TypeSymlink:
 			f.mode, f.content = agentrunproto.ModeSymlink, []byte(h.Linkname)
-		case h.Size > api.AgentRepositoryChangesMaxBytes:
-			f.large = true
+			id := gitBlob(int64(len(h.Linkname)))
+			_, _ = id.Write(f.content)
+			f.object = hex.EncodeToString(id.Sum(nil))
 		default:
-			if f.content, err = io.ReadAll(tr); err != nil {
+			id := gitBlob(h.Size)
+			f.large = h.Size > api.AgentRepositoryChangesMaxBytes || kept+h.Size > api.IssueFixSourceMaxBytes
+			if f.large {
+				_, err = io.Copy(id, tr)
+			} else {
+				kept += h.Size
+				f.content, err = io.ReadAll(io.TeeReader(tr, id))
+			}
+			if err != nil {
 				return nil, fmt.Errorf("read the source archive: %w", err)
 			}
+			f.object = hex.EncodeToString(id.Sum(nil))
 		}
 		if h.Typeflag == tar.TypeReg && h.Mode&0o111 != 0 {
 			f.mode = agentrunproto.ModeExecutable
@@ -92,12 +124,14 @@ func fixFiles(changes []agentrunproto.RepositoryChange, source map[string]source
 		case source != nil && !tracked:
 			f.Change, from = api.IssueFixFileAdded, "/dev/null"
 		}
-		if tracked && !c.Deleted && old.mode != c.Mode {
+		if tracked && !c.Deleted && !old.differs && old.mode != c.Mode {
 			f.OldMode = old.mode
 		}
 		switch {
 		case source == nil:
 			f.PatchOmitted = api.IssueFixPatchSourceUnavailable
+		case old.differs:
+			f.PatchOmitted = api.IssueFixPatchSourceDiffers
 		case old.large:
 			f.PatchOmitted = api.IssueFixPatchTooLarge
 		case !isText(old.content) || !isText(c.Content):
