@@ -597,7 +597,7 @@ A host you hold no credential for takes rules too. `"use": "rules"` has no secre
 ```
 
 - **Together with a credential.** A request goes out when the host's rules or a credential's own `allow` allows it. A credential without `allow` does not open a host that has rules.
-- **Use an allow list with it.** The proxy knows a host by the name the connection asks for. Some networks serve one site under another's name, so set `network.allow` to the hosts the session needs.
+- **Use an allow list with it.** The proxy knows a host by the name the connection asks for. Some networks serve one site under another's name, so set `network.allow` to the hosts the session needs. Rules open no host themselves: with an allow list, it must already open each host that has rules.
 
 The CLI reads credentials like this from a JSON array: `gregale sandbox session create --credentials-file credentials.json`.
 
@@ -637,17 +637,23 @@ A forward sends the requests you name to your HTTPS service instead of their hos
 - **What the sandbox gets.** Your service's answer. If your service cannot be reached, the sandbox gets a 502; the request never goes to the original host.
 - **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded. A path that differs only in upper or lower case, a trailing slash or `;parameters` is forwarded too. If the host also answers other spellings of a path, such as `/v1/refunds.json`, list them or leave out `allow`.
 
-Check the signature before you act on a request, and refuse one signed more than five minutes ago:
+Before you act on a request, check three things: the signature, that it was signed less than five minutes ago, and that the signed URL is the one you received. `target` is the path and query as they arrived, undecoded, and `base` is the path of the URL you gave (`/sandbox` above):
 
 ```python
 import hashlib, hmac, time
+from urllib.parse import urlsplit
 
-def from_gregale(method, headers, key):
+def from_gregale(method, target, headers, key, base=""):
     h = lambda name: headers.get("Gregale-Forward-" + name, "")
     text = "\n".join(["v1", h("Id"), h("Timestamp"), h("Sandbox-Id"), method, h("Url")])
     want = "v1=" + hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(want, h("Signature")) and abs(time.time() - int(h("Timestamp"))) < 300
+    if not hmac.compare_digest(want, h("Signature")) or abs(time.time() - int(h("Timestamp"))) >= 300:
+        return False
+    asked = urlsplit(h("Url"))
+    return target == base.rstrip("/") + asked.path + ("?" + asked.query if asked.query else "")
 ```
+
+Also keep each `Gregale-Forward-Id` for ten minutes and refuse one you have seen, so that a captured request cannot be sent to you again.
 
 The signature does not cover the body, which is passed on as it arrives.
 
@@ -672,7 +678,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 
 - **Replacement.** `allow` and `deny` replace the session's rules whole; `credentials` replaces its credentials whole, and `[]` removes them. What you leave out is kept. Replacing credentials alone is refused with 400 while the allow list still names a host of a credential you replace that no new credential keeps; send `network.allow` with the credentials to say whether the session keeps reaching it.
 - **Bounds.** The account's egress policy still bounds every rule. You can widen a session's rules up to the account's, never past them.
-- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to credential hosts whose credentials changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
+- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to hosts whose credentials or request rules changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
 - **Queued and paused sessions.** The change is recorded and applies when the session next starts: `applied: "next_start"`.
 - **Pending.** If the session has not applied the change within 20 seconds, the call answers 504 `sandbox_network_update_pending`; the change still applies, or the session ends.
 - **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.

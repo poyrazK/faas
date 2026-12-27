@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -215,7 +216,7 @@ func TestForwardSeesThePlaceholderOnly(t *testing.T) {
 			Allow: []api.SandboxCredentialRule{{Methods: []string{"POST"}, Paths: []string{"/repos/**"}}}})...)
 	})
 	c := client(true, false)
-	req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/repos/a?key="+testPlaceholder, nil)
+	req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/repos/a?key="+testPlaceholder+"&bad=%zz&a;b=1", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
 	req.Header.Set("Gregale-Forward-Authorization", "Bearer forged")
 	req.Header.Set(ForwardSignatureHeader, "v1=forged")
@@ -233,6 +234,9 @@ func TestForwardSeesThePlaceholderOnly(t *testing.T) {
 	// is itself never sent.
 	if want := api.SandboxForwardSignature(token, got["fwd_id"], got["fwd_time"], "sb-1", "POST", got["fwd_url"]); got["fwd_sig"] != want || got["fwd_id"] == "" {
 		t.Errorf("signature = %q, want %q", got["fwd_sig"], want)
+	}
+	if signed, err := url.Parse(got["fwd_url"]); err != nil || "/base"+signed.EscapedPath() != got["path"] || signed.RawQuery != got["query"] {
+		t.Errorf("signed %q, but the service received %s?%s", got["fwd_url"], got["path"], got["query"])
 	}
 	if at, err := strconv.ParseInt(got["fwd_time"], 10, 64); err != nil || time.Since(time.Unix(at, 0)).Abs() > time.Minute {
 		t.Errorf("signed at %q", got["fwd_time"])

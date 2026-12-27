@@ -113,7 +113,7 @@ func (j *sandboxJourney) forwardRule(t *testing.T) {
 		return j.tg.apiCall(http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "labels": map[string]string{"e2ej": j.label},
 			"network": map[string]any{"mode": "web"}, "credentials": forward(url)}, j.key)
 	}
-	res := create("https://endpoint.invalid")
+	res := create("https://gregale-journey-no-such-host.example.com")
 	if res.err != nil {
 		t.Fatalf("create: %v", res.err)
 	}

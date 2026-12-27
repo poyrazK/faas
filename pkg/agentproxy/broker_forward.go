@@ -57,6 +57,9 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 	if err != nil {
 		return // NewBroker checked it.
 	}
+	// Out, not In: ReverseProxy has dropped query parameters it cannot
+	// parse, and the signed URL must be the one the service receives.
+	asked := "https://" + host + pr.Out.URL.RequestURI()
 	pr.SetURL(target)
 	pr.Out.Host = target.Host
 	for name := range pr.Out.Header {
@@ -65,7 +68,6 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 		}
 	}
 	id, at := uuid.NewString(), strconv.FormatInt(time.Now().Unix(), 10)
-	asked := "https://" + host + pr.In.URL.RequestURI()
 	pr.Out.Header.Set(ForwardIDHeader, id)
 	pr.Out.Header.Set(ForwardTimestampHeader, at)
 	pr.Out.Header.Set(ForwardURLHeader, asked)

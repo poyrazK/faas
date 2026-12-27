@@ -461,6 +461,26 @@ func SandboxCredentialHostAllowed(host string, allow []string) bool {
 	return false
 }
 
+// SandboxCredentialHostReachable reports whether an allow list opens port
+// 443 of host or, for a *. host, of any name below its parent. An empty
+// list opens every host.
+func SandboxCredentialHostReachable(host string, allow []string) bool {
+	if len(allow) == 0 {
+		return true
+	}
+	parent, wildcard := strings.CutPrefix(host, "*.")
+	for _, s := range allow {
+		r, err := ParseSandboxEgressRule(s)
+		if err != nil || r.Domain == "" || (r.Port != 0 && r.Port != 443) {
+			continue
+		}
+		if SandboxEgressRuleMatches(r.Domain, parent) || (wildcard && SandboxEgressRuleMatches(parent, r.Domain)) {
+			return true
+		}
+	}
+	return false
+}
+
 // SandboxCredentialHostRule is the egress allow rule a credential host
 // adds: the name itself, or the parent of a *. host.
 func SandboxCredentialHostRule(host string) string { return strings.TrimPrefix(host, "*.") }

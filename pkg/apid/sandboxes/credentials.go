@@ -151,7 +151,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
 		return prob
 	}
-	if prob := h.credentialHostsAllowed(ctx, acct, slices.Compact(ruleHosts), false, a); prob != nil {
+	if prob := ruleHostsReachable(slices.Compact(ruleHosts), a); prob != nil {
 		return prob
 	}
 	var forwards []string
@@ -307,6 +307,25 @@ func (h *Handler) sealTypedCredential(ctx context.Context, acct state.Account, c
 	}
 	tc.ValueSealed, view.Source = valueSealed, group+"/"+key
 	return tc, view, nil
+}
+
+// ruleHostsReachable refuses host rules for a host the session's egress
+// policy, credential hosts included, does not open. The host never joins the
+// allow list as a credential's does: an allow rule opens every name below
+// it too, which the host's rules do not guard, so rules would widen the
+// session (ADR-20261224200000 amendment 1).
+func ruleHostsReachable(hosts []string, a *agentstore.SandboxAdmission) *api.Problem {
+	for _, host := range hosts {
+		rule := api.SandboxCredentialHostRule(host)
+		if api.SandboxEgressRuleCovered(rule, a.EgressDeny) {
+			return api.ErrValidation(fmt.Sprintf("the session's egress policy denies %q, so its request rules could never apply", host))
+		}
+		if !api.SandboxCredentialHostReachable(host, a.EgressAllow) {
+			return api.ErrValidation(fmt.Sprintf("the session's allow list does not open %q, so its request rules could never apply; "+
+				"request rules open no host: add it to network.allow, or leave the rules out", host))
+		}
+	}
+	return nil
 }
 
 // credentialHostsAllowed keeps credentials inside the session's egress
