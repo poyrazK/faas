@@ -72,6 +72,10 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := h.toolCallGate(r.Context(), acct, create.payer, name); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	create.Input, create.IdempotencyKey = body.Input, key
 	c, created, err := store.CreateSandboxToolCall(r.Context(), create.SandboxToolCallCreate)
 	if errors.Is(err, agentstore.ErrNotFound) {
@@ -121,6 +125,26 @@ func (h *Handler) repeatedToolCall(w http.ResponseWriter, r *http.Request, store
 // TOOL, or OWNER.TOOL where OWNER is the account c's tool belongs to.
 func (h *Handler) toolCallIsFor(ctx context.Context, c agentstore.SandboxToolCall, acct state.Account, name string) bool {
 	return c.CallerAccountID == acct.ID && h.toolCallNamed(ctx, acct, c, name)
+}
+
+// toolCallGate refuses a new call the way a new session is refused: when
+// the calling agent key is at its monthly budget (ADR-20261209153953 §4),
+// and when the account that pays for the call's session is at its spend cap
+// (ADR-20261214155209 amendment 4). A call runs a session on the payer's
+// meter, so without the gate a capped account kept spending through its
+// tools. A grantee is told the tool cannot run, not the owner's figures.
+func (h *Handler) toolCallGate(ctx context.Context, caller, payer state.Account, name string) *api.Problem {
+	if prob := h.budgetGate(ctx, caller); prob != nil {
+		return prob
+	}
+	if h.SpendCapReached == nil {
+		return nil
+	}
+	prob := h.SpendCapReached(ctx, payer)
+	if prob != nil && payer.ID != caller.ID {
+		return toolNotReady(name, "its owner's account cannot run calls now; ask the owner, or try again next month")
+	}
+	return prob
 }
 
 // toolCall is a call about to be recorded: the version it runs and the
