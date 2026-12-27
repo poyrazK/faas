@@ -245,7 +245,7 @@ func localManifest(path string) (volbackup.Manifest, bool) {
 }
 
 // unchangedMax is the longest BackupChanged goes without storing a backup.
-const unchangedMax = time.Duration(api.SandboxVolumeBackupSec) * time.Second
+var unchangedMax = time.Duration(api.SandboxVolumeBackupSec) * time.Second
 
 // manifestKeptAt is when the node kept its newest backup's manifest.
 func manifestKeptAt(path string) (at time.Time) {
