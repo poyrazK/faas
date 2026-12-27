@@ -106,7 +106,7 @@ func serveSandboxTelemetry(t *testing.T, method, path, body *string) {
 func TestSandboxTelemetryJSON(t *testing.T) {
 	var method, path, body string
 	serveSandboxTelemetry(t, &method, &path, &body)
-	for _, args := range [][]string{{"list"}, {"create", "grafana", "--endpoint", "https://otlp.example.com"}, {"update", "grafana", "--enable"}} {
+	for _, args := range [][]string{{"list"}, {"add", "grafana", "--endpoint", "https://otlp.example.com"}, {"update", "grafana", "--enable"}} {
 		out, restore := main.CaptureStdout(t)
 		code := main.Run(append(append([]string{"sandbox-telemetry"}, args...), "--json"))
 		restore()

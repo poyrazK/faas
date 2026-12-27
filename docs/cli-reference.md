@@ -7911,8 +7911,8 @@ Add an OTLP/HTTP endpoint
 Examples:
 
 ```sh
-gregale sandbox telemetry add grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt
-gregale sandbox telemetry add collector --endpoint https://otel.example.com --signal metrics
+gregale sandbox telemetry create grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt
+gregale sandbox telemetry create collector --endpoint https://otel.example.com --signal metrics
 ```
 
 Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.
