@@ -181,15 +181,15 @@ tasks:
 ```
 
 ```sh
-gregale agent package git checks set shop --file suite.yaml --max-cost 5
+gregale agent package checks set shop --file suite.yaml --max-cost 5
 ```
 
 Every push to a pull request that changes the package now runs the suite on
 the package before and after the change. The result is a GitHub check with
 both success rates, tokens and cost.
 
-- `gregale agent package git checks show shop` lists the checks. Add a
-  check's ID to see its trials. `checks off` turns them off.
+- `gregale agent package checks get shop` lists the checks. Add a
+  check's ID to see its trials. `checks disable` turns them off.
 - A new push that changes the package again cancels the check that runs. One
   that leaves the package as it was goes on with the running check, or gets
   the same result, without a new run.

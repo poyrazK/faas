@@ -1,9 +1,12 @@
 from typing import Literal
 
-AnalyticsReleaseReviewSummaryKind = Literal["funnel", "funnel_release_comparison", "retention"]
+AnalyticsReleaseReviewSummaryKind = Literal[
+    "funnel", "funnel_deployment_comparison", "funnel_release_comparison", "retention"
+]
 
 ANALYTICS_RELEASE_REVIEW_SUMMARY_KIND_VALUES: set[AnalyticsReleaseReviewSummaryKind] = {
     "funnel",
+    "funnel_deployment_comparison",
     "funnel_release_comparison",
     "retention",
 }

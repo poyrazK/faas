@@ -29,7 +29,11 @@ class AnalyticsReleaseReviewSummary:
     kind: AnalyticsReleaseReviewSummaryKind | Unset = UNSET
     """Older funnel reviews may omit the kind."""
     release_id: UUID | Unset = UNSET
-    """Release ID for a saved deployment comparison."""
+    """Release ID for a saved release comparison."""
+    app: str | Unset = UNSET
+    """App slug for a saved deploy comparison."""
+    change_id: UUID | Unset = UNSET
+    """Deploy ID from the deployment-changes list for a saved deploy comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +55,12 @@ class AnalyticsReleaseReviewSummary:
         if not isinstance(self.release_id, Unset):
             release_id = str(self.release_id)
 
+        app = self.app
+
+        change_id: str | Unset = UNSET
+        if not isinstance(self.change_id, Unset):
+            change_id = str(self.change_id)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +76,10 @@ class AnalyticsReleaseReviewSummary:
             field_dict["kind"] = kind
         if release_id is not UNSET:
             field_dict["release_id"] = release_id
+        if app is not UNSET:
+            field_dict["app"] = app
+        if change_id is not UNSET:
+            field_dict["change_id"] = change_id
 
         return field_dict
 
@@ -96,6 +110,15 @@ class AnalyticsReleaseReviewSummary:
         else:
             release_id = UUID(_release_id)
 
+        app = d.pop("app", UNSET)
+
+        _change_id = d.pop("change_id", UNSET)
+        change_id: UUID | Unset
+        if isinstance(_change_id, Unset):
+            change_id = UNSET
+        else:
+            change_id = UUID(_change_id)
+
         analytics_release_review_summary = cls(
             id=id,
             flag=flag,
@@ -104,6 +127,8 @@ class AnalyticsReleaseReviewSummary:
             created_at=created_at,
             kind=kind,
             release_id=release_id,
+            app=app,
+            change_id=change_id,
         )
 
         analytics_release_review_summary.additional_properties = d
