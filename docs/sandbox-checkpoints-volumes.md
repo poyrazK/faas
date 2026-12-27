@@ -91,7 +91,7 @@ session.
   variables, `/tmp` and `/dev/shm`. A session from an exit snapshot boots
   fresh with the files in place.
 - **Which ends count:** a close, the idle timeout, the lifetime, a revoked key,
-  a spent budget, and a node that stops serving sessions. Calls still running
+  a spent budget or spend cap, and a node that stops serving sessions. Calls still running
   are ended first. Nothing is saved when Gregale ends the session (a suspended
   account, for example) or when its VM is lost.
 - **See how it went:** `exit_snapshot` on `GET /v1/sandboxes/{id}` is `pending`

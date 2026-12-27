@@ -6172,7 +6172,7 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--snapshot-on-exit] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6184,6 +6184,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--kind <KIND>` | ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
 | `--ram-mb <N>` | VM memory in MB, within the plan |  |
 | `--checkpoint <NAME>` | start from this checkpoint&#39;s memory and disk; it fixes the session&#39;s shape |  |
+| `--snapshot-on-exit` | save an ephemeral session&#39;s disk as checkpoint exit-&lt;id&gt; when it ends |  |
 | `--volume <SPEC>` | attach a named volume NAME:/path[:rw\|:ro[@VERSION]] (repeatable) |  |
 | `--label <K=V>` | label K=V (repeatable) |  |
 | `--network <MODE>` | egress: none, registries (default) or web | one of `none` · `registries` · `web` |

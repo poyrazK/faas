@@ -18,7 +18,7 @@ import (
 // still runs.
 func (s *Server) closeWithCapture(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxServer, instance string, act *sandboxActivity,
 	captureID string, finishClose func(vmRuns bool) error) error {
-	captureCtx, cancel := context.WithTimeout(ctx, api.SandboxExitSnapshotSec*time.Second)
+	captureCtx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxExitSnapshotSec)*time.Second)
 	defer cancel()
 	paused, refused, err := s.pauseSandbox(captureCtx, instance, act, &vmmdpb.RunSandboxPause{CaptureId: captureID, CutCalls: true, DiskOnly: true}, true)
 	if paused != nil {
