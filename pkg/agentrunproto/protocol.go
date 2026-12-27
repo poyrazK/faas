@@ -75,7 +75,7 @@ const (
 	// (AgentRunTimeoutMaxSec) plus approval-wait credit (ADR-20261027090016
 	// amendment 3). Admission applies the plan's own, and vmmd holds a run
 	// with credit to its seller deadline.
-	MaxTimeoutSec = 7200
+	MaxTimeoutSec = 28_800 + 3600
 	// MaxResultBytes is the largest plan AgentResultMaxBytes.
 	MaxResultBytes = 1 << 20
 

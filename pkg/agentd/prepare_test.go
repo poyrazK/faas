@@ -204,7 +204,7 @@ func TestDeadlineCredit(t *testing.T) {
 		"no policy":         {nil, 600, 0, 600},
 		"no approve tool":   {allow, 600, 0, 600},
 		"room for the cap":  {approve, 600, api.AgentRunApprovalCreditMaxSec, 600 + api.AgentRunApprovalCreditMaxSec},
-		"scale plan max":    {approve, 3600, 3600, 7200},
+		"scale plan max":    {approve, 28_800, 3600, 32_400},
 		"ceiling bounds it": {approve, agentrunproto.MaxTimeoutSec, 0, agentrunproto.MaxTimeoutSec},
 	} {
 		credit, ceiling := deadlineCredit(agentstore.Claim{TimeoutSec: tc.timeout, CapabilityPolicy: tc.policy})

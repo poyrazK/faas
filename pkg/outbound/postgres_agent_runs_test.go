@@ -83,7 +83,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
-		"20261225144905100_agent_run_results.sql",
+		"20261225144905100_agent_run_results.sql", "20261227160000100_agent_long_runs.sql", "20261227160000200_agent_long_runs_validate.sql", "20261227160000300_agent_run_caller_calls.sql", "20261227160000600_agent_prompt_fixes.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

@@ -98,8 +98,11 @@ func (c *httpAgentResults) OpenAgentPullRequest(ctx context.Context, t githubdgr
 		return githubdgrpc.AgentResult{}, err
 	}
 	var written gitHubPullRequest
-	err = g.call(ctx, http.MethodPost, "/pulls", "opening the pull request", map[string]any{"title": pr.Title, "body": pr.Body,
-		"head": pr.Branch, "base": base, "maintainer_can_modify": true}, &written)
+	request := map[string]any{"title": pr.Title, "body": pr.Body, "head": pr.Branch, "base": base, "maintainer_can_modify": true}
+	if pr.Draft {
+		request["draft"] = true
+	}
+	err = g.call(ctx, http.MethodPost, "/pulls", "opening the pull request", request, &written)
 	if err == nil && written.Number <= 0 {
 		err = status.Error(codes.Unknown, "githubd: GitHub's answer to the pull request was unreadable")
 	}

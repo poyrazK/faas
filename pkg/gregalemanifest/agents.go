@@ -47,6 +47,8 @@ type AgentConfig struct {
 	TaintMode   string                  `yaml:"taint_mode,omitempty"`
 	WebSearch   *AgentWebSearchConfig   `yaml:"web_search,omitempty"`
 	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
+	// CallerTools are tools your own code answers (ADR-20261227160000 §2).
+	CallerTools []AgentCallerToolConfig `yaml:"caller_tools,omitempty"`
 	// RecordContent keeps what runs read and wrote, redacted.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue

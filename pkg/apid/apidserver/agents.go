@@ -888,6 +888,24 @@ func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, a
 	}
 }
 
+func (s *server) listAgentRunToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) listWaitingAgentToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListWaitingCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) answerAgentRunToolCall(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.AnswerRunCallerCall(w, r, acct)
+	}
+}
+
 func (s *server) decideAgentRunApproval(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.DecideRunApproval(w, r, acct)

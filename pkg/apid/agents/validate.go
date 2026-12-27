@@ -81,7 +81,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 		return agentstore.VersionSpec{}, api.ErrValidation("prompt_template is required")
 	}
 	idx := plan.PlanIndex()
-	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutMaxSec[idx]
+	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutShortMaxSec[idx]
+	if h.LongRuns {
+		timeoutMax = api.AgentRunTimeoutMaxSec[idx]
+	}
 	switch {
 	case in.RAMMB < 0 || (in.RAMMB > 0 && (in.RAMMB < api.AgentRunRAMMBMin || in.RAMMB%api.AgentRunRAMMBMin != 0)):
 		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of %d MB, or omitted to size runs automatically", api.AgentRunRAMMBMin))
@@ -116,7 +119,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled)
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled, h.CallerToolsEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}

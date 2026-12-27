@@ -4319,7 +4319,10 @@ type OpenAgentPullRequestRequest struct {
 	Files  []*AgentFileChange `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
 	// base_branch is the branch the pull request goes to when target.number is
 	// zero. Empty is the default branch.
-	BaseBranch    string `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	BaseBranch string `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	// draft opens it as a draft: GitHub does not merge one, and asks nobody
+	// for a review. An older githubd ignores the field and opens it ready.
+	Draft         bool `protobuf:"varint,7,opt,name=draft,proto3" json:"draft,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4394,6 +4397,13 @@ func (x *OpenAgentPullRequestRequest) GetBaseBranch() string {
 		return x.BaseBranch
 	}
 	return ""
+}
+
+func (x *OpenAgentPullRequestRequest) GetDraft() bool {
+	if x != nil {
+		return x.Draft
+	}
+	return false
 }
 
 type AgentGitHubResultResponse struct {
@@ -7372,7 +7382,7 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\fR\acontent\x12\x18\n" +
-	"\adeleted\x18\x04 \x01(\bR\adeleted\"\x82\x02\n" +
+	"\adeleted\x18\x04 \x01(\bR\adeleted\"\x98\x02\n" +
 	"\x1bOpenAgentPullRequestRequest\x12A\n" +
 	"\x06target\x18\x01 \x01(\v2).onebox.faas.githubd.v1.AgentGitHubTargetR\x06target\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x14\n" +
@@ -7380,7 +7390,8 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12=\n" +
 	"\x05files\x18\x05 \x03(\v2'.onebox.faas.githubd.v1.AgentFileChangeR\x05files\x12\x1f\n" +
 	"\vbase_branch\x18\x06 \x01(\tR\n" +
-	"baseBranch\"F\n" +
+	"baseBranch\x12\x14\n" +
+	"\x05draft\x18\a \x01(\bR\x05draft\"F\n" +
 	"\x19AgentGitHubResultResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x19\n" +
 	"\bhtml_url\x18\x02 \x01(\tR\ahtmlUrl\"\x98\x01\n" +

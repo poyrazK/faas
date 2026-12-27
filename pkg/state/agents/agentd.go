@@ -650,6 +650,9 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
 	}
+	if err := s.q.CloseAgentRunCallerCalls(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("close the lost attempt's tool calls: %w", err)
+	}
 	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
 	}

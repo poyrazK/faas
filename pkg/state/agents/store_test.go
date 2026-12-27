@@ -327,7 +327,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 	"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
-	"20261223191826010_agent_missions.sql",
+	"20261223191826010_agent_missions.sql", "20261227160000100_agent_long_runs.sql", "20261227160000200_agent_long_runs_validate.sql", "20261227160000300_agent_run_caller_calls.sql", "20261227160000600_agent_prompt_fixes.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
@@ -445,7 +445,7 @@ func TestVersionConstraints(t *testing.T) {
 		"image without run": {Harness: agents.Harness{Image: "x:1"}, PromptTemplate: "p", TimeoutSec: 10},
 		"odd size":          {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", RAMMB: 700, TimeoutSec: 10},
 		"empty prompt":      {Harness: agents.Harness{Preset: "codex"}, TimeoutSec: 10},
-		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 3601},
+		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 28_801},
 	} {
 		if _, _, err := s.AddVersion(ctx, account, "triage", v, 10); err == nil {
 			t.Errorf("%s: accepted", name)

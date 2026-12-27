@@ -522,6 +522,23 @@ func (q *Queries) ActiveIssueRun(ctx context.Context, db DBTX, arg ActiveIssueRu
 	return id, err
 }
 
+const activePromptFix = `-- name: ActivePromptFix :one
+SELECT id::text AS id FROM agent_prompt_fixes
+ WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid AND finished_at IS NULL
+`
+
+type ActivePromptFixParams struct {
+	AccountID string
+	AgentID   string
+}
+
+func (q *Queries) ActivePromptFix(ctx context.Context, db DBTX, arg ActivePromptFixParams) (string, error) {
+	row := db.QueryRow(ctx, activePromptFix, arg.AccountID, arg.AgentID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const activeSandboxDesktopRun = `-- name: ActiveSandboxDesktopRun :one
 SELECT id::text AS id FROM sandbox_desktop_runs
  WHERE session_id = $1::text::uuid
@@ -4145,6 +4162,20 @@ func (q *Queries) AppendAgentRunRestartEvent(ctx context.Context, db DBTX, arg A
 	return err
 }
 
+const applyPromptFix = `-- name: ApplyPromptFix :exec
+UPDATE agent_prompt_fixes SET state='applied', applied_version=$1::integer WHERE id=$2::text::uuid
+`
+
+type ApplyPromptFixParams struct {
+	AppliedVersion int32
+	ID             string
+}
+
+func (q *Queries) ApplyPromptFix(ctx context.Context, db DBTX, arg ApplyPromptFixParams) error {
+	_, err := db.Exec(ctx, applyPromptFix, arg.AppliedVersion, arg.ID)
+	return err
+}
+
 const approveAgentA2ARemoteFirst = `-- name: ApproveAgentA2ARemoteFirst :exec
 UPDATE agent_a2a_remotes SET first_approved_at = coalesce(first_approved_at, $2::timestamptz) WHERE id = $1
 `
@@ -6240,6 +6271,44 @@ func (q *Queries) ClaimHumanInputs(ctx context.Context, db DBTX, arg ClaimHumanI
 	return items, nil
 }
 
+const claimPromptFixes = `-- name: ClaimPromptFixes :many
+UPDATE agent_prompt_fixes SET due_at=now()+make_interval(secs=>$1::integer)
+ WHERE id IN (SELECT f.id FROM agent_prompt_fixes f WHERE f.finished_at IS NULL AND f.due_at <= now()
+   ORDER BY f.due_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+RETURNING id::text AS id, account_id::text AS account_id, agent_id::text AS agent_id
+`
+
+type ClaimPromptFixesParams struct {
+	LeaseSeconds int32
+	MaxRows      int32
+}
+
+type ClaimPromptFixesRow struct {
+	ID        string
+	AccountID string
+	AgentID   string
+}
+
+func (q *Queries) ClaimPromptFixes(ctx context.Context, db DBTX, arg ClaimPromptFixesParams) ([]ClaimPromptFixesRow, error) {
+	rows, err := db.Query(ctx, claimPromptFixes, arg.LeaseSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimPromptFixesRow{}
+	for rows.Next() {
+		var i ClaimPromptFixesRow
+		if err := rows.Scan(&i.ID, &i.AccountID, &i.AgentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimRunNotices = `-- name: ClaimRunNotices :many
 UPDATE agent_run_notices n SET attempts=n.attempts+1, next_at=now()+make_interval(mins=>5*(n.attempts+1))
  FROM agent_runs r JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision, platform_tenants t
@@ -7183,6 +7252,21 @@ func (q *Queries) CloseAgentMission(ctx context.Context, db DBTX, arg CloseAgent
 		&i.A2aContextID,
 	)
 	return i, err
+}
+
+const closeAgentRunCallerCalls = `-- name: CloseAgentRunCallerCalls :exec
+WITH dropped AS (
+ DELETE FROM agent_run_caller_answers d USING agent_run_caller_calls c
+  WHERE c.run_id=$1::text::uuid AND d.call_id=c.id
+)
+UPDATE agent_run_caller_calls SET closed_at=now(), arguments=''
+ WHERE run_id=$1::text::uuid AND closed_at IS NULL
+`
+
+// Ends the calls a lost attempt still waited for.
+func (q *Queries) CloseAgentRunCallerCalls(ctx context.Context, db DBTX, runID string) error {
+	_, err := db.Exec(ctx, closeAgentRunCallerCalls, runID)
+	return err
 }
 
 const closeDueAgentLocks = `-- name: CloseDueAgentLocks :exec
@@ -8270,6 +8354,18 @@ SELECT count(*)::bigint FROM sandbox_sessions
 func (q *Queries) CountPersistentSandboxSessions(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, countPersistentSandboxSessions, accountID)
 	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countPromptFixesToday = `-- name: CountPromptFixesToday :one
+SELECT count(*)::integer FROM agent_prompt_fixes
+ WHERE account_id=$1::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+`
+
+func (q *Queries) CountPromptFixesToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countPromptFixesToday, accountID)
+	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -10487,6 +10583,16 @@ func (q *Queries) EraseAgentConversationApprovals(ctx context.Context, db DBTX, 
 	return err
 }
 
+const eraseAgentConversationCallerCalls = `-- name: EraseAgentConversationCallerCalls :exec
+DELETE FROM agent_run_caller_calls c USING agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND c.run_id=m.run_id
+`
+
+func (q *Queries) EraseAgentConversationCallerCalls(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationCallerCalls, conversationID)
+	return err
+}
+
 const eraseAgentConversationDrafts = `-- name: EraseAgentConversationDrafts :exec
 DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
  WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND d.run_id=m.run_id
@@ -12188,6 +12294,31 @@ func (q *Queries) FinishPostgresExport(ctx context.Context, db DBTX, arg FinishP
 	return expires_at, err
 }
 
+const finishPromptFix = `-- name: FinishPromptFix :exec
+UPDATE agent_prompt_fixes SET state=$1::text, detail=$2::text, finished_at=now(),
+  pull_request_number=NULLIF($3::bigint, 0), pull_request_url=NULLIF($4::text, '')
+ WHERE id=$5::text::uuid AND finished_at IS NULL
+`
+
+type FinishPromptFixParams struct {
+	State             string
+	Detail            string
+	PullRequestNumber int64
+	PullRequestUrl    string
+	ID                string
+}
+
+func (q *Queries) FinishPromptFix(ctx context.Context, db DBTX, arg FinishPromptFixParams) error {
+	_, err := db.Exec(ctx, finishPromptFix,
+		arg.State,
+		arg.Detail,
+		arg.PullRequestNumber,
+		arg.PullRequestUrl,
+		arg.ID,
+	)
+	return err
+}
+
 const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
   args=a.args #- '{exec,env}',
@@ -12923,6 +13054,54 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 	return i, err
 }
 
+const getAgentRunCallerCall = `-- name: GetAgentRunCallerCall :one
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.id=$1::text::uuid AND c.run_id=$2::text::uuid AND c.account_id=$3::text::uuid
+`
+
+type GetAgentRunCallerCallParams struct {
+	CallID    string
+	RunID     string
+	AccountID string
+}
+
+type GetAgentRunCallerCallRow struct {
+	ID        string
+	RunID     string
+	AgentID   string
+	TenantID  string
+	Tool      string
+	Arguments string
+	Tainted   bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	Answered  bool
+	Closed    bool
+}
+
+func (q *Queries) GetAgentRunCallerCall(ctx context.Context, db DBTX, arg GetAgentRunCallerCallParams) (GetAgentRunCallerCallRow, error) {
+	row := db.QueryRow(ctx, getAgentRunCallerCall, arg.CallID, arg.RunID, arg.AccountID)
+	var i GetAgentRunCallerCallRow
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.AgentID,
+		&i.TenantID,
+		&i.Tool,
+		&i.Arguments,
+		&i.Tainted,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.Answered,
+		&i.Closed,
+	)
+	return i, err
+}
+
 const getAgentRunCheckpointsStopped = `-- name: GetAgentRunCheckpointsStopped :one
 SELECT coalesce(max(checkpoints_stopped), '')::text AS stopped FROM agent_run_workspaces
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid
@@ -13572,6 +13751,69 @@ func (q *Queries) GetPageSession(ctx context.Context, db DBTX, sessionSha256 str
 		&i.SellerName,
 		&i.Scopes,
 		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const getPromptFix = `-- name: GetPromptFix :one
+SELECT f.id::text AS id, f.account_id::text AS account_id, f.agent_id::text AS agent_id, a.name AS agent,
+  coalesce((SELECT p.id::text FROM apps p WHERE p.id=a.app_id AND p.account_id=a.account_id AND p.status<>'deleted'), '')::text AS app_id,
+  f.explanation_run_id::text AS explanation_run_id, f.group_id, f.base_version, f.prompt, f.state, f.detail, f.untrusted, f.budget_millicents,
+  coalesce(f.pull_request_number, 0)::bigint AS pull_request_number, coalesce(f.pull_request_url, '')::text AS pull_request_url,
+  coalesce(f.applied_version, 0)::integer AS applied_version, f.created_at, f.finished_at
+ FROM agent_prompt_fixes f JOIN agents a ON a.id=f.agent_id AND a.account_id=f.account_id
+ WHERE f.id=$1::text::uuid AND f.account_id=$2::text::uuid AND f.agent_id=$3::text::uuid
+`
+
+type GetPromptFixParams struct {
+	ID        string
+	AccountID string
+	AgentID   string
+}
+
+type GetPromptFixRow struct {
+	ID                string
+	AccountID         string
+	AgentID           string
+	Agent             string
+	AppID             string
+	ExplanationRunID  string
+	GroupID           string
+	BaseVersion       int32
+	Prompt            string
+	State             string
+	Detail            string
+	Untrusted         bool
+	BudgetMillicents  int64
+	PullRequestNumber int64
+	PullRequestUrl    string
+	AppliedVersion    int32
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) GetPromptFix(ctx context.Context, db DBTX, arg GetPromptFixParams) (GetPromptFixRow, error) {
+	row := db.QueryRow(ctx, getPromptFix, arg.ID, arg.AccountID, arg.AgentID)
+	var i GetPromptFixRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AgentID,
+		&i.Agent,
+		&i.AppID,
+		&i.ExplanationRunID,
+		&i.GroupID,
+		&i.BaseVersion,
+		&i.Prompt,
+		&i.State,
+		&i.Detail,
+		&i.Untrusted,
+		&i.BudgetMillicents,
+		&i.PullRequestNumber,
+		&i.PullRequestUrl,
+		&i.AppliedVersion,
+		&i.CreatedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -17168,6 +17410,45 @@ func (q *Queries) InsertAgentRunCallback(ctx context.Context, db DBTX, arg Inser
 	return err
 }
 
+const insertAgentRunCallerAnswer = `-- name: InsertAgentRunCallerAnswer :execrows
+WITH held AS (
+ SELECT c.id, c.account_id, c.expires_at
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.id=$3::text::uuid AND c.run_id=$4::text::uuid
+   AND c.account_id=$5::text::uuid AND c.closed_at IS NULL
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+ FOR UPDATE OF r, c
+)
+INSERT INTO agent_run_caller_answers (call_id, account_id, content, is_error)
+SELECT h.id, h.account_id, $1::text, $2::boolean
+ FROM held h WHERE h.expires_at > clock_timestamp()
+ON CONFLICT (call_id) DO NOTHING
+`
+
+type InsertAgentRunCallerAnswerParams struct {
+	Content   string
+	IsError   bool
+	CallID    string
+	RunID     string
+	AccountID string
+}
+
+// Serializes with cancellation and with outboundd's end of the wait, and
+// checks the expiry again after it has the locks.
+func (q *Queries) InsertAgentRunCallerAnswer(ctx context.Context, db DBTX, arg InsertAgentRunCallerAnswerParams) (int64, error) {
+	result, err := db.Exec(ctx, insertAgentRunCallerAnswer,
+		arg.Content,
+		arg.IsError,
+		arg.CallID,
+		arg.RunID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertAgentRunContext = `-- name: InsertAgentRunContext :execrows
 INSERT INTO agent_run_contexts (run_id, account_id, context_id, requested_version)
 SELECT $1::text::uuid, c.account_id, c.id, $2::integer
@@ -17690,6 +17971,55 @@ func (q *Queries) InsertPostgresExport(ctx context.Context, db DBTX, arg InsertP
 		arg.ToolCallID,
 		arg.RequestSha256,
 	)
+	return err
+}
+
+const insertPromptFix = `-- name: InsertPromptFix :one
+INSERT INTO agent_prompt_fixes (account_id, agent_id, explanation_run_id, group_id, base_version, prompt, untrusted, budget_millicents)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text,
+  $5::integer, $6::text, $7::boolean, $8::bigint)
+RETURNING id::text
+`
+
+type InsertPromptFixParams struct {
+	AccountID        string
+	AgentID          string
+	ExplanationRunID string
+	GroupID          string
+	BaseVersion      int32
+	Prompt           string
+	Untrusted        bool
+	BudgetMillicents int64
+}
+
+func (q *Queries) InsertPromptFix(ctx context.Context, db DBTX, arg InsertPromptFixParams) (string, error) {
+	row := db.QueryRow(ctx, insertPromptFix,
+		arg.AccountID,
+		arg.AgentID,
+		arg.ExplanationRunID,
+		arg.GroupID,
+		arg.BaseVersion,
+		arg.Prompt,
+		arg.Untrusted,
+		arg.BudgetMillicents,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertPromptFixReplays = `-- name: InsertPromptFixReplays :exec
+INSERT INTO agent_prompt_fix_replays (fix_id, position, past_run_id)
+SELECT $1::text::uuid, row_number() OVER ()::integer, x::uuid FROM unnest($2::text[]) AS x
+`
+
+type InsertPromptFixReplaysParams struct {
+	FixID  string
+	RunIds []string
+}
+
+func (q *Queries) InsertPromptFixReplays(ctx context.Context, db DBTX, arg InsertPromptFixReplaysParams) error {
+	_, err := db.Exec(ctx, insertPromptFixReplays, arg.FixID, arg.RunIds)
 	return err
 }
 
@@ -19066,6 +19396,30 @@ func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCros
 	return exists, err
 }
 
+const judgePromptFixReplay = `-- name: JudgePromptFixReplay :exec
+UPDATE agent_prompt_fix_replays SET verdict=$1::text, changes=$2::integer, detail=$3::text
+ WHERE fix_id=$4::text::uuid AND position=$5::integer AND verdict=''
+`
+
+type JudgePromptFixReplayParams struct {
+	Verdict  string
+	Changes  int32
+	Detail   string
+	FixID    string
+	Position int32
+}
+
+func (q *Queries) JudgePromptFixReplay(ctx context.Context, db DBTX, arg JudgePromptFixReplayParams) error {
+	_, err := db.Exec(ctx, judgePromptFixReplay,
+		arg.Verdict,
+		arg.Changes,
+		arg.Detail,
+		arg.FixID,
+		arg.Position,
+	)
+	return err
+}
+
 const keepAgentRunCheckpoint = `-- name: KeepAgentRunCheckpoint :execrows
 UPDATE agent_run_checkpoints SET status='kept'
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND attempt=$3::integer AND step=$4::integer AND status='saving'
@@ -20289,6 +20643,69 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.DecidedAt,
 			&i.Closed,
 			&i.Approver,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentRunCallerCalls = `-- name: ListAgentRunCallerCalls :many
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.run_id=$1::text::uuid AND c.account_id=$2::text::uuid
+ ORDER BY c.created_at, c.id LIMIT $3::integer
+`
+
+type ListAgentRunCallerCallsParams struct {
+	RunID     string
+	AccountID string
+	MaxRows   int32
+}
+
+type ListAgentRunCallerCallsRow struct {
+	ID        string
+	RunID     string
+	AgentID   string
+	TenantID  string
+	Tool      string
+	Arguments string
+	Tainted   bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	Answered  bool
+	Closed    bool
+}
+
+// ADR-20261227160000 §2: a run's calls of caller tools, oldest first.
+func (q *Queries) ListAgentRunCallerCalls(ctx context.Context, db DBTX, arg ListAgentRunCallerCallsParams) ([]ListAgentRunCallerCallsRow, error) {
+	rows, err := db.Query(ctx, listAgentRunCallerCalls, arg.RunID, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentRunCallerCallsRow{}
+	for rows.Next() {
+		var i ListAgentRunCallerCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.AgentID,
+			&i.TenantID,
+			&i.Tool,
+			&i.Arguments,
+			&i.Tainted,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.Answered,
+			&i.Closed,
 		); err != nil {
 			return nil, err
 		}
@@ -21712,7 +22129,7 @@ func (q *Queries) ListExpiredAgentRunWorkspaces(ctx context.Context, db DBTX, ma
 }
 
 const listFailureExplanations = `-- name: ListFailureExplanations :many
-SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+SELECT l.run_id::text AS run_id, l.group_id, l.version, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
   coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
   coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
@@ -21731,6 +22148,7 @@ type ListFailureExplanationsParams struct {
 type ListFailureExplanationsRow struct {
 	RunID           string
 	GroupID         string
+	Version         int32
 	Untrusted       bool
 	HadContent      bool
 	State           string
@@ -21761,6 +22179,7 @@ func (q *Queries) ListFailureExplanations(ctx context.Context, db DBTX, arg List
 		if err := rows.Scan(
 			&i.RunID,
 			&i.GroupID,
+			&i.Version,
 			&i.Untrusted,
 			&i.HadContent,
 			&i.State,
@@ -22152,6 +22571,88 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPromptFixReplays = `-- name: ListPromptFixReplays :many
+SELECT p.position, p.past_run_id::text AS past_run_id, r.state AS past_state, coalesce(p.replay_run_id::text, '')::text AS replay_run_id,
+  p.capped, p.verdict, p.detail, p.changes,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=p.replay_run_id),0)::bigint AS spend_millicents
+ FROM agent_prompt_fix_replays p JOIN agent_runs r ON r.id=p.past_run_id
+ WHERE p.fix_id=$1::text::uuid ORDER BY p.position
+`
+
+type ListPromptFixReplaysRow struct {
+	Position        int32
+	PastRunID       string
+	PastState       string
+	ReplayRunID     string
+	Capped          bool
+	Verdict         string
+	Detail          string
+	Changes         int32
+	SpendMillicents int64
+}
+
+func (q *Queries) ListPromptFixReplays(ctx context.Context, db DBTX, fixID string) ([]ListPromptFixReplaysRow, error) {
+	rows, err := db.Query(ctx, listPromptFixReplays, fixID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPromptFixReplaysRow{}
+	for rows.Next() {
+		var i ListPromptFixReplaysRow
+		if err := rows.Scan(
+			&i.Position,
+			&i.PastRunID,
+			&i.PastState,
+			&i.ReplayRunID,
+			&i.Capped,
+			&i.Verdict,
+			&i.Detail,
+			&i.Changes,
+			&i.SpendMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPromptFixes = `-- name: ListPromptFixes :many
+SELECT id::text AS id FROM agent_prompt_fixes
+ WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid
+ ORDER BY created_at DESC, id DESC LIMIT $3::integer
+`
+
+type ListPromptFixesParams struct {
+	AccountID string
+	AgentID   string
+	MaxRows   int32
+}
+
+func (q *Queries) ListPromptFixes(ctx context.Context, db DBTX, arg ListPromptFixesParams) ([]string, error) {
+	rows, err := db.Query(ctx, listPromptFixes, arg.AccountID, arg.AgentID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -24892,6 +25393,70 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const listWaitingAgentCallerCalls = `-- name: ListWaitingAgentCallerCalls :many
+SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
+  c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
+  (c.answered OR EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id))::boolean AS answered,
+  (c.closed_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_caller_calls c JOIN agent_runs r ON r.id=c.run_id AND r.account_id=c.account_id
+ WHERE c.account_id=$1::text::uuid AND c.closed_at IS NULL AND c.expires_at > now()
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM agent_run_caller_answers d WHERE d.call_id=c.id)
+ ORDER BY c.created_at, c.id LIMIT $2::integer
+`
+
+type ListWaitingAgentCallerCallsParams struct {
+	AccountID string
+	MaxRows   int32
+}
+
+type ListWaitingAgentCallerCallsRow struct {
+	ID        string
+	RunID     string
+	AgentID   string
+	TenantID  string
+	Tool      string
+	Arguments string
+	Tainted   bool
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	Answered  bool
+	Closed    bool
+}
+
+// The account's calls that still wait for an answer, oldest first.
+func (q *Queries) ListWaitingAgentCallerCalls(ctx context.Context, db DBTX, arg ListWaitingAgentCallerCallsParams) ([]ListWaitingAgentCallerCallsRow, error) {
+	rows, err := db.Query(ctx, listWaitingAgentCallerCalls, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWaitingAgentCallerCallsRow{}
+	for rows.Next() {
+		var i ListWaitingAgentCallerCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.AgentID,
+			&i.TenantID,
+			&i.Tool,
+			&i.Arguments,
+			&i.Tainted,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.Answered,
+			&i.Closed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingAgentConversations = `-- name: ListWaitingAgentConversations :many
 SELECT c.id::text AS id, c.account_id::text AS account_id, min(q.created_at)::timestamptz AS waiting_since
  FROM agent_conversation_messages q JOIN agent_conversations c ON c.id=q.conversation_id
@@ -25390,6 +25955,18 @@ func (q *Queries) LockPendingSandboxBrowserProfileSave(ctx context.Context, db D
 	return i, err
 }
 
+const lockReadyPromptFix = `-- name: LockReadyPromptFix :one
+SELECT coalesce(pull_request_number, 0)::bigint FROM agent_prompt_fixes WHERE id=$1::text::uuid AND state='ready' FOR UPDATE
+`
+
+// The number of the fix's pull request, or 0 for a draft.
+func (q *Queries) LockReadyPromptFix(ctx context.Context, db DBTX, id string) (int64, error) {
+	row := db.QueryRow(ctx, lockReadyPromptFix, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lockReadySandboxRegistryImage = `-- name: LockReadySandboxRegistryImage :one
 SELECT image_storage_key::text AS storage_key FROM jobs
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid
@@ -25666,6 +26243,24 @@ func (q *Queries) LockSandboxTool(ctx context.Context, db DBTX, arg LockSandboxT
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockWaitingPromptFixReplay = `-- name: LockWaitingPromptFixReplay :one
+SELECT p.position FROM agent_prompt_fix_replays p JOIN agent_prompt_fixes f ON f.id=p.fix_id
+ WHERE p.fix_id=$1::text::uuid AND p.position=$2::integer AND p.replay_run_id IS NULL AND p.verdict=''
+   AND f.state='testing' FOR UPDATE
+`
+
+type LockWaitingPromptFixReplayParams struct {
+	FixID    string
+	Position int32
+}
+
+func (q *Queries) LockWaitingPromptFixReplay(ctx context.Context, db DBTX, arg LockWaitingPromptFixReplayParams) (int32, error) {
+	row := db.QueryRow(ctx, lockWaitingPromptFixReplay, arg.FixID, arg.Position)
+	var position int32
+	err := row.Scan(&position)
+	return position, err
 }
 
 const markAgentA2AAnswerDelivered = `-- name: MarkAgentA2AAnswerDelivered :exec
@@ -27116,6 +27711,15 @@ func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkPar
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const openPromptFix = `-- name: OpenPromptFix :exec
+UPDATE agent_prompt_fixes SET state='opening', detail='', due_at=now() WHERE id=$1::text::uuid AND state='testing'
+`
+
+func (q *Queries) OpenPromptFix(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, openPromptFix, id)
+	return err
 }
 
 const openSandboxByLabel = `-- name: OpenSandboxByLabel :one
@@ -30442,6 +31046,54 @@ func (q *Queries) ReplaceSandboxToolGrant(ctx context.Context, db DBTX, arg Repl
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replayableRuns = `-- name: ReplayableRuns :many
+SELECT r.id::text AS id FROM agent_runs r
+ WHERE r.account_id=$1::text::uuid AND r.agent_id=$2::text::uuid
+   AND r.queued_at > now()-make_interval(days=>$3::integer) AND r.finished_at IS NOT NULL
+   AND r.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_continuations k WHERE k.run_id=r.id)
+   AND CASE WHEN $4::boolean THEN r.state='succeeded'
+       ELSE r.state NOT IN ('succeeded','cancelled') AND r.id::text=ANY($5::text[]) END
+ ORDER BY r.queued_at DESC, r.id DESC LIMIT $6::integer
+`
+
+type ReplayableRunsParams struct {
+	AccountID string
+	AgentID   string
+	Days      int32
+	Succeeded bool
+	RunIds    []string
+	MaxRows   int32
+}
+
+// ADR-20261227160000 §3: runs that can start again from what they started
+// with, newest first: the named failed ones, or the last successful ones.
+func (q *Queries) ReplayableRuns(ctx context.Context, db DBTX, arg ReplayableRunsParams) ([]string, error) {
+	rows, err := db.Query(ctx, replayableRuns,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Days,
+		arg.Succeeded,
+		arg.RunIds,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestAgentRunCancel = `-- name: RequestAgentRunCancel :execrows
@@ -35688,6 +36340,28 @@ func (q *Queries) StartBrowserRunItem(ctx context.Context, db DBTX, arg StartBro
 	return result.RowsAffected(), nil
 }
 
+const startPromptFixReplay = `-- name: StartPromptFixReplay :exec
+UPDATE agent_prompt_fix_replays SET replay_run_id=$1::text::uuid, capped=$2::boolean
+ WHERE fix_id=$3::text::uuid AND position=$4::integer
+`
+
+type StartPromptFixReplayParams struct {
+	RunID    string
+	Capped   bool
+	FixID    string
+	Position int32
+}
+
+func (q *Queries) StartPromptFixReplay(ctx context.Context, db DBTX, arg StartPromptFixReplayParams) error {
+	_, err := db.Exec(ctx, startPromptFixReplay,
+		arg.RunID,
+		arg.Capped,
+		arg.FixID,
+		arg.Position,
+	)
+	return err
+}
+
 const startSandboxAction = `-- name: StartSandboxAction :execrows
 UPDATE sandbox_actions a SET state='running', started_at=now()
  FROM sandbox_sessions sb
@@ -37245,6 +37919,22 @@ type WaitAgentTestParams struct {
 // Looks at a running case's run again after a delay.
 func (q *Queries) WaitAgentTest(ctx context.Context, db DBTX, arg WaitAgentTestParams) error {
 	_, err := db.Exec(ctx, waitAgentTest, arg.DelaySeconds, arg.ID)
+	return err
+}
+
+const waitPromptFix = `-- name: WaitPromptFix :exec
+UPDATE agent_prompt_fixes SET due_at=now()+make_interval(secs=>$1::integer), detail=$2::text
+ WHERE id=$3::text::uuid AND finished_at IS NULL
+`
+
+type WaitPromptFixParams struct {
+	DelaySeconds int32
+	Detail       string
+	ID           string
+}
+
+func (q *Queries) WaitPromptFix(ctx context.Context, db DBTX, arg WaitPromptFixParams) error {
+	_, err := db.Exec(ctx, waitPromptFix, arg.DelaySeconds, arg.Detail, arg.ID)
 	return err
 }
 

@@ -4693,6 +4693,10 @@ func (s *server) handler() http.Handler {
 	// ADR-20261224201600: failed runs, grouped by how they failed.
 	mux.HandleFunc("GET /v1/agents/{agent}/failures", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailures))))
 	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.explainAgentFailure)))))
+	mux.HandleFunc("POST /v1/agents/{agent}/failures/{group}/fixes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgentPromptFix)))))
+	mux.HandleFunc("GET /v1/agents/{agent}/fixes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentPromptFixes))))
+	mux.HandleFunc("GET /v1/agents/{agent}/fixes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgentPromptFix))))
+	mux.HandleFunc("POST /v1/agents/{agent}/fixes/{id}/apply", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.applyAgentPromptFix)))))
 	mux.HandleFunc("GET /v1/agents/{agent}/failures/{group}/explanations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentFailureExplanations))))
 	// ADR-20261224201500: what an agent's runs remember.
 	mux.HandleFunc("GET /v1/agents/{agent}/memories", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentRoute((*agents.Handler).ListMemories)))))
@@ -4734,6 +4738,10 @@ func (s *server) handler() http.Handler {
 	// ADR-20261027090016 amendment 2: the seller decides a run's waiting tool calls.
 	mux.HandleFunc("GET /v1/agent-runs/{id}/approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunApprovals))))
 	mux.HandleFunc("POST /v1/agent-runs/{id}/approvals/{approval_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.decideAgentRunApproval))))
+	// ADR-20261227160000 §2: the account's own code answers a run's tool calls.
+	mux.HandleFunc("GET /v1/agent-tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWaitingAgentToolCalls))))
+	mux.HandleFunc("GET /v1/agent-runs/{id}/tool-calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgentRunToolCalls))))
+	mux.HandleFunc("POST /v1/agent-runs/{id}/tool-calls/{call_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.answerAgentRunToolCall))))
 	// ADR-20261218143724 slice 1b: the owner's view of hosted agent missions.
 	mux.HandleFunc("GET /v1/agent-missions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).ListMissions)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).GetMission)))))

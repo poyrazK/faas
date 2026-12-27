@@ -908,6 +908,9 @@ message OpenAgentPullRequestRequest {
   // base_branch is the branch the pull request goes to when target.number is
   // zero. Empty is the default branch.
   string base_branch = 6;
+  // draft opens it as a draft: GitHub does not merge one, and asks nobody
+  // for a review. An older githubd ignores the field and opens it ready.
+  bool draft = 7;
 }
 
 message AgentGitHubResultResponse {
