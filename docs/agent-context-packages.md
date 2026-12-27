@@ -181,15 +181,15 @@ tasks:
 ```
 
 ```sh
-gregale agent package git checks set shop --file suite.yaml --max-cost 5
+gregale agent package checks set shop --file suite.yaml --max-cost 5
 ```
 
 Every push to a pull request that changes the package now runs the suite on
 the package before and after the change. The result is a GitHub check with
 both success rates, tokens and cost.
 
-- `gregale agent package git checks show shop` lists the checks. Add a
-  check's ID to see its trials. `checks off` turns them off.
+- `gregale agent package checks get shop` lists the checks. Add a
+  check's ID to see its trials. `checks disable` turns them off.
 - A new push that changes the package again cancels the check that runs. One
   that leaves the package as it was goes on with the running check, or gets
   the same result, without a new run.
@@ -264,10 +264,10 @@ draft version, never a live one:
 
 ```sh
 gregale agent package proposals create shop --run task-42 --correction 'Never use alert(); use Dialog.'
-gregale agent package proposals submit shop <proposal id>
+gregale agent package proposals open-pr shop <proposal id>
 ```
 
-If the package follows a branch, `submit` puts the change into your
+If the package follows a branch, `open-pr` puts the change into your
 repository's own files and opens a pull request to that branch. Review and
 merge it as any other; the merge stores the version. Asking again returns
 the same pull request. Answers to your agents' open questions

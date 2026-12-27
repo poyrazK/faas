@@ -6669,7 +6669,7 @@ var cliCommands = []cliCommand{
 							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
 						}, Notes: []string{
 							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
-						}, Examples: []string{"gregale agent package git checks set shop --file suite.yaml --max-cost 5"}},
+						}, Examples: []string{"gregale agent package checks set shop --file suite.yaml --max-cost 5"}},
 						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
 						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
 					}},
@@ -8507,6 +8507,14 @@ var cliCommands = []cliCommand{
 				{Name: "get", Short: "Show a saved insight, its schedule and last scheduled run", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "run", Short: "Run a saved insight now, or export it as CSV", Positionals: []string{"<key>"}, Flags: append(insightCohortMetaScope(),
 					cliFlag{Name: "format", Short: "table (default), json or csv", Value: "FORMAT"})},
+				{Name: "compare", Short: "Compare a saved funnel before and after a deploy", Positionals: []string{"<key>"}, Notes: []string{
+					"Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too."}, Examples: []string{
+					"gregale insight saved compare checkout-conv --app web --project shop",
+					"gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "app", Short: "the app whose deploy to compare around", Value: "SLUG", Req: true},
+					cliFlag{Name: "deployment", Short: "deployment ID (default the app's latest deploy)", Value: "ID"},
+					cliFlag{Name: "segment-property", Short: "break the change down by this property of the first step's event", Value: "KEY"},
+					cliFlag{Name: "save", Short: "save the result to Release reviews", Bool: true})},
 				{Name: "delete", Short: "Delete a saved insight; its digests and alert stop", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},
 			{Name: "keys", Short: "Create ingest keys to send events from any backend or browser", Notes: []string{

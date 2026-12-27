@@ -167,7 +167,7 @@ func printAgentContextGit(src api.AgentContextGitSource) int {
 		_, _ = fmt.Fprintf(osStdout, "Synced %.12s%s\n", src.SyncedCommit, version)
 	}
 	if src.Checks {
-		_, _ = fmt.Fprintf(osStdout, "Pull requests that change it get a check; see gregale agent package git checks show %s\n", src.Package)
+		_, _ = fmt.Fprintf(osStdout, "Pull requests that change it get a check; see gregale agent package checks get %s\n", src.Package)
 	}
 	switch src.State {
 	case api.AgentContextGitSyncFailed:
