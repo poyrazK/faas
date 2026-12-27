@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -164,8 +165,10 @@ type aiSettlement struct {
 	// codeGB is the memory a code-interpreter session is charged at
 	// (ADR-1433).
 	codeGB int64
-	// leaseID keys the settlement (ADR-1120).
-	leaseID string
+	// leaseID keys the settlement (ADR-1120), and unsettled is set when
+	// every attempt at it failed.
+	leaseID   string
+	unsettled *atomic.Bool
 	// callID is the call's ID, returned in X-Gregale-AI-Call and used as
 	// its request-log entry ID (ADR 20261021171712); empty lets the store
 	// choose one.
@@ -374,24 +377,20 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "unavailable")
 		return
 	}
-	caller := appID
+	caller := aiUsageCaller(ctx, appID)
 	replay, replaying := replayPrincipalFromContext(ctx)
 	internal, isInternal := internalPrincipalFromContext(ctx)
 	switch {
 	case isInternal:
-		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = internal.outcome
 		}
 	case replaying:
-		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = replay.outcome
 		}
-	case caller == "":
-		caller = AIUsageCallerRuns
 	}
 	instanceID := ""
 	if caller == appID {
@@ -443,6 +442,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	h.recordContextTurn(ctx, integration, settlement, settled, cost, metricIntegrationID)
 	if err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")
+		if settlement.unsettled != nil {
+			settlement.unsettled.Store(true)
+		}
 		return
 	}
 	if internal.trial != nil {

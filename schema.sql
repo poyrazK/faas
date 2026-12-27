@@ -69535,11 +69535,19 @@ CREATE TABLE public.outbound_admission_leases (
     ai_tags text[],
     ai_trace_id text,
     ai_platform_tenant_id uuid,
+    ai_call jsonb,
     CONSTRAINT outbound_admission_leases_ai_end_user_chk CHECK (((ai_end_user IS NULL) OR (ai_end_user ~ '^[A-Za-z0-9._:@+=/|-]{1,64}$'::text))),
     CONSTRAINT outbound_admission_leases_ai_reservation_chk CHECK (((ai_reserved_tokens >= 0) AND (ai_reserved_cost_millicents >= 0))),
     CONSTRAINT outbound_admission_leases_ai_tags_chk CHECK (((ai_tags IS NULL) OR (array_to_string(ai_tags, ','::text) ~ '^[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}(,[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}){0,4}$'::text))),
     CONSTRAINT outbound_admission_leases_ai_trace_id_chk CHECK (((ai_trace_id IS NULL) OR (ai_trace_id ~ '^[A-Za-z0-9._:@+=/|-]{1,64}$'::text)))
 );
+
+
+--
+-- Name: COLUMN outbound_admission_leases.ai_call; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.outbound_admission_leases.ai_call IS 'ADR-20261223121730 amendment 2: the caller, model, estimated usage and canary call of a billable AI call. outboundd settles an expired lease that has it at its reservation.';
 
 
 --
@@ -119028,6 +119036,13 @@ CREATE INDEX outbound_ai_request_log_trace_idx ON public.outbound_ai_request_log
 --
 
 CREATE INDEX outbound_ai_rollout_call_task ON public.outbound_ai_rollout_calls USING btree (rollout_id, task_id, started_at);
+
+
+--
+-- Name: outbound_ai_rollout_calls_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_rollout_calls_open_idx ON public.outbound_ai_rollout_calls USING btree (started_at) WHERE (finished_at IS NULL);
 
 
 --
