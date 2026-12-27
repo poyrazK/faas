@@ -6,3 +6,8 @@ faas_code_runs_enabled: true
 # Both compute nodes logged "imaged: run profile ready" on rc.423 (2026-12-26).
 # Rollback: set to false; apid then answers 501 for the profile.
 faas_code_runs_python_data: true
+# Runs may name the hosts they reach (ADR-20261224160000), on paid plans. Both
+# compute nodes run rc.423's vmmd, schedd and gatewayd-internal and route web
+# egress through the agent gateway (checked 2026-12-27). These runs cold boot.
+# Rollback: set to false; apid then refuses new ones.
+faas_code_runs_network_allowlist: true
