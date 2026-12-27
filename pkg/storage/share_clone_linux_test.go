@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -142,23 +144,32 @@ func TestShareCloneDoesNotUndoEvictionOrReplacement(t *testing.T) {
 }
 
 // Readers map the cached memory file as a restoring VM does while passes run
-// over it, and must never see a byte that is not the file's. With sharing in
-// place this finds zeroed pages within seconds on Linux 7.0 with XFS.
+// over it, and must never see a byte that is not the file's. The kernel zeroes
+// part of a cached large folio when a shared range starts or ends inside it,
+// so the file's runs are separated by pages no image holds. With sharing in
+// place this fails within seconds on Linux 7.0 with XFS.
 func TestSharingUnderMappedReadersNeverShowsZeros(t *testing.T) {
 	dir := t.TempDir()
 	requireBlockSharing(t, dir)
 	cache := newTestCache(t, dir)
 	const key = "snap/d/captures/a/v2/mem"
-	const pages = 4096
-	path, want := shareFixture(t, cache, key, pages)
-	ctx, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	const run, runs = 2*minRunPages + 1, 64
+	layer := randomPages(t, run*runs)
+	cachePut(t, cache, "apps/app/dep.ext4", layer)
+	want := append([]byte{}, layer...)
+	for i := range runs {
+		copy(page(want, i*run), randomPages(t, 1))
+	}
+	cachePut(t, cache, key, want)
+	path, _, _ := cache.LocalPath(key)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	var wrong, reads atomic.Int64
 	var wg sync.WaitGroup
-	for r := range 4 {
+	for range 6 {
 		wg.Go(func() {
 			for ctx.Err() == nil {
-				readMapped(ctx, t, path, want, r, &reads, &wrong)
+				readMapped(ctx, t, path, want, &reads, &wrong)
 			}
 		})
 	}
@@ -167,15 +178,16 @@ func TestSharingUnderMappedReadersNeverShowsZeros(t *testing.T) {
 		// A fresh, unshared copy, read once so the page cache holds it in
 		// large folios, as after a capture or a fetch.
 		cachePut(t, cache, key, want)
-		if _, err := os.ReadFile(path); err != nil {
-			t.Fatal(err)
-		}
+		dropAndRead(t, path)
 		got, err := NewMemoryShareIndex().ShareSnapshotMemory(ctx, cache, key, []string{"apps/app/dep.ext4"})
-		if err != nil && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err == nil && got.SharedBytes != int64(len(want)) {
-			t.Fatalf("pass shared %d bytes, want %d", got.SharedBytes, len(want))
+		if got.SharedBytes != (run-1)*runs*pageSize {
+			t.Fatalf("pass shared %d bytes, want %d", got.SharedBytes, (run-1)*runs*pageSize)
 		}
 		passes++
 	}
@@ -187,7 +199,27 @@ func TestSharingUnderMappedReadersNeverShowsZeros(t *testing.T) {
 	}
 }
 
-func readMapped(ctx context.Context, t *testing.T, path string, want []byte, seed int, reads, wrong *atomic.Int64) {
+func dropAndRead(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Open(path) //nolint:forbidigo // test fixture under t.TempDir.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED)
+	_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_SEQUENTIAL)
+	if _, err := io.Copy(io.Discard, struct{ io.Reader }{f}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readMapped faults the file's pages in again and again through one private
+// mapping. It reopens the path every few passes over the file, as each new
+// restore does.
+func readMapped(ctx context.Context, t *testing.T, path string, want []byte, reads, wrong *atomic.Int64) {
 	f, err := os.Open(path) //nolint:forbidigo // test fixture under t.TempDir.
 	if err != nil {
 		t.Error(err)
@@ -200,10 +232,14 @@ func readMapped(ctx context.Context, t *testing.T, path string, want []byte, see
 		return
 	}
 	defer func() { _ = unix.Munmap(m) }()
-	for i := 0; i < len(want)/pageSize && ctx.Err() == nil; i++ {
-		off := (i*(2*seed+1) + seed*1021) % (len(want) / pageSize) * pageSize
+	pages := len(want) / pageSize
+	for i := 0; i < 4*pages && ctx.Err() == nil; i++ {
+		off := rand.IntN(pages) * pageSize
 		pg := m[off : off+pageSize]
-		pg[0] = want[off] // a guest store: the page is copied and kept
+		_ = unix.Madvise(pg, unix.MADV_DONTNEED)
+		if i%4 == 0 {
+			pg[0] = want[off] // a guest store: the page is copied and kept
+		}
 		if !bytes.Equal(pg, want[off:off+pageSize]) {
 			wrong.Add(1)
 		}
