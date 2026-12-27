@@ -15,7 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,8 +45,8 @@ type agentCheckpoints struct {
 
 	mu      sync.Mutex
 	state   *agentrunproto.WorkspaceState
-	step    int // model calls so far
-	open    int // model calls waiting for their answer
+	step    int      // model calls so far
+	main    []string // names the main conversation, once a model was called
 	taken   int
 	used    int64
 	stopped string // why no further checkpoint is taken
@@ -84,47 +84,52 @@ func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunpr
 }
 
 // beforeModelCall takes the checkpoint of a model call that is about to
-// leave, and returns what to call once it is over. A call made while another
-// one stays open gets none: the harness is then in the middle of a step. Nor
-// does one whose results the harness does not write in time.
-func (c *agentCheckpoints) beforeModelCall(r *http.Request) (after func()) {
+// leave. Only a call of the main conversation gets one: a subagent's is made
+// in the middle of the main one's step, and a resumed harness goes on with
+// the main one. What a subagent changed is in the next checkpoint. A call
+// whose results the harness does not write in time gets none either.
+func (c *agentCheckpoints) beforeModelCall(r *http.Request) {
+	main := c.inMainConversation(r)
 	var results []string
-	if c.session != nil { // before the lock: the body may never end
+	if main && c.session != nil { // before the lock: the body may never end
 		results = c.session.carried(r)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.step++
-	r.Header.Set(api.AgentRunStepHeader, strconv.Itoa(c.step)) // the timeline names the step
-	if c.stopped == "" && c.session != nil {
-		c.session.expect(results)
+	step := c.step
+	begun := time.Now()
+	defer func() { // the timeline names the step and works out when it was
+		r.Header.Set(api.AgentRunStepHeader, fmt.Sprintf("%d;%d", step, time.Since(begun).Milliseconds()))
+	}()
+	if !main || c.stopped != "" {
+		return
 	}
-	if c.stopped == "" && c.alone(c.step, api.AgentRunCheckpointOverlapMaxMillis*time.Millisecond) {
-		begun := time.Now()
-		if c.session != nil && !c.session.wait(api.AgentRunCheckpointSessionMaxMillis*time.Millisecond) {
-			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", c.step)
-		} else if err := c.take(c.step, time.Since(begun)); err != nil {
-			c.halt(c.step, err)
+	if c.session != nil {
+		c.session.expect(results)
+		if !c.session.wait(api.AgentRunCheckpointSessionMaxMillis * time.Millisecond) {
+			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", step)
+			return
 		}
 	}
-	c.open++
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.open--
+	if err := c.take(step, time.Since(begun)); err != nil {
+		c.halt(step, err)
 	}
 }
 
-// alone waits, with c.mu released, for the calls before step to end, and
-// reports whether they did. A harness has the end of an answer, and may make
-// its next call, a moment before the relay is done with the last one.
-func (c *agentCheckpoints) alone(step int, limit time.Duration) bool {
-	for deadline := time.Now().Add(limit); c.open > 0 && c.step == step && time.Now().Before(deadline); {
-		c.mu.Unlock()
-		time.Sleep(time.Millisecond)
-		c.mu.Lock()
+// inMainConversation reports whether r belongs to the conversation of the
+// run's first model call.
+func (c *agentCheckpoints) inMainConversation(r *http.Request) bool {
+	names := make([]string, 0, len(c.asked.ConversationHeaders))
+	for _, h := range c.asked.ConversationHeaders {
+		names = append(names, r.Header.Get(h))
 	}
-	return c.open == 0 && c.step == step && c.stopped == ""
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.main == nil {
+		c.main = names
+	}
+	return slices.Equal(c.main, names)
 }
 
 var errCheckpointsMaxSteps = errors.New("the run has as many checkpoints as it may keep")

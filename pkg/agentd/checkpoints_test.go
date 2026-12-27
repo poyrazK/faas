@@ -100,7 +100,8 @@ func TestRunGoesBackToACheckpoint(t *testing.T) {
 	ctx := context.Background()
 	first := f.run(f.replica, "", nil)
 	asked := f.fake.run.Checkpoints
-	if asked == nil || asked.MaxBytes != api.AgentRunCheckpointsMaxBytes[api.Plan(f.fake.start.GetPlan()).PlanIndex()] || asked.SessionResultKey != "tool_use_id" {
+	if asked == nil || asked.MaxBytes != api.AgentRunCheckpointsMaxBytes[api.Plan(f.fake.start.GetPlan()).PlanIndex()] || asked.SessionResultKey != "tool_use_id" ||
+		!slices.Contains(asked.ConversationHeaders, "X-Claude-Code-Agent-Id") {
 		t.Fatalf("asked for %+v", asked)
 	}
 	if first.State != agentstore.StateSucceeded || f.kept(first.ID) != 3 {

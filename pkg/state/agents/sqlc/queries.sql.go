@@ -548,17 +548,18 @@ func (q *Queries) ActiveFailureExplanation(ctx context.Context, db DBTX, arg Act
 
 const activeIssueRun = `-- name: ActiveIssueRun :one
 SELECT r.id::text AS id FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id
- WHERE l.account_id=$1::text::uuid AND l.issue_id=$2::text::uuid AND r.finished_at IS NULL
+ WHERE l.account_id=$1::text::uuid AND l.issue_id=$2::text::uuid AND l.kind=$3::text AND r.finished_at IS NULL
  ORDER BY l.created_at DESC LIMIT 1
 `
 
 type ActiveIssueRunParams struct {
 	AccountID string
 	IssueID   string
+	Kind      string
 }
 
 func (q *Queries) ActiveIssueRun(ctx context.Context, db DBTX, arg ActiveIssueRunParams) (string, error) {
-	row := db.QueryRow(ctx, activeIssueRun, arg.AccountID, arg.IssueID)
+	row := db.QueryRow(ctx, activeIssueRun, arg.AccountID, arg.IssueID, arg.Kind)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -9545,13 +9546,16 @@ func (q *Queries) CountAgentMissionParkedCalls(ctx context.Context, db DBTX, mis
 }
 
 const countAgentRunToolCallsAfterStep = `-- name: CountAgentRunToolCallsAfterStep :one
-SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
-  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > at.seq)::bigint AS calls
+SELECT ((at.seq IS NOT NULL OR $1::integer = 0) AND t.dropped = 0)::boolean AS known,
+  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > a.seq
+    AND ($1::integer = 0 OR e.seq > at.seq OR e.created_at >= at.began))::bigint AS calls
  FROM agent_run_timelines t
- LEFT JOIN LATERAL (SELECT m.seq FROM agent_run_events m
-   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint >= $1::integer
-    AND m.seq > coalesce((SELECT max(l.seq) FROM agent_run_events l
-      WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1), 0)
+ CROSS JOIN LATERAL (SELECT coalesce(max(l.seq), 0) AS seq FROM agent_run_events l
+   WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1) a
+ LEFT JOIN LATERAL (SELECT m.seq, m.created_at - (m.data->>'step_ms')::bigint * interval '1 millisecond' AS began
+   FROM agent_run_events m
+   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint = $1::integer
+    AND m.data ? 'step_ms' AND m.seq > a.seq
    ORDER BY m.seq LIMIT 1) at ON true
  WHERE t.run_id=$2::text::uuid AND t.account_id=$3::text::uuid
 `
@@ -9567,9 +9571,12 @@ type CountAgentRunToolCallsAfterStepRow struct {
 	Calls int64
 }
 
-// The tool calls a run finished after a step's model call. known is false
-// when its timeline does not have that call, or left events out. An attempt
-// that was lost does not count: the run started again.
+// The tool calls a run finished after a step's checkpoint began. A model call
+// is noted when it ends, and step_ms says how long before that its checkpoint
+// began: a subagent may finish calls in between. known is false when the
+// timeline cannot tell: it does not have the step's call and time, or left
+// events out. Step 0 is the run's start. An attempt that was lost does not
+// count: the run started again.
 func (q *Queries) CountAgentRunToolCallsAfterStep(ctx context.Context, db DBTX, arg CountAgentRunToolCallsAfterStepParams) (CountAgentRunToolCallsAfterStepRow, error) {
 	row := db.QueryRow(ctx, countAgentRunToolCallsAfterStep, arg.Step, arg.RunID, arg.AccountID)
 	var i CountAgentRunToolCallsAfterStepRow
@@ -9728,11 +9735,16 @@ func (q *Queries) CountHumanInputs(ctx context.Context, db DBTX, arg CountHumanI
 
 const countIssueRunsToday = `-- name: CountIssueRunsToday :one
 SELECT count(*)::integer FROM agent_run_issues
- WHERE account_id=$1::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+ WHERE account_id=$1::text::uuid AND kind=$2::text AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
 `
 
-func (q *Queries) CountIssueRunsToday(ctx context.Context, db DBTX, accountID string) (int32, error) {
-	row := db.QueryRow(ctx, countIssueRunsToday, accountID)
+type CountIssueRunsTodayParams struct {
+	AccountID string
+	Kind      string
+}
+
+func (q *Queries) CountIssueRunsToday(ctx context.Context, db DBTX, arg CountIssueRunsTodayParams) (int32, error) {
+	row := db.QueryRow(ctx, countIssueRunsToday, arg.AccountID, arg.Kind)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -11874,7 +11886,7 @@ const dropAgentRunIssueSource = `-- name: DropAgentRunIssueSource :one
 UPDATE agent_runs r SET checkout_repository=NULL, checkout_commit=NULL, checkout_installation_id=NULL, updated_at=now(),
   inputs=jsonb_set(r.inputs - 'source_commit', '{omitted}', coalesce(r.inputs->'omitted', '[]'::jsonb) || '["source"]'::jsonb)
  WHERE r.id=$1::text::uuid AND r.lease_token=$2::text AND r.state='starting'
-   AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL)
+   AND EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NOT NULL AND l.kind='explanation')
 RETURNING r.inputs
 `
 
@@ -11885,7 +11897,7 @@ type DropAgentRunIssueSourceParams struct {
 
 // ADR-20261223090000: the failing commit cannot be fetched, so the run
 // explains its issue from the evidence alone. Only before the VM boots, and
-// not for a run whose issue was erased.
+// not for a run whose issue was erased or one that fixes it.
 func (q *Queries) DropAgentRunIssueSource(ctx context.Context, db DBTX, arg DropAgentRunIssueSourceParams) ([]byte, error) {
 	row := db.QueryRow(ctx, dropAgentRunIssueSource, arg.RunID, arg.LeaseToken)
 	var inputs []byte
@@ -15274,6 +15286,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
      AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention l WHERE l.storage_key=d.rootfs_key AND l.state<>'retained')),'')::text AS image_key,
@@ -15328,6 +15341,7 @@ type GetAgentRunClaimRow struct {
 	Deliveries                  []byte
 	RequestedAiBudgetMillicents pgtype.Int8
 	CancelRequested             bool
+	FixesIssue                  bool
 	ImageKey                    string
 	CustomerFiles               []byte
 }
@@ -15378,6 +15392,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.Deliveries,
 		&i.RequestedAiBudgetMillicents,
 		&i.CancelRequested,
+		&i.FixesIssue,
 		&i.ImageKey,
 		&i.CustomerFiles,
 	)
@@ -19823,17 +19838,19 @@ func (q *Queries) InsertAgentRunFinishedDeliveries(ctx context.Context, db DBTX,
 }
 
 const insertAgentRunIssue = `-- name: InsertAgentRunIssue :exec
-INSERT INTO agent_run_issues (run_id, account_id, app_id, issue_id, deployment_id)
+INSERT INTO agent_run_issues (run_id, account_id, app_id, issue_id, deployment_id, kind, explanation_run_id)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
-  $4::text::uuid, $5::text::uuid)
+  $4::text::uuid, $5::text::uuid, $6::text, $7::text::uuid)
 `
 
 type InsertAgentRunIssueParams struct {
-	RunID        string
-	AccountID    string
-	AppID        string
-	IssueID      string
-	DeploymentID pgtype.Text
+	RunID            string
+	AccountID        string
+	AppID            string
+	IssueID          string
+	DeploymentID     pgtype.Text
+	Kind             string
+	ExplanationRunID pgtype.Text
 }
 
 func (q *Queries) InsertAgentRunIssue(ctx context.Context, db DBTX, arg InsertAgentRunIssueParams) error {
@@ -19843,6 +19860,8 @@ func (q *Queries) InsertAgentRunIssue(ctx context.Context, db DBTX, arg InsertAg
 		arg.AppID,
 		arg.IssueID,
 		arg.DeploymentID,
+		arg.Kind,
+		arg.ExplanationRunID,
 	)
 	return err
 }
@@ -24799,45 +24818,54 @@ func (q *Queries) ListFreeQuotaSuspendedAccountsWithRunningSandboxSessions(ctx c
 
 const listIssueRuns = `-- name: ListIssueRuns :many
 SELECT l.run_id::text AS run_id, l.issue_id::text AS issue_id, coalesce(l.deployment_id::text,'')::text AS deployment_id, r.state, r.inputs,
-  r.outcome_code, r.outcome_message, r.checkout_commit, r.queued_at, r.running_at, r.finished_at, o.result,
+  r.outcome_code, r.outcome_message, r.checkout_commit, r.checkout_repository, r.checkout_installation_id, r.queued_at, r.running_at, r.finished_at,
+  o.result, o.files, coalesce(l.explanation_run_id::text,'')::text AS explanation_run_id, l.pull_request_number, l.pull_request_url,
   coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
  FROM agent_run_issues l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
  WHERE l.account_id=$1::text::uuid AND l.app_id=$2::text::uuid
-  AND l.issue_id::text=ANY($3::text[])
-  AND ($4::text IS NULL OR l.run_id::text=$4::text)
- ORDER BY l.created_at DESC, l.run_id DESC LIMIT $5::integer
+  AND l.issue_id::text=ANY($3::text[]) AND l.kind=$4::text
+  AND ($5::text IS NULL OR l.run_id::text=$5::text)
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT $6::integer
 `
 
 type ListIssueRunsParams struct {
 	AccountID string
 	AppID     string
 	IssueIds  []string
+	Kind      string
 	RunID     pgtype.Text
 	MaxRows   int32
 }
 
 type ListIssueRunsRow struct {
-	RunID           string
-	IssueID         string
-	DeploymentID    string
-	State           string
-	Inputs          []byte
-	OutcomeCode     pgtype.Text
-	OutcomeMessage  pgtype.Text
-	CheckoutCommit  pgtype.Text
-	QueuedAt        pgtype.Timestamptz
-	RunningAt       pgtype.Timestamptz
-	FinishedAt      pgtype.Timestamptz
-	Result          []byte
-	SpendMillicents int64
+	RunID                  string
+	IssueID                string
+	DeploymentID           string
+	State                  string
+	Inputs                 []byte
+	OutcomeCode            pgtype.Text
+	OutcomeMessage         pgtype.Text
+	CheckoutCommit         pgtype.Text
+	CheckoutRepository     pgtype.Text
+	CheckoutInstallationID pgtype.Int8
+	QueuedAt               pgtype.Timestamptz
+	RunningAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	Result                 []byte
+	Files                  []byte
+	ExplanationRunID       string
+	PullRequestNumber      pgtype.Int8
+	PullRequestUrl         pgtype.Text
+	SpendMillicents        int64
 }
 
-// The newest explanations of an issue and of the issues merged into it.
+// The newest explanations or fixes of an issue and of the issues merged into it.
 func (q *Queries) ListIssueRuns(ctx context.Context, db DBTX, arg ListIssueRunsParams) ([]ListIssueRunsRow, error) {
 	rows, err := db.Query(ctx, listIssueRuns,
 		arg.AccountID,
 		arg.AppID,
 		arg.IssueIds,
+		arg.Kind,
 		arg.RunID,
 		arg.MaxRows,
 	)
@@ -24857,10 +24885,16 @@ func (q *Queries) ListIssueRuns(ctx context.Context, db DBTX, arg ListIssueRunsP
 			&i.OutcomeCode,
 			&i.OutcomeMessage,
 			&i.CheckoutCommit,
+			&i.CheckoutRepository,
+			&i.CheckoutInstallationID,
 			&i.QueuedAt,
 			&i.RunningAt,
 			&i.FinishedAt,
 			&i.Result,
+			&i.Files,
+			&i.ExplanationRunID,
+			&i.PullRequestNumber,
+			&i.PullRequestUrl,
 			&i.SpendMillicents,
 		); err != nil {
 			return nil, err
@@ -38920,6 +38954,34 @@ func (q *Queries) SetCustomerEmailRuns(ctx context.Context, db DBTX, arg SetCust
 		arg.AccountID,
 		arg.TenantID,
 		arg.Email,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setIssueFixPullRequest = `-- name: SetIssueFixPullRequest :execrows
+UPDATE agent_run_issues SET pull_request_number=$1::bigint, pull_request_url=$2::text
+ WHERE run_id=$3::text::uuid AND account_id=$4::text::uuid AND kind='fix'
+  AND issue_id IS NOT NULL AND (pull_request_number IS NULL OR pull_request_number=$1::bigint)
+`
+
+type SetIssueFixPullRequestParams struct {
+	Number    int64
+	Url       string
+	RunID     string
+	AccountID string
+}
+
+// ADR-20261226173000: the draft pull request that holds a fix. The first one
+// recorded stays; an erased issue's fix records none.
+func (q *Queries) SetIssueFixPullRequest(ctx context.Context, db DBTX, arg SetIssueFixPullRequestParams) (int64, error) {
+	result, err := db.Exec(ctx, setIssueFixPullRequest,
+		arg.Number,
+		arg.Url,
+		arg.RunID,
+		arg.AccountID,
 	)
 	if err != nil {
 		return 0, err

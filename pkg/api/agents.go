@@ -643,13 +643,16 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// IssueFixerAgentPrefix names those that draft fixes for issues.
+const IssueFixerAgentPrefix = "gregale-issue-fixer-"
+
 // FailureExplainerAgentPrefix names those that explain failed agent runs.
 const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
 
 // PlatformAgent reports whether the platform made the agent, not the
 // customer.
 func PlatformAgent(name string) bool {
-	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, IssueFixerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
 }
 
 // AgentList is a page of agents by name; NextAfter continues it.
@@ -938,6 +941,7 @@ type AgentRunList struct {
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
 	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "IssueFixesPerDay" ||
 		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}

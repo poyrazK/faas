@@ -28,15 +28,17 @@ export const DISCOUNT_RATES = {
 `,
 }
 
-// TestIssueExplain is the production journey of "Explain this issue"
-// (ADR-20261223090000). An app deployed from the fixture repository
-// (GREGALE_E2E_GITHUB_REPO) and linked to it reports an exception whose cause
-// is only in the source; the explanation must read the failing commit and
-// find it. It spends the account's own model key, at most $0.50 and usually
-// about $0.10. GREGALE_E2E_MODEL_INTEGRATION names the AI integration when
-// the account has several.
-func TestIssueExplain(t *testing.T) {
-	tg := needs(t, tierFull, true)
+// explainedApp is an app deployed from the fixture repository and linked to
+// it, with one reported issue whose cause is only in the source.
+type explainedApp struct {
+	slug, repo, branch string
+	commit, deployment string
+	issueID            string
+}
+
+// needsFixtureRepo returns the fixture repository, or skips.
+func needsFixtureRepo(t *testing.T) string {
+	t.Helper()
 	repo := os.Getenv("GREGALE_E2E_GITHUB_REPO")
 	if repo == "" {
 		t.Skip("no fixture repository: set GREGALE_E2E_GITHUB_REPO (scripts/e2e-journeys.sh --github-repo)")
@@ -44,19 +46,11 @@ func TestIssueExplain(t *testing.T) {
 	if _, err := exec.LookPath("gh"); err != nil {
 		t.Skip("the gh CLI is not installed")
 	}
-	t.Parallel()
-	hidden := hiddenCapabilities(t, tg)
-	for _, capability := range []string{"issues", "issue-ingest", "agents", "issue-explanations"} {
-		skipHidden(t, hidden, capability)
-	}
-	slug := tg.app(t, "issue-explain")
-	branch := "e2ej-explain-" + tg.runID
-	t.Cleanup(func() { ghQuiet("api", "-X", "DELETE", "repos/"+repo+"/git/refs/heads/"+branch) })
-	top := t
-	s := newStory(t)
+	return repo
+}
 
-	var commit, deployment, issueID string
-	var explanation map[string]any
+// report deploys the app and reports its exception.
+func (a *explainedApp) report(top *testing.T, tg *target, s *story) {
 	s.step("deploy_from_repository", func(t *testing.T) {
 		// The branch holds only these files, so it needs the whole probe.
 		files := map[string]string{"version.txt": "explain\n"}
@@ -73,24 +67,50 @@ func TestIssueExplain(t *testing.T) {
 			}
 			files[e.Name()] = string(b)
 		}
-		commit = ghBranchWithFiles(t, repo, "main", branch, files, "e2e journeys explain "+tg.runID)
-		if deployment = str(tg.deploy(t, slug, "--repo", repo, "--ref", branch), "id"); deployment == "" {
-			t.Fatalf("the deploy receipt of %s names no deployment", slug)
+		a.commit = ghBranchWithFiles(t, a.repo, "main", a.branch, files, "e2e journeys explain "+tg.runID)
+		if a.deployment = str(tg.deploy(t, a.slug, "--repo", a.repo, "--ref", a.branch), "id"); a.deployment == "" {
+			t.Fatalf("the deploy receipt of %s names no deployment", a.slug)
 		}
-		tg.ok(t, 2*time.Minute, "github", "link", slug, "--repo", repo, "--branch", branch)
+		tg.ok(t, 2*time.Minute, "github", "link", a.slug, "--repo", a.repo, "--branch", a.branch)
 	})
 	s.step("report_exception", func(t *testing.T) {
-		token, _ := issueToken(t, top, tg, slug, deployment, "explain")
+		token, _ := issueToken(t, top, tg, a.slug, a.deployment, "explain")
 		event := issueEvent(t, "Cannot read properties of undefined (reading 'percent')", 0)
 		event["exception_type"], event["route"] = "TypeError", "/invoices/:id"
 		event["frames"] = []map[string]any{{"file": "lib/invoice.js", "function": "invoiceTotal", "line": 4, "in_app": true}}
-		doc := issueIngestOK(t, tg.apiCall("POST", "/v1/apps/"+slug+"/issue-events", event, token))
-		if issueID = str(doc, "issue_id"); issueID == "" {
+		doc := issueIngestOK(t, tg.apiCall("POST", "/v1/apps/"+a.slug+"/issue-events", event, token))
+		if a.issueID = str(doc, "issue_id"); a.issueID == "" {
 			t.Fatalf("ingest answer: %s", compact(doc))
 		}
 	})
+}
+
+// TestIssueExplain is the production journey of "Explain this issue"
+// (ADR-20261223090000). An app deployed from the fixture repository
+// (GREGALE_E2E_GITHUB_REPO) and linked to it reports an exception whose cause
+// is only in the source; the explanation must read the failing commit and
+// find it. It spends the account's own model key, at most $0.50 and usually
+// about $0.10. GREGALE_E2E_MODEL_INTEGRATION names the AI integration when
+// the account has several.
+func TestIssueExplain(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	repo := needsFixtureRepo(t)
+	t.Parallel()
+	hidden := hiddenCapabilities(t, tg)
+	for _, capability := range []string{"issues", "issue-ingest", "agents", "issue-explanations"} {
+		skipHidden(t, hidden, capability)
+	}
+	slug := tg.app(t, "issue-explain")
+	branch := "e2ej-explain-" + tg.runID
+	t.Cleanup(func() { ghQuiet("api", "-X", "DELETE", "repos/"+repo+"/git/refs/heads/"+branch) })
+	top := t
+	s := newStory(t)
+
+	var explanation map[string]any
+	app := &explainedApp{slug: slug, repo: repo, branch: branch}
+	app.report(top, tg, s)
 	s.step("explain", func(t *testing.T) {
-		args := []string{"debug", "issue", "explain", issueID, "--app", slug, "--wait"}
+		args := []string{"debug", "issue", "explain", app.issueID, "--app", slug, "--wait"}
 		if integration := os.Getenv("GREGALE_E2E_MODEL_INTEGRATION"); integration != "" {
 			args = append(args, "--integration", integration)
 		}
@@ -109,8 +129,8 @@ func TestIssueExplain(t *testing.T) {
 			str(explanation, "answer.confidence"), str(explanation, "answer.summary"))
 	})
 	s.check("read_the_failing_commit", func(t *testing.T) {
-		if got := str(explanation, "source_commit"); got != commit {
-			t.Fatalf("the run read commit %q, want %s", got, commit)
+		if got := str(explanation, "source_commit"); got != app.commit {
+			t.Fatalf("the run read commit %q, want %s", got, app.commit)
 		}
 	})
 	s.check("found_the_cause_in_the_source", func(t *testing.T) {
@@ -125,7 +145,7 @@ func TestIssueExplain(t *testing.T) {
 		}
 	})
 	s.check("listed_on_the_issue", func(t *testing.T) {
-		list := tg.ok(t, time.Minute, "debug", "issue", "explanation", "list", issueID, "--app", slug)
+		list := tg.ok(t, time.Minute, "debug", "issue", "explanation", "list", app.issueID, "--app", slug)
 		if !strings.Contains(string(list.stdout), str(explanation, "id")) {
 			t.Fatalf("explanation list: %s", tail(string(list.stdout), 500))
 		}
