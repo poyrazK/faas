@@ -8,7 +8,8 @@ This command is not open to customers yet.
 
 ## Send a task
 
-Leave Claude Code, then run this in the same directory:
+Leave Claude Code, then run this in the same directory. The sandbox gets a
+copy, so what you add to the conversation here afterwards does not reach it.
 
 ```sh
 gregale sandbox handoff
@@ -32,12 +33,19 @@ gregale sandbox handoff attach SANDBOX_ID
 ```
 
 **Keep the terminal connected while Claude works.** The sandbox stops when
-nobody is connected, and goes on when you attach again. On a plan without
-persistent sandboxes it ends after 10 minutes without a connection, and the
-task in it is lost.
+nobody is connected, and goes on when you attach again. On Free, which has no
+persistent sandboxes, it ends after 10 minutes without a connection and after
+30 minutes in any case, and the task in it is lost.
 
-One terminal runs for at most your plan's longest command time. After that,
-`attach` starts Claude Code again with the same conversation.
+Your plan also limits how long one terminal runs: 5 minutes on Free and Hobby,
+30 on Pro and 60 on Scale. Signing in counts. At the limit Claude Code stops,
+even in the middle of a turn, and `attach` starts it again with the same
+conversation.
+
+If the sandbox's machine fails, the sandbox starts again from the last backup
+of `/workspace`, at most 10 minutes old. The conversation and your Claude login
+in it are gone. `attach` then offers to send the conversation from this
+computer again, as it was when you handed it off.
 
 ## Bring the files back
 

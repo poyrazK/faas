@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -283,7 +284,7 @@ func startSandboxTTY(ctx context.Context, client *api.Client, session api.Sandbo
 	if !sandboxHandle.MatchString(started.Handle) {
 		return nil, errors.New("the sandbox did not return a terminal handle")
 	}
-	terminal.handle = started.Handle
+	terminal.handle, terminal.limit = started.Handle, time.Duration(command.Timeout)*time.Millisecond
 	return terminal, nil
 }
 
@@ -314,6 +315,14 @@ func cmdSandboxSessionAttach(args []string) int {
 type sandboxTerminal struct {
 	*sandboxSessionConnection
 	handle string
+	// reconnect, when set, is the command that comes back to this terminal
+	// in place of `session attach`; its sandbox stops while nobody is
+	// connected.
+	reconnect string
+	// limit is how long the command may run, once this client started it.
+	limit time.Duration
+	// timedOut is set when the command ended at that limit.
+	timedOut bool
 }
 
 func (t *sandboxTerminal) send(ctx context.Context, input sandboxTerminalInput) error {
@@ -340,7 +349,7 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return printErr("Could not resize the sandbox terminal", err)
 		}
 	}
-	_, _ = fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: gregale sandbox session attach %s %s\n", terminal.sessionID(), terminal.handle)
+	_, _ = fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: %s\n", cmp.Or(terminal.reconnect, "gregale sandbox session attach "+terminal.sessionID()+" "+terminal.handle))
 	state, err := term.MakeRaw(int(input.Fd()))
 	if err != nil {
 		return printErr("Could not put the terminal in raw mode", err)
@@ -365,15 +374,29 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return 130
 		}
 		if err == nil {
-			_, _ = fmt.Fprintln(osStderr, "\nDetached. The sandbox is still running until it expires or you end it.")
+			_, _ = fmt.Fprintln(osStderr, "\n"+terminal.detachedNote())
 			return 0
 		}
 	}
 	if err != nil {
 		return printErr("Sandbox terminal disconnected", err)
 	}
-	_, _ = fmt.Fprintln(osStderr, "\nThe terminal exited. The sandbox is still available until it expires or you end it.")
+	_, _ = fmt.Fprintln(osStderr, "\n"+terminal.exitedNote())
 	return code
+}
+
+func (t *sandboxTerminal) detachedNote() string {
+	if t.reconnect != "" {
+		return "Detached. The sandbox stops until you attach again."
+	}
+	return "Detached. The sandbox is still running until it expires or you end it."
+}
+
+func (t *sandboxTerminal) exitedNote() string {
+	if t.timedOut {
+		return "The terminal was stopped at your plan's time limit for one command. The sandbox is still available until it expires or you end it."
+	}
+	return "The terminal exited. The sandbox is still available until it expires or you end it."
 }
 
 func relaySandboxInput(ctx context.Context, terminal *sandboxTerminal, input io.Reader) error {
@@ -410,7 +433,8 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 		}
 		if !out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			exitCode, _ := out.Exited()
-			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
+			terminal.timedOut = out.TimedOut
+			return sandboxCommandExitCode(exitCode, out.Signal, out.TimedOut), nil
 		}
 		if !wait && out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			select {

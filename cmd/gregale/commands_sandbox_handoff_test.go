@@ -2,9 +2,11 @@ package main_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -92,11 +94,11 @@ func (h *handoffSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		cmd := exec.CommandContext(r.Context(), argv[0], argv[1:]...)
 		cmd.Env = append(os.Environ(), "HOME="+h.home)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		_ = cmd.Run()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"exit_code": cmd.ProcessState.ExitCode(), "stderr": stderr.String()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"exit_code": cmd.ProcessState.ExitCode(), "stdout": stdout.String(), "stderr": stderr.String()})
 	default:
 		h.devSandbox.handle(w, r)
 	}
@@ -104,6 +106,7 @@ func (h *handoffSandbox) handle(w http.ResponseWriter, r *http.Request) {
 
 type handoffFixture struct {
 	*handoffSandbox
+	url                  string
 	local, conversations string
 	stdout, stderr       *lockedBuffer
 }
@@ -144,7 +147,7 @@ func newHandoffFixture(t *testing.T) handoffFixture {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	return handoffFixture{handoffSandbox: h, local: local, conversations: filepath.Join(config, "projects"), stdout: stdout, stderr: stderr}
+	return handoffFixture{handoffSandbox: h, url: server.URL, local: local, conversations: filepath.Join(config, "projects"), stdout: stdout, stderr: stderr}
 }
 
 // TestSandboxHandoffSendsTheTask: the files and every complete line of the
@@ -225,6 +228,98 @@ func TestSandboxHandoffAsksFirst(t *testing.T) {
 	}
 	if said := f.stderr.String(); !strings.Contains(said, "CLAUDE.md and memory") {
 		t.Errorf("did not say what is sent: %s", said)
+	}
+}
+
+// TestSandboxHandoffRefusesEarly: a conversation that cannot be sent is
+// refused before a sandbox starts.
+func TestSandboxHandoffRefusesEarly(t *testing.T) {
+	t.Run("too large", func(t *testing.T) {
+		f := newHandoffFixture(t)
+		f.writeConversation(t, f.project(), handoffID, "", 0)
+		file, err := os.OpenFile(filepath.Join(f.conversations, f.project(), handoffID+".jsonl"), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A sparse file: only its last line is written.
+		_, err = file.WriteAt([]byte("{}\n"), api.SandboxHandoffConversationMaxBytes)
+		if err := errors.Join(err, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if code := f.run("--send-conversation", "--no-open"); code == 0 || f.requests != 0 || !strings.Contains(f.stderr.String(), "over the limit") {
+			t.Fatalf("exit %d after %d requests: %s", code, f.requests, f.stderr)
+		}
+	})
+	t.Run("no complete line", func(t *testing.T) {
+		f := newHandoffFixture(t)
+		f.writeConversation(t, f.project(), handoffID, `{"type":"half`, 0)
+		if code := f.run("--send-conversation", "--no-open"); code == 0 || f.requests != 0 {
+			t.Fatalf("exit %d after %d requests: %s", code, f.requests, f.stderr)
+		}
+	})
+	t.Run("long directory", func(t *testing.T) {
+		f := newHandoffFixture(t)
+		f.writeConversation(t, f.project(), handoffID, "{}\n", 0)
+		if code := f.run("--send-conversation", "--no-open", "--to", "/workspace/"+strings.Repeat("a", 200)); code == 0 || f.requests != 0 {
+			t.Fatalf("exit %d after %d requests: %s", code, f.requests, f.stderr)
+		}
+	})
+}
+
+// TestSandboxHandoffSaysWhatItMixes: another directory's conversation is
+// named as such, this directory's is not.
+func TestSandboxHandoffSaysWhatItMixes(t *testing.T) {
+	for project, want := range map[string]bool{"": false, "-another": true} {
+		f := newHandoffFixture(t)
+		f.writeConversation(t, cmp.Or(project, f.project()), handoffID, "{}\n", 0)
+		if code := f.run("--conversation", handoffID, "--no-open"); code == 0 {
+			t.Fatal("sent without consent")
+		}
+		if got := strings.Contains(f.stderr.String(), "belongs to another directory"); got != want {
+			t.Errorf("project %q: said %t: %s", project, got, f.stderr)
+		}
+	}
+}
+
+// TestSandboxHandoffSendsALostConversationAgain: a sandbox restarted from
+// its files has no conversation. attach sends this computer's copy, up to
+// what was sent before, if the user agrees and the copy still holds it.
+func TestSandboxHandoffSendsALostConversationAgain(t *testing.T) {
+	f := newHandoffFixture(t)
+	const sent = `{"n":1}` + "\n"
+	f.writeConversation(t, f.project(), handoffID, sent, 0)
+	if code := f.run("--send-conversation", "--no-open"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.stderr)
+	}
+	record, err := main.LoadSandboxHandoff(commandSandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, parts := api.NewClient(f.url, "account"), f.parts
+	if code := main.EnsureSandboxHandoffConversation(client, record, false); code != 0 || f.parts != parts {
+		t.Fatalf("asked although the conversation is there: exit %d, %s", code, f.stderr)
+	}
+	placed := filepath.Join(f.home, ".claude/projects/-workspace-app", handoffID+".jsonl")
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if code := main.EnsureSandboxHandoffConversation(client, record, false); code == 0 || f.parts != parts {
+		t.Fatalf("sent without consent: exit %d", code)
+	}
+	f.writeConversation(t, f.project(), handoffID, sent+`{"n":2}`+"\n", 0)
+	if code := main.EnsureSandboxHandoffConversation(client, record, true); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.stderr)
+	}
+	if got, err := os.ReadFile(placed); err != nil || string(got) != sent {
+		t.Fatalf("the sandbox got %q %v", got, err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	f.writeConversation(t, f.project(), handoffID, `{"n":9}`+"\n", 0)
+	parts = f.parts
+	if code := main.EnsureSandboxHandoffConversation(client, record, true); code == 0 || f.parts != parts || !strings.Contains(f.stderr.String(), "no longer holds what was sent") {
+		t.Fatalf("a changed copy was sent: exit %d, %s", code, f.stderr)
 	}
 }
 

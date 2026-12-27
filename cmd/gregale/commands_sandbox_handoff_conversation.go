@@ -189,26 +189,80 @@ if [ "$(sha256sum < "$incoming" | cut -d' ' -f1)" != "$sum" ]; then echo "the co
 mv -- "$incoming" "$project/$id.jsonl"
 `
 
-// placeClaudeConversation sends the conversation up to its last complete
-// line, compressed and in parts, under a name in the workspace that sync
-// skips, and moves it into place. It answers the bytes sent and their hash.
-func placeClaudeConversation(ctx context.Context, client *Client, session api.Sandbox, c claudeConversation, workdir string) (int64, string, error) {
-	key := claudeProjectKey(workdir)
-	if len(key) > claudeProjectKeyMax {
-		return 0, "", fmt.Errorf("the sandbox directory %s is too long for Claude Code", workdir)
+// openClaudeConversation opens a conversation that can be sent to workdir,
+// and answers how much of it to send: up to its last complete line.
+func openClaudeConversation(name, workdir string) (*os.File, int64, error) {
+	if len(claudeProjectKey(workdir)) > claudeProjectKeyMax {
+		return nil, 0, fmt.Errorf("the sandbox directory %s is too long for Claude Code", workdir)
 	}
-	f, err := openCustomerFile(c.Path)
+	f, err := openCustomerFile(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	size, err := completeLines(f)
+	if err == nil && size > api.SandboxHandoffConversationMaxBytes {
+		err = fmt.Errorf("the conversation is %s, over the limit of %s; ask Claude for a summary and start a new conversation from it", sandboxSessionBytes(size), sandboxSessionBytes(api.SandboxHandoffConversationMaxBytes))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	return f, size, nil
+}
+
+// checkClaudeConversation refuses, before a sandbox starts, a conversation
+// that could not be sent.
+func checkClaudeConversation(name, workdir string) error {
+	f, _, err := openClaudeConversation(name, workdir)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// placeClaudeConversation sends the conversation up to its last complete
+// line. It answers the bytes sent and their hash.
+func placeClaudeConversation(ctx context.Context, client *Client, session api.Sandbox, c claudeConversation, workdir string) (int64, string, error) {
+	f, size, err := openClaudeConversation(c.Path, workdir)
 	if err != nil {
 		return 0, "", err
 	}
 	defer func() { _ = f.Close() }()
-	size, err := completeLines(f)
+	sum, err := sendClaudeConversation(ctx, client, session, f, size, c.ID, workdir)
+	return size, sum, err
+}
+
+// openSentClaudeConversation opens this computer's copy if it still begins
+// with the bytes the handoff sent.
+func openSentClaudeConversation(record sandboxHandoffRecord) (*os.File, error) {
+	f, err := openCustomerFile(record.File)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	if size > api.SandboxHandoffConversationMaxBytes {
-		return 0, "", fmt.Errorf("the conversation is %s, over the limit of %s; ask Claude for a summary and start a new conversation from it", sandboxSessionBytes(size), sandboxSessionBytes(api.SandboxHandoffConversationMaxBytes))
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.NewSectionReader(f, 0, record.Bytes))
+	if err == nil && (n == 0 || n != record.Bytes || hex.EncodeToString(hash.Sum(nil)) != record.SHA256) {
+		err = fmt.Errorf("%s no longer holds what was sent", record.File)
 	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// sandboxHasClaudeConversation reports whether the sandbox still has the
+// handed-off conversation where Claude Code looks for it.
+func sandboxHasClaudeConversation(ctx context.Context, client *Client, session api.Sandbox, record sandboxHandoffRecord) (bool, error) {
+	res, err := sandboxGitExec(ctx, client, session, `if [ -s "$HOME/.claude/projects/$1/$2.jsonl" ]; then echo here; else echo missing; fi`,
+		claudeProjectKey(record.Workdir), record.Conversation)
+	return strings.TrimSpace(res.Stdout) == "here", err
+}
+
+// sendClaudeConversation sends the first size bytes of f, compressed and in
+// parts, under a name in the workspace that sync skips, and moves them to
+// where Claude Code looks for conversation id. It answers their hash.
+func sendClaudeConversation(ctx context.Context, client *Client, session api.Sandbox, f *os.File, size int64, id, workdir string) (string, error) {
 	staging := path.Join("/workspace", wsync.StagingPrefix+"handoff-"+uuid.NewString())
 	parts := &sandboxHandoffParts{send: func(n int, data []byte) error {
 		_, err := client.WriteSandboxFile(ctx, session.ID, session.Token, path.Join(staging, fmt.Sprintf("part-%05d", n)), data, true)
@@ -216,19 +270,19 @@ func placeClaudeConversation(ctx context.Context, client *Client, session api.Sa
 	}}
 	hash := sha256.New()
 	packed := gzip.NewWriter(parts)
-	_, err = io.Copy(io.MultiWriter(hash, packed), io.NewSectionReader(f, 0, size))
+	_, err := io.Copy(io.MultiWriter(hash, packed), io.NewSectionReader(f, 0, size))
 	if err = errors.Join(err, packed.Close()); err == nil {
 		err = parts.flush()
 	}
 	if err != nil {
 		_, _ = sandboxGitExec(context.WithoutCancel(ctx), client, session, `rm -rf -- "$1"`, staging)
-		return 0, "", err
+		return "", err
 	}
 	sum := hex.EncodeToString(hash.Sum(nil))
-	if _, err := sandboxGitExec(ctx, client, session, sandboxHandoffPlaceScript, staging, key, c.ID, sum); err != nil {
-		return 0, "", err
+	if _, err := sandboxGitExec(ctx, client, session, sandboxHandoffPlaceScript, staging, claudeProjectKey(workdir), id, sum); err != nil {
+		return "", err
 	}
-	return size, sum, nil
+	return sum, nil
 }
 
 // sandboxHandoffParts cuts what is written to it into parts and sends each

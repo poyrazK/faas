@@ -77,6 +77,9 @@ func cmdSandboxHandoff(args []string) int {
 	if err != nil {
 		return printErr("Could not find the conversation", err)
 	}
+	if err := checkClaudeConversation(conversation.Path, sandboxWorkspaceDir(o.rel)); err != nil {
+		return printErr("Cannot hand off this conversation", err)
+	}
 	var input *os.File
 	if !o.noOpen {
 		if input, err = sandboxLocalTerminal(); err != nil {
@@ -158,7 +161,10 @@ func confirmSandboxHandoff(c claudeConversation, o sandboxHandoffOptions) int {
 	if prompt := c.lastPrompt(); prompt != "" {
 		_, _ = fmt.Fprintf(osStderr, "  Last prompt: %s\n", terminalSafeLine(prompt, 100))
 	}
-	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\n", o.local)
+	if filepath.Base(filepath.Dir(c.Path)) != claudeProjectKey(o.local) {
+		_, _ = fmt.Fprintf(osStderr, "This conversation belongs to another directory. It goes with the files of %s.\n", o.local)
+	}
+	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\nThe sandbox gets a copy: what you or Claude add to the conversation here afterwards does not reach it.\n", o.local)
 	if o.consent {
 		return 0
 	}
@@ -197,7 +203,7 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 		return record, printErr("Could not send the conversation", err)
 	}
 	if err := saveSandboxHandoff(record); err != nil {
-		_, _ = fmt.Fprintf(osStderr, "Could not remember this handoff (%v). Go on with: gregale sandbox session exec %s --workdir %q -- claude --resume %s\n", err, record.SandboxID, record.Workdir, record.Conversation)
+		_, _ = fmt.Fprintf(osStderr, "Could not remember this handoff (%v). Go on with: gregale sandbox session exec %s --workdir %s -- claude --resume %s\n", err, record.SandboxID, recoveryArgument(record.Workdir), record.Conversation)
 	}
 	return record, 0
 }
@@ -216,7 +222,7 @@ func createSandboxHandoffSession(ctx context.Context, client *Client, ramMB int)
 	if !noPersistentSandboxes(err) {
 		return s, err
 	}
-	_, _ = fmt.Fprintf(osStderr, "Your plan has no persistent sandboxes. This one ends, with the task in it, after %d minutes without a connection.\n", api.SandboxIdleExpirySec/60)
+	_, _ = fmt.Fprintf(osStderr, "Your plan has no persistent sandboxes. This one ends, with the task in it, after %d minutes without a connection, and when its lifetime is over even with one (%d minutes on Free).\n", api.SandboxIdleExpirySec/60, api.SandboxMaxLifetimeSec[0]/60)
 	req.Kind = api.SandboxKindEphemeral
 	return client.CreateSandbox(ctx, req)
 }
@@ -259,9 +265,13 @@ func startSandboxHandoffTerminal(ctx context.Context, client *Client, session ap
 }
 
 func followSandboxHandoff(ctx context.Context, record sandboxHandoffRecord, terminal *sandboxTerminal, input *os.File, reconnect bool) int {
+	terminal.reconnect = "gregale sandbox handoff attach " + record.SandboxID
 	_, _ = fmt.Fprintf(osStderr, "Keep this terminal connected while Claude works: the sandbox stops when nobody is connected.\n")
+	if terminal.limit > 0 {
+		_, _ = fmt.Fprintf(osStderr, "Your plan stops this terminal after %d minutes, signing in included, even while Claude works. Attach again to go on.\n", int(terminal.limit.Minutes()))
+	}
 	code := attachSandboxTerminal(ctx, terminal, input, reconnect)
-	_, _ = fmt.Fprintf(osStderr, "Go on with the task:  gregale sandbox handoff attach %s\nBring its files here: gregale sandbox session sync %s %q --to %q\n", record.SandboxID, record.SandboxID, record.Local, record.Workdir)
+	_, _ = fmt.Fprintf(osStderr, "Go on with the task:  %s\nBring its files here: gregale sandbox session sync %s %s --to %s\n", terminal.reconnect, record.SandboxID, recoveryArgument(record.Local), recoveryArgument(record.Workdir))
 	return code
 }
 
@@ -282,7 +292,7 @@ func cmdSandboxHandoffAttach(args []string) int {
 	if err != nil {
 		return printErr("Cannot open a sandbox terminal", err)
 	}
-	client, err := authedClient()
+	client, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
@@ -295,7 +305,46 @@ func cmdSandboxHandoffAttach(args []string) int {
 	if terminal != nil {
 		return followSandboxHandoff(ctx, record, terminal, input, true)
 	}
+	if code := ensureSandboxHandoffConversation(ctx, client, record, askSandboxHandoffAgain); code != 0 {
+		return code
+	}
 	return openSandboxHandoff(ctx, client, record, input)
+}
+
+// ensureSandboxHandoffConversation sends the conversation again when the
+// sandbox lost it. Only /workspace is backed up: a sandbox whose machine
+// failed starts again without its home directory, so without the
+// conversation and the Claude login.
+func ensureSandboxHandoffConversation(ctx context.Context, client *Client, record sandboxHandoffRecord, ask func() int) int {
+	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	if err != nil {
+		return printErr("Could not reach the sandbox session", err)
+	}
+	there, err := sandboxHasClaudeConversation(ctx, client, connection.session, record)
+	if err != nil {
+		return printErr("Could not look for the conversation in the sandbox", err)
+	}
+	if there {
+		return 0
+	}
+	_, _ = fmt.Fprintf(osStderr, "Sandbox %s was restarted from its files: the conversation and the Claude login in it are gone, with every turn made there.\n", record.SandboxID)
+	f, err := openSentClaudeConversation(record)
+	if err != nil {
+		_, _ = fmt.Fprintf(osStderr, "Start a new conversation on the files: gregale sandbox session open --session %s\n", record.SandboxID)
+		return printErr("Could not send the conversation again", err)
+	}
+	defer func() { _ = f.Close() }()
+	if code := ask(); code != 0 {
+		return code
+	}
+	if _, err := sendClaudeConversation(ctx, client, connection.session, f, record.Bytes, record.Conversation, record.Workdir); err != nil {
+		return printErr("Could not send the conversation again", err)
+	}
+	return 0
+}
+
+func askSandboxHandoffAgain() int {
+	return confirmYesNo("Send it again, as it was at the handoff?", "--send-conversation", "sending the conversation")
 }
 
 // runningSandboxHandoffTerminal resumes a paused session and answers the

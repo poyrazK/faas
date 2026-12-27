@@ -3930,6 +3930,17 @@ func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, sessio
 	return terminal.handle, nil
 }
 
+// EnsureSandboxHandoffConversation is what attach does before it starts
+// Claude Code again; agree answers its question.
+func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffRecord, agree bool) int {
+	return ensureSandboxHandoffConversation(context.Background(), client, record, func() int {
+		if agree {
+			return 0
+		}
+		return 1
+	})
+}
+
 // RunningSandboxHandoffTerminal answers whether attach would reconnect.
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record)
