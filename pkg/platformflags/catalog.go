@@ -117,6 +117,9 @@ const (
 	// AgentMissionWorkers lets a hosted agent's runs take a mission's tasks
 	// (ADR-20261225073835 slice 3).
 	AgentMissionWorkers = "agent_mission_workers"
+	// AgentMissionModelStop lets the AI gateway refuse model calls of a
+	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
+	AgentMissionModelStop = "agent_mission_model_stop"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -730,7 +733,7 @@ var catalog = []Spec{
 		Label:       "Agent missions",
 		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
 		ADR:         "ADR-20261218143724",
-		Consumers:   []string{"apid"},
+		Consumers:   []string{"apid", "outboundd"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
@@ -751,6 +754,16 @@ var catalog = []Spec{
 		Description: "Let a person add one of the account's hosted agents to a mission (gregale agent mission worker create). Gregale claims matching tasks for it, starts one run per claim, and settles the task from the run's result.json. The runs are billed to the mission's account like any other run and count toward the mission's budget. Needs agent_missions and agent_mission_tasks too. Off, no worker can be added and no new run starts; runs already started still settle their tasks.",
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionModelStop,
+		Label:       "Missions stop model calls",
+		Description: "Let the AI gateway refuse a mission's model calls once the mission reached its budget (mission_budget_reached) or ended (mission_closed): calls tagged mission=<id>, and calls of hosted runs that work for the mission. A stopped run's task goes back to the queue without using an attempt. The gateway lets calls through when it cannot read the mission. Needs agent_missions too. Off, model calls are counted toward the budget but not stopped.",
+		ADR:         "ADR-20261225073835",
+		Consumers:   []string{"outboundd"},
 		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",

@@ -15364,6 +15364,12 @@ const (
 	AgentMissionSpendRefreshSeconds = 30
 	AgentMissionSpendBatch          = 32
 	AgentMissionAITagKey            = "mission"
+	// The AI gateway refuses a mission's model calls once it reached its
+	// budget or ended (ADR-20261225073835 §6). It reads that state at most
+	// this old, and lets a call through when the read takes too long.
+	AgentMissionStopCacheSeconds      = 5
+	AgentMissionStopCacheEntries      = 10_000
+	AgentMissionStopReadTimeoutMillis = 250
 
 	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
 	// after RAP text escaping, so one post always fits a 4 KiB tool result.

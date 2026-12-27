@@ -376,3 +376,26 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   an older message keeps the task's current result.
 - **Spend** is worked out under the mission's lock, so a report made meanwhile
   is counted.
+
+## Amendment 4 (2026-12-27): slice 5 as built
+
+- **Which calls stop.** Calls that cost money: generations, batches and the
+  opening of a realtime session. Reads and free calls go on. A realtime
+  session that is already open isn't ended.
+- **Which missions.** The mission named by the call's `mission=<id>` tag, when
+  the account that owns the integration owns the mission. Also the mission a
+  hosted run works for, whether a worker or a mission's thread started it.
+  Such a run needs no tag.
+- **The answer** is `403` with `mission_budget_reached` or `mission_closed`,
+  and `X-Should-Retry: false`, so an SDK doesn't repeat it. It isn't a reason
+  to try another route.
+- **How late.** apid records spend about every 30 seconds and the gateway
+  keeps an answer for 5, instead of the 30 in §6. A mission can still pass its
+  budget by what is spent in that time and by calls already in flight.
+- **Unreadable state.** The gateway waits at most 250 ms, lets the call
+  through and logs a warning. The account's own caps still apply.
+- **A stopped run** ends as `budget_exhausted`, and its message names the
+  mission's budget. Its task goes back to ready without using an attempt.
+  Workers take it again once a person raises the budget.
+- **Flag.** `agent_mission_model_stop`, which needs `agent_missions`. Off, no
+  call is refused for its mission.

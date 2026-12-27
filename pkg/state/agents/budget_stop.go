@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 // explainBudgetStop names the spend cap as the reason a run did not succeed,
@@ -32,6 +33,15 @@ func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, 
 		return fmt.Errorf("read the run's budget: %w", err)
 	}
 	f.OutcomeCode = api.AgentOutcomeBudgetExhausted
+	missionStopped, err := s.q.AgentRunMissionStopped(ctx, tx, sqlc.AgentRunMissionStoppedParams{RunID: runID, AccountID: stop.AccountID})
+	if err != nil {
+		return fmt.Errorf("read the run's mission: %w", err)
+	}
+	if missionStopped {
+		f.OutcomeMessage = fmt.Sprintf("the mission this run works for reached its budget, so the run's last model call was refused ($%s spent by this run). "+
+			"Raise the mission's budget to go on.", agentharness.FormatUSD(stop.SpentMillicents))
+		return nil
+	}
 	f.OutcomeMessage = fmt.Sprintf("the run's last model call did not fit its $%s spend cap ($%s spent). ",
 		agentharness.FormatUSD(stop.BudgetMillicents), agentharness.FormatUSD(stop.SpentMillicents))
 	if f.Workspace != nil && f.Workspace.SHA256 != "" {

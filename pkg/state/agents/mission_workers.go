@@ -365,6 +365,12 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 			c.by = t.acc.self
 			return t.endClaim(ctx, task, "failed", c)
 		}
+		if r.OutcomeCode == api.AgentOutcomeBudgetExhausted && t.m.BudgetReachedAt.Valid {
+			// The mission's money ran out, not the task's tries. No worker
+			// claims it again until a person raises the budget.
+			return t.endClaim(ctx, task, "released", taskChange{state: TaskReady, by: t.acc.self,
+				body: "released. The mission reached its budget, so run " + r.RunID + " was stopped"})
+		}
 		if r.State != StateSucceeded {
 			return lost("run " + r.RunID + " ended " + strings.TrimSpace(r.State+". "+r.OutcomeMessage))
 		}

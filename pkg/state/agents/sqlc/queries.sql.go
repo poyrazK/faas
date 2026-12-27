@@ -4322,7 +4322,7 @@ func (q *Queries) AgentRunAccountPlan(ctx context.Context, db DBTX, accountID st
 }
 
 const agentRunBudgetStop = `-- name: AgentRunBudgetStop :one
-SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents
+SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, r.account_id
   FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
  WHERE s.run_id=$1::text::uuid AND s.refused_at IS NOT NULL
 `
@@ -4330,14 +4330,15 @@ SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget
 type AgentRunBudgetStopRow struct {
 	SpentMillicents  int64
 	BudgetMillicents int64
+	AccountID        pgtype.UUID
 }
 
 // ADR-20261224190100: what a run spent, when its latest model call was
-// refused by its cap.
+// refused by its cap, or by its mission's (AgentRunMissionStopped).
 func (q *Queries) AgentRunBudgetStop(ctx context.Context, db DBTX, runID string) (AgentRunBudgetStopRow, error) {
 	row := db.QueryRow(ctx, agentRunBudgetStop, runID)
 	var i AgentRunBudgetStopRow
-	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents)
+	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents, &i.AccountID)
 	return i, err
 }
 
@@ -4534,6 +4535,28 @@ func (q *Queries) AgentRunInputUntrusted(ctx context.Context, db DBTX, arg Agent
 	var untrusted bool
 	err := row.Scan(&untrusted)
 	return untrusted, err
+}
+
+const agentRunMissionStopped = `-- name: AgentRunMissionStopped :one
+SELECT (EXISTS (SELECT 1 FROM agent_mission_task_claims c JOIN agent_missions m ON m.id=c.mission_id
+    WHERE c.run_id=$1::text::uuid AND m.budget_reached_at IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM agent_missions m JOIN agent_mission_work w ON w.mission_id=m.id
+    WHERE m.account_id=$2 AND m.state='open' AND m.budget_reached_at IS NOT NULL
+      AND w.kind='run' AND $1::text=ANY(w.refs)))::boolean AS stopped
+`
+
+type AgentRunMissionStoppedParams struct {
+	RunID     string
+	AccountID pgtype.UUID
+}
+
+// ADR-20261225073835 slice 5: whether a mission the run works for reached its
+// budget.
+func (q *Queries) AgentRunMissionStopped(ctx context.Context, db DBTX, arg AgentRunMissionStoppedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentRunMissionStopped, arg.RunID, arg.AccountID)
+	var stopped bool
+	err := row.Scan(&stopped)
+	return stopped, err
 }
 
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one

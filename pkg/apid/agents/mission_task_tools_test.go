@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -372,4 +374,86 @@ func TestMissionWorkerLeavesOutAnAgentsTitle(t *testing.T) {
 	if p := f.prompt(t); !strings.Contains(p, `"Two"`) || strings.Contains(p, "Fix the tests") || f.untrusted(t) != 0 {
 		t.Fatalf("%d untrusted runs: %s", f.untrusted(t), p)
 	}
+}
+
+// adr: 20261225073835 §6 — the gateway's own view of a mission: calls tagged
+// with it and calls of the runs that work for it stop at its budget, a raise
+// lets them go on, and a run stopped that way costs its task no attempt.
+func TestMissionModelCallsStopAtTheBudget(t *testing.T) {
+	f := newWorkerFixture(t)
+	f.create(t, owner, api.AgentMissionTaskInput{Title: "Review"})
+	f.addWorker(t, api.AddAgentMissionParticipantRequest{})
+	f.work(t)
+	ids, _ := f.runs(t)
+	if len(ids) != 1 {
+		t.Fatalf("runs: %v", ids)
+	}
+	run := ids[0]
+	// A new reader each time, so no answer comes from its cache.
+	want := func(when, code string) {
+		t.Helper()
+		stops, err := outbound.NewPostgresMissionStops(f.pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tagged, err := stops.TaggedMissionStop(t.Context(), callbackAccount, f.mission)
+		ofRun, runErr := stops.RunMissionStop(t.Context(), callbackAccount, run)
+		if err != nil || runErr != nil || tagged != code || ofRun != code {
+			t.Fatalf("%s: tagged %q %v, run %q %v, want %q", when, tagged, err, ofRun, runErr, code)
+		}
+		tagged, err = stops.TaggedMissionStop(t.Context(), missionOut, f.mission)
+		ofRun, runErr = stops.RunMissionStop(t.Context(), missionOut, run)
+		if err != nil || runErr != nil || tagged != "" || ofRun != "" {
+			t.Fatalf("%s: another account's call got %q %v, %q %v", when, tagged, err, ofRun, runErr)
+		}
+	}
+	want("open", "")
+	f.sql(t, `UPDATE agent_missions SET spent_millicents=500000, budget_reached_at=now() WHERE id=$1`, f.mission)
+	want("budget reached", api.CodeAgentMissionBudgetReached)
+
+	// The refused run ends naming the mission's budget, not its own.
+	token := "tok-" + run
+	claim, found, err := f.store.ClaimRun(t.Context(), "agentd-1", token, time.Minute, func(string) int { return 10 })
+	if err != nil || !found || claim.RunID != run {
+		t.Fatalf("claim %+v %v %v", claim, found, err)
+	}
+	if err := f.store.MarkRunning(t.Context(), run, token, "agents-1", "agent-x", 1000); err != nil {
+		t.Fatal(err)
+	}
+	stops, err := outbound.NewPostgresMissionStops(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // every refused call notes it
+		if err := stops.NoteRunStopped(t.Context(), callbackAccount, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.FinishRun(t.Context(), callbackAccount, run, token, agentstore.Finish{State: agentstore.StateFailed}); err != nil {
+		t.Fatal(err)
+	}
+	var code, message string
+	if err := f.pool.QueryRow(t.Context(), `SELECT coalesce(outcome_code,''), coalesce(outcome_message,'') FROM agent_runs WHERE id=$1`, run).Scan(&code, &message); err != nil {
+		t.Fatal(err)
+	}
+	if code != api.AgentOutcomeBudgetExhausted || !strings.Contains(message, "the mission this run works for reached its budget") {
+		t.Fatalf("outcome %q %q", code, message)
+	}
+	f.work(t)
+	f.work(t)
+	var d api.AgentMissionTaskDetail
+	f.do(t, owner, "GET", "./tasks/1", nil, 200, &d)
+	if ids, _ = f.runs(t); d.State != "ready" || d.Attempts != 0 || len(d.Claims) != 1 || d.Claims[0].Outcome != "released" || len(ids) != 1 {
+		t.Fatalf("task %+v, runs %v", d, ids)
+	}
+
+	// A person raises the budget: the task starts again.
+	f.do(t, owner, "POST", "./budget", api.RaiseAgentMissionBudgetRequest{BudgetCents: 1000}, 200, nil)
+	want("raised", "")
+	f.work(t)
+	if ids, _ = f.runs(t); len(ids) != 2 {
+		t.Fatalf("runs after the raise: %v", ids)
+	}
+	f.do(t, owner, "POST", "./cancel", nil, 200, nil)
+	want("cancelled", api.CodeAgentMissionClosed)
 }

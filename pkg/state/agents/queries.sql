@@ -757,10 +757,19 @@ UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, l
 
 -- name: AgentRunBudgetStop :one
 -- ADR-20261224190100: what a run spent, when its latest model call was
--- refused by its cap.
-SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents
+-- refused by its cap, or by its mission's (AgentRunMissionStopped).
+SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents, r.account_id
   FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
  WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.refused_at IS NOT NULL;
+
+-- name: AgentRunMissionStopped :one
+-- ADR-20261225073835 slice 5: whether a mission the run works for reached its
+-- budget.
+SELECT (EXISTS (SELECT 1 FROM agent_mission_task_claims c JOIN agent_missions m ON m.id=c.mission_id
+    WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND m.budget_reached_at IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM agent_missions m JOIN agent_mission_work w ON w.mission_id=m.id
+    WHERE m.account_id=sqlc.arg(account_id) AND m.state='open' AND m.budget_reached_at IS NOT NULL
+      AND w.kind='run' AND sqlc.arg(run_id)::text=ANY(w.refs)))::boolean AS stopped;
 
 -- name: FinishAgentRun :execrows
 UPDATE agent_runs SET state=sqlc.arg(state)::text, outcome_code=sqlc.narg(outcome_code)::text,
