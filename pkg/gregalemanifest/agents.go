@@ -53,6 +53,9 @@ type AgentConfig struct {
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// Checkpoints also keeps the run as it was before each model call, so a
+	// new run can start from any of them (ADR-20261224211500).
+	Checkpoints bool `yaml:"checkpoints,omitempty"`
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
@@ -178,6 +181,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateHarness(); err != nil {
 		return err
 	}
+	if err := a.validateCheckpoints(); err != nil {
+		return err
+	}
 	if err := validAgentFilePath(a.Prompt); err != nil {
 		return fmt.Errorf("prompt %w", err)
 	}
@@ -247,6 +253,22 @@ func (a *AgentConfig) validateHarness() error {
 	}
 	if _, ok := agentpresets.Lookup(h.Preset); !ok {
 		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))
+	}
+	return nil
+}
+
+// validateCheckpoints mirrors the API's rule: only a preset's own command has
+// a session to go back to.
+func (a *AgentConfig) validateCheckpoints() error {
+	if !a.Checkpoints {
+		return nil
+	}
+	if !a.KeepWorkspace {
+		return errors.New("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(a.Harness.Preset)
+	if !ok || len(a.Harness.Run) > 0 && !slices.Equal(a.Harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return errors.New("checkpoints needs harness.preset with its own command; omit harness.run")
 	}
 	return nil
 }

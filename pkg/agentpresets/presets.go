@@ -45,6 +45,10 @@ type Preset struct {
 	// SessionResultKey is set for a harness that writes its session after it
 	// has sent the next model call; see agentrunproto.Checkpoints.
 	SessionResultKey string `json:"session_result_key,omitempty"`
+	// ConversationHeaders are the headers of a model call that together name
+	// its conversation, so a subagent's calls can be told from those of the
+	// one Continue resumes.
+	ConversationHeaders []string `json:"conversation_headers,omitempty"`
 	// Models maps a model provider to the base-URL variable the harness
 	// reads; the run's environment points it at the relay.
 	Models map[string]string `json:"models"`
@@ -117,6 +121,7 @@ func Image() string { return catalog.Image }
 
 func (p Preset) clone() Preset {
 	p.Run, p.Continue, p.SessionPaths = slices.Clone(p.Run), slices.Clone(p.Continue), slices.Clone(p.SessionPaths)
+	p.ConversationHeaders = slices.Clone(p.ConversationHeaders)
 	p.Models = cloneMap(p.Models)
 	p.Env = cloneMap(p.Env)
 	return p
@@ -158,6 +163,8 @@ func (p Preset) check() error {
 		return fmt.Errorf("agentpresets: preset %q must continue with its own binary and exactly one %s", p.Name, PromptPlaceholder)
 	case (len(p.Continue) > 0) != (len(p.SessionPaths) > 0):
 		return fmt.Errorf("agentpresets: preset %q needs both continue and session_paths, or neither", p.Name)
+	case (len(p.Continue) > 0) != (len(p.ConversationHeaders) > 0):
+		return fmt.Errorf("agentpresets: preset %q needs both continue and conversation_headers, or neither", p.Name)
 	case len(p.Models) == 0:
 		return fmt.Errorf("agentpresets: preset %q names no model provider", p.Name)
 	case p.DefaultRAMMB < 512 || p.DefaultRAMMB%512 != 0:

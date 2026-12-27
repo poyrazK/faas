@@ -42,6 +42,16 @@ stored ones, and keep a tool call without the secret in it),
 `GREGALE_E2E_AGENT_RUN_INTEGRATION`: Claude Code opens a page under the default
 tool policy, corrects a result its schema refused, and stays within its spend cap.
 
+Going back to a step of an agent run (internal `agents` capability,
+ADR-20261224211500) has `TestAgentRunRewind` (full tier; skips while
+`agent_run_checkpoints` or `agent_run_workspaces` is off for the account):
+`refused_without_a_step`, and with `GREGALE_E2E_AGENT_RUN_INTEGRATION`
+`steps_are_listed`, `goes_back_and_changes_course` (through the CLI: the files and
+the conversation of that step, nothing later, the new instruction, and the first
+run unchanged) and `subagents_are_no_steps`. Not covered: Codex and OpenCode, which
+`TestMetalAgentRunRewind` checks with a stand-in model; `checkpoints` in
+gregale.yaml, which is unit-tested; the size and time limits.
+
 Agent run tools (internal `agents` capability, ADR-20261027090016) have
 `TestAgentRunTools` (full tier; skips while `agents` is hidden for the account
 or `gregale_browse` is switched off for agent runs). A run of the `codex`
