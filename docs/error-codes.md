@@ -3096,7 +3096,7 @@ HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, R
 
 ### `outbound_ai_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable · AI integrations unavailable
 
 ### `outbound_ai_user_invalid`
 

@@ -7,6 +7,9 @@ import { SandboxError, SandboxNotFoundError, TimeoutError, VolumeVersionBehindEr
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   /** ephemeral or persistent (ADR-20261122132055). */
   kind?: 'ephemeral' | 'persistent';
