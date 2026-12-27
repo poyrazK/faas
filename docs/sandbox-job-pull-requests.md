@@ -68,6 +68,10 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
 - **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
   Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
   template.
+- **Matrix:** `${{ matrix.node }}` becomes the variable `MATRIX_NODE`. Only the trigger
+  sets it, so a step that needs it fails when you run the job by hand.
+- **Time:** a job may run for 5 minutes on Free and Hobby, 30 on Pro and 60 on Scale.
+  GitHub allows 6 hours, so split a longer job.
 - Each job of a workflow becomes its own saved job. Import them one by one.
 
 Keep the workflow on GitHub until the new Check gives the same results.

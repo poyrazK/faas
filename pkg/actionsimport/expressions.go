@@ -14,7 +14,7 @@ var (
 	hashFiles  = regexp.MustCompile(`^hashFiles\(\s*(?:'([^']+)'|"([^"]+)")\s*\)$`)
 )
 
-// variable returns the shell variable that holds a GitHub expression's value,
+// resolve returns the shell variable that holds a GitHub expression's value,
 // or its fixed text.
 func (c *converter) resolve(expr string) (name, text string, err error) {
 	if m := secretName.FindStringSubmatch(expr); m != nil {
@@ -31,16 +31,27 @@ func (c *converter) resolve(expr string) (name, text string, err error) {
 		return c.matrix[key], "", nil
 	}
 	if key, ok := strings.CutPrefix(expr, "env."); ok {
-		for _, v := range c.env {
-			if v.name == key {
-				return key, "", nil
-			}
+		if _, ok := c.envValue(key); ok {
+			return key, "", nil
+		}
+		if lost := c.lost[key]; lost != nil {
+			return "", "", fmt.Errorf("it uses %s: %w", key, lost)
 		}
 	}
 	return "", "", fmt.Errorf("it uses the expression ${{ %s }}, which has no value in a sandbox", expr)
 }
 
-// quote writes a value as one shell word.
+func (c *converter) envValue(name string) (string, bool) {
+	for _, v := range c.env {
+		if v.name == name {
+			return v.value, true
+		}
+	}
+	return "", false
+}
+
+// quote writes a value as one shell word. It copies the values of env in: a
+// step's own variables may already have replaced them when the shell reads it.
 func (c *converter) quote(value string) (string, error) {
 	var out strings.Builder
 	last := 0
@@ -52,7 +63,9 @@ func (c *converter) quote(value string) (string, error) {
 		if literal := value[last:m[0]] + text; literal != "" {
 			out.WriteString(singleQuote(literal))
 		}
-		if name != "" {
+		if value, ok := c.envValue(name); ok {
+			out.WriteString(value)
+		} else if name != "" {
 			out.WriteString(`"${` + name + `}"`)
 		}
 		last = m[1]
@@ -83,7 +96,7 @@ func (c *converter) script(script string) (string, error) {
 		return "", fmt.Errorf("it uses a GitHub expression in a script with a here-document")
 	}
 	var out strings.Builder
-	var quote quoteState
+	quote := quoteState{}
 	last := 0
 	for _, m := range matches {
 		name, text, err := c.resolve(script[m[2]:m[3]])
@@ -95,7 +108,7 @@ func (c *converter) script(script string) (string, error) {
 		switch {
 		case name == "":
 			out.WriteString(text)
-		case quote.in == '\'':
+		case quote.top() == '\'':
 			out.WriteString(`'"${` + name + `}"'`)
 		default:
 			out.WriteString("${" + name + "}")
@@ -106,45 +119,57 @@ func (c *converter) script(script string) (string, error) {
 	return out.String(), nil
 }
 
-// quoteState follows shell quotes and comments through a script.
+// quoteState follows quotes, comments and command substitutions through a
+// script. Quotes start afresh inside "$(...)".
 type quoteState struct {
-	in      byte // ', " or # while inside a comment
-	word    bool // the last byte belongs to a word
+	open    []byte // ', ", ` and ( as they are open, and # for a comment
+	word    bool   // the last byte belongs to a word
 	escaped bool
 }
 
+func (q *quoteState) top() byte {
+	if len(q.open) == 0 {
+		return 0
+	}
+	return q.open[len(q.open)-1]
+}
+
+func (q *quoteState) push(b byte) { q.open, q.word = append(q.open, b), false }
+
+func (q *quoteState) pop() { q.open, q.word = q.open[:len(q.open)-1], true }
+
 func (q *quoteState) read(text string) {
 	for i := range len(text) {
-		b := text[i]
+		b, top := text[i], q.top()
 		switch {
 		case q.escaped:
 			q.escaped, q.word = false, true
-		case q.in == '#':
+		case top == '#':
 			if b == '\n' {
-				q.in, q.word = 0, false
+				q.pop()
+				q.word = false
 			}
-		case q.in == '\'':
+		case top == '\'':
 			if b == '\'' {
-				q.in = 0
+				q.pop()
 			}
 		case b == '\\':
 			q.escaped = true
-		case q.in == '"':
-			if b == '"' {
-				q.in = 0
-			}
+		case b == '`' && top == '`', b == '"' && top == '"', b == ')' && top == '(':
+			q.pop()
+		case b == '`', b == '(' && (top != '"' || i > 0 && text[i-1] == '$'):
+			q.push(b)
+		case top == '"':
 		case b == '\'' || b == '"':
-			q.in, q.word = b, true
+			q.push(b)
 		case b == '#' && !q.word:
-			q.in = '#'
+			q.push(b)
 		default:
 			q.word = !strings.ContainsRune(" \t\n;&|()", rune(b))
 		}
 	}
 	// The expression that follows is part of a word.
-	if q.in == 0 {
-		q.word = true
-	}
+	q.word = true
 }
 
 // cacheKey converts a key. Each matrix combination has its own cache, so its

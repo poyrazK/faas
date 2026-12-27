@@ -2,6 +2,7 @@ package actionsimport
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -30,10 +31,9 @@ func (c *converter) convertStep(i int, s step) {
 		return
 	}
 	run.Name = c.stepName(i, s)
-	if s.TimeoutMinutes != "" {
-		if run.TimeoutSeconds = seconds(s.TimeoutMinutes); run.TimeoutSeconds == 0 {
-			c.note("%s: timeout-minutes %q is not converted", label, s.TimeoutMinutes)
-		}
+	run.TimeoutSeconds = c.timeout(label, s.TimeoutMinutes)
+	if job := c.Spec.TimeoutSeconds; job > 0 && run.TimeoutSeconds >= job {
+		run.TimeoutSeconds = 0 // The job ends first.
 	}
 	if s.ContinueOnError != "" && s.ContinueOnError != "false" {
 		c.note("%s: continue-on-error is not converted, so its failure now fails the job", label)
@@ -57,6 +57,9 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 	if dir == "" {
 		dir = c.defaults.Run.WorkingDirectory
 	}
+	if err := c.lostIn(s); err != nil {
+		return out, err
+	}
 	python := shell == "python"
 	command := []string{"bash", "-e", "-c"}
 	switch shell {
@@ -70,8 +73,6 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 		return out, fmt.Errorf("it uses the shell %q", shell)
 	}
 	var script strings.Builder
-	// GitHub sets CI, and tools such as test runners watch files without it.
-	script.WriteString("export CI=true\n")
 	env, err := c.stepEnv(s)
 	if err != nil {
 		return out, err
@@ -80,7 +81,7 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 		fmt.Fprintf(&script, "export %s=%s\n", v.name, v.value)
 	}
 	if dir != "" {
-		quoted, err := c.quote(dir)
+		quoted, err := c.quote(inRepository(dir))
 		if err != nil {
 			return out, err
 		}
@@ -98,12 +99,37 @@ func (c *converter) runStep(s step) (api.SandboxJobStep, error) {
 		}
 		script.WriteString(body)
 	}
-	text := strings.TrimRight(script.String(), "\n")
+	text := c.scriptHead(script.String()) + strings.TrimRight(script.String(), "\n")
 	if len(text) > api.SandboxMCPCommandArgMaxBytes {
 		return out, fmt.Errorf("its script has %d bytes, and a step holds %d. Move it to a file in the repository and run that file", len(text), api.SandboxMCPCommandArgMaxBytes)
 	}
 	out.Command = append(command, text)
 	return out, nil
+}
+
+// scriptHead starts every script. GitHub sets CI, and tools such as test runners
+// watch files without it. A run without a trigger has no matrix values, and a
+// command must not go on with empty ones.
+func (c *converter) scriptHead(script string) string {
+	head := "export CI=true\n"
+	for _, name := range slices.Sorted(maps.Values(c.matrix)) {
+		if strings.Contains(script, "${"+name+"}") {
+			head += `: "${` + name + `:?only a trigger sets the matrix values}"` + "\n"
+			c.NeedsTrigger = true
+		}
+	}
+	return head
+}
+
+// lostIn refuses a step that names a variable without a value: an empty one
+// can do harm.
+func (c *converter) lostIn(s step) error {
+	for _, name := range slices.Sorted(maps.Keys(c.lost)) {
+		if _, own := s.Env[name]; !own && regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).MatchString(s.Run) {
+			return fmt.Errorf("it uses %s: %w", name, c.lost[name])
+		}
+	}
+	return nil
 }
 
 // stepEnv returns the variables in scope, the step's own last.
@@ -119,6 +145,9 @@ func (c *converter) stepEnv(s step) ([]variable, error) {
 		value, err := c.quote(string(s.Env[name]))
 		if err != nil {
 			return nil, fmt.Errorf("its variable %s: %w", name, err)
+		}
+		if err := c.matrixClash(name, value); err != nil {
+			return nil, err
 		}
 		env = append(env, variable{name, value})
 	}
@@ -137,7 +166,7 @@ func stepCondition(condition string) (string, error) {
 	switch strings.ReplaceAll(condition, " ", "") {
 	case "", "success()", "true":
 		return "", nil
-	case "always()", "!cancelled()":
+	case "always()", "!cancelled()", "success()||failure()", "failure()||success()":
 		return api.SandboxJobIfAlways, nil
 	case "failure()":
 		return api.SandboxJobIfFailure, nil
@@ -181,10 +210,21 @@ func (c *converter) convertAction(label string, s step) {
 	case "actions/cache":
 		if err := c.convertCache(s); err != nil {
 			c.note("%s is left out, so the job runs without this cache: %v", label, err)
+			return
+		}
+		if s.If != "" {
+			c.note("%s: its condition %q is not converted, so every run uses the cache", label, s.If)
+		}
+		if s.With["restore-keys"] != "" {
+			c.note("%s: restore-keys is not converted. Only an exact key restores the cache", label)
 		}
 	case "actions/upload-artifact":
 		if err := c.convertArtifact(s); err != nil {
 			c.note("%s is left out: %v", label, err)
+			return
+		}
+		if condition, err := stepCondition(string(s.If)); s.If != "" && (err != nil || condition != api.SandboxJobIfAlways) {
+			c.note("%s: its condition %q is not converted. Every job whose steps ran saves the directory", label, s.If)
 		}
 	default:
 		if strings.HasPrefix(path.Base(action), "setup-") {
@@ -213,7 +253,11 @@ func (c *converter) convertCache(s step) error {
 	}
 	cache := api.SandboxJobCache{Key: key}
 	for _, dir := range lines(string(s.With["path"])) {
-		cache.Paths = append(cache.Paths, path.Clean(dir))
+		dir, err := repositoryPath(dir)
+		if err != nil {
+			return err
+		}
+		cache.Paths = append(cache.Paths, dir)
 	}
 	return c.accept(func(spec *api.CreateSandboxJobRequest) { spec.Cache = append(spec.Cache, cache) })
 }
@@ -221,12 +265,36 @@ func (c *converter) convertCache(s step) error {
 func (c *converter) convertArtifact(s step) error {
 	dirs := lines(string(s.With["path"]))
 	for i, dir := range dirs {
-		if strings.ContainsAny(dir, "*?[]!") || path.Ext(dir) != "" {
+		dir, err := repositoryPath(dir)
+		if err != nil {
+			return err
+		}
+		// A name such as .next is a directory, and out.txt is not.
+		if strings.ContainsAny(dir, "*?[]!") || path.Ext(strings.TrimPrefix(path.Base(dir), ".")) != "" {
 			return fmt.Errorf("a sandbox saves whole directories, not %s", dir)
 		}
-		dirs[i] = path.Clean(dir)
+		dirs[i] = dir
 	}
 	return c.accept(func(spec *api.CreateSandboxJobRequest) { spec.Artifacts = append(spec.Artifacts, dirs...) })
+}
+
+var workspacePrefix = regexp.MustCompile(`^\$\{\{\s*github\.workspace\s*\}\}(/|$)`)
+
+// inRepository makes a path under GitHub's workspace relative: a job starts in
+// the repository's directory.
+func inRepository(dir string) string {
+	if rest := workspacePrefix.ReplaceAllString(dir, ""); rest != "" {
+		return rest
+	}
+	return "."
+}
+
+func repositoryPath(dir string) (string, error) {
+	dir = inRepository(dir)
+	if strings.Contains(dir, "${{") {
+		return "", fmt.Errorf("its path %s uses an expression", dir)
+	}
+	return path.Clean(dir), nil
 }
 
 // accept applies a change only if a definition may have it. Its own command
@@ -251,12 +319,30 @@ func lines(text string) []string {
 	return out
 }
 
-func seconds(minutes scalar) int {
-	n, err := strconv.Atoi(string(minutes))
-	if err != nil || n < 1 || n > 24*60 {
+// timeout converts timeout-minutes to seconds, or to 0 for the plan's limit.
+func (c *converter) timeout(label string, minutes scalar) int {
+	if minutes == "" {
 		return 0
 	}
+	n, err := strconv.Atoi(string(minutes))
+	if err != nil || n < 1 {
+		c.note("%s: timeout-minutes %q is not converted", label, minutes)
+		return 0
+	}
+	limits := api.SandboxExecTimeoutMaxSec
+	switch {
+	case n > slices.Max(limits[:])/60:
+		c.note("%s: timeout-minutes %d is more than any plan allows, so your plan's limit applies: %s", label, n, planTimeouts())
+		return 0
+	case n > slices.Min(limits[:])/60:
+		c.note("%s: timeout-minutes is %d. The job does not start if your plan allows less: %s", label, n, planTimeouts())
+	}
 	return n * 60
+}
+
+func planTimeouts() string {
+	l := api.SandboxExecTimeoutMaxSec
+	return fmt.Sprintf("Free %d, Hobby %d, Pro %d, Scale %d minutes", l[0]/60, l[1]/60, l[2]/60, l[3]/60)
 }
 
 func stepLabel(i int, s step) string {

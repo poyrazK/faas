@@ -101,21 +101,21 @@ func TestConvertTypicalWorkflow(t *testing.T) {
 		t.Errorf("steps %v, want %v", names, want)
 	}
 	want := api.SandboxJobTrigger{BaseBranches: []string{"main"}, PushBranches: []string{"main"}, MergeResult: true,
-		Matrix:   api.SandboxJobMatrix{"NODE_VERSION": {"20", "22"}, "PYTHON": {"3.10"}},
+		Matrix:   api.SandboxJobMatrix{"MATRIX_NODE_VERSION": {"20", "22"}, "MATRIX_PYTHON": {"3.10"}},
 		Changes:  &api.SandboxChanges{Include: []string{"web/**"}, Exclude: []string{"**/*.md"}},
 		Schedule: &api.SandboxJobSchedule{Cron: "0 3 * * *", Branch: "main"}}
 	if r.Trigger == nil || !reflect.DeepEqual(*r.Trigger, want) {
 		t.Errorf("trigger %+v, want %+v", r.Trigger, want)
 	}
 	for _, note := range [][]string{
-		{"setup-node", "Node.js 22"}, {"npm cache"}, {`"Publish" is left out`, "github.ref"}, {`"Report" is left out`, "secret API_KEY"},
+		{"setup-node", "Node.js 22"}, {"npm cache"}, {"Hobby 5"}, {`"Publish" is left out`, "github.ref"}, {`"Report" is left out`, "secret API_KEY"},
 		{"codecov", "left out"}, {`"release/**"`}, {`"0 4 * * 0"`}, {"default branch"},
 	} {
 		if !hasNote(r, note...) {
 			t.Errorf("no note about %v in:\n%s", note, strings.Join(r.Notes, "\n"))
 		}
 	}
-	if len(r.Notes) != 8 {
+	if len(r.Notes) != 9 {
 		t.Errorf("%d notes:\n%s", len(r.Notes), strings.Join(r.Notes, "\n"))
 	}
 }
@@ -138,6 +138,14 @@ func TestConvertedScriptsRun(t *testing.T) {
 		"literal env":     {"run: echo \"$ODD\"", `it's $5 "x" \`},
 		"step env":        {"env: {A: 'x $HOME ${{ matrix.v }}', ODD: mine}\n        run: echo \"$A $ODD\"", "x $HOME 20 mine"},
 		"env expression":  {"run: echo \"${{ env.ODD }}\"", `it's $5 "x" \`},
+		"own env again":   {"env: {ODD: '${{ env.ODD }}!'}\n        run: echo \"$ODD\"", `it's $5 "x" \!`},
+		"env before own":  {"env: {A: '${{ env.ODD }}', ODD: mine}\n        run: echo \"$A\"", `it's $5 "x" \`},
+		"matrix name":     {"env: {V: 'a${{ matrix.v }}'}\n        run: echo ${{ matrix.v }} $V", "20 a20"},
+		"substitution":    {`run: echo "$(echo '${{ matrix.v }} a') it's '${{ matrix.v }}'"`, "20 a it's '20'"},
+		"nested quotes":   {`run: echo "$(echo "b" '${{ matrix.v }}')" '${{ matrix.v }}'`, "b 20 20"},
+		"backquotes":      {"run: echo \"`echo '${{ matrix.v }}'`\"", "20"},
+		"comment inside":  {"run: |\n          echo $(\n            # don't\n            echo '${{ matrix.v }}'\n          )", "20"},
+		"workspace":       {"working-directory: '${{ github.workspace }}'\n        run: echo in", "in"},
 		"ci":              {"run: echo $CI", "true"},
 		"stops on error":  {"run: |\n          echo a\n          false\n          echo b", "a"},
 		"python":          {"shell: python\n        run: print('it''s')", "its"},
@@ -154,7 +162,7 @@ func TestConvertedScriptsRun(t *testing.T) {
 				}
 			}
 			cmd := exec.CommandContext(t.Context(), bash, command[1:]...)
-			cmd.Env = append(cmd.Environ(), "V=20")
+			cmd.Env = append(cmd.Environ(), "MATRIX_V=20")
 			out, _ := cmd.CombinedOutput()
 			if got := strings.TrimSpace(string(out)); got != tc.want {
 				t.Errorf("printed %q, want %q, from:\n%s", got, tc.want, command[len(command)-1])
@@ -172,6 +180,9 @@ func TestConvertSteps(t *testing.T) {
 		"here-document":        {"run: |\n          cat <<'X'\n          ${{ matrix.v }}\n          X", "here-document"},
 		"other shell":          {"shell: pwsh\n        run: ls", "pwsh"},
 		"python expression":    {"shell: python\n        run: print(${{ matrix.v }})", "Python"},
+		"matrix name taken":    {"env: {MATRIX_V: x}\n        run: ls", "the matrix uses the name"},
+		"artifact expression":  {"uses: actions/upload-artifact@v4\n        with: {path: 'out/${{ matrix.v }}'}", "uses an expression"},
+		"cache expression":     {"uses: actions/cache@v4\n        with: {path: '${{ matrix.v }}/x', key: x}", "uses an expression"},
 		"setup action":         {"uses: actions/setup-go@v5", "install it in a step"},
 		"cache outside":        {"uses: actions/cache@v4\n        with: {path: ~/.npm, key: x}", "without this cache"},
 		"file artifact":        {"uses: actions/upload-artifact@v4\n        with: {path: out.txt}", "whole directories"},
@@ -216,6 +227,81 @@ jobs:
 	}
 }
 
+// A step must not run with an empty value in place of a secret or a matrix value.
+func TestConvertedStepsNeverRunWithoutTheirValues(t *testing.T) {
+	r := convert(t, `
+on: workflow_dispatch
+env: {TARGET: staging, REGION: eu}
+jobs:
+  a:
+    env:
+      TARGET: ${{ secrets.TARGET }}
+      TOKEN: ${{ secrets.TOKEN }}
+    strategy: {matrix: {path: [web, api]}}
+    steps:
+      - run: deploy --token $TOKEN
+      - run: deploy "${TARGET}"
+      - run: echo ${{ env.TARGET }}
+      - run: echo $TARGET $REGION
+        env: {TARGET: mine}
+      - run: echo ran ${{ matrix.path }}
+`, "")
+	if len(r.Spec.Steps) != 2 || !hasNote(r, "Step 1 is left out", "secret TOKEN") || !hasNote(r, "Step 2 is left out", "secret TARGET") || !hasNote(r, "Step 3 is left out", "secret TARGET") {
+		t.Fatalf("steps %+v, notes %q", r.Spec.Steps, r.Notes)
+	}
+	if !r.NeedsTrigger || !hasNote(r, "--matrix MATRIX_PATH=web,api") {
+		t.Errorf("needs a trigger: %v, notes %q", r.NeedsTrigger, r.Notes)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	command := r.Spec.Steps[1].Command
+	out, err := exec.CommandContext(t.Context(), bash, command[1:]...).CombinedOutput()
+	if err == nil || strings.Contains(string(out), "ran") || !strings.Contains(string(out), "only a trigger sets the matrix values") {
+		t.Errorf("without matrix values: %v, %s", err, out)
+	}
+}
+
+func TestConvertTimeoutsAndDirectories(t *testing.T) {
+	r := convert(t, `
+on: workflow_dispatch
+concurrency: ci
+jobs:
+  a:
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: ls
+        if: success() || failure()
+        timeout-minutes: 20
+      - uses: actions/cache@v4
+        if: github.ref == 'x'
+        with: {path: '${{ github.workspace }}/deps', key: k, restore-keys: k-}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          path: |
+            .next
+            ${{ github.workspace }}/dist/
+`, "")
+	if len(r.Spec.Steps) != 1 || r.Spec.Steps[0].TimeoutSeconds != 0 || r.Spec.Steps[0].If != api.SandboxJobIfAlways || r.Spec.TimeoutSeconds != 600 {
+		t.Errorf("spec %+v", r.Spec)
+	}
+	if !reflect.DeepEqual(r.Spec.Artifacts, []string{".next", "dist"}) || len(r.Spec.Cache) != 1 || !slices.Equal(r.Spec.Cache[0].Paths, []string{"deps"}) {
+		t.Errorf("artifacts %q, cache %+v", r.Spec.Artifacts, r.Spec.Cache)
+	}
+	for _, note := range []string{"Hobby 5", "concurrency", "The job's continue-on-error", "restore-keys", "every run uses the cache", "saves the directory"} {
+		if !hasNote(r, note) {
+			t.Errorf("no note about %s in %q", note, r.Notes)
+		}
+	}
+	r = convert(t, "on: workflow_dispatch\njobs: {a: {timeout-minutes: 360, steps: [{run: ls}]}}", "")
+	if r.Spec.TimeoutSeconds != 0 || !hasNote(r, "more than any plan allows") {
+		t.Errorf("timeout %d, notes %q", r.Spec.TimeoutSeconds, r.Notes)
+	}
+}
+
 func TestConvertTrigger(t *testing.T) {
 	const jobs = "\njobs: {a: {runs-on: ubuntu-latest, steps: [{run: make}]}}\n"
 	for name, tc := range map[string]struct {
@@ -252,6 +338,7 @@ func TestConvertRefuses(t *testing.T) {
 		"windows":           {"jobs: {a: {runs-on: windows-latest, steps: [{run: dir}]}}", "", "only Linux"},
 		"nothing left":      {"jobs: {a: {steps: [{uses: acme/x@v1}]}}", "", "acme/x@v1"},
 		"too many steps":    {"jobs: {a: {steps: [" + strings.Repeat("{run: ls},", api.SandboxJobStepsMax+1) + "]}}", "", "holds 16"},
+		"only on failure":   {"jobs: {a: {steps: [{run: ls, if: failure()}]}}", "", "no step"},
 		"steps of one kind": {"jobs: {a: {steps: {run: x}}}", "", "read job a"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -95,8 +95,7 @@ func sandboxJobImportCommands(name, repo, out string, result actionsimport.Resul
 	}
 	job := []string{"gregale", "sandbox", "job"}
 	commands := []string{shellArgs(slices.Concat(job, []string{"definition", "set", name, "--file", out}))}
-	// Only a trigger sets the matrix variables that the steps may need.
-	if result.Trigger == nil || len(result.Trigger.Matrix) == 0 {
+	if !result.NeedsTrigger {
 		commands = append(commands, shellArgs(slices.Concat(job, []string{"definition", "run", name, "--repo", repo})))
 	}
 	if result.Trigger != nil {

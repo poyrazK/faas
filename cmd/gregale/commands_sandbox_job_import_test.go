@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: acme/scan@v1
-      - run: npm test && echo "<ok>"
+      - run: npm test -- ${{ matrix.node }} && echo "<ok>"
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ jobs:
 		"from the job test. Steps: 1\n",
 		"- Step 2 (acme/scan@v1) is left out",
 		"gregale sandbox job definition set ci --file " + out,
-		"gregale sandbox job trigger set ci --repo acme/api --base main --merge-result --paths 'web/**' --matrix 'NODE=20,22' --schedule '0 3 * * *' --schedule-branch main\n",
+		"gregale sandbox job trigger set ci --repo acme/api --base main --merge-result --paths 'web/**' --matrix 'MATRIX_NODE=20,22' --schedule '0 3 * * *' --schedule-branch main\n",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("no %q in:\n%s", want, stdout)

@@ -23,7 +23,10 @@ type Result struct {
 	Job     string                      `json:"job"`
 	Spec    api.CreateSandboxJobRequest `json:"definition"`
 	Trigger *api.SandboxJobTrigger      `json:"trigger,omitempty"`
-	Notes   []string                    `json:"notes"`
+	// NeedsTrigger says that steps use matrix variables, which only a trigger
+	// sets.
+	NeedsTrigger bool     `json:"needs_trigger,omitempty"`
+	Notes        []string `json:"notes"`
 }
 
 func (r *Result) note(format string, args ...any) {
@@ -31,10 +34,11 @@ func (r *Result) note(format string, args ...any) {
 }
 
 type workflow struct {
-	On       yaml.Node         `yaml:"on"`
-	Env      map[string]scalar `yaml:"env"`
-	Defaults defaults          `yaml:"defaults"`
-	Jobs     yaml.Node         `yaml:"jobs"`
+	On          yaml.Node         `yaml:"on"`
+	Env         map[string]scalar `yaml:"env"`
+	Defaults    defaults          `yaml:"defaults"`
+	Concurrency yaml.Node         `yaml:"concurrency"`
+	Jobs        yaml.Node         `yaml:"jobs"`
 }
 
 type defaults struct {
@@ -45,14 +49,16 @@ type defaults struct {
 }
 
 type job struct {
-	Uses           string            `yaml:"uses"`
-	If             scalar            `yaml:"if"`
-	Needs          stringList        `yaml:"needs"`
-	RunsOn         yaml.Node         `yaml:"runs-on"`
-	Env            map[string]scalar `yaml:"env"`
-	Defaults       defaults          `yaml:"defaults"`
-	TimeoutMinutes scalar            `yaml:"timeout-minutes"`
-	Strategy       struct {
+	Uses            string            `yaml:"uses"`
+	If              scalar            `yaml:"if"`
+	Needs           stringList        `yaml:"needs"`
+	RunsOn          yaml.Node         `yaml:"runs-on"`
+	Env             map[string]scalar `yaml:"env"`
+	Defaults        defaults          `yaml:"defaults"`
+	TimeoutMinutes  scalar            `yaml:"timeout-minutes"`
+	ContinueOnError scalar            `yaml:"continue-on-error"`
+	Concurrency     yaml.Node         `yaml:"concurrency"`
+	Strategy        struct {
 		Matrix yaml.Node `yaml:"matrix"`
 	} `yaml:"strategy"`
 	Services  yaml.Node `yaml:"services"`
@@ -132,12 +138,15 @@ func Convert(raw []byte, name string) (Result, error) {
 	if err := c.convertRunner(&j); err != nil {
 		return Result{}, err
 	}
+	if !w.Concurrency.IsZero() || !j.Concurrency.IsZero() {
+		c.note("concurrency is not converted. To run one job at a time, set \"concurrency\" in the file")
+	}
 	c.addEnv("the workflow's env", w.Env)
 	c.addEnv("the job's env", j.Env)
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
-	if len(c.Spec.Steps) == 0 {
+	if !slices.ContainsFunc(c.Spec.Steps, func(s api.SandboxJobStep) bool { return s.If != api.SandboxJobIfFailure }) {
 		return Result{}, fmt.Errorf("job %s has no step that a sandbox can run:\n- %s", name, strings.Join(c.Notes, "\n- "))
 	}
 	if n := len(c.Spec.Steps); n > api.SandboxJobStepsMax {
@@ -168,8 +177,10 @@ func pickJob(jobs yaml.Node, name string) (string, *yaml.Node, error) {
 type converter struct {
 	Result
 	defaults defaults
-	// env holds the workflow's and the job's variables in order.
+	// env holds the workflow's and the job's variables. A name is there once.
 	env []variable
+	// lost says why a variable of the workflow or the job has no value.
+	lost map[string]error
 	// matrix maps a GitHub matrix key to the job's environment variable.
 	matrix map[string]string
 	names  map[string]bool
@@ -198,10 +209,9 @@ func (c *converter) convertRunner(j *job) error {
 	if !j.Container.IsZero() {
 		c.note("The job's container is not converted. Build a sandbox template from the image and set \"template\" in the file")
 	}
-	if j.TimeoutMinutes != "" {
-		if c.Spec.TimeoutSeconds = seconds(j.TimeoutMinutes); c.Spec.TimeoutSeconds == 0 {
-			c.note("timeout-minutes %q is not converted", j.TimeoutMinutes)
-		}
+	c.Spec.TimeoutSeconds = c.timeout("The job", j.TimeoutMinutes)
+	if j.ContinueOnError != "" && j.ContinueOnError != "false" {
+		c.note("The job's continue-on-error is not converted, so its failure fails the Check")
 	}
 	return nil
 }
@@ -232,7 +242,8 @@ func (c *converter) convertMatrix(node *yaml.Node) api.SandboxJobMatrix {
 			c.note("matrix.%s is not converted: every job runs on the same Linux sandbox", key)
 			continue
 		}
-		name := variableName(key)
+		// A bare PATH or HOME would break the shell, and env may have the key's name.
+		name := "MATRIX_" + variableName(key)
 		if _, taken := out[name]; taken {
 			c.note("matrix.%s is not converted: another key has the same variable name %s", key, name)
 			continue
@@ -271,12 +282,32 @@ func (c *converter) addEnv(where string, env map[string]scalar) {
 		if err == nil && !validVariable(name) {
 			err = fmt.Errorf("it is not a valid variable name")
 		}
+		if err == nil {
+			err = c.matrixClash(name, value)
+		}
+		// The job's variable replaces the workflow's, also when it has no value.
+		c.env = slices.DeleteFunc(c.env, func(v variable) bool { return v.name == name })
+		delete(c.lost, name)
 		if err != nil {
-			c.note("%s in %s is left out: %v", name, where, err)
+			c.note("%s in %s is left out, and so are the steps that name it: %v", name, where, err)
+			if c.lost == nil {
+				c.lost = map[string]error{}
+			}
+			c.lost[name] = err
 			continue
 		}
 		c.env = append(c.env, variable{name, value})
 	}
+}
+
+// matrixClash refuses a variable that would replace a matrix value.
+func (c *converter) matrixClash(name, value string) error {
+	for _, taken := range c.matrix {
+		if name == taken && value != `"${`+name+`}"` {
+			return fmt.Errorf("the matrix uses the name %s", name)
+		}
+	}
+	return nil
 }
 
 func sortedKeys(env map[string]scalar) []string {

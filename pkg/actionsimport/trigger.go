@@ -1,6 +1,7 @@
 package actionsimport
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -69,11 +70,19 @@ func (c *converter) convertTrigger(on *yaml.Node, matrix api.SandboxJobMatrix) {
 	}
 	if trigger.SkipPullRequests && len(trigger.PushBranches) == 0 && trigger.Schedule == nil {
 		if len(matrix) > 0 {
-			c.note("The matrix belongs to a trigger, and this job has none")
+			c.note("Only a trigger sets the matrix values, and this job has none. Add them to \"trigger set\": %s", matrixFlags(matrix))
 		}
 		return
 	}
 	c.Trigger = &trigger
+}
+
+func matrixFlags(matrix api.SandboxJobMatrix) string {
+	var flags []string
+	for _, name := range slices.Sorted(maps.Keys(matrix)) {
+		flags = append(flags, "--matrix "+name+"="+strings.Join(matrix[name], ","))
+	}
+	return strings.Join(flags, " ")
 }
 
 type namedEvent struct {

@@ -498,4 +498,6 @@ Most repositories that could use saved jobs already have a GitHub Actions workfl
   runner in the sandbox.
 - **Expressions become shell variables**, for the matrix and `env` only. GitHub pastes the value into
   the script, so the converter follows the script's quotes to keep the same result.
+  Matrix variables start with `MATRIX_`, so a key such as `path` cannot replace `PATH`. A step
+  that uses one stops when it has no value, because only a trigger sets it.
 - **Pull requests test the merge result**, as they do on GitHub.
