@@ -2100,6 +2100,14 @@ type AgentRunCallback struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+// ADR-20261222121500 amendment 6: the W3C trace context a run was started with. IDs only.
+type AgentRunCaller struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	TraceID   string
+	SpanID    string
+}
+
 // ADR-20261027090016 amendment 1: capability calls outboundd refused, by policy (denied), exhausted budget (budget) or a tool switched off (disabled).
 type AgentRunCapabilityDecision struct {
 	ID        pgtype.UUID

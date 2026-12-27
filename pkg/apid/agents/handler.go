@@ -71,6 +71,13 @@ type Handler struct {
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
 	ConversationsEnabled func(acct state.Account) bool
+	// Scores holds the scores of runs and visitors' tokens (scores.go), and
+	// ScoresEnabled says whether an account may use them. ScoreAccount reads
+	// the account a visitor's token belongs to.
+	Scores        ScoreStore
+	ScoresEnabled func(acct state.Account) bool
+	ScoreAccount  func(ctx context.Context, accountID string) (state.Account, error)
+	scorePace     chatLimiter
 	// ConversationTokens holds the browser tokens of conversations (chat.go).
 	ConversationTokens ConversationTokenStore
 	// ChatAccount returns the account a browser token acts for, or
@@ -651,6 +658,9 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 			return f, prob
 		}
 		f.TenantID = id.TenantID
+	}
+	if prob := scoreFilter(q.Get("score"), q.Get("score_below"), &f); prob != nil {
+		return f, prob
 	}
 	if before := q.Get("before"); before != "" {
 		run, err := h.Store.Run(r.Context(), acct.ID, before)

@@ -385,8 +385,11 @@ type RunFilter struct {
 	Agent            string
 	State            string
 	TenantID         string
-	Before           *Run
-	Limit            int
+	// ScoreBelow keeps runs with a score under it, of ScoreName when set.
+	ScoreBelow *float64
+	ScoreName  string
+	Before     *Run
+	Limit      int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -1089,6 +1092,9 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 	}
 	if f.TenantID != "" && !isUUID(f.TenantID) {
 		return []Run{}, nil
+	}
+	if f.ScoreBelow != nil {
+		params.ScoreBelow, params.ScoreName = pgtype.Float8{Float64: *f.ScoreBelow, Valid: true}, optText(f.ScoreName)
 	}
 	if f.Before != nil {
 		params.BeforeQueuedAt = pgtype.Timestamptz{Time: f.Before.QueuedAt, Valid: true}

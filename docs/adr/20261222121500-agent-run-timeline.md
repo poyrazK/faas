@@ -300,3 +300,31 @@ own app was in another place, and nothing said which request had started a run.
 The run keeps its own trace ID instead of continuing the caller's: a request may
 start many runs, a run may outlive its request by hours, and exports already
 sent use the run's ID.
+
+## Amendment 7 (2026-12-28): runs have scores
+
+A run that succeeded may still have given a wrong answer, and nothing recorded
+that. The owner decided that both the seller's code and the seller's end users
+can score a run.
+
+1. **A score is a number from 0 to 1 with a name**, and optionally a comment and
+   a rater, which is the seller's own ID. A run has one score per name, source
+   and rater; a new one replaces it. One scale lets every score be averaged.
+2. **Two sources, never mixed up.** `api` is a caller with a key. `user` is a web
+   page's visitor. A visitor cannot write or read a score of the other source.
+3. **A visitor needs a token** (`gsc_…`) that the seller's server creates for one
+   run, name and rater. Only its hash is stored. It lasts 24 hours, at most 30
+   days, and works only from its web origins. `PUT /v1/agent-score` sets that one
+   score and `GET` reads it back. Both say nothing else of the run or account,
+   and are paced per token like conversation tokens.
+4. **Comments are treated as recorded content**: redacted before they are stored
+   and cleared after the plan's output retention. Values stay as long as the run.
+5. **Used where runs are compared**: each version's average per name in the
+   statistics, and `score_below` in the run list. A run's own scores are averaged
+   first, so a run with many votes counts once.
+
+Off until the platform flag `agent_run_scores` is on for the account. Limits:
+`AgentRunScore*` in `pkg/api/limits.go`.
+
+Rejected: a public link without a token, which lets anyone who learns a run's ID
+vote; and free text labels, which cannot be averaged or compared.

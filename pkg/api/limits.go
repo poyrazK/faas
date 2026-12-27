@@ -14578,6 +14578,15 @@ var (
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}
 
+	// Traces of agents that run outside Gregale (ADR-20261228150000).
+	// AgentTraceSpansPerMonth is how many spans an account may send in a UTC
+	// month: past it the spans of new traces are refused, and traces already
+	// begun are finished. AgentTraceContentMonthMaxBytes is how much recorded
+	// text it may add in that month; past it steps are kept without text.
+	// Traces are kept as long as run outputs (AgentOutputRetentionDays) and
+	// text as long as a run's (AgentRunContentRetentionDays).
+	AgentTraceSpansPerMonth        = [4]int64{0, 50_000, 300_000, 1_000_000}
+	AgentTraceContentMonthMaxBytes = [4]int64{0, 100 << 20, 500 << 20, 2 << 30}
 	// AgentRunContentDayMaxBytes is how much recorded content an account's
 	// runs of the last 24 hours may hold before a further run records none
 	// (ADR-20261222121500 amendment 1), by plan.
@@ -14868,6 +14877,30 @@ const (
 	// agentd deletes in one transaction.
 	AgentRunTimelineEventsMax  = 50_000
 	AgentRunTimelinePruneBatch = 5_000
+	// Scores of a run (ADR-20261222121500 amendment 7): AgentRunScoresMax of
+	// them, each with a comment of AgentRunScoreCommentMaxBytes and a rater
+	// of AgentRunScoreRaterMaxLen characters. AgentStatsScoresMax bounds the
+	// versions and names agent statistics average.
+	AgentRunScoresMax            = 100
+	AgentRunScoreCommentMaxBytes = 2_000
+	AgentRunScoreRaterMaxLen     = 128
+	AgentStatsScoresMax          = 200
+	// A visitor's score token lasts AgentRunScoreTokenTTLSec unless asked
+	// otherwise and at most AgentRunScoreTokenMaxTTLSec, and a run has at most
+	// AgentRunScoreTokensMax live ones. A token's requests share the pace of
+	// conversation tokens.
+	AgentRunScoreTokenTTLSec    = 24 * 3600
+	AgentRunScoreTokenMaxTTLSec = 30 * 24 * 3600
+	AgentRunScoreTokensMax      = 20
+	// One outside trace holds AgentTraceSpansMax spans. An export is at most
+	// AgentTraceExportMaxBytes, compressed or not, with AgentTraceExportSpansMax
+	// spans, and apid reads AgentTraceExportsActive at a time. Expired traces
+	// are deleted AgentTracePruneBatch at a time.
+	AgentTraceSpansMax       = 5_000
+	AgentTraceExportMaxBytes = 4 << 20
+	AgentTraceExportSpansMax = 5_000
+	AgentTraceExportsActive  = 4
+	AgentTracePruneBatch     = 50
 	// AccountTraceAgentRunsMax is how many agent runs a trace lookup lists.
 	AccountTraceAgentRunsMax = 100
 	// Loops (ADR-20261222121500 amendment 5). A run loops once it made the

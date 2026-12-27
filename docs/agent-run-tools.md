@@ -301,6 +301,8 @@ run the endpoint refuses is dropped and counted. A run can arrive twice, with
 the same trace and span IDs. A trace has at most the run's first 5,000 events;
 a longer one has `gregale.agent_run.steps_truncated` on its first span.
 
+To see agents that run elsewhere in Gregale, [send their traces](agent-traces.md).
+
 ### Compare an agent's versions
 
 ```bash
@@ -311,6 +313,49 @@ It shows each version's success rate, model spend per successful run and time,
 and which tools fail. Runs that a person cancelled or that Gregale ended do not
 count against a version. It covers the latest 5,000 finished runs of up to 90
 days, and tools the latest 100 runs. Over MCP, use `gregale_get_agent_stats`.
+
+### Score runs
+
+> Scores are off until Gregale turns them on for your account.
+
+A score says how good a run was, from 0 to 1. Give one from your own check, a
+review by a person, or another agent:
+
+```bash
+gregale agent score set "$RUN_ID" --name accuracy --value 0.4 --comment "missed the second file"
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` then shows each version's average. Over the API, use
+`PUT /v1/agent-runs/{id}/scores/{name}`, and over MCP `gregale_score_agent_run`.
+A run holds up to 100 scores. `rater` is your own ID of who scored: each rater
+has one score of a name, and a new one replaces it.
+
+To let a visitor of your site vote on a run, create a token on your server and
+give it to the page:
+
+```bash
+curl -X POST "https://api.gregale.dev/v1/agent-runs/$RUN_ID/score-tokens" \
+  -H "Authorization: Bearer $GREGALE_TOKEN" \
+  -d '{"rater": "user_42", "allowed_origins": ["https://app.example.com"]}'
+```
+
+```js
+await fetch("https://api.gregale.dev/v1/agent-score", {
+  method: "PUT",
+  headers: { Authorization: `Bearer ${scoreToken}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ value: 1, comment: "This solved it" }),
+});
+```
+
+The token can only set and read that one score. It lasts 24 hours unless you set
+`ttl_seconds`, up to 30 days, and works only on pages of its `allowed_origins`.
+`DELETE /v1/agent-runs/{id}/score-tokens` ends every token of a run. Scores from
+a token have the source `user`, so you can tell them from your own.
+
+Credentials and personal data are removed from comments. Comments are deleted
+after your plan's output retention; the values stay with the run. `rater` is
+stored as you send it, so use an ID and not a name or email address.
 
 ### Record what a run read and wrote
 

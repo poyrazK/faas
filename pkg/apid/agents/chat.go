@@ -102,19 +102,28 @@ func tokenRequest(in api.CreateAgentConversationTokenRequest) (agentstore.NewCon
 		return n, api.ErrValidation(fmt.Sprintf("ttl_seconds must be between 60 and %d", api.AgentConversationTokenMaxTTLSec))
 	case in.MaxMessages < 1 || in.MaxMessages > api.AgentConversationTokenMaxMessages:
 		return n, api.ErrValidation(fmt.Sprintf("max_messages must be between 1 and %d", api.AgentConversationTokenMaxMessages))
-	case len(in.AllowedOrigins) == 0 || len(in.AllowedOrigins) > api.AgentConversationTokenOriginsMax:
-		return n, api.ErrValidation(fmt.Sprintf("allowed_origins must name 1 to %d web origins", api.AgentConversationTokenOriginsMax))
 	}
-	for _, raw := range in.AllowedOrigins {
+	var prob *api.Problem
+	n.Origins, prob = webOrigins(in.AllowedOrigins)
+	return n, prob
+}
+
+// webOrigins checks the web origins a browser token is for.
+func webOrigins(in []string) ([]string, *api.Problem) {
+	if len(in) == 0 || len(in) > api.AgentConversationTokenOriginsMax {
+		return nil, api.ErrValidation(fmt.Sprintf("allowed_origins must name 1 to %d web origins", api.AgentConversationTokenOriginsMax))
+	}
+	var out []string
+	for _, raw := range in {
 		origin, ok := webOrigin(raw)
 		if !ok {
-			return n, api.ErrValidation(fmt.Sprintf("%q is not a web origin: use https://host or https://host:port (http only for localhost)", raw))
+			return nil, api.ErrValidation(fmt.Sprintf("%q is not a web origin: use https://host or https://host:port (http only for localhost)", raw))
 		}
-		if !slices.Contains(n.Origins, origin) {
-			n.Origins = append(n.Origins, origin)
+		if !slices.Contains(out, origin) {
+			out = append(out, origin)
 		}
 	}
-	return n, nil
+	return out, nil
 }
 
 func webOrigin(raw string) (string, bool) {

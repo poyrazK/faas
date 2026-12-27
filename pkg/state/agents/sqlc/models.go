@@ -1318,6 +1318,28 @@ type AgentRunSandboxTaskCall struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentRunScore struct {
+	RunID     pgtype.UUID
+	Name      string
+	Source    string
+	Rater     string
+	AccountID pgtype.UUID
+	Value     float64
+	Comment   string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type AgentRunScoreToken struct {
+	TokenHash      []byte
+	RunID          pgtype.UUID
+	Name           string
+	Rater          string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
 type AgentRunTimeline struct {
 	RunID          pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1392,6 +1414,34 @@ type AgentTaskCharge struct {
 	ChargedAt       pgtype.Timestamptz
 }
 
+type AgentTrace struct {
+	AccountID    pgtype.UUID
+	TraceID      pgtype.UUID
+	Agent        string
+	Service      string
+	Name         string
+	Conversation string
+	Failed       bool
+	StartedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	Spans        int32
+	ModelCalls   int32
+	ToolCalls    int32
+	Errors       int32
+	InputTokens  int64
+	OutputTokens int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AgentTraceAccount struct {
+	AccountID     pgtype.UUID
+	RecordContent bool
+	UsageMonth    pgtype.Date
+	Spans         int64
+	RefusedSpans  int64
+	ContentBytes  int64
+}
+
 type AgentTraceDestination struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -1421,6 +1471,38 @@ type AgentTraceExport struct {
 	RunID         pgtype.UUID
 	ReadyAt       pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentTraceSpan struct {
+	AccountID    pgtype.UUID
+	TraceID      pgtype.UUID
+	SpanID       string
+	ParentID     string
+	Name         string
+	Kind         string
+	Agent        string
+	Provider     string
+	Model        string
+	Tool         string
+	Failed       bool
+	ErrorType    string
+	StartedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	InputTokens  int64
+	OutputTokens int64
+	CachedTokens int64
+}
+
+type AgentTraceSpanContent struct {
+	AccountID       pgtype.UUID
+	TraceID         pgtype.UUID
+	SpanID          string
+	Input           string
+	InputTruncated  bool
+	Output          string
+	OutputTruncated bool
+	Error           string
+	CreatedAt       pgtype.Timestamptz
 }
 
 type AgentVersion struct {

@@ -600,3 +600,14 @@ func TestCreateRunKeepsItsCaller(t *testing.T) {
 		}
 	}
 }
+
+func TestListRunsByScore(t *testing.T) {
+	for query, status := range map[string]int{"?score_below=0.5": 200, "?score_below=0.5&score=feedback": 200, "?score=feedback": 400, "?score_below=2": 400, "?score_below=NaN": 400,
+		"?score_below=0.5&score=Bad%20name": 400} {
+		store := &fakeStore{}
+		rec := serve(newHandler(store).ListRuns, api.PlanPro, http.MethodGet, "/v1/agent-runs"+query, "", nil)
+		if rec.Code != status || (store.filter.ScoreBelow != nil) != (status == 200) {
+			t.Errorf("%s: %d, filter %+v", query, rec.Code, store.filter)
+		}
+	}
+}
