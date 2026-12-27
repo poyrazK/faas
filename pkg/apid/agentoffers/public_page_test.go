@@ -475,15 +475,18 @@ func TestSignupWithTheSellersAuthApp(t *testing.T) {
 	}
 }
 
-func TestPublicPageRefusesAnAuthAppThatVerifiesNobody(t *testing.T) {
-	for settings, ok := range map[string]bool{authSettings: true, `{"signup":{"autoconfirm":true}}`: false} {
-		s := publicService(authApp(t, "", "", settings))
-		if prob := s.checkAuthApp(t.Context(), state.Account{ID: "acct"}, "shop-auth"); (prob == nil) != ok {
-			t.Errorf("settings %s: %v", settings, prob)
-		}
-	}
-	s := publicService(authApp(t, "", "", authSettings))
-	if prob := s.checkAuthApp(t.Context(), state.Account{ID: "acct"}, "not-mine"); prob == nil {
-		t.Error("another account's app was accepted")
+func TestPublicPageChecksItsAuthApp(t *testing.T) {
+	for name, tc := range map[string]struct{ app, settings, want string }{
+		"confirms by email":      {"shop-auth", authSettings, `"auth_app":"shop-auth"`},
+		"does not answer now":    {"shop-auth", `oops`, `"auth_app":"shop-auth"`},
+		"confirms every address": {"shop-auth", `{"signup":{"autoconfirm":true}}`, "--autoconfirm off"},
+		"not the account's":      {"not-mine", authSettings, "one of your Gregale Auth apps"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `{"public":{"slug":"acme","signup_plan_id":"` + signupPlan + `","auth_app":"` + tc.app + `"}}`
+			if rec := call(publicService(authApp(t, "", "", tc.settings)).PutSellerPage, "/", body); !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("got %d %s, want %q", rec.Code, rec.Body, tc.want)
+			}
+		})
 	}
 }

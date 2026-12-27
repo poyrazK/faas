@@ -138,6 +138,7 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"page-set --logo none", "DELETE /v1/account/agent-page/logo"},
 		{"page-set --logo " + big, ""},
 		{"page-set", ""},
+		{"page-set --public-name acme --signup-plan team --auth-app shop-auth", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8","public":{"slug":"acme","signup_plan_id":"p1","auth_app":"shop-auth"}}`},
 		{"page-set --public-name acme --signup-plan team", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8","public":{"slug":"acme","signup_plan_id":"p1"}}`},
 		{"page-set --public-name none", `PUT /v1/account/agent-page {"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`},
 		{"signups --standing trial", "GET /v1/account/agent-signups?standing=trial"},
