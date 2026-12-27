@@ -252,6 +252,7 @@ func TestToolCallsAfterStep(t *testing.T) {
 	account, run := timelineRun(t, pool, s, "pro")
 	event := func(kind, data string) {
 		t.Helper()
+		time.Sleep(20 * time.Millisecond) // else a 1 ms checkpoint overlaps the event before it
 		if _, err := pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, $3, $4::jsonb, 1000)`, run, account, kind, data); err != nil {
 			t.Fatal(err)
 		}
