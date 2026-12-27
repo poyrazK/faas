@@ -149,6 +149,25 @@
     "kind": "operational"
   },
   {
+    "table": "release_note_summaries",
+    "columns": [
+      "account_id",
+      "baseline_id",
+      "claimed_until",
+      "created_at",
+      "deployment_id",
+      "error_code",
+      "facts",
+      "finished_at",
+      "id",
+      "integration_id",
+      "model",
+      "status",
+      "summary"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_check_grants",
     "columns": [
       "digest",
