@@ -85,10 +85,6 @@ type Loop struct {
 	// runtime gate is off so a durable enable can take effect on the
 	// next tick. nil still skips the tick for tests.
 	probe *Probe
-	// partitionCreate (ADR-098 PR-C) is the data_upstream_probes
-	// partition-create cron. nil ⇒ the partition tick is
-	// skipped. Set via WithPartitionCreate from cmd/meterd/main.go.
-	partitionCreate func(ctx context.Context)
 	// canaryProgression (issue #976 / ADR-122 / SAFE-RELEASES-A)
 	// is the runtime walker that advances canary ladder steps
 	// on a wall-clock boundary. nil ⇒ the tick is skipped
@@ -225,21 +221,6 @@ func (l *Loop) WithProbe(p *Probe) *Loop {
 		return l
 	}
 	l.probe = p
-	return l
-}
-
-// WithPartitionCreate attaches the data_upstream_probes
-// partition-create cron. cmd/meterd wires a runtime-gated
-// function; the durable data-placement flag controls whether a
-// tick performs work. nil disables the tick entirely (Loop.Run
-// skips the goroutine and Loop.Health omits "upstream_part" from
-// /healthz). Returns the receiver so the call site mirrors
-// WithProbe.
-func (l *Loop) WithPartitionCreate(fn func(ctx context.Context)) *Loop {
-	if fn == nil {
-		return l
-	}
-	l.partitionCreate = fn
 	return l
 }
 
@@ -434,15 +415,8 @@ func (l *Loop) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	// ADR-098 PR-C: connection-aware upstream probe + partition
-	// cron. cmd/meterd wires both drivers and gates their work on
-	// the durable data-placement flag. The probe tick body calls Probe.Run which
-	// fans out per-(host_redacted_hash, kind, port) dials up to
-	// Probe.MaxConcurrent and writes one data_upstream_probes
-	// row per (hash, region). The partition cron is a free-
-	// function loop (PartitionCreateLoop in upstream_partitions.go)
-	// — the loop just owns the ctx so a daemon shutdown stops
-	// both ticks cleanly.
+	// ADR-098: the upstream probe and the retention of its samples. Both
+	// check the durable data-placement gate on every tick.
 	if l.probe != nil {
 		go func() {
 			errc <- l.runTicks(ctx, l.cfg.UpstreamProbeInterval,
@@ -452,15 +426,12 @@ func (l *Loop) Run(ctx context.Context) error {
 				}, "upstream_probe")
 		}()
 	}
-	if l.partitionCreate != nil {
+	if l.probe != nil {
 		go func() {
-			errc <- l.runTicks(ctx, l.cfg.UpstreamPartitionCreateInterval,
-				func(c context.Context) error {
-					l.partitionCreate(c)
-					return nil
-				}, "upstream_part")
+			errc <- l.runTicks(ctx, l.cfg.UpstreamProbeRetentionInterval, l.probe.Prune, "upstream_probe_retention")
 		}()
 	}
+
 	// Issue #976 / ADR-122 / SAFE-RELEASES-A: canary_progression
 	// tick. Gated on WithCanaryProgression (set by cmd/meterd
 	// when FAAS_CANARY_PROGRESSION_TOKEN is on — the token is the

@@ -224,7 +224,8 @@ type SandboxLease struct {
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
 // token. A session is claimable when its account has fewer live runs and
-// sessions than maxLive returns for its plan and is not suspended, held for
+// sessions than maxLive returns for its plan, the plan's memory has room for
+// it (AgentRunMemoryMBPerAccount) and the account is not suspended, held for
 // abuse or waiting for deletion (ADR-20261224160500).
 func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim SandboxClaim, found bool, err error) {
 	var id string
@@ -256,6 +257,9 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			}
 			if err != nil {
 				return fmt.Errorf("read account head: %w", err)
+			}
+			if !room.fits(int(head.RamMb)) {
+				continue
 			}
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
 				TtlSeconds: ttl.Seconds(), SessionID: head.ID})
@@ -438,6 +442,18 @@ func (s *Store) MarkSandboxResumed(ctx context.Context, id, token, nodeID, insta
 	n, err := s.q.MarkSandboxSessionResumed(ctx, s.pool, sqlc.MarkSandboxSessionResumedParams{SessionID: id, LeaseToken: token,
 		NodeID: nodeID, InstanceID: instanceID, ResumedCold: cold, RunSeconds: run.Seconds()})
 	return fenced(n, err, "mark session resumed")
+}
+
+// WarnSandboxExpiring records the end a held session is warned about, which
+// publishes sandbox.expiring (ADR-20261224200000 §2). Warning again of the
+// same end, or of a session closing or no longer held, publishes nothing.
+func (s *Store) WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error {
+	_, err := s.q.WarnSandboxSessionExpiring(ctx, s.pool, sqlc.WarnSandboxSessionExpiringParams{
+		ExpiringAt: pgtype.Timestamptz{Time: at, Valid: true}, Reason: reason, SessionID: id, LeaseToken: token})
+	if err != nil {
+		return fmt.Errorf("warn sandbox session expiring: %w", err)
+	}
+	return nil
 }
 
 // BeginSandboxPause moves a running persistent session to pausing.

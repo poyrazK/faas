@@ -51,7 +51,9 @@ for **30 days** after the last message; callers are backends **and browsers**.
 9. **Deleting removes the content.** A deleted conversation is gone from the API at
    once. agentd then removes its messages and, from its runs, the prompts, inputs,
    outputs, output files, logs and timelines. The runs stay as rows with their usage,
-   because bills refer to them. Expiry does the same.
+   because bills refer to them. Expiry does the same. What an agent with memory
+   learned in it goes with a deleted conversation, not with an expired one
+   (ADR-20261224201500 §8).
 10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
     time, in messages and to named web origins. It reads, sends, streams and stops under
     `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
@@ -167,3 +169,13 @@ Two rules keep a kept workspace from ending a conversation:
   conversation that wrote files ended up failing every turn with `output_limit`. Files the
   run left as they were stay in the workspace, and are neither returned nor counted. This
   holds for every run that continues another (ADR-20261223080000).
+
+## Amendment 4 (2026-12-26): commands and a chat page
+
+- `gregale agent conversation` covers every backend route. `start` and `send` wait for
+  the reply. A message refused or cancelled while it waited has no reply and no event of
+  its own, so a client reads it again when the state changes. The routes stay out of the
+  OpenAPI spec and the SDKs.
+- The unlisted starter `agent-chat-node` is a chat page on a browser token. Its server
+  starts the conversation as untrusted and keeps its ID in a cookie signed for the
+  visitor, so it needs no database. Its client is one file without page code.

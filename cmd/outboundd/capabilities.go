@@ -72,6 +72,12 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 	return []outbound.CapabilityTool{webFetch, browse, browser, sandbox, desktop}, nil
 }
 
+// largeResultsEnabled is the operator's switch for shortening large tool
+// results (ADR-20261027090016 amendment 6). Off by default.
+func largeResultsEnabled(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv("FAAS_OUTBOUND_AGENT_LARGE_RESULTS")) == "1"
+}
+
 // runSandboxTasks adapts the agents store's task sessions, and the sessions
 // a run opened, to the gateway's catalog tools.
 type runSandboxTasks struct{ store *agentstore.Store }
@@ -126,4 +132,10 @@ func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WE
 // MCP servers that agent versions connect to (ADR-20261027090017).
 func agentConnectionsEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+}
+
+// agentMemoryEnabled reads finished agent runs for facts to remember and
+// lists gregale_search_memory (ADR-20261224201500).
+func agentMemoryEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
 }

@@ -532,7 +532,8 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   runs in our MCP server; the CLI has the sync's limits. Both sessions must
   be readable by the caller's own credential.
 - **Not included.** Merging edits of one text file and fork points of every
-  fork (amendment 17), empty directories, chunked large files, and the SDKs.
+  fork (amendment 17), empty directories and chunked large files
+  (amendment 18), and the SDKs (amendment 20).
 
 ### Fork points from the guest, and merging (amendment 17, owner 2026-12-25)
 
@@ -584,6 +585,61 @@ file.
   a text goes once no record lists it.
 - **Git.** A record's directory holds a `.gitignore` of `*`, so a repository
   at `/workspace` does not see it.
+
+### Large files and empty directories in a transfer (amendment 18, owner 2026-12-25)
+
+- **Chunks.** As in a sync, a file of 256 KiB or more is sent as
+  content-defined chunks. The source lists its files' chunks, the target
+  names those it lacks after indexing its own version of each file, and the
+  source's chunk stream becomes the target's. The apply then builds each file
+  and checks its hash. A failed request is retried up to four times, and what
+  arrived is kept. A session that knows no chunks gets the files whole.
+- **The byte limit counts what is sent**, not the size of the files, so a
+  small edit of a large file passes it. A dry run reports whole sizes.
+- **Empty directories** follow the rule of a sync: made or removed when only
+  the source did it since the common point, and never removed when the target
+  has something in it. Records carry them (`dirs`, `omitempty`); a record
+  from before has none, so a directory is then only ever made. They stay
+  behind when `--only` is given or a session does not list directories.
+
+### Comparing forks (amendment 19, owner 2026-12-25)
+
+- `gregale sandbox session compare SOURCE [FORK...] [-- PROGRAM]` and
+  `gregale_compare_sandbox_forks` answer, for up to 16 forks
+  (`SandboxCompareForksMax`), what a transfer of each to the source would
+  change or conflict on, and the files more than one fork changed, with
+  whether they hold one version. It is a dry-run transfer per fork, four at a
+  time, so it says exactly what choosing a fork will do.
+- Without named forks, the source's running forks are compared. A paused one
+  is not resumed for it, because resuming bills.
+- A program runs in every fork at once, after the comparison, so its own
+  output files are not listed as the fork's work. A failing program is an
+  answer; only a fork that cannot be compared or run is an error, and it does
+  not hide the others. An interrupted comparison exits 130. An MCP call runs it for at most 60 seconds.
+- Nothing picks a winner: tests that pass say little of which change is best.
+
+### Transfers in the SDKs (amendment 20, owner 2026-12-25)
+
+- **One route, not three more planners.** `POST
+  /v1/sandboxes/{to}/files:transfer` on the session data plane runs
+  `pkg/sandboxtransfer` in gatewayd-internal, so Go (`Client.Transfer`),
+  TypeScript (`transferTo`) and Python (`transfer_to`) send one request and
+  cannot differ from the CLI in what they merge or refuse.
+- **Two tokens.** The target's session token is the call's credential, and
+  the body names the source with its own. Both must verify, for the sessions
+  named and one account; anything else answers as a missing session.
+- **Its reads and writes are calls of the same routes**, made in the process
+  over an `http.RoundTripper`, so each keeps its token check, plan limits,
+  traffic-security enrollment and implicit resume. The gateway reads no
+  database for it and keeps no file; the target's fresh token, if it resumed,
+  is on the answer.
+- **Bounds.** 50,000 files a side and 256 MiB sent, as an MCP call; 80
+  seconds, under the client's 90. A gateway runs two at once, since it holds
+  both file lists and the merged texts in memory, and one per account. The
+  next ones wait up to 20 seconds for a turn, then get 503 with
+  `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
+- The CLI and MCP tools keep running the transfer themselves: the CLI has
+  larger limits, and both work with gateways from before this route.
 
 ### Tool surfaces (slice 5b)
 

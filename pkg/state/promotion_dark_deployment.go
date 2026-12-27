@@ -16,7 +16,14 @@ var _ ProjectPromotionDeploymentStore = (*MemStore)(nil)
 // MarkDeploymentLiveDark makes a prepared non-GitOps deployment eligible as a
 // release graph member without changing the workload's weighted route. GitOps
 // candidates require a graph-scoped activation transaction for their lifecycle.
+//
+// Like markDeploymentLive it starts over when another write to the app commits
+// after its snapshot: cleaning up an earlier release start is one.
 func (s *PgStore) MarkDeploymentLiveDark(ctx context.Context, id string) error {
+	return retryDeploymentTraffic(ctx, func() error { return s.markDeploymentLiveDarkOnce(ctx, id) })
+}
+
+func (s *PgStore) markDeploymentLiveDarkOnce(ctx context.Context, id string) error {
 	tx, err := s.beginDeploymentTrafficMutation(ctx, id)
 	if err != nil {
 		return fmt.Errorf("state: mark dark deployment live begin: %w", err)

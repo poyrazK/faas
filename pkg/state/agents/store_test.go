@@ -238,6 +238,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225145148856_sandbox_job_schedules.sql",
 		"20261225155219680_sandbox_job_matrix.sql",
 		"20261225165643438_sandbox_job_pipelines.sql",
+		"20261227072625576_sandbox_job_trigger_changes.sql",
+		"20261227080357100_sandbox_job_trigger_merge_result.sql",
+		"20261227133409100_sandbox_job_failure_emails.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -279,9 +282,11 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261226161953200_sandbox_browser_run_batches.sql",
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
 		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
-		"20261226211919100_agent_offer_files_chat.sql", "20261226211919200_agent_offer_files_chat_validate.sql",
-		"20261226211919300_agent_customer_webhooks.sql", "20261226211919400_agent_customer_webhooks_validate.sql",
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
+		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -326,13 +331,15 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
+	"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 	"20261223191826010_agent_missions.sql",
 	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
 	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
-	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"}
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	"20261227122333100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

@@ -17,7 +17,7 @@ func TestSandboxJobTrigger(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release/1.x"}, PushBranches: []string{"main"}}
+	trigger := api.SandboxJobTrigger{Repository: "acme/api", InstallationID: 7, BaseBranches: []string{"main", "release/1.x"}, PushBranches: []string{"main"}, MergeResult: true, SkipFailureEmail: true}
 	put := func(owner, name string, tr api.SandboxJobTrigger) error {
 		return s.PutSandboxJobTrigger(ctx, owner, name, 42, tr, 2)
 	}

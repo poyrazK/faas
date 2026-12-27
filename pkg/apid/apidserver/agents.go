@@ -56,7 +56,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
-		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys).WithMarketReleased(s.marketReleased)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
@@ -258,6 +258,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
+	// ADR-20261224211500: likewise their checkpoints, and going back to one.
+	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
 	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
 		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
 	}
@@ -319,6 +322,15 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 		return nil, false
 	}
 	return s.agentAPI, true
+}
+
+// agentRoute serves an agent route of the configured handler.
+func (s *server) agentRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
 }
 
 // agentMissionRoute serves an owner mission route once the agent_missions
@@ -543,6 +555,24 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailures(w, r, acct)
+	}
+}
+
+func (s *server) explainAgentFailure(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ExplainFailure(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailureExplanations(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailureExplanations(w, r, acct)
 	}
 }
 
