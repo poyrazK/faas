@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,20 +37,7 @@ func (j *sandboxJobsJourney) setDefinition(t *testing.T, name string, command ..
 	if res := j.tg.run(t, time.Minute, "sandbox", "job", "definition", "list", "--json"); res.exit != 0 && len(res.stdout) == 0 && jobProblemCode(res) == "" {
 		t.Skip("this CLI has no sandbox job definition commands yet")
 	}
-	raw, err := json.Marshal(map[string]any{"version": 1, "command": command, "timeout_seconds": 120})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "job.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	res := j.tg.run(t, time.Minute, "sandbox", "job", "definition", "set", name, "--file", path, "--json")
-	j.skipUnoffered(t, res)
-	if res.exit != 0 {
-		t.Fatalf("save definition %s: %s", name, res.problem())
-	}
-	t.Cleanup(func() { j.deleteDefinition(t, name) })
+	j.setDefinitionFile(t, name, map[string]any{"command": command})
 }
 
 // deleteDefinition waits for the definition's last job: one an unfinished job
@@ -117,17 +103,9 @@ func TestSandboxJobPullRequests(t *testing.T) {
 	}
 	t.Cleanup(func() { ghQuiet("pr", "close", strconv.Itoa(number), "--repo", repo) })
 
-	expect := func(sha, name, conclusion string) {
-		t.Helper()
-		eventually(t, "Check "+name+" ends as "+conclusion, 10*time.Minute, 15*time.Second, func() (bool, string) {
-			got := strings.TrimSpace(gh(t, "api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
-				"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)"] | join(";")`))
-			return got == "completed|"+conclusion, "Checks: " + got
-		})
-	}
-	expect(first, pass, "success")
-	expect(first, fail, "failure")
+	expectSandboxCheck(t, repo, first, pass, "success")
+	expectSandboxCheck(t, repo, first, fail, "failure")
 	second := ghPutFile(t, repo, branch, "version.txt", "pr-job-2\n", "e2e journeys sandbox jobs again "+tg.runID)
-	expect(second, pass, "success")
-	expect(second, fail, "failure")
+	expectSandboxCheck(t, repo, second, pass, "success")
+	expectSandboxCheck(t, repo, second, fail, "failure")
 }
