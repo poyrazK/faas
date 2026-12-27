@@ -214,6 +214,16 @@ touch them. The tables below map each earlier name.
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
 | `gregale agents connections start` | `gregale agent connection start` |
+| `gregale agents conversations delete` | `gregale agent conversation delete` |
+| `gregale agents conversations get` | `gregale agent conversation get` |
+| `gregale agents conversations list` | `gregale agent conversation list` |
+| `gregale agents conversations messages` | `gregale agent conversation message list` |
+| `gregale agents conversations send` | `gregale agent conversation send` |
+| `gregale agents conversations start` | `gregale agent conversation start` |
+| `gregale agents conversations stop` | `gregale agent conversation stop` |
+| `gregale agents conversations token-create` | `gregale agent conversation token create` |
+| `gregale agents conversations token-revoke` | `gregale agent conversation token revoke` |
+| `gregale agents conversations watch` | `gregale agent conversation watch` |
 | `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
@@ -859,6 +869,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
+| `gregale sandbox-browser recipes save` | `gregale sandbox browser recipes create` |
 | `gregale sandbox-browser rules` | `gregale sandbox browser rule` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
@@ -929,6 +940,7 @@ touch them. The tables below map each earlier name.
 | `gregale triggers dlq` | `gregale trigger dlq list` |
 | `gregale upload-cache cleanup` | `gregale config upload-cache prune` |
 | `gregale usage object-storage` | `gregale bucket usage` |
+| `gregale web-agents connect` | `gregale agent connect` |
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents update` | `gregale agent update` |

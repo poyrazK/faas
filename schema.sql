@@ -81421,6 +81421,34 @@ CREATE TABLE public.sandbox_extractions (
 
 
 --
+-- Name: sandbox_job_branch_health; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_branch_health (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    repository_id bigint NOT NULL,
+    event text NOT NULL,
+    branch text NOT NULL,
+    head_sha text NOT NULL,
+    state text NOT NULL,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    notice text NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    body text DEFAULT ''::text NOT NULL,
+    failing_notice_at timestamp with time zone,
+    CONSTRAINT sandbox_job_branch_health_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT sandbox_job_branch_health_branch_check CHECK ((branch <> ''::text)),
+    CONSTRAINT sandbox_job_branch_health_event_check CHECK ((event = ANY (ARRAY['push'::text, 'schedule'::text]))),
+    CONSTRAINT sandbox_job_branch_health_notice_check CHECK ((notice = ANY (ARRAY['none'::text, 'pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_job_branch_health_repository_id_check CHECK ((repository_id > 0)),
+    CONSTRAINT sandbox_job_branch_health_state_check CHECK ((state = ANY (ARRAY['failing'::text, 'passing'::text])))
+);
+
+
+--
 -- Name: sandbox_job_cache_entries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81601,6 +81629,7 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     workflow text DEFAULT ''::text NOT NULL,
     changes jsonb DEFAULT '{}'::jsonb NOT NULL,
     merge_result boolean DEFAULT false NOT NULL,
+    skip_failure_email boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
     CONSTRAINT sandbox_job_pull_request_triggers_changes_check CHECK ((jsonb_typeof(changes) = 'object'::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
@@ -105060,6 +105089,14 @@ ALTER TABLE ONLY public.sandbox_extractions
 
 
 --
+-- Name: sandbox_job_branch_health sandbox_job_branch_health_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_branch_health
+    ADD CONSTRAINT sandbox_job_branch_health_pkey PRIMARY KEY (account_id, name, repository_id, event, branch);
+
+
+--
 -- Name: sandbox_job_cache_entries sandbox_job_cache_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -122680,6 +122717,13 @@ CREATE INDEX sandbox_desktop_runs_thinking_idx ON public.sandbox_desktop_runs US
 --
 
 CREATE INDEX sandbox_extractions_pending_idx ON public.sandbox_extractions USING btree (created_at) WHERE (state <> 'done'::text);
+
+
+--
+-- Name: sandbox_job_branch_health_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_branch_health_due_idx ON public.sandbox_job_branch_health USING btree (due_at) WHERE (notice = 'pending'::text);
 
 
 --
@@ -155730,6 +155774,14 @@ ALTER TABLE ONLY public.sandbox_egress_proxies
 
 ALTER TABLE ONLY public.sandbox_extractions
     ADD CONSTRAINT sandbox_extractions_action_id_fkey FOREIGN KEY (action_id) REFERENCES public.sandbox_actions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_branch_health sandbox_job_branch_health_account_id_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_branch_health
+    ADD CONSTRAINT sandbox_job_branch_health_account_id_name_fkey FOREIGN KEY (account_id, name) REFERENCES public.sandbox_job_pull_request_triggers(account_id, name) ON DELETE CASCADE;
 
 
 --

@@ -1914,6 +1914,23 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobBranchHealth struct {
+	AccountID       pgtype.UUID
+	Name            string
+	RepositoryID    int64
+	Event           string
+	Branch          string
+	HeadSha         string
+	State           string
+	ChangedAt       pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	Subject         string
+	Body            string
+	FailingNoticeAt pgtype.Timestamptz
+}
+
 type SandboxJobCacheEntry struct {
 	AccountID    pgtype.UUID
 	CacheKey     string
@@ -2020,6 +2037,7 @@ type SandboxJobPullRequestTrigger struct {
 	Workflow         string
 	Changes          []byte
 	MergeResult      bool
+	SkipFailureEmail bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }

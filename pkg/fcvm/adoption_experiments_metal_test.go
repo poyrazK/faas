@@ -828,7 +828,8 @@ func recordAdoptionExperimentGuest(t *testing.T, dir string, m *Manager, journal
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok && r.Adoption != nil {
+		// A vmmd without adoption writes no block.
+		if ok && (r.Adoption != nil || r.Process != nil && strings.HasPrefix(os.Getenv(adoptionKindEnv), "lost-")) {
 			record = r
 			break
 		}
