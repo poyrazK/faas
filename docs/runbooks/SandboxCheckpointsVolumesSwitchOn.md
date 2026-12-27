@@ -89,6 +89,35 @@ Drop the `unpublished` field from the `sandbox-checkpoints-volumes` entry in
 `docs/customer-pages.json`, so `docs/sandbox-checkpoints-volumes.md` goes out
 with the next docs build.
 
+## Faster volumes
+
+Four more switches (ADR-20261227150000), all off. Turn them on one at a time,
+in this order, and watch each for a day:
+
+1. **Delete unused chunks:** `faas_agentd_sandbox_volume_chunk_gc: true`, then
+   converge agentd. The first chunks go a day later. Watch
+   `sandbox_volume_chunk_collections_total{outcome="error"}` and
+   `sandbox_volume_chunks_deleted_total`, and restore an old version by hand.
+2. **Back up every minute:** `faas_sandbox_volume_backup_sec: 60` for the
+   control plane and the compute nodes. agentd does not start with less than
+   600 while the first switch is off, so set that one first. Watch the shared
+   store's request rate and `sandbox_volume_backup_seconds`.
+3. **Load volumes on demand:** `vmmd_sandbox_volume_lazy_load: true` on one
+   compute node, then the rest. It needs Linux 6.14 or newer; vmmd logs
+   "sandbox volumes cannot load on demand on this host" on an older one and
+   restores volumes whole. Watch vmmd's `SandboxVolumeDemandChunk` and
+   `SandboxVolumeLoad` operations and their errors. Restart vmmd while a volume
+   loads once: that session ends and starts again, and no file reads as zeros.
+4. **Fork a writer:** `faas_sandbox_fork_written_volumes: true`, once agentd,
+   schedd and every compute node's vmmd run the release. Then add to
+   `docs/sandbox-checkpoints-volumes.md` that a fork of a session writing a
+   volume gets a private copy that is deleted when the fork ends, and how to
+   keep it: publish a version of it and create a volume from that version.
+
+**Back off:** set the switch back and converge. Turning 3 off drops the node
+copies of volumes still loading; they come from their newest backup again. Put
+the interval back to 600 before turning the collection off.
+
 ## Native KVM run
 
 Required before any account other than the owner's gets the flags.
@@ -116,6 +145,8 @@ Required before any account other than the owner's gets the flags.
   each; `leakcheck` again.
   - `TestMetalSandboxNamedVolumeAndCheckpoint`
   - `TestMetalSandboxNamedVolumeIdleWriter`
+  - `TestMetalSandboxForkOfANamedVolumeWriter` and
+    `TestMetalVolumeGateHoldsAccessesUntilLoaded` (Linux 6.14 or newer)
   - `TestMetalSandboxDiskOnlyStart`
   - `TestMetalSandboxFork`
   - `TestMetalSandboxPauseAndResume`

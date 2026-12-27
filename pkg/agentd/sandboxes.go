@@ -312,6 +312,9 @@ type Sandboxes struct {
 	claimable chan struct{}
 	// copies wakes the loop that fills new named volume copies.
 	copies chan struct{}
+	// chunksCollected is when each account's volume chunks were collected
+	// last (sandbox_volume_chunks.go).
+	chunksCollected map[string]time.Time
 	// desktopRuns is the computer-use runs the replica works now
 	// (sandbox_desktop_runs.go).
 	desktopRuns desktopRuns
@@ -321,7 +324,8 @@ type Sandboxes struct {
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
 	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
-		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1), copies: make(chan struct{}, 1)}
+		actions: sandboxActions{ended: make(chan struct{}, 1)}, claimable: make(chan struct{}, 1), copies: make(chan struct{}, 1),
+		chunksCollected: map[string]time.Time{}}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired

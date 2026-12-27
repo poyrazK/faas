@@ -25,7 +25,6 @@ func (s *Sandboxes) collectVolumeChunks(ctx context.Context) {
 	if !s.scfg.CollectVolumeChunks || s.scfg.Workspaces == nil {
 		return
 	}
-	last := map[string]time.Time{}
 	tick := time.NewTicker(volumeChunksTick)
 	defer tick.Stop()
 	for {
@@ -34,13 +33,13 @@ func (s *Sandboxes) collectVolumeChunks(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		s.collectDueAccounts(ctx, last)
+		s.CollectVolumeChunksOnce(ctx)
 	}
 }
 
-// collectDueAccounts collects each account not collected lately; last is
-// when each was.
-func (s *Sandboxes) collectDueAccounts(ctx context.Context, last map[string]time.Time) {
+// CollectVolumeChunksOnce collects each account not collected lately. One
+// call runs at a time.
+func (s *Sandboxes) CollectVolumeChunksOnce(ctx context.Context) {
 	accounts, err := s.store.SandboxVolumeAccounts(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -53,11 +52,11 @@ func (s *Sandboxes) collectDueAccounts(ctx context.Context, last map[string]time
 			return
 		}
 		now := s.now()
-		if at, ok := last[account]; ok && now.Sub(at) < volumeChunksEvery {
+		if at, ok := s.chunksCollected[account]; ok && now.Sub(at) < volumeChunksEvery {
 			continue
 		}
 		// A failed account waits its turn too, so it cannot starve others.
-		last[account] = now
+		s.chunksCollected[account] = now
 		s.collectAccountChunks(ctx, account, now)
 	}
 }
