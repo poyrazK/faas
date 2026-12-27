@@ -371,7 +371,8 @@ A run that took a wrong turn early can be taken back to that point instead of
 being continued from its end. Set `"checkpoints": true` next to
 `"keep_workspace": true` on an agent version. Gregale then keeps the files and
 the conversation as they were before each model call. It works with a preset
-harness and its own command only.
+harness and its own command only. In `gregale.yaml`, write `checkpoints: true` and
+`keep_workspace: true` on the [agent](agents-as-code.md).
 
 List the steps of a finished run, then start a new run from one of them:
 
@@ -404,8 +405,11 @@ includes what the agent did with commands inside its own machine.
 
 - Steps 0 and 1 have no conversation yet, so the harness starts a new one with
   your prompt. Step 0 is the run's start.
-- A model call made while another one is open gets no step to go back to; nor does one whose
-  results the harness has not written to its session within a second.
+- The model calls of subagents are no steps to go back to. What a subagent changed is
+  part of the main agent's next step. A subagent still at work at the step you go back
+  to does not go on: its files so far are there, and the main agent can start it again.
+- A call whose results the harness has not written to its session within a second is no
+  step either.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
 - The turns of a [conversation](agent-conversations.md) take none.
@@ -444,6 +448,46 @@ which your callers can influence, so check it before you act on it.
   issue retention.
 
 The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
+
+### Draft a fix
+
+When an explanation has read your source, another agent run can draft a fix
+from it. You see the diff first, and nothing reaches GitHub until you ask for
+the pull request.
+
+```sh
+gregale debug issue fix start ISSUE_ID --app my-api --wait
+gregale debug issue fix list ISSUE_ID --app my-api
+gregale debug issue fix get ISSUE_ID FIX_ID --app my-api
+gregale debug issue fix open-pr ISSUE_ID FIX_ID --app my-api
+```
+
+The run edits a copy of the commit that failed. Gregale compares the files and
+shows you the diff. **No tests are run**, and an AI model wrote the change, so
+review it as you would any pull request.
+
+`open-pr` shows the diff again and asks before it pushes a new branch. Your CI
+then runs on that branch. The pull request is always a draft, to your
+production branch, and Gregale never merges it. In a script, pass `--yes` with
+`--changes-sha256`, the digest `get` shows.
+
+- Your provider bills the model calls, at most $1.00 for each fix.
+- One fix runs for an issue at a time. An account can start 5 a day on Hobby,
+  25 on Pro and 100 on Scale.
+- The Gregale GitHub App needs write access to contents and pull requests. A
+  fix cannot change GitHub Actions workflows.
+- The commit that failed must be in your production branch. A fix for a failure
+  in another branch shows its diff, but Gregale does not open it: the pull
+  request would also bring that branch's other commits.
+- A file that `.gitattributes` leaves out of source archives, or rewrites in
+  them, shows `source_differs` instead of a diff. A fix that changes one cannot
+  be opened.
+- GitHub has no draft pull requests in private repositories on its free plan.
+  The changes are then left on the branch, and the error names it.
+- Deleting the issue erases its fixes. A pull request stays on GitHub.
+
+The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
+.../fixes/{id}` and `POST .../fixes/{id}/pull-request`.
 
 ## Limits
 

@@ -22,7 +22,7 @@ func pastRun() *agentstore.Run {
 // adr: 20261223120000 §10 — a replay starts from what the past run started
 // from, and may act no more than a test run.
 func TestReplayRun(t *testing.T) {
-	manifest := agentsYAML + "    keep_workspace: true\n"
+	manifest := agentsYAML + "    keep_workspace: true\n    checkpoints: true\n"
 	f := &fakeDevStore{fakeStore: fakeStore{run: pastRun()}, untrusted: true}
 	w := postDevRun(t, f, "triage", api.CreateAgentDevRunRequest{Manifest: manifest, Prompt: "New", ReplayOf: pastRunID})
 	if w.Code != http.StatusAccepted {
@@ -36,7 +36,7 @@ func TestReplayRun(t *testing.T) {
 		t.Fatalf("the replay wants its pull request and today's installation: %+v, %+v", a.GitHub, a.Checkout)
 	}
 	got := f.declared[0].Spec
-	if got.KeepWorkspace {
+	if got.KeepWorkspace || got.Checkpoints {
 		t.Error("a hidden run keeps a workspace that nothing can continue")
 	}
 	if got.PromptTemplate != "New" || len(got.Deliveries) != 0 || got.CapabilityPolicy.Mode("web_fetch") != api.AgentCapabilityDeny {

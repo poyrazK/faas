@@ -130,6 +130,18 @@ func TestResolveDeploymentKeepsWorkspaces(t *testing.T) {
 	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil || !store.declared[0].Spec.KeepWorkspace {
 		t.Fatalf("problem %+v", prob)
 	}
+
+	h.RunCheckpointsEnabled = func(state.Account) bool { return on }
+	on = false
+	h.RunWorkspacesEnabled = func(state.Account) bool { return true }
+	m.Agents[0].Checkpoints = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentRunCheckpointsUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("checkpoints before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil || !store.declared[0].Spec.Checkpoints {
+		t.Fatalf("problem %+v", prob)
+	}
 }
 
 // adr: 20261222164500 — amendment 9: a file sells its agent, and the block is

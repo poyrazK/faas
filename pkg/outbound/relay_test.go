@@ -114,7 +114,7 @@ func relayPost(path, extraHeaders string) string {
 
 func TestRelayAttributesRequestsToTheConnectionApp(t *testing.T) {
 	f := startRelayFixture(t)
-	spoofed := "Authorization: Bearer placeholder\r\n" + AppHeader + ": app-2\r\n" + WorkloadIdentityHeader + ": forged\r\n" + api.AgentRunStepHeader + ": 3\r\n"
+	spoofed := "Authorization: Bearer placeholder\r\n" + AppHeader + ": app-2\r\n" + WorkloadIdentityHeader + ": forged\r\n" + api.AgentRunStepHeader + ": 3;0\r\n"
 	resp, err := f.relayDo(t, f.assertion(t, workloadidentity.OutboundRelayAudience), relayPost("/i/openai/v1/chat/completions", spoofed))
 	if err != nil {
 		t.Fatal(err)
