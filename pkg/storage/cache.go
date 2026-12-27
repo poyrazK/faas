@@ -1318,6 +1318,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 		_ = err
 	}
 	_ = os.Remove(path + localOnlySuffix)
+	_ = os.Remove(shareClonePath(path))
 }
 
 // enforceBudgetLocked walks the cache directory, sums allocated filesystem
@@ -1438,6 +1439,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if !c.parentLocalArtifactExists(e.key) {
 			_ = os.Remove(e.path + ".generation")
 		}
+		_ = os.Remove(shareClonePath(e.path))
 	}
 	return nil
 }

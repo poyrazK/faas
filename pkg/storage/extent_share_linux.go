@@ -4,7 +4,9 @@ package storage
 
 // Block sharing primitives for ADR-633. FICLONE and FIDEDUPERANGE only ever
 // share blocks whose bytes are identical (FIDEDUPERANGE compares them in the
-// kernel first), so neither can change what a reader of either file sees.
+// kernel first), so neither changes a file's contents. FIDEDUPERANGE can still
+// show zeros to a concurrent reader of the destination: share on a clone
+// (share_clone.go).
 
 import (
 	"context"
@@ -129,7 +131,8 @@ const (
 )
 
 // dedupeFile shares every block of dst whose bytes equal src's block at the
-// same offset. It returns the bytes now shared.
+// same offset. It returns the bytes now shared. Nothing may be reading dst
+// (share_clone.go).
 func dedupeFile(ctx context.Context, dstPath, srcPath string) (int64, error) {
 	src, err := os.Open(srcPath) //nolint:forbidigo // cache-owned entry path.
 	if err != nil {

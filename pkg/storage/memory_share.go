@@ -8,7 +8,9 @@ package storage
 // snapshot's non-zero memory. FIDEDUPERANGE lets the cached memory file share
 // those blocks. The kernel compares the bytes before sharing, so a collision
 // in the in-process page index only costs a refused attempt, never a wrong
-// page, and a reader of either file always sees its original bytes.
+// page. The pass works on a private clone that then replaces the cached file
+// (share_clone.go): sharing in place can show zeros to a VM that is restoring
+// from the file.
 //
 // The 2026-10-31 amendment adds a second pass: the remaining pages are shared
 // with the other memory files on the node, whose kernel data, runtime heaps
@@ -123,45 +125,81 @@ func (x *MemoryShareIndex) ShareSnapshotMemory(ctx context.Context, backend Stor
 		x.done[id] = true
 		return MemoryShareResult{Skipped: true}, nil
 	}
+	result, err := x.shareOnCloneLocked(ctx, backend, memPath, layerKeys, level)
+	switch {
+	case errors.Is(err, errDedupeUnsupported):
+		// ext4 hosts and local development: nothing can be shared, now or later.
+		x.done[id] = true
+		return MemoryShareResult{Skipped: true}, nil
+	case errors.Is(err, errShareBusy), errors.Is(err, os.ErrNotExist):
+		return MemoryShareResult{Skipped: true}, nil
+	case err != nil || result.Skipped:
+		return result, err
+	}
+	if err := peers.addFile(ctx, memPath); err != nil {
+		return result, err
+	}
+	// The swap gave the path a new inode.
+	if id, err := fileIdentity(memPath); err == nil {
+		x.done[id] = true
+	}
+	return result, nil
+}
+
+// shareOnCloneLocked runs the passes memPath still needs on a private clone
+// and swaps the clone in. The result is Skipped when memPath was evicted or
+// replaced meanwhile; its successor is offered again.
+func (x *MemoryShareIndex) shareOnCloneLocked(ctx context.Context, backend StorageBackend, memPath string, layerKeys []string, level int) (MemoryShareResult, error) {
+	clone, err := newShareClone(memPath)
+	if err != nil {
+		return MemoryShareResult{}, err
+	}
+	defer clone.discard()
 	var result MemoryShareResult
+	// The original's own shared ranges: every range of the clone is shared.
+	taken := clone.shared
 	if level < memorySharedWithImages {
-		shared, err := x.shareWithImagesLocked(ctx, backend, memPath, layerKeys)
-		if errors.Is(err, errDedupeUnsupported) {
-			// ext4 hosts and local development: nothing can be shared, now or later.
-			x.done[id] = true
-			return MemoryShareResult{Skipped: true}, nil
+		shared, ranges, err := x.shareWithImagesLocked(ctx, backend, clone.path, layerKeys)
+		if err != nil {
+			return MemoryShareResult{}, err
 		}
 		result.SharedBytes = shared
-		if err != nil {
-			return result, err
-		}
-		setMemorySharedMarker(memPath, memorySharedWithImages)
+		taken = append(taken, ranges...)
+		level = memorySharedWithImages
 	}
-	if peers != nil {
+	if x.peers != nil {
 		// Pages now shared with an image are left as they are; the rest are
 		// matched against the memory files processed before this one.
-		shared, err := peers.share(ctx, memPath)
-		result.PeerSharedBytes = shared
-		if errors.Is(err, errDedupeUnsupported) {
-			// As for the image pass: nothing can be shared here.
-			x.done[id] = true
-			return MemoryShareResult{Skipped: true}, nil
-		}
+		shared, err := x.peers.shareRuns(ctx, clone.path, taken)
 		if err != nil {
-			return result, err
+			return MemoryShareResult{}, err
 		}
-		setMemorySharedMarker(memPath, memorySharedWithPeers)
+		result.PeerSharedBytes = shared
+		level = memorySharedWithPeers
 	}
-	x.done[id] = true
+	if result.SharedBytes+result.PeerSharedBytes == 0 {
+		// Nothing to swap in; keep the original and its page cache.
+		setMemorySharedMarker(memPath, level)
+		return result, nil
+	}
+	setMemorySharedMarker(clone.path, level)
+	published, err := clone.publish()
+	if err != nil {
+		return MemoryShareResult{}, err
+	}
+	if !published {
+		return MemoryShareResult{Skipped: true}, nil
+	}
 	return result, nil
 }
 
 // shareWithImagesLocked is the original ADR-956 pass: memPath's pages are
-// shared with blocks of the cached layerKeys and runtime bases.
-func (x *MemoryShareIndex) shareWithImagesLocked(ctx context.Context, backend StorageBackend, memPath string, layerKeys []string) (int64, error) {
+// shared with blocks of the cached layerKeys and runtime bases. It also
+// returns the ranges of memPath it shared.
+func (x *MemoryShareIndex) shareWithImagesLocked(ctx context.Context, backend StorageBackend, memPath string, layerKeys []string) (int64, []interval, error) {
 	base, err := x.baseIndexLocked(ctx, backend)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var layerPaths []string
 	for _, key := range layerKeys {
@@ -171,11 +209,11 @@ func (x *MemoryShareIndex) shareWithImagesLocked(ctx context.Context, backend St
 	}
 	layers, err := indexImageFiles(ctx, layerPaths)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	// The app layer first: its blocks are the deployment's own files, and a
 	// block present in both is equally valid from either.
-	return shareMemoryPages(ctx, memPath, layers, base)
+	return shareMemoryRanges(ctx, memPath, layers, base)
 }
 
 // ErrBlockSharingUnsupported reports a filesystem that cannot share blocks
@@ -184,7 +222,8 @@ var ErrBlockSharingUnsupported = errDedupeUnsupported
 
 // ShareMemoryWithImages shares memPath's pages with blocks of the given image
 // files directly, without cache resolution or the processed-once marker.
-// Metal tests use it to restore from a memory file that already shares.
+// Metal tests use it to restore from a memory file that already shares. It
+// shares in place, so nothing may be reading memPath.
 func ShareMemoryWithImages(ctx context.Context, memPath string, imagePaths []string) (int64, error) {
 	idx, err := indexImageFiles(ctx, imagePaths)
 	if err != nil {
@@ -197,7 +236,8 @@ func ShareMemoryWithImages(ctx context.Context, memPath string, imagePaths []str
 // directly, as the peer pass does after the image pass: the peers are indexed
 // as a restarted daemon indexes them (anchor pages only), without cache
 // resolution or the processed-once marker. Metal tests use it to restore from
-// a memory file that shares blocks with another memory file.
+// a memory file that shares blocks with another memory file. It shares in
+// place, so nothing may be reading memPath.
 func ShareMemoryWithPeers(ctx context.Context, memPath string, peerPaths []string) (int64, error) {
 	p := newPeerIndex()
 	for _, path := range peerPaths {

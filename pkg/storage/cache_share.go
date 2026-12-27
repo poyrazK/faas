@@ -53,12 +53,31 @@ func ShareUnchangedBlocks(ctx context.Context, backend StorageBackend, key, base
 	if err != nil || !ok {
 		return 0, err
 	}
-	shared, err := dedupeFile(ctx, path, basePath)
-	if errors.Is(err, errDedupeUnsupported) {
-		return shared, nil
+	shared, err := shareBlocksOnClone(ctx, path, basePath)
+	if errors.Is(err, errDedupeUnsupported) || errors.Is(err, errShareBusy) || errors.Is(err, os.ErrNotExist) {
+		return 0, nil
 	}
 	if err != nil {
-		return shared, fmt.Errorf("storage: share %q blocks with %q: %w", key, baseKey, err)
+		return 0, fmt.Errorf("storage: share %q blocks with %q: %w", key, baseKey, err)
+	}
+	return shared, nil
+}
+
+// shareBlocksOnClone shares path's blocks with basePath's on a private clone
+// and swaps the clone in; path itself is never changed under a reader.
+func shareBlocksOnClone(ctx context.Context, path, basePath string) (int64, error) {
+	clone, err := newShareClone(path)
+	if err != nil {
+		return 0, err
+	}
+	defer clone.discard()
+	shared, err := dedupeFile(ctx, clone.path, basePath)
+	if err != nil || shared == 0 {
+		return 0, err
+	}
+	published, err := clone.publish()
+	if err != nil || !published {
+		return 0, err
 	}
 	return shared, nil
 }
