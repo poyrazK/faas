@@ -156,7 +156,7 @@ func TestSandboxHandoffSendsTheTask(t *testing.T) {
 	f.failParts = 2 // a part is sent again
 	var lines strings.Builder
 	for i := range 200 {
-		lines.WriteString(fmt.Sprintf(`{"type":"user","n":"%x"}`, sha256.Sum256([]byte{byte(i)})) + "\n")
+		_, _ = fmt.Fprintf(&lines, `{"type":"user","n":"%x"}`+"\n", sha256.Sum256([]byte{byte(i)}))
 	}
 	lines.WriteString(`{"type":"last-prompt","lastPrompt":"fix the \u001b[31mlogin"}` + "\n")
 	whole := lines.String()
