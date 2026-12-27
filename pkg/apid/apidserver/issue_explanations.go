@@ -127,19 +127,33 @@ func (s *server) issueExplanationInput(ctx context.Context, acct state.Account, 
 	if out.Input.PreviousRelease == nil {
 		out.Input.Omitted = append(out.Input.Omitted, "previous_release")
 	}
-	if len(detail.Events) == 0 || app.ProjectID == "" {
+	if len(detail.Events) == 0 {
 		return out, nil
 	}
 	failed, err := s.store.DeploymentByID(ctx, detail.Events[0].DeploymentID)
-	if err != nil || failed.AppID != app.ID {
+	if err != nil || failed.AppID != app.ID || failed.CommitSHA == "" {
 		return out, nil //nolint:nilerr // The evidence explains the issue without its source.
 	}
-	project, err := s.store.ProjectByID(ctx, app.ProjectID)
-	if err != nil || project.AccountID != acct.ID {
-		return out, nil //nolint:nilerr // As above.
+	if out.Repository, out.InstallationID = s.issueRepository(ctx, acct, app); out.Repository != "" {
+		out.Commit = failed.CommitSHA
 	}
-	out.Repository, out.InstallationID, out.Commit = project.RepoFullName, project.InstallID, failed.CommitSHA
 	return out, nil
+}
+
+// issueRepository is the repository the app deploys from: its project's, or
+// the one linked to the app itself. Empty: none the account can read.
+func (s *server) issueRepository(ctx context.Context, acct state.Account, app state.App) (string, int64) {
+	if app.ProjectID != "" {
+		project, err := s.store.ProjectByID(ctx, app.ProjectID)
+		if err == nil && project.AccountID == acct.ID && project.RepoFullName != "" {
+			return project.RepoFullName, project.InstallID
+		}
+	}
+	binding, err := s.store.GetGithubInstallBindingForApp(ctx, app.ID, acct.ID)
+	if err != nil {
+		return "", 0
+	}
+	return binding.RepoFullName, binding.InstallID
 }
 
 func (s *server) issueReleaseBefore(ctx context.Context, appID, deploymentID string) *issues.ExplanationRelease {
