@@ -7341,12 +7341,16 @@ var cliCommands = []cliCommand{
 					{Name: "record", Short: "record the new desktop", Bool: true},
 					{Name: "lifetime", Short: "end the run and its desktop after this long (default: the plan's longest)", Value: "DURATION"},
 					{Name: "label", Short: "label for the new desktop (repeatable)", Value: "K=V"},
+					{Name: "output-dir", Short: "save the files the run leaves in this directory", Value: "DIR"},
 				}, Examples: []string{
+					"gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Export the leads as CSV\" --output-dir ./leads",
 					"gregale sandbox desktop run --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Open example.com and tell me the page's heading\"",
 					"gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Export last month's leads as CSV to ~/Downloads\""}},
-			{Name: "runs", Short: "List, read or cancel a desktop session's computer-use runs", Subcommands: []cliSub{
+			{Name: "runs", Short: "List, read or cancel a desktop session's computer-use runs, or save a run's files", Subcommands: []cliSub{
 				{Name: subList, Short: "List the session's runs, newest first", Positionals: []string{"<sandbox-id>"}},
 				{Name: "get", Short: "Read a run and, as JSON, its step trace", Positionals: []string{"<sandbox-id>", "<run-id>"}},
+				{Name: "download", Short: "Save the files a run that opened its own desktop left, for 7 days after it ends", Positionals: []string{"<sandbox-id>", "<run-id>"},
+					Flags: []cliFlag{{Name: "output-dir", Short: "directory to save them in (default: the current one)", Value: "DIR"}}},
 				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
 		},

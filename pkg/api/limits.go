@@ -13886,6 +13886,9 @@ var (
 	// (queued, thinking, acting or waiting for a person), across its desktop
 	// sessions. Free and Hobby have no desktops (SandboxDesktopEnabled).
 	SandboxDesktopRunsActiveMax = [4]int{0, 0, 5, 20}
+	// SandboxDesktopRunFilesMaxMB is the most one run's kept files take
+	// together (ADR-20261215080439 amendment 8).
+	SandboxDesktopRunFilesMaxMB = [4]int{0, 0, 100, 250}
 	// ADR-20261223230500 §7: a run on a browser session starts while the
 	// account's active runs, on browsers and desktops together, are fewer
 	// than SandboxBrowserRunsActiveMax. Free has no browser sessions.
@@ -13954,6 +13957,16 @@ var (
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
 	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// ADR-20261215080439 amendment 8: a one-call run keeps at most
+	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
+	// most SandboxDesktopRunFileNameMaxBytes, for
+	// SandboxDesktopRunFilesRetentionDays after it ends. Storing them takes at
+	// most SandboxDesktopRunFilesTimeoutSec; what was not stored by then is
+	// left out.
+	SandboxDesktopRunFilesMax           = 50
+	SandboxDesktopRunFileNameMaxBytes   = 512
+	SandboxDesktopRunFilesRetentionDays = 7
+	SandboxDesktopRunFilesTimeoutSec    = 120
 	// ADR-20261226090000 §5: a browser recipe's inputs and its steps' JSON.
 	SandboxBrowserRecipeInputsMax     = 20
 	SandboxBrowserRecipeInputMaxChars = 2_000

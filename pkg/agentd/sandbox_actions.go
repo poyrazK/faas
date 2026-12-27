@@ -234,6 +234,10 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		}
 		timeout = time.Duration(api.SandboxExecTimeout(plan, a.Kind, timeoutS)) * time.Second
 	}
+	if a.Kind == api.SandboxDesktopActionRunFiles {
+		// ADR-20261215080439 amendment 8: storing a run's files.
+		timeout = time.Duration(api.SandboxDesktopRunFilesTimeoutSec) * time.Second
+	}
 	if a.Kind == api.SandboxDesktopActionSteps {
 		// ADR-20261124075005 amendment 23: the steps run as one action.
 		timeout = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second

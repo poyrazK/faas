@@ -2024,9 +2024,13 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	var timeout time.Duration
 	var maxOutput int64
 	var problem string
-	if exec {
+	runFiles := a.GetKind() == api.SandboxDesktopActionRunFiles
+	switch {
+	case exec:
 		problem = execActionCheck(a, wake)
-	} else {
+	case runFiles:
+		problem = runFilesCheck(a, wake)
+	default:
 		argv, timeout, maxOutput, problem = sessionActionCommand(a, wake)
 	}
 	if problem != "" {
@@ -2034,7 +2038,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	}
 	// A recorded session's timeline names each action (ADR-20261201081510 §5); only a guest whose recorder
 	// started knows the flag. It goes after gregale-browser's action kind, or gregale-desktop's act (amendment 7).
-	if act.uploadRecording != nil && !exec {
+	if act.uploadRecording != nil && !exec && !runFiles {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = withActionID(argv, a.GetActionId(), argv[0] == sandboxDesktopCmd)
 		}
@@ -2068,6 +2072,9 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		}
 		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
 			ActionId: a.GetActionId(), Output: out}}}
+	}
+	if runFiles {
+		return s.runFilesAction(ctx, wake, a)
 	}
 	var steps *desktopStepsRun
 	var failed *vmmdpb.RunSandboxEvent
@@ -2193,6 +2200,13 @@ func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeReque
 // and returns its size, or 0 when none was kept: no store, no file, a
 // failure, or a file over maxBytes. what names it in the log.
 func (s *Server) storeGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest, path, key string, maxBytes int64, what string) int64 {
+	return s.copyGuestFile(ctx, wake, path, key, maxBytes, what, io.Discard)
+}
+
+// copyGuestFile is storeGuestFile that also writes the file's bytes to tee,
+// as they arrive.
+func (s *Server) copyGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest, path, key string, maxBytes int64, what string,
+	tee io.Writer) int64 {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok || s.sandboxStorage == nil {
 		return 0
@@ -2209,14 +2223,16 @@ func (s *Server) storeGuestFile(ctx context.Context, wake fcvm.SandboxWakeReques
 		stored <- err
 	}()
 	var result sandboxproto.TransferResult
+	var received int64
 	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path, MaxBytes: maxBytes}
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
-		_, err := pw.Write(body)
+		n, err := io.MultiWriter(pw, tee).Write(body)
+		received += int64(n)
 		return err
 	}, &result)
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
-	if guestErr == nil && storeErr == nil && !result.Truncated && result.Bytes > 0 {
+	if guestErr == nil && storeErr == nil && !result.Truncated && result.Bytes > 0 && result.Bytes == received && received <= maxBytes {
 		return result.Bytes
 	}
 	if storeErr != nil {

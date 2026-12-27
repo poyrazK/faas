@@ -448,6 +448,29 @@ the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
 
+### Files from a run
+
+`faas_sandbox_desktop_run_files: true` (ADR-20261215080439 amendment 8)
+renders apid's `FAAS_SANDBOX_DESKTOP_RUN_FILES=1`, and only while
+`faas_sandbox_desktop_runs` is on. A run that opens its own desktop
+(`POST /v1/desktop-runs`) then keeps what it saves in `/workspace/outputs`
+for 7 days. Before the switch, agentd, outboundd and every agent-run node's
+vmmd must run a release that has it: an older vmmd refuses the
+`desktop_run_files` action, and the run ends with `files_error`. Runs that
+were recorded before the switch keep no files, so a run may be mid-turn.
+
+Check that:
+
+- a run told to save a file lists it in `files`, and
+  `gregale sandbox desktop runs download <sandbox-id> <run-id>` saves it after
+  the desktop closed (`TestSandboxDesktopRuns/one_call_run_files` does both);
+- no run stays `acting` with `ending` set:
+  `SELECT id, updated_at FROM sandbox_desktop_runs WHERE ending IS NOT NULL AND finished_at IS NULL;`
+  returns only rows younger than a few minutes.
+
+Off: `faas_sandbox_desktop_run_files: false`; new runs keep no files, and the
+kept ones can still be downloaded until they expire.
+
 ## 8. Brokered credentials
 
 `faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`

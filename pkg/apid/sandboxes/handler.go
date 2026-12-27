@@ -177,6 +177,9 @@ type Handler struct {
 	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
 	// desktop sessions (ADR-20261215080439 §10).
 	DesktopRuns bool
+	// DesktopRunFiles is FAAS_SANDBOX_DESKTOP_RUN_FILES: a one-call desktop
+	// run keeps the files in its output folder (amendment 8).
+	DesktopRunFiles bool
 	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
 	// sessions (ADR-20261223230500 §9).
 	BrowserRuns bool

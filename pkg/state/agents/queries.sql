@@ -3122,7 +3122,8 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
 -- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
 -- desktop_help_status or browser_help_status, which a waiting run polls,
--- counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4). The count is checked in the same statement that takes the seq: two actions
+-- counts against nothing (ADR-20261215080439 §5, ADR-20261223230500 §4), and
+-- neither does a run's desktop_run_files (amendment 8). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -3132,13 +3133,13 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status')) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[]) AND a.kind NOT IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files')) AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN sqlc.arg(kind)::text IN ('desktop_help_status', 'browser_help_status') THEN true
+ AND CASE WHEN sqlc.arg(kind)::text IN ('desktop_help_status', 'browser_help_status', 'desktop_run_files') THEN true
    WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
@@ -6684,12 +6685,12 @@ DELETE FROM agent_memory_calls m WHERE (m.endpoint_id,m.thread_id,m.tool_call_id
 -- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
 -- is not a desktop, or is full inserts nothing.
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer, files_mode)
 SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
   sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
   sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text,
   sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean, sqlc.narg(recipe)::text, sqlc.narg(recipe_revision)::integer,
-  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean
+  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean, sqlc.narg(files_mode)::text
  FROM sandbox_sessions sb
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -6730,7 +6731,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -6745,7 +6747,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
-  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -6773,7 +6776,7 @@ SELECT pg_notify('sandbox_desktop_run_changed', sqlc.arg(session_id)::text);
 -- stale_sec (§3).
 UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
  WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
-   WHERE p.state IN ('queued', 'thinking')
+   WHERE p.state IN ('queued', 'thinking') AND p.ending IS NULL
    AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => sqlc.arg(stale_sec)::integer))
    ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
@@ -6781,7 +6784,7 @@ RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
   coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
   r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
-  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason;
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason, coalesce(r.files_mode, '')::text AS files_mode;
 
 -- name: StopSandboxDesktopRunReplay :execrows
 -- ADR-20261226090000 §4: outboundd ends a claimed run's repeat, once: at its
@@ -7011,11 +7014,45 @@ UPDATE sandbox_desktop_runs SET state = sqlc.arg(state)::text, finished_at = now
  WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
 RETURNING session_id::text AS session_id;
 
+-- name: HoldEndingSandboxDesktopRun :one
+-- ADR-20261215080439 amendment 8: a claimed run with an output folder, whose
+-- desktop is live, goes to agentd with how it ends and the last call's usage.
+-- agentd stores the folder's files and ends the run with them.
+UPDATE sandbox_desktop_runs r SET state = 'acting', ending = sqlc.arg(ending)::jsonb, updated_at = now(), claimed_at = NULL,
+  calls = r.calls + sqlc.arg(calls)::integer, input_tokens = r.input_tokens + sqlc.arg(input_tokens)::bigint,
+  output_tokens = r.output_tokens + sqlc.arg(output_tokens)::bigint,
+  cache_read_tokens = r.cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
+ FROM sandbox_sessions sb
+ WHERE r.id = sqlc.arg(run_id)::text::uuid AND r.state = 'thinking' AND r.claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND r.files_mode IS NOT NULL AND r.steps > 0 AND sb.id = r.session_id AND sb.state IN ('ready', 'frozen')
+ AND sb.close_requested_at IS NULL
+RETURNING r.session_id::text AS session_id;
+
+-- name: EndHeldSandboxDesktopRun :one
+-- ...and agentd ends it as ending says, with the files it stored or why it
+-- stored none.
+UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
+  answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  files = sqlc.narg(files)::jsonb, files_left_out = sqlc.arg(files_left_out)::integer, files_error = sqlc.narg(files_error)::text
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND ending IS NOT NULL
+RETURNING session_id::text AS session_id;
+
+-- name: ExpiredSandboxDesktopRunFiles :many
+-- Runs whose kept files are past retention_s, for agentd's sweep to delete.
+SELECT id::text AS id, files FROM sandbox_desktop_runs
+ WHERE files IS NOT NULL AND files_deleted_at IS NULL
+ AND finished_at < now() - make_interval(secs => sqlc.arg(retention_s)::integer)
+ ORDER BY finished_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: MarkSandboxDesktopRunFilesDeleted :exec
+UPDATE sandbox_desktop_runs SET files_deleted_at = now() WHERE id = sqlc.arg(run_id)::text::uuid AND files IS NOT NULL;
+
 -- name: SandboxDesktopRunsToAct :many
 -- agentd's runs to work for the sessions it holds: acting ones, and ones
 -- waiting for a person, with their last step (§4, §5).
 SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
-  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, coalesce(r.view, '')::text AS view, s.content, s.results,
+  coalesce(r.files_mode, '')::text AS files_mode, (r.ending IS NOT NULL)::boolean AS ending
  FROM sandbox_desktop_runs r
  JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
  WHERE r.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
@@ -7057,11 +7094,16 @@ UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_a
 RETURNING session_id::text AS session_id;
 
 -- name: FailSandboxDesktopRunsOfEndedSessions :many
--- Active runs whose session ended fail (§2).
-UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
-  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the session ended before the run did'
+-- Active runs whose session ended fail (§2). One that was only having its
+-- files stored (amendment 8) ends as it was to, without them; so does one an
+-- agentd from before that amendment sent back to the model.
+UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed'), finished_at = now(), updated_at = now(),
+  claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
+  error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
+  error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
- WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
  AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
 RETURNING r.id::text AS id, r.session_id::text AS session_id;
 

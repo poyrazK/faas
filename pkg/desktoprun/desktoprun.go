@@ -84,6 +84,9 @@ type Input struct {
 	Confirm string
 	// StartURL is the page a one-call run starts at (§6).
 	StartURL string
+	// FilesMode is where a one-call desktop run leaves files (amendment 8),
+	// empty when it keeps none.
+	FilesMode string
 	// Replay is where a repeat of a saved run stopped, for the model that
 	// goes on from it (ADR-20261226090000); nil in any other run.
 	Replay *ReplayStop
@@ -95,8 +98,23 @@ func (in Input) system() string {
 	if in.View != "" {
 		return browserSystem(in.View, in.Confirm, in.Typed)
 	}
-	return System(in.Typed)
+	return System(in.Typed) + filesPrompt(in.FilesMode)
 }
+
+// filesPrompt tells the model where files outlive the run's desktop.
+func filesPrompt(mode string) string {
+	switch mode {
+	case api.SandboxDesktopRunFilesDownloads:
+		return filesFolderPrompt + " The browser already downloads into it."
+	case api.SandboxDesktopRunFilesFolder:
+		return filesFolderPrompt + " The browser downloads to ~/Downloads: move what the user needs from there."
+	}
+	return ""
+}
+
+const filesFolderPrompt = "\n\nThis desktop is deleted when you answer. Save every file the user asked for, or needs with your answer, in " +
+	"/workspace/" + api.SandboxDesktopRunFilesDir + ", and only those files: the user gets the files in that folder and nothing else. In a save dialog, type the full path. " +
+	"Wait for a save or download to finish before you answer, and name the files in your answer."
 
 func (in Input) tools() []any {
 	if in.View != "" {

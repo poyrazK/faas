@@ -189,6 +189,13 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 	}
 	work := &desktopRunWork{store: store, as: as, run: r, screenW: w, screenH: h, browser: browser,
 		screens: browser && r.View == api.SandboxBrowserRunViewScreenshots}
+	if r.Ending {
+		s.endDesktopRunWithFiles(ctx, work)
+		return
+	}
+	if r.FilesMode != "" && r.Steps == 1 && len(r.Results) == 0 {
+		s.prepareDesktopRunFiles(ctx, work)
+	}
 	uses, err := desktoprun.ToolUses(r.Content)
 	if err != nil {
 		s.failDesktopRun(ctx, store, r.ID, api.CodeSandboxDesktopRunFailed, "the model's turn could not be read")
@@ -432,15 +439,22 @@ func (s *Sandboxes) desktopRunActionResult(ctx context.Context, work *desktopRun
 		return agentstore.SandboxActionResult{}, 0, detail
 	}
 	s.actions.touch(s.now())
-	deadline := time.Now().Add(time.Duration(api.SandboxDesktopStepsTimeoutSec)*time.Second + 2*sandboxActionSlack)
+	return s.awaitDesktopRunAction(ctx, work, a.Seq, time.Duration(api.SandboxDesktopStepsTimeoutSec)*time.Second+2*sandboxActionSlack), a.Seq, ""
+}
+
+// awaitDesktopRunAction is the end of the session's action seq, or a failed
+// one when it has none within limit.
+func (s *Sandboxes) awaitDesktopRunAction(ctx context.Context, work *desktopRunWork, seq int, limit time.Duration) agentstore.SandboxActionResult {
+	claim := work.as.ss.claim
+	deadline := time.Now().Add(limit)
 	for {
-		res, err := work.store.SandboxActionResult(ctx, claim.AccountID, claim.ID, a.Seq)
+		res, err := work.store.SandboxActionResult(ctx, claim.AccountID, claim.ID, seq)
 		if err == nil && res.State == agentstore.SandboxActionDone {
-			return res, a.Seq, ""
+			return res
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			code := -1
-			return agentstore.SandboxActionResult{ExitCode: &code, Output: []byte("the action did not end in time")}, a.Seq, ""
+			return agentstore.SandboxActionResult{ExitCode: &code, Output: []byte("the action did not end in time")}
 		}
 		time.Sleep(desktopRunPoll)
 	}
