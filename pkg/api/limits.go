@@ -14714,6 +14714,14 @@ const (
 	SandboxJobPullRequestRecordDays            = 7
 	SandboxJobPullRequestClaimSeconds          = 30
 	SandboxJobPullRequestInfrastructureRetries = 1
+	// The email about a push branch or a schedule that starts to fail: how often
+	// apid looks for changes, the least time between two such emails for one
+	// branch, how long an attempt may take, and the attempts before it gives up.
+	SandboxJobFailureEmailCheckSeconds   = 60
+	SandboxJobFailureEmailSpacingSeconds = 6 * 3600
+	SandboxJobFailureEmailClaimSeconds   = 300
+	SandboxJobFailureEmailRetrySeconds   = 60
+	SandboxJobFailureEmailAttemptsMax    = 5
 	// Their GitHub Checks: how old an ended run may be to get its first one,
 	// the least time between two updates, and the attempts before githubd
 	// gives up while GitHub is down or when it refuses the Check.

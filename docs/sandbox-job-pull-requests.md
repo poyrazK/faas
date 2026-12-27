@@ -208,6 +208,26 @@ that owns the job. Or use the command the Check shows:
 gregale sandbox job logs <job-id>
 ```
 
+## Get an email when a branch breaks
+
+A failed push or scheduled run has no pull request that shows it. Gregale emails
+you once when a saved job starts to fail on a push branch or on its schedule,
+and once when it passes again. The email names the commit and links to the logs.
+In an organization, its owners get it.
+
+- Failures in between send nothing. A branch sends at most one failure email
+  every 6 hours.
+- With a matrix, one failed combination counts, and one email lists them all.
+- A scheduled run that could not start counts too, for example because its
+  branch was deleted.
+- Cancelled runs and commits that change none of the paths send nothing.
+
+To turn it off for a trigger, add `--no-failure-email`:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --push main --no-failure-email
+```
+
 ## Run it again
 
 Choose **Re-run** on the Check in GitHub to test the same commit again, for

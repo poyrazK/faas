@@ -197,6 +197,52 @@ func ValidateSandboxDesktopRunRequest(r *SandboxDesktopRunRequest) string {
 	return ""
 }
 
+// SandboxDesktopOneCallRunRequest is POST /v1/desktop-runs (amendment 7): a
+// run and the desktop session Gregale opens for it and closes when it ends.
+// The session fields are CreateSandboxRequest's.
+type SandboxDesktopOneCallRunRequest struct {
+	SandboxDesktopRunRequest
+	Resolution     string                    `json:"resolution,omitempty"`
+	DesktopProfile *SandboxBrowserProfileRef `json:"desktop_profile,omitempty"`
+	Network        *SandboxNetwork           `json:"network,omitempty"`
+	Locale         string                    `json:"locale,omitempty"`
+	Timezone       string                    `json:"timezone,omitempty"`
+	RAMMB          int                       `json:"ram_mb,omitempty"`
+	Record         bool                      `json:"record,omitempty"`
+	LifetimeS      int                       `json:"lifetime_s,omitempty"`
+	Labels         map[string]string         `json:"labels,omitempty"`
+	// Credentials are typed ones only (use type): the run signs in with
+	// them by name and never reads their values.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
+}
+
+// ValidateSandboxDesktopOneCallRun says why r is not a run that opens its
+// own desktop, or "". It fills the defaults; the session's shape is checked
+// against the plan when it is admitted.
+func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string {
+	switch {
+	case r.View != "" || r.Confirm != "":
+		return "view and confirm go with a browser run"
+	case r.Recipe != "" || len(r.Inputs) > 0 || r.SkipAnswer:
+		return "recipe, inputs and skip_answer go with a browser run"
+	}
+	if problem := ValidateSandboxDesktopRunRequest(&r.SandboxDesktopRunRequest); problem != "" {
+		return problem
+	}
+	if r.Network == nil {
+		r.Network = &SandboxNetwork{}
+	}
+	if r.Network.Mode == "" {
+		r.Network.Mode = SandboxNetworkWeb
+	}
+	for _, c := range r.Credentials {
+		if !c.Typed() {
+			return "a desktop run's credentials are typed ones: set use to " + SandboxCredentialUseType
+		}
+	}
+	return ""
+}
+
 // ErrSandboxDesktopRunUnavailable refuses runs while they are switched off
 // on this installation (§10).
 func ErrSandboxDesktopRunUnavailable() *Problem {

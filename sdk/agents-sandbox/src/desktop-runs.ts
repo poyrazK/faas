@@ -53,6 +53,18 @@ export interface GregaleDesktopRun {
   createdAt: string;
   finishedAt?: string;
   trace?: { n: number; note?: string; actions: GregaleDesktopRunAction[] }[];
+  /** How a browser run's repeat of a recipe went (ADR-20261226090000 §4). */
+  recipe?: GregaleRunRecipe;
+}
+
+export interface GregaleRunRecipe {
+  name: string;
+  revision: number;
+  steps: number;
+  state: 'replaying' | 'completed' | 'model_took_over' | 'interrupted';
+  /** Where, from 1, and why the model took over. */
+  stoppedAtStep?: number;
+  reason?: string;
 }
 
 export type RunView = {
@@ -71,6 +83,7 @@ export type RunView = {
   created_at: string;
   finished_at?: string;
   trace?: { n: number; note?: string; actions: { member: string; input?: unknown; seq?: number; screenshot_url?: string; error?: string }[] }[];
+  recipe?: { name: string; revision: number; steps: number; state: GregaleRunRecipe['state']; stopped_at_step?: number; reason?: string };
 };
 
 const ENDED = new Set<GregaleDesktopRunState>(['succeeded', 'failed', 'cancelled']);
@@ -114,6 +127,18 @@ export function runOf(v: RunView): GregaleDesktopRun {
               ...(a.error ? { error: a.error } : {}),
             })),
           })),
+        }
+      : {}),
+    ...(v.recipe
+      ? {
+          recipe: {
+            name: v.recipe.name,
+            revision: v.recipe.revision,
+            steps: v.recipe.steps,
+            state: v.recipe.state,
+            ...(v.recipe.stopped_at_step ? { stoppedAtStep: v.recipe.stopped_at_step } : {}),
+            ...(v.recipe.reason ? { reason: v.recipe.reason } : {}),
+          },
         }
       : {}),
   };

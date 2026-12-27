@@ -444,6 +444,20 @@ func serveOneCallDNS(t *testing.T) {
 	t.Cleanup(func() { _ = packet.Close() })
 }
 
+// makeOneCallIntegration is an Anthropic integration for apid to find; the
+// test plays the model, so nothing is called through it.
+func makeOneCallIntegration(t *testing.T, ctx context.Context, d *desktopTool, name string) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := d.h.Pool.Exec(ctx, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst,
+		max_in_flight, request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind, ai_provider)
+		VALUES ($1, $2, $3, 'https://api.example.com', sha256(convert_to($3, 'UTF8')), 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[],
+		ARRAY['/v1']::text[], 'customer_sealed', 'customer', 'anthropic')`, id, d.account, name); err != nil {
+		t.Fatalf("make an AI integration: %v", err)
+	}
+	return id
+}
+
 // runOneCallBrowserRun opens a session and its run in one call (§6), signs in
 // with a typed credential, and checks that the session closed with the run
 // and that its recording is stored encrypted and reads back
@@ -451,13 +465,7 @@ func serveOneCallDNS(t *testing.T) {
 func runOneCallBrowserRun(t *testing.T, ctx context.Context, d *desktopTool, root, view string) {
 	t.Helper()
 	const password = "one-call-&<9"
-	integration := uuid.NewString()
-	if _, err := d.h.Pool.Exec(ctx, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst,
-		max_in_flight, request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind, ai_provider)
-		VALUES ($1, $2, $3, 'https://api.example.com', sha256(convert_to($3, 'UTF8')), 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[],
-		ARRAY['/v1']::text[], 'customer_sealed', 'customer', 'anthropic')`, integration, d.account, "one-call-"+view); err != nil {
-		t.Fatalf("make an AI integration: %v", err)
-	}
+	integration := makeOneCallIntegration(t, ctx, d, "one-call-"+view)
 	raw, err := d.http(ctx, http.MethodPost, "/v1/browser-runs", map[string]any{"start_url": oneCallPageURL, "goal": "sign in", "view": view,
 		"integration_id": integration, "model": "scripted", "record": true,
 		"credentials": []map[string]any{{"use": "type", "name": "shop", "hosts": []string{"example.com"}, "value": password}},
