@@ -11,12 +11,17 @@ package netns
 //     resolver answered for a domain rule with a port, each with that port,
 //     added and refreshed like egress_resolved.
 //
-// Both accepts run after the lateral-movement deny, the limits and the
+//   - egress_rule_udp (addr . port): the addresses and UDP ports the session
+//     lists (ADR-20261226104500). Packets to them count against one packet
+//     rate, and new flows are kept in egress_udp_flows for the flow log.
+//
+// Both TCP accepts run after the lateral-movement deny, the limits and the
 // non-TCP drop, and before the DNS gate.
 
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +33,12 @@ const (
 	EgressRuleDenySet   = "egress_rule_deny"
 	EgressRuleRangesSet = "egress_rule_ranges"
 	EgressRulePairsSet  = "egress_rule_pairs"
+	EgressRuleUDPSet    = "egress_rule_udp"
+	// EgressUDPFlowSet records accepted UDP flows as egress_flows records TCP
+	// ones; its key holds the protocol, as egress_blocked's does.
+	EgressUDPFlowSet = "egress_udp_flows"
+	// EgressUDPRateCounter counts packets dropped over the UDP packet rate.
+	EgressUDPRateCounter = "egress_rule_udp_rate_drop"
 	// EgressRuleDenyCounter counts new flows a session's deny range drops.
 	EgressRuleDenyCounter = "egress_rule_deny_drop"
 )
@@ -52,13 +63,20 @@ func SandboxEgressRangeRefusal(p netip.Prefix, deny DenySet) string {
 }
 
 // SandboxEgressRuleRange is one allowed range with its port, as vmmd renders
-// it into egress_rule_ranges.
+// it into egress_rule_ranges, or, with UDP, one address and UDP port in
+// egress_rule_udp.
 type SandboxEgressRuleRange struct {
 	Prefix netip.Prefix
 	Port   uint16
+	UDP    bool
 }
 
-// sandboxRuleSetsCommands declares the three sets for family, empty. They
+// SandboxRulesOpenUDP reports whether any range opens UDP.
+func SandboxRulesOpenUDP(ranges []SandboxEgressRuleRange) bool {
+	return slices.ContainsFunc(ranges, func(r SandboxEgressRuleRange) bool { return r.UDP })
+}
+
+// sandboxRuleSetsCommands declares the sets for family, empty. They
 // exist on every sandbox VM in web mode, so a live update can fill them.
 func (c Config) sandboxRuleSetsCommands(nft func(...string) []string, family string) [][]string {
 	if !c.SandboxWeb {
@@ -74,6 +92,10 @@ func (c Config) sandboxRuleSetsCommands(nft func(...string) []string, family str
 		nft("add", "set", family, "faas", EgressRuleRangesSet, "{", "type", addrType, ".", "inet_service", ";", "flags", "interval", ";", "}"),
 		nft("add", "set", family, "faas", EgressRulePairsSet, "{", "type", addrType, ".", "inet_service", ";", "flags", "timeout", ";",
 			"size", strconv.Itoa(egressRulePairsSetSize), ";", "}"),
+		nft("add", "counter", family, "faas", EgressUDPRateCounter, "{}"),
+		nft("add", "set", family, "faas", EgressRuleUDPSet, "{", "type", addrType, ".", "inet_service", ";", "}"),
+		nft("add", "set", family, "faas", EgressUDPFlowSet, "{", "type", addrType, ".", "inet_proto", ".", "inet_service", ";", "flags", "dynamic,timeout", ";",
+			"timeout", EgressFlowTimeout, ";", "size", strconv.Itoa(egressUDPFlowSetSize), ";", "}"),
 	}
 	if d := ruleDenyElements(c.SandboxRuleDeny, family); len(d) > 0 {
 		cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleDenySet, "{", strings.Join(d, ", "), "}"))
@@ -81,8 +103,15 @@ func (c Config) sandboxRuleSetsCommands(nft func(...string) []string, family str
 	if a := ruleRangeElements(c.SandboxRuleRanges, family); len(a) > 0 {
 		cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleRangesSet, "{", strings.Join(a, ", "), "}"))
 	}
+	if u := ruleUDPElements(c.SandboxRuleRanges, family); len(u) > 0 {
+		cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleUDPSet, "{", strings.Join(u, ", "), "}"))
+	}
 	return cmds
 }
+
+// egressUDPFlowSetSize bounds egress_udp_flows: a policy lists at most
+// api.SandboxEgressUDPRulesMax addresses, and changes over a session's life.
+const egressUDPFlowSetSize = 1024
 
 // egressRulePairsSetSize bounds a session's resolved port pairs per family:
 // the resolved addresses times a few ports each.
@@ -106,27 +135,38 @@ func ruleDenyElements(deny []netip.Prefix, family string) []string {
 func ruleRangeElements(ranges []SandboxEgressRuleRange, family string) []string {
 	var out []string
 	for _, r := range outermostRanges(ranges, family) {
-		if r.Port != 0 {
+		if r.Port != 0 && !r.UDP {
 			out = append(out, r.Prefix.String()+" . "+strconv.Itoa(int(r.Port)))
 		}
 	}
 	return out
 }
 
+// ruleUDPElements renders family's listed UDP addresses, without duplicates.
+func ruleUDPElements(ranges []SandboxEgressRuleRange, family string) []string {
+	var out []string
+	for _, r := range outermostRanges(ranges, family) {
+		if r.UDP && r.Port != 0 && r.Prefix.IsSingleIP() {
+			out = append(out, r.Prefix.Addr().String()+" . "+strconv.Itoa(int(r.Port)))
+		}
+	}
+	return out
+}
+
 // outermostRanges keeps family's valid ranges that no other range with the
-// same port holds, without duplicates, in a stable order.
+// same port and protocol holds, without duplicates, in a stable order.
 func outermostRanges(ranges []SandboxEgressRuleRange, family string) []SandboxEgressRuleRange {
 	var in []SandboxEgressRuleRange
 	for _, r := range ranges {
 		if r.Prefix.IsValid() && r.Prefix.Addr().Is4() == (family == "ip") {
-			in = append(in, SandboxEgressRuleRange{Prefix: r.Prefix.Masked(), Port: r.Port})
+			in = append(in, SandboxEgressRuleRange{Prefix: r.Prefix.Masked(), Port: r.Port, UDP: r.UDP})
 		}
 	}
 	var out []SandboxEgressRuleRange
 	for i, r := range in {
 		inside := false
 		for j, o := range in {
-			if i == j || o.Port != r.Port || !o.Prefix.Contains(r.Prefix.Addr()) || o.Prefix.Bits() > r.Prefix.Bits() {
+			if i == j || o.Port != r.Port || o.UDP != r.UDP || !o.Prefix.Contains(r.Prefix.Addr()) || o.Prefix.Bits() > r.Prefix.Bits() {
 				continue
 			}
 			// o holds r; of two equal ranges keep the first.
@@ -158,6 +198,53 @@ func (c Config) sandboxRuleChainRules(nft func(...string) []string, family strin
 		nft("add", "rule", family, "faas", "forward", "iifname", c.Tap, "ct", "state", "new",
 			family, "daddr", ".", "tcp", "dport", "@"+EgressRulePairsSet, "accept"),
 	}
+}
+
+// sandboxUDPRateRule drops guest packets to listed UDP addresses over the
+// session's packet rate. It counts every packet, so it runs before the
+// established accept.
+func (c Config) sandboxUDPRateRule(nft func(...string) []string, family string) [][]string {
+	if !c.SandboxWeb {
+		return nil
+	}
+	return [][]string{nft("add", "rule", family, "faas", "forward", "iifname", c.Tap,
+		family, "daddr", ".", "udp", "dport", "@"+EgressRuleUDPSet,
+		"limit", "rate", "over", fmt.Sprintf("%d/second", api.SandboxEgressUDPPacketsPerSec), "burst", strconv.Itoa(api.SandboxEgressUDPBurstPackets), "packets",
+		"counter", "name", EgressUDPRateCounter, "drop")}
+}
+
+// sandboxUDPAcceptRules record and accept new flows to a listed UDP address
+// no deny range holds. They run after the lateral-movement deny and the flow
+// limits, and just before the non-TCP drop. A full egress_udp_flows ends only
+// the recording rule.
+func (c Config) sandboxUDPAcceptRules(nft func(...string) []string, family string) [][]string {
+	if !c.SandboxWeb {
+		return nil
+	}
+	match := func(verdict ...string) []string {
+		return nft(append([]string{"add", "rule", family, "faas", "forward", "iifname", c.Tap, "ct", "state", "new",
+			family, "daddr", "!=", "@" + EgressRuleDenySet, family, "daddr", ".", "udp", "dport", "@" + EgressRuleUDPSet}, verdict...)...)
+	}
+	return [][]string{
+		match("update", "@"+EgressUDPFlowSet, "{", family, "daddr", ".", "meta", "l4proto", ".", "udp", "dport", "}"),
+		match("accept"),
+	}
+}
+
+// SandboxUDPRulesReplaceCommands replaces a session's listed UDP addresses.
+// Only a change that has or had one needs it: a namespace built before
+// ADR-20261226104500 has no set to replace.
+func (c Config) SandboxUDPRulesReplaceCommands(allow []SandboxEgressRuleRange) [][]string {
+	nx := []string{"ip", "netns", "exec", c.Netns, "nft"}
+	nft := func(parts ...string) []string { return append(append([]string{}, nx...), parts...) }
+	var cmds [][]string
+	for _, family := range []string{"ip", "ip6"} {
+		cmds = append(cmds, nft("flush", "set", family, "faas", EgressRuleUDPSet))
+		if u := ruleUDPElements(allow, family); len(u) > 0 {
+			cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleUDPSet, "{", strings.Join(u, ", "), "}"))
+		}
+	}
+	return cmds
 }
 
 // SandboxRuleSetsReplaceCommands replaces a session's deny and allowed

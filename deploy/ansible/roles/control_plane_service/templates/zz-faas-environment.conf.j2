@@ -37,6 +37,10 @@ Environment=FAAS_SANDBOX_EGRESS_POLICY=1
 {% if faas_sandbox_egress_address_rules | default(false) | bool %}
 # ADR-20261211105334 §4: rules with a port or a public IPv4 range.
 Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1
+{% if faas_sandbox_egress_udp_rules | default(false) | bool %}
+# ADR-20261226104500: allow rules that open UDP to a listed address.
+Environment=FAAS_SANDBOX_EGRESS_UDP_RULES=1
+{% endif %}
 {% if faas_sandbox_egress_ipv6 | default(false) | bool %}
 # ADR-20261213134629 §7: public IPv6 ranges in those rules, once compute
 # nodes have IPv6 egress (manifest egress.tenant_ipv6).

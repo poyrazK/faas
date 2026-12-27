@@ -912,6 +912,9 @@ type LiveEgressInstance struct {
 	// leave from (ADR-20261128090000); zero is the node's shared egress
 	// address. It follows the same rule as the host SNAT render.
 	StaticEgressIP netip.Addr
+	// UDP: a sandbox session whose policy lists UDP addresses
+	// (ADR-20261226104500).
+	UDP bool
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
@@ -933,7 +936,8 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns,
+			UDP: netns.SandboxRulesOpenUDP(live.Net.SandboxRuleRanges)}
 		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
 			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
 			entry.StaticEgressIP = ip

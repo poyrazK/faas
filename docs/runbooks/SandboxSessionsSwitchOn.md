@@ -145,6 +145,9 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
 policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
+on; only after every vmmd runs a release with ADR-20261226104500 and the
+sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
