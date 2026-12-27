@@ -138,6 +138,16 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if p.Blocklist.Blocks(host) {
 		return OutcomeBlocklist
 	}
+	// cut ends when a new broker makes this connection stale. It is apart
+	// from ctx, whose end lets open connections finish.
+	cut, cutNow := context.WithCancel(context.WithoutCancel(ctx))
+	defer cutNow()
+	context.AfterFunc(cut, func() { _ = conn.Close() })
+	untrack, ok := p.Registry.track(reg.Addr, &vmConn{host: host, broker: reg.Broker, cut: cutNow})
+	if !ok {
+		return OutcomeBrokerReplaced
+	}
+	defer untrack()
 	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain)
 	if refused != "" {
 		return refused
@@ -161,7 +171,10 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		return OutcomeBrokerPlainHTTP
 	}
 	if dst.Port() == 443 && reg.Broker.Brokers(host) {
-		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
+		brokered, stop := context.WithCancel(ctx)
+		defer stop()
+		context.AfterFunc(cut, stop)
+		return p.serveBrokered(brokered, conn, prefix, host, dst, reg, rec)
 	}
 	var upstream net.Conn
 	if reg.Upstream != nil {
@@ -180,6 +193,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 	}
 	defer func() { _ = upstream.Close() }()
+	context.AfterFunc(cut, func() { _ = upstream.Close() })
 	n, err := upstream.Write(prefix)
 	rec.BytesUp = int64(n)
 	if err != nil {

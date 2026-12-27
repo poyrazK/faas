@@ -123,6 +123,8 @@ func (s *Store) admissionFanout(ctx context.Context, tx pgx.Tx, a Admission, v V
 		return nil, nil
 	case a.ContinueFrom != "":
 		return nil, nil // it goes on from one candidate's files
+	case a.MissionTask != nil:
+		return nil, nil // one run holds the task's claim, its tools and its budget
 	case f.Test != "" && a.Context != nil:
 		return nil, nil // it keeps no files to test
 	}

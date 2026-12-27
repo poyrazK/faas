@@ -121,6 +121,9 @@ func (s *Store) StartReleaseTest(ctx context.Context, t ReleaseTest, c api.Agent
 		if c.Checkout != nil {
 			admission.Checkout = &Checkout{Repository: c.Checkout.Repository, Commit: c.Checkout.Commit}
 		}
+		if g := c.GitHubTarget(); g != nil {
+			admission.GitHub = &GitHubTarget{Repository: g.Repository, Number: g.Number}
+		}
 		run, err := s.admitVersion(ctx, tx, admission, agent.ID, number, Offer{})
 		if err != nil {
 			return err

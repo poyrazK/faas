@@ -51,7 +51,7 @@ func (h *Handler) fanoutProblem(acct state.Account, f *api.AgentFanout) *api.Pro
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunFanoutUnavailable, "Fan-out is not available yet",
 			"agent runs cannot fan out for this account yet; omit fanout")
 	}
-	return h.runWorkspaceProblem(acct, f.Test != "")
+	return h.runWorkspaceProblem(acct, f.Test != "", false)
 }
 
 func fanoutJSON(f *agentstore.Fanout) *api.AgentRunFanout {

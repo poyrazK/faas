@@ -10,6 +10,7 @@ import (
 
 type Account struct {
 	ID              pgtype.UUID
+	Email           string
 	Plan            string
 	Status          string
 	SuspendedReason pgtype.Text
@@ -576,6 +577,12 @@ type AgentMission struct {
 	Topics          int32
 	A2aConsumerID   pgtype.UUID
 	A2aContextID    string
+	StartedBy       pgtype.UUID
+	StartedKey      pgtype.UUID
+	StartedName     string
+	Tasks           int32
+	TaskSeq         int64
+	TaskPosts       int32
 }
 
 type AgentMissionBudgetNotice struct {
@@ -634,6 +641,19 @@ type AgentMissionParkedCall struct {
 	Attempts        int32
 }
 
+type AgentMissionParticipant struct {
+	ID           pgtype.UUID
+	MissionID    pgtype.UUID
+	Name         string
+	Kind         string
+	AccountID    pgtype.UUID
+	KeyPrincipal pgtype.UUID
+	AppID        pgtype.UUID
+	AddedBy      string
+	JoinedAt     pgtype.Timestamptz
+	RemovedAt    pgtype.Timestamptz
+}
+
 type AgentMissionPost struct {
 	MissionID  pgtype.UUID
 	Seq        int64
@@ -660,6 +680,80 @@ type AgentMissionSubscription struct {
 	ToolCallID     string
 	NotifiedSeq    int64
 	DueSeq         int64
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTask struct {
+	MissionID     pgtype.UUID
+	Number        int32
+	Title         string
+	Brief         string
+	Labels        []string
+	Needs         []int32
+	AssigneeID    pgtype.UUID
+	ResultSchema  []byte
+	State         string
+	CreatedBy     pgtype.UUID
+	CreatedByName string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	Attempts      int32
+	ClaimNumber   int32
+	ClaimedBy     pgtype.UUID
+	ClaimHash     []byte
+	LeaseUntil    pgtype.Timestamptz
+	Result        []byte
+	FinishedAt    pgtype.Timestamptz
+}
+
+type AgentMissionTaskClaim struct {
+	MissionID           pgtype.UUID
+	Number              int32
+	ClaimNumber         int32
+	ParticipantID       pgtype.UUID
+	Participant         string
+	ClaimedAt           pgtype.Timestamptz
+	EndedAt             pgtype.Timestamptz
+	Outcome             string
+	ReportedMillicents  pgtype.Int8
+	RunID               pgtype.UUID
+	RunBudgetMillicents pgtype.Int8
+	RunOpen             bool
+}
+
+type AgentMissionTaskMessage struct {
+	MissionID  pgtype.UUID
+	Seq        int64
+	Number     int32
+	Kind       string
+	State      string
+	AuthorID   pgtype.UUID
+	Author     string
+	AuthorKind string
+	Body       string
+	CreatedAt  pgtype.Timestamptz
+	RedactedAt pgtype.Timestamptz
+	RedactedBy string
+}
+
+type AgentMissionTaskSubscription struct {
+	MissionID      pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	IssuedAt       pgtype.Timestamptz
+	ToolCallID     string
+	States         []string
+	Labels         []string
+	NotifiedSeq    int64
+	DueSeq         int64
+	DueTask        int32
+	DueState       string
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 }
@@ -708,6 +802,18 @@ type AgentMissionWork struct {
 	CreatedAt       pgtype.Timestamptz
 	CancelAttemptAt pgtype.Timestamptz
 	CancelledAt     pgtype.Timestamptz
+}
+
+type AgentMissionWorker struct {
+	ParticipantID pgtype.UUID
+	MissionID     pgtype.UUID
+	AccountID     pgtype.UUID
+	Agent         string
+	Labels        []string
+	MaxRuns       int32
+	NextAttemptAt pgtype.Timestamptz
+	StoppedReason string
+	CreatedAt     pgtype.Timestamptz
 }
 
 type AgentObjectImportBatch struct {
@@ -1321,13 +1427,14 @@ type ApiConsumer struct {
 }
 
 type ApiKey struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	OrgID     pgtype.UUID
-	Scopes    []string
-	Label     pgtype.Text
-	Status    string
-	ExpiresAt pgtype.Timestamptz
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	Scopes          []string
+	Label           pgtype.Text
+	Status          string
+	ExpiresAt       pgtype.Timestamptz
+	RunsPrincipalID pgtype.UUID
 }
 
 type App struct {
@@ -1486,6 +1593,13 @@ type Org struct {
 	AbuseHoldReason        pgtype.Text
 	OverageCapCents        pgtype.Int8
 	UpdatedAt              pgtype.Timestamptz
+}
+
+type OrgMembership struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+	Role      string
+	RemovedAt pgtype.Timestamptz
 }
 
 type OutboundAiTagUsageDaily struct {
@@ -1943,6 +2057,23 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobBranchHealth struct {
+	AccountID       pgtype.UUID
+	Name            string
+	RepositoryID    int64
+	Event           string
+	Branch          string
+	HeadSha         string
+	State           string
+	ChangedAt       pgtype.Timestamptz
+	Notice          string
+	DueAt           pgtype.Timestamptz
+	Attempts        int32
+	Subject         string
+	Body            string
+	FailingNoticeAt pgtype.Timestamptz
+}
+
 type SandboxJobCacheEntry struct {
 	AccountID    pgtype.UUID
 	CacheKey     string
@@ -2049,6 +2180,7 @@ type SandboxJobPullRequestTrigger struct {
 	Workflow         string
 	Changes          []byte
 	MergeResult      bool
+	SkipFailureEmail bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
@@ -2469,6 +2601,35 @@ type SandboxStorageHour struct {
 type SandboxStorageSweep struct {
 	Hour    pgtype.Timestamptz
 	SweptAt pgtype.Timestamptz
+}
+
+type SandboxTelemetryDestination struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Endpoint      string
+	HeaderNames   []string
+	HeadersSealed []byte
+	Signals       []string
+	Enabled       bool
+	StartedTotal  int64
+	DroppedTotal  int64
+	LeaseUntil    pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	FailingSince  pgtype.Timestamptz
+	LastSuccessAt pgtype.Timestamptz
+	LastError     string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type SandboxTelemetryOutbox struct {
+	ID            int64
+	DestinationID pgtype.UUID
+	Kind          string
+	Payload       []byte
+	ObservedAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

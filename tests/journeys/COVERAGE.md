@@ -481,7 +481,11 @@ of a read-only reader carries its version into sessions from both
 `checkpoint start` (no token printed) and `session create --checkpoint`; and
 `checkpoint delete` and `volume delete` clean up. All skip when switched
 off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
-`SandboxNamedVolumesMax`). `TestSandboxAdapters` (full tier) drives the
+`SandboxNamedVolumesMax`). `TestSandboxImages` (full tier) starts sessions
+from public Debian, Ubuntu, Python and Alpine images and checks what differs
+from Docker when it breaks: files keep the dates the image gives them, `/tmp`
+takes hard links and renames and is writable for the session user, a package
+installs, and the image's own program runs. `TestSandboxAdapters` (full tier) drives the
 framework adapters, and through them the E2B shims, by running each one's live
 smoke program (`make sandbox-adapters-smoke ADAPTERS=<adapter>`) with the
 journey's key: `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep
@@ -520,6 +524,19 @@ the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse st
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
+
+`TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
+with `gregale sandbox session create --name --get-or-create` twice and gets the
+same one, has a plain create refuse the taken name, extends it with `session
+update --lifetime`, closes it, and gets a new session under the name.
+
+`TestSandboxRequestRules` (ADR-20261224200000 §3) lets a session only GET one
+host it holds no credential for, sees another method refused with 403 and plain
+HTTP closed, then changes and clears the rules while it runs.
+`TestSandboxForwardRule` (§6) sends a session's requests to the shared probe and
+checks the signature as the docs say; a service that does not exist gives a
+502. Both skip while credential rules are off. Not covered: npm tokens and
+model credentials.
 
 `TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
 a session, limits its port to every address and gets the page, limits it to an
@@ -605,7 +622,8 @@ rest. `help_and_hand_back` has a run ask for a person, takes the interactive
 live view over VNC, types there, and checks that the run waits until the view
 is left and then goes on; each time it sends the account holder's help
 notification. `openai_run` does a scripted run through an OpenAI integration
-and the Responses API's computer tool; the stand-in checks the history it gets. `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
+and the Responses API's computer tool; the stand-in checks the history it gets. `one_call_run` starts a run without a
+session and checks that the desktop it opened closed with it (`run_ended`). `real_model` runs only with `GREGALE_E2E_DESKTOP_RUN_INTEGRATION`. It
 skips where desktops or runs are not offered. It does not cover OpenAI's own answer to these requests
 or the account's active-run cap, which
 `TestSandboxDesktopRunsActiveCapPerPlan` (`pkg/state/agents`) does.
@@ -794,7 +812,7 @@ pushes and PR previews stay with the package tests.
 | 38 | Scale to zero | `TestScaleToZero`, `TestGuestGuarantees` (burst wake, wake latency) | — |
 | 39 | Browser wake page | `TestBrowserWakePage` (shown when a wake exceeds 1.5 s; never for fetch) | forcing a wake slower than 1.5 s |
 | 40 | Firecracker isolation | `TestGuestGuarantees` (egress denylist, refused attempts listed by `app network blocked` with their reason, RNG and clock after restore) | jailer/cgroup internals (metal tests) |
-| 41 | Function runtimes | `TestTemplateDeploys` (Node 22/24, Python 3.12/3.13, Go, Rust); `TestFunctionSnapshotHooks` (Node `init`, `beforeSnapshot`, `afterRestore` in code, ADR-20261110190000: `init_before_serving`, `hooks_around_restore`); `TestFunctionCalls` (two-function project, ADR-20261111150000: `deploy_project`, `callables_set`, `call_returns_output`, `bad_input_refused` (422 `function_input_invalid`), `send_enqueues_invocation` (202 then the invocation completes), `map_returns_every_result` (ADR-20261225120000: six inputs, one failing its schema)); `TestFunctionBatching` (Python `batched` handler, ADR-20261225210000: `concurrent_requests_share_a_call`, `failed_item_fails_alone`) | alpine Go variant; Python snapshot hooks; a failing `init` (`function_init_failed`); typed calls through the published SDK clients and `gregale function types` output |
+| 41 | Function runtimes | `TestTemplateDeploys` (Node 22/24, Python 3.12/3.13, Go, Rust); `TestFunctionSnapshotHooks` (Node `init`, `beforeSnapshot`, `afterRestore` in code, ADR-20261110190000: `init_before_serving`, `hooks_around_restore`); `TestFunctionCalls` (two-function project, ADR-20261111150000: `deploy_project`, `callables_set`, `call_returns_output`, `bad_input_refused` (422 `function_input_invalid`), `send_enqueues_invocation` (202 then the invocation completes), `map_returns_every_result` (ADR-20261225120000: six inputs, one failing its schema)); `TestFunctionBatching` (Python `batched` handler, ADR-20261225210000: `concurrent_requests_share_a_call`, `failed_item_fails_alone`); `TestFunctionImage` (system packages and a build command declared in a Node 24 and a Python 3.13 handler, ADR-20261225170000: `deploy_project`, `node_runs_the_package`, `python_runs_the_package`) | alpine Go variant; Python snapshot hooks; a failing `init` (`function_init_failed`); typed calls through the published SDK clients and `gregale function types` output |
 | 42 | Manual park / wake, prewarm | `TestScaleToZero` (park, wake --wait) | prewarm (no CLI command) |
 | 43 | Autoscaling and min instances | `TestScaleToZero/min_instances`, `TestResourcesAndAutoscaling` (target RPS/CPU, max instances), `TestRecoverableScaling` (guarded CLI writes, recovery after a later revision, stale refusal, public probe), `TestSpareInstances` (Pro and Scale: `--spare-instances 1` keeps a second instance under light traffic, a quiet app still parks) | scheduled scaling; scale-out under load |
 | 44 | Service wake-ahead | `TestMultiServiceProject/wake_ahead_on_by_default` | that a caller's cold wake restores its dependencies (not observable from outside) |

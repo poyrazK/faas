@@ -86,7 +86,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261225144905100_agent_run_results.sql",
 		// ADR-20261223090000: reading a run looks up its issue.
 		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
-		"20261227133315100_agent_run_fanouts.sql"} {
+		"20261227193734100_agent_run_fanouts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

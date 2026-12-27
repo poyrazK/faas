@@ -338,6 +338,9 @@ type Admission struct {
 	// member is the fan-out this run belongs to; only AdmitRun and
 	// AdvanceFanouts set it.
 	member *fanoutMember
+	// MissionTask links a run to the mission task claim it works on
+	// (ADR-20261225073835 §5).
+	MissionTask *MissionTaskLink
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -857,7 +860,7 @@ func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, age
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkFanout} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask, s.linkFanout} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}

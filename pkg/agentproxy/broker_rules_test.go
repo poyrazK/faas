@@ -12,10 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -125,6 +128,18 @@ func TestNewBrokerRequestRulesNeedTheMarker(t *testing.T) {
 			withRules()(s)
 			s.Credentials[1].Use, s.Credentials[1].URL = api.SandboxCredentialUseForward, "http://hook.example.com"
 		},
+		"host rules with a value": func(s *BrokerSpec) {
+			withRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(s)
+			s.Credentials[1].Use = api.SandboxCredentialUseRules
+		},
+		"host rules without a rule": func(s *BrokerSpec) {
+			withRules()(s)
+			s.Credentials[1].Use, s.Credentials[1].Value = api.SandboxCredentialUseRules, ""
+		},
+		"a use from later": func(s *BrokerSpec) {
+			withRules()(s)
+			s.Credentials[1].Use = "later"
+		},
 		"a bad rule": withRules(api.SandboxCredentialRule{Paths: []string{"relative"}}),
 	} {
 		spec := testBrokerSpec(t)
@@ -201,23 +216,40 @@ func TestForwardSeesThePlaceholderOnly(t *testing.T) {
 			Allow: []api.SandboxCredentialRule{{Methods: []string{"POST"}, Paths: []string{"/repos/**"}}}})...)
 	})
 	c := client(true, false)
-	req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/repos/a?key="+testPlaceholder, nil)
+	req, _ := http.NewRequest(http.MethodPost, "https://api.example.com/repos/a?key="+testPlaceholder+"&bad=%zz&a;b=1", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	req.Header.Set(ForwardAuthorizationHeader, "Bearer forged")
+	req.Header.Set("Gregale-Forward-Authorization", "Bearer forged")
+	req.Header.Set(ForwardSignatureHeader, "v1=forged")
 	req.Header.Set("Gregale-Forward-Other", "forged")
 	req.Header["Gregale_Forward_Sandbox_Id"] = []string{"forged"}
 	got, _ := getEcho(t, c, req) //nolint:bodyclose // getEcho closes the response body.
 	want := map[string]string{"host": "hook.example.com", "path": "/base/repos/a", "auth": "Bearer " + testPlaceholder,
-		"query": "key=" + testPlaceholder, "fwd_auth": "Bearer " + token, "fwd_host": "api.example.com", "fwd_sandbox": "sb-1", "fwd_other": "", "fwd_underscore": ""}
+		"query": "key=" + testPlaceholder, "fwd_auth": "", "fwd_url": "https://api.example.com/repos/a?key=" + testPlaceholder, "fwd_host": "api.example.com", "fwd_sandbox": "sb-1", "fwd_other": "", "fwd_underscore": ""}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("the service saw %s = %q, want %q", k, got[k], v)
 		}
 	}
+	// The service checks the signature with the value both sides hold, which
+	// is itself never sent.
+	if want := api.SandboxForwardSignature(token, got["fwd_id"], got["fwd_time"], "sb-1", "POST", got["fwd_url"]); got["fwd_sig"] != want || got["fwd_id"] == "" {
+		t.Errorf("signature = %q, want %q", got["fwd_sig"], want)
+	}
+	if signed, err := url.Parse(got["fwd_url"]); err != nil || "/base"+signed.EscapedPath() != got["path"] || signed.RawQuery != got["query"] {
+		t.Errorf("signed %q, but the service received %s?%s", got["fwd_url"], got["path"], got["query"])
+	}
+	if at, err := strconv.ParseInt(got["fwd_time"], 10, 64); err != nil || time.Since(time.Unix(at, 0)).Abs() > time.Minute {
+		t.Errorf("signed at %q", got["fwd_time"])
+	}
+	for k, v := range got {
+		if strings.Contains(v, token) {
+			t.Errorf("the service was sent the signing key in %s", k)
+		}
+	}
 	// Another request goes to the host itself, with the value.
 	req, _ = http.NewRequest(http.MethodGet, "https://api.example.com/repos/a", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	if got, _ := getEcho(t, c, req); got["host"] != "api.example.com" || got["auth"] != "Bearer "+testValue || got["fwd_auth"] != "" { //nolint:bodyclose // getEcho closes the response body.
+	if got, _ := getEcho(t, c, req); got["host"] != "api.example.com" || got["auth"] != "Bearer "+testValue || got["fwd_sig"] != "" { //nolint:bodyclose // getEcho closes the response body.
 		t.Errorf("a request no forward names: %v", got)
 	}
 	// An encoded slash cannot slip past the forward's path.
@@ -323,5 +355,88 @@ func TestForwardLeavesOverIPv4(t *testing.T) {
 	defer mu.Unlock()
 	if want := []string{"127.0.0.1 93.184.216.35:443"}; !slices.Equal(dials, want) {
 		t.Errorf("dials = %v, want %v", dials, want)
+	}
+}
+
+// hostRules makes the spec's first credential open, and adds rules for its
+// host that hold no value.
+func hostRules(rules ...api.SandboxCredentialRule) func(*BrokerSpec) {
+	return func(s *BrokerSpec) {
+		s.Credentials = append([]BrokerCredential{RequestRulesMarker()}, append(s.Credentials, BrokerCredential{
+			Placeholder: "gregale_ph_cbcdefghijklmnopqrstuvwxyz234567", Name: "rules", Use: api.SandboxCredentialUseRules,
+			Hosts: []string{"api.example.com", "open.example.org"}, Allow: rules})...)
+	}
+}
+
+// Rules without a credential close a host to everything they do not name,
+// and a credential without rules does not open it again.
+func TestHostRulesWithoutACredential(t *testing.T) {
+	b := rulesBroker(t, hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}, Paths: []string{"/repos/acme/**"}}))
+	for _, tc := range []struct {
+		method, host, target string
+		creds                int
+		allowed              bool
+	}{
+		{"GET", "open.example.org", "/repos/acme/app", 0, true},
+		{"POST", "open.example.org", "/repos/acme/app", 0, false},
+		{"GET", "open.example.org", "/repos/acme/../other", 0, false},
+		{"GET", "api.example.com", "/repos/acme/app", 1, true},
+		{"DELETE", "api.example.com", "/repos/acme/app", 0, false},
+	} {
+		req := httptest.NewRequest(tc.method, "https://"+tc.host+tc.target, nil)
+		if tc.host == "api.example.com" {
+			req.Header.Set("Authorization", "Bearer "+testPlaceholder)
+		}
+		d := b.decide(req, tc.host)
+		if (d.refused == "") != tc.allowed || len(d.credentials) < tc.creds {
+			t.Errorf("%s %s%s: refused %q with %d credentials, want allowed %v", tc.method, tc.host, tc.target, d.refused, len(d.credentials), tc.allowed)
+		}
+		if !tc.allowed && tc.target != "/repos/acme/../other" && !strings.Contains(d.refused, "the host's rules allow GET /repos/acme/**") {
+			t.Errorf("the refusal does not name the rules: %q", d.refused)
+		}
+	}
+	if !b.Brokers("open.example.org") || !b.Guards("open.example.org") {
+		t.Error("a host with rules alone must be terminated, and closed on port 80")
+	}
+}
+
+// A credential's own rules add to the host's: either allows a request, but a
+// ruled credential still goes only where its own rules say.
+func TestHostRulesBesideARuledCredential(t *testing.T) {
+	b := rulesBroker(t, func(s *BrokerSpec) {
+		s.Credentials[0].Name, s.Credentials[0].Allow = "GITHUB_TOKEN", []api.SandboxCredentialRule{{Methods: []string{"POST"}, Paths: []string{"/issues"}}}
+		hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(s)
+	})
+	for _, tc := range []struct {
+		method, target string
+		carries        bool
+		allowed        bool
+	}{
+		{"GET", "/issues", false, true},
+		{"POST", "/issues", true, true},
+		{"GET", "/issues", true, false},
+		{"DELETE", "/issues", false, false},
+	} {
+		req := httptest.NewRequest(tc.method, "https://api.example.com"+tc.target, nil)
+		if tc.carries {
+			req.Header.Set("Authorization", "Bearer "+testPlaceholder)
+		}
+		if d := b.decide(req, "api.example.com"); (d.refused == "") != tc.allowed {
+			t.Errorf("%s %s (credential %v): refused %q, want allowed %v", tc.method, tc.target, tc.carries, d.refused, tc.allowed)
+		}
+	}
+}
+
+// npm's token does not open a registry that has rules.
+func TestHostRulesBesideNPM(t *testing.T) {
+	b := rulesBroker(t, func(s *BrokerSpec) {
+		s.Credentials[0].Use, s.Credentials[0].Headers, s.Credentials[0].Query = api.SandboxCredentialUseNPM, nil, nil
+		hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}, Paths: []string{"/@acme/**"}})(s)
+	})
+	if d := b.decide(httptest.NewRequest(http.MethodGet, "https://api.example.com/@acme/lib", nil), "api.example.com"); d.refused != "" || len(d.credentials) == 0 {
+		t.Errorf("an allowed read: %+v", d)
+	}
+	if d := b.decide(httptest.NewRequest(http.MethodGet, "https://api.example.com/left-pad", nil), "api.example.com"); d.refused == "" {
+		t.Error("npm opened a host with rules")
 	}
 }

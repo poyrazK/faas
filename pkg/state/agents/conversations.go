@@ -221,7 +221,7 @@ func (s *Store) conversationVersion(ctx context.Context, tx pgx.Tx, n NewConvers
 		}
 		// Between two versions, what the first turn would be refused for
 		// matters now: later the conversation keeps the one it has.
-		if err := s.checkAdmission(ctx, tx, a, version); err != nil || offer.Revision == 0 {
+		if err := s.checkAdmission(ctx, tx, a, version, nil); err != nil || offer.Revision == 0 {
 			return version, err
 		}
 		return version, s.checkOffer(ctx, tx, a, offer, version)

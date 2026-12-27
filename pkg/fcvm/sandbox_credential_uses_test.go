@@ -48,7 +48,10 @@ func TestOpenSandboxCredentialUses(t *testing.T) {
 	forward := api.SandboxSealedCredential{Use: api.SandboxCredentialUseForward, Placeholder: "gregale_ph_bbcdefghijklmnopqrstuvwxyz234567",
 		Value: "fwd-token-1", Hosts: []string{"api.example.com"}, URL: "https://hook.example.com"}
 
-	creds, err := open(marker, ruled, npm, forward)
+	rules := api.SandboxSealedCredential{Use: api.SandboxCredentialUseRules, Placeholder: "gregale_ph_cbcdefghijklmnopqrstuvwxyz234567",
+		Hosts: []string{"api.example.com"}, Allow: []api.SandboxCredentialRule{{Methods: []string{"GET"}}}}
+
+	creds, err := open(marker, ruled, npm, forward, rules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +59,7 @@ func TestOpenSandboxCredentialUses(t *testing.T) {
 		t.Fatalf("the guest gets %v", creds.env)
 	}
 	b := creds.broker.Credentials
-	if len(b) != 4 || b[0].Requires != api.SandboxRequestRulesFeature || b[1].Name != "KEY" || len(b[1].Allow) != 1 ||
+	if len(b) != 5 || b[4].Use != api.SandboxCredentialUseRules || b[4].Value != "" || b[0].Requires != api.SandboxRequestRulesFeature || b[1].Name != "KEY" || len(b[1].Allow) != 1 ||
 		b[2].Use != api.SandboxCredentialUseNPM || b[3].URL != "https://hook.example.com" {
 		t.Fatalf("the proxy gets %+v", b)
 	}
@@ -66,6 +69,7 @@ func TestOpenSandboxCredentialUses(t *testing.T) {
 		"rules without the marker": {ruled},
 		"an unknown requirement":   {{Requires: "later"}, ruled},
 		"npm with a variable":      {marker, named},
+		"a use from later":         {marker, {Use: "later", Placeholder: rules.Placeholder, Value: "value-0001", Hosts: rules.Hosts}},
 		"no placeholder":           {marker, {Env: "KEY", Value: "value-0001", Hosts: []string{"api.example.com"}}},
 	} {
 		if _, err := open(set...); !errors.Is(err, ErrCredentialBrokerUnsupported) {

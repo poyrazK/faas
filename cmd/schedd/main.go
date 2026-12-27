@@ -2858,7 +2858,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			catalog,
 			executionArtifacts,
 			executionNodeID,
-		)
+		).WithStartupCPUBoost(strings.TrimSpace(os.Getenv(executionStartupCPUBoostEnv)) == "1")
 		decoder, ok := deps.executionPayloadDecoder.(sched.ExecutionPayloadDecoderV2)
 		if !ok || decoder == nil {
 			return errors.New("schedd: execution payload decoder is not bundle-capable")

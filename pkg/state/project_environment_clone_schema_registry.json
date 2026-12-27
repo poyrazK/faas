@@ -21594,6 +21594,26 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_job_branch_health",
+    "columns": [
+      "account_id",
+      "attempts",
+      "body",
+      "branch",
+      "changed_at",
+      "due_at",
+      "event",
+      "failing_notice_at",
+      "head_sha",
+      "name",
+      "notice",
+      "repository_id",
+      "state",
+      "subject"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_job_definitions",
     "columns": [
       "account_id",
@@ -21675,6 +21695,7 @@
       "schedule_next_at",
       "schedule_timezone",
       "schedule_try_at",
+      "skip_failure_email",
       "skip_pull_requests",
       "updated_at",
       "workflow"
@@ -29845,6 +29866,41 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_telemetry_destinations",
+    "columns": [
+      "account_id",
+      "created_at",
+      "dropped_total",
+      "enabled",
+      "endpoint",
+      "failing_since",
+      "header_names",
+      "headers_sealed",
+      "id",
+      "last_error",
+      "last_success_at",
+      "lease_until",
+      "name",
+      "next_attempt_at",
+      "signals",
+      "started_total",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_telemetry_outbox",
+    "columns": [
+      "created_at",
+      "destination_id",
+      "id",
+      "kind",
+      "observed_at",
+      "payload"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_proxies",
     "columns": [
       "account_id",
@@ -31344,7 +31400,13 @@
       "root_thread",
       "spend_checked_at",
       "spent_millicents",
+      "started_by",
+      "started_key",
+      "started_name",
       "state",
+      "task_posts",
+      "task_seq",
+      "tasks",
       "title",
       "topics"
     ],
@@ -31875,5 +31937,122 @@
       "provider_ref"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_participants",
+    "columns": [
+      "account_id",
+      "added_by",
+      "app_id",
+      "id",
+      "joined_at",
+      "key_principal",
+      "kind",
+      "mission_id",
+      "name",
+      "removed_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_tasks",
+    "columns": [
+      "assignee_id",
+      "attempts",
+      "brief",
+      "claim_hash",
+      "claim_number",
+      "claimed_by",
+      "created_at",
+      "created_by",
+      "created_by_name",
+      "finished_at",
+      "labels",
+      "lease_until",
+      "mission_id",
+      "needs",
+      "number",
+      "result",
+      "result_schema",
+      "state",
+      "title",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_claims",
+    "columns": [
+      "claim_number",
+      "claimed_at",
+      "ended_at",
+      "mission_id",
+      "number",
+      "outcome",
+      "participant",
+      "participant_id",
+      "reported_millicents",
+      "run_budget_millicents",
+      "run_id",
+      "run_open"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_messages",
+    "columns": [
+      "author",
+      "author_id",
+      "author_kind",
+      "body",
+      "created_at",
+      "kind",
+      "mission_id",
+      "number",
+      "redacted_at",
+      "redacted_by",
+      "seq",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_subscriptions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "due_seq",
+      "due_state",
+      "due_task",
+      "endpoint_id",
+      "issued_at",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "labels",
+      "mission_id",
+      "next_attempt_at",
+      "notified_seq",
+      "states",
+      "thread_id",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_workers",
+    "columns": [
+      "account_id",
+      "agent",
+      "created_at",
+      "labels",
+      "max_runs",
+      "mission_id",
+      "next_attempt_at",
+      "participant_id",
+      "stopped_reason"
+    ],
+    "kind": "operational"
   }
 ]
