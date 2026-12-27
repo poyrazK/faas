@@ -1149,7 +1149,8 @@ gregale mcp serve --transport stdio --tools core,sandbox --allow-writes
 A typical loop:
 
 1. `gregale_create_sandbox` starts a session and waits up to 20 seconds for it
-   to be ready.
+   to be ready. With `name` and `get_or_create` it returns the account's open
+   session of that name instead, if there is one.
    To import source from a connected GitHub repository, give `checkout` with
    `repository` (`owner/name`) and optionally `ref` and `installation_id`.
    The receipt includes the resolved commit and `checkout.workdir`. The workspace
@@ -1189,11 +1190,15 @@ A typical loop:
    a later sync and are listed in `left_out`.
    `gregale_transfer_sandbox_files` needs no local directory: it brings the
    file changes of `from_sandbox_id` into `to_sandbox_id`, such as a fork's
-   work back into its source. A file changed in both answers
-   `applied: false` with the `conflicts` and changes nothing; pick a side
-   with `on_conflict` `from` or `to`. Fork a running session with
-   `gregale_fork_sandbox` or the CLI: a fork of a paused session has no
-   recorded starting point, so every file that differs is a conflict.
+   work back into its source. A small text file edited in both is merged when
+   the edits are on different lines, and listed in `merged`. Any other file
+   changed in both answers `applied: false` with the `conflicts` and changes
+   nothing; pick a side with `on_conflict` `from` or `to`. That decides only
+   what does not merge, unless `no_merge` is given.
+   `gregale_compare_sandbox_forks` helps to choose among forks: it lists what
+   each fork of `source_sandbox_id` changed and which files several of them
+   changed, and with `shell`, such as `npm test`, how that command ended in
+   each.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,

@@ -44,6 +44,7 @@ type Store interface {
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec, lifetimeSec int, expiresAt time.Time) (agentstore.Sandbox, error)
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	OpenSandboxNamed(ctx context.Context, accountID, name string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	PauseSandboxFilesystem(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
@@ -176,6 +177,18 @@ type Handler struct {
 	// BrowserRuns is FAAS_SANDBOX_BROWSER_RUNS: hosted runs on browser
 	// sessions (ADR-20261223230500 §9).
 	BrowserRuns bool
+	// BrowserRecipes is FAAS_SANDBOX_BROWSER_RECIPES: browser runs saved and
+	// repeated (ADR-20261226090000 §6). It needs BrowserRuns.
+	BrowserRecipes bool
+	// BrowserBatches is FAAS_SANDBOX_BROWSER_BATCHES: batches and schedules of
+	// one-call browser runs (ADR-20261226110000 §6). It needs BrowserRuns.
+	BrowserBatches bool
+	// BrowserRunsAllowed reports whether the account may still use browser
+	// runs when one of a batch or schedule is due. Nil allows every account.
+	BrowserRunsAllowed func(state.Account) bool
+	// BrowserRunCaller is ctx for a request by the stored API key keyID of
+	// keyAccountID, or ErrBrowserRunKeyEnded once the key may not start runs.
+	BrowserRunCaller func(ctx context.Context, keyAccountID, keyID string) (context.Context, error)
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
@@ -197,6 +210,11 @@ type Handler struct {
 	// once vmmd and the agent base image carry them. Off, they are
 	// sandbox_browser_request_rules_unavailable.
 	BrowserRequestRules bool
+	// BrowserSigning is FAAS_SANDBOX_BROWSER_SIGNING: signed_requests on
+	// create (ADR-20261226130000), once schedd, vmmd and the agent base image
+	// carry it and the key directory is served. Off, it is
+	// sandbox_browser_signing_unavailable.
+	BrowserSigning bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -324,6 +342,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// CredentialRules is FAAS_SANDBOX_CREDENTIAL_RULES: request rules and the
+	// npm, model and forward uses (ADR-20261224200000), on with Credentials
+	// once vmmd and agentproxyd carry them. ModelIntegration finds a model
+	// credential's AI integration; nil refuses them.
+	CredentialRules  bool
+	ModelIntegration ModelIntegration
 	// DockerRegistryCredentials is FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS:
 	// a Docker session's project registry credentials (ADR-20261207161113
 	// §12), on with Credentials once vmmd and guest-init write the Docker
@@ -395,6 +419,13 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
+	if prob := validName(body.CreateSandboxRequest); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		return
+	}
 	if body.Checkpoint != "" {
 		h.createFromCheckpoint(w, r, acct, body)
 		return
@@ -404,7 +435,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, prob)
 		return
 	}
+	admission.Name = body.Name
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
+	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
+		// Another create took the name after the lookup.
+		if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+			return
+		}
+		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.create", err))
 		return
@@ -597,6 +637,10 @@ func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name st
 // selector.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
+		return
+	}
+	if name := r.URL.Query().Get("name"); name != "" {
+		h.listNamed(w, r, acct, name)
 		return
 	}
 	f, selector, prob := h.filter(r, acct)
@@ -940,7 +984,7 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
-	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
+	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
@@ -951,6 +995,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.AllowPaymentFrames = sb.PaymentFrames
+	out.SignedRequests = sb.SignedRequests
 	out.Dialogs = sb.Dialogs
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials

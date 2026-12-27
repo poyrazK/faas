@@ -63,6 +63,15 @@ type SandboxDesktopRunRequest struct {
 	// View and Confirm are a browser session's (ADR-20261223230500 §1).
 	View    string `json:"view,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
+	// Recipe repeats a saved browser run with Inputs; SkipAnswer ends it
+	// after the last step, with no model call (ADR-20261226090000 §3).
+	Recipe     string            `json:"recipe,omitempty"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	SkipAnswer bool              `json:"skip_answer,omitempty"`
+	// Replay is the recipe's steps with the inputs filled in, and
+	// RecipeRevision the revision they are from. apid sets both.
+	Replay         json.RawMessage `json:"-"`
+	RecipeRevision int             `json:"-"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
@@ -134,6 +143,8 @@ type SandboxDesktopRun struct {
 	ResultURL     string                  `json:"result_url"`
 	Existing      bool                    `json:"existing,omitempty"`
 	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
+	// Recipe is how the repeat of a saved run went.
+	Recipe *SandboxBrowserRunRecipe `json:"recipe,omitempty"`
 }
 
 // SandboxDesktopRunList is GET /v1/sandboxes/{id}/runs, newest first.

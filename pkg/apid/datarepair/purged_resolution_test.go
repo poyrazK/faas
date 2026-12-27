@@ -42,6 +42,17 @@ func (purgedRepairRehearser) Rehearse(_ context.Context, p core.Plan) (core.Evid
 }
 
 func TestManagedRepairPurgedPlanResolutionReleasesPendingQuota(t *testing.T) {
+	testManagedRepairPendingQuota(t, false)
+}
+
+// Nothing was sent, so the recorded expiry settles the operation even when the
+// source plan can no longer be read.
+func TestManagedRepairExpiredPlanWithoutItsSourceReleasesPendingQuota(t *testing.T) {
+	testManagedRepairPendingQuota(t, true)
+}
+
+func testManagedRepairPendingQuota(t *testing.T, expireUnsent bool) {
+	t.Helper()
 	ctx := t.Context()
 	control := pgtest.OpenDatabase(t)
 	if err := db.MigrateUp(ctx, control); err != nil {
@@ -100,9 +111,13 @@ func TestManagedRepairPurgedPlanResolutionReleasesPendingQuota(t *testing.T) {
 	engine := &core.Engine{Pool: pool, Rehearser: purgedRepairRehearser{}}
 	token := strings.Repeat("t", 64)
 	sourceHandler := (&repairapi.Handler{Engine: engine, Coordinator: true, Release: "repair-executor", Authenticate: repairapi.Bearer(token, repairapi.Principal{Scope: scope, Actor: acct.ID, CanApprove: true, CanApply: true})}).Routes()
-	var failLookup atomic.Bool
+	var failLookup, failApproval atomic.Bool
 	executor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if failLookup.Load() && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/data-repair/plans/") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if failApproval.Load() && strings.HasSuffix(r.URL.Path, "/approve") {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -164,7 +179,31 @@ func TestManagedRepairPurgedPlanResolutionReleasesPendingQuota(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("lost source lookup: %d %s", response.Code, response.Body.String())
 	}
+	op, err = store.OperationByID(ctx, acct.ID, "", id)
+	if err != nil || op.DataRepair.Phase != api.DataRepairApproved {
+		t.Fatalf("an unsent apply left an uncertain outcome: %+v %v", op.DataRepair, err)
+	}
+	if expireUnsent {
+		if tag, err := control.Exec(ctx, `UPDATE customer_operations SET record=jsonb_set(record,'{data_repair,plan_expires_at}',to_jsonb(clock_timestamp()-interval '1 minute')) WHERE id=$1`, id); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("expire the hosted plan", err)
+		}
+		response = call("apply", actionBody(op.LatestSequence))
+		op, err = store.OperationByID(ctx, acct.ID, "", id)
+		if response.Code != http.StatusConflict || err != nil || op.DataRepair.Phase != api.DataRepairFailed || op.FailureCode != "repair_plan_expired" {
+			t.Fatalf("expired apply: %d %s %+v %v", response.Code, response.Body.String(), op.DataRepair, err)
+		}
+		if n, err := store.OperationPendingCount(ctx, acct.ID); err != nil || n != 0 {
+			t.Fatalf("expired operation still consumed pending quota: %d %v", n, err)
+		}
+		return
+	}
 	failLookup.Store(false)
+	failApproval.Store(true)
+	response = call("apply", actionBody(op.LatestSequence))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("lost source approval: %d %s", response.Code, response.Body.String())
+	}
+	failApproval.Store(false)
 	op, err = store.OperationByID(ctx, acct.ID, "", id)
 	if err != nil || op.DataRepair.Phase != api.DataRepairUnknown {
 		t.Fatalf("uncertain apply was not retained: %+v %v", op.DataRepair, err)

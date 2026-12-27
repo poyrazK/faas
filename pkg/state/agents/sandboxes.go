@@ -53,7 +53,9 @@ func SandboxTerminal(state string) bool {
 
 // Sandbox is one session.
 type Sandbox struct {
-	ID              string
+	ID string
+	// Name is the session's name, "" without one (ADR-20261224200000 §1).
+	Name            string
 	RequiresAppRead bool
 	// Identity names the session's OIDC identity (ADR-20261223213000);
 	// empty when it can mint no tokens.
@@ -137,6 +139,9 @@ type Sandbox struct {
 	// PaymentFrames says the browser session's agents may type into
 	// payment providers' frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser session sign its requests
+	// (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
@@ -166,6 +171,12 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Name names the session among the account's open ones
+	// (ADR-20261224200000 §1); "" leaves it unnamed.
+	Name string
+	// BrowserRunItem is the batch item a one-call browser run is for
+	// (ADR-20261226110000); CreateSandboxWithRun ties it to the run.
+	BrowserRunItem *BrowserRunItem
 	// Identity names the OIDC identity the session may mint tokens for.
 	Identity string
 	// Caps bounds the creating agent connection's and keyless run's open
@@ -209,6 +220,9 @@ type SandboxAdmission struct {
 	// PaymentFrames lets a browser session's agents type into payment
 	// providers' frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser session sign its requests
+	// (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
@@ -297,6 +311,22 @@ type SandboxFilter struct {
 	Limit        int
 }
 
+// ErrSandboxNameTaken is a create under a name an open session holds.
+var ErrSandboxNameTaken = errors.New("an open sandbox session has that name")
+
+// OpenSandboxNamed reads the account's open session of a name; ErrNotFound
+// when none holds it.
+func (s *Store) OpenSandboxNamed(ctx context.Context, accountID, name string) (Sandbox, error) {
+	id, err := s.q.OpenSandboxSessionNamed(ctx, s.pool, sqlc.OpenSandboxSessionNamedParams{AccountID: accountID, Name: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Sandbox{}, ErrNotFound
+	}
+	if err != nil {
+		return Sandbox{}, fmt.Errorf("find named sandbox session: %w", err)
+	}
+	return s.Sandbox(ctx, accountID, id)
+}
+
 // CreateSandbox inserts a queued session.
 func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox, error) {
 	labels, err := json.Marshal(nonNilLabels(a.Labels))
@@ -359,6 +389,17 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
+	if a.Name != "" {
+		// Before the caps, so a retry under a taken name says so rather than
+		// naming a limit its own first session filled.
+		_, err := s.q.OpenSandboxSessionNamed(ctx, tx, sqlc.OpenSandboxSessionNamedParams{AccountID: a.AccountID, Name: a.Name})
+		if err == nil {
+			return "", ErrSandboxNameTaken
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("find named sandbox session: %w", err)
+		}
+	}
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
@@ -436,9 +477,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, BrowserSignedRequests: a.SignedRequests, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
-		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), IdentityName: optText(a.Identity)}
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -805,7 +846,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, Name: row.Name, RequiresAppRead: row.RequiresAppRead, Identity: row.IdentityName, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		LifetimeSec: int(row.LifetimeSec), ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
@@ -816,7 +857,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, PauseMode: row.PauseMode, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, SignedRequests: row.BrowserSignedRequests, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
 		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {

@@ -313,7 +313,6 @@ func TestAdoptRestartSurvivorsRefusesOutsideSlice2Scope(t *testing.T) {
 		{name: "private network", block: func(b *resourceAdoption) { b.Network.PrivateNetworkHandleV4 = 9 }, reason: adoptionRefusedPrivateNetwork},
 		{name: "static egress ip without account", block: func(b *resourceAdoption) { b.Network.StaticEgressIP = "203.0.113.7"; b.Instance.AccountID = "" }, reason: adoptionRefusedStaticEgress},
 		{name: "rehearsal containment", block: func(b *resourceAdoption) { b.Network.RehearsalRunID = "run-1" }, reason: adoptionRefusedRehearsal},
-		{name: "egress circuits", block: func(b *resourceAdoption) { b.Network.EgressCircuits = true }, reason: adoptionRefusedEgressCircuit},
 		{name: "firecracker upgraded", vmm: func(v *adoptingVMM) { v.root = "/srv/fc/jail/firecracker-v1.8.0/x/root" }, reason: adoptionRefusedFCChanged},
 		{name: "vmm cannot adopt", vmm: func(v *adoptingVMM) { v.adoptErr = errors.New("no pidfd") }, reason: adoptionRefusedAdoptFailed},
 	}

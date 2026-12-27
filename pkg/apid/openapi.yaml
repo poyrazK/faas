@@ -29880,6 +29880,34 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/release-report:
+    get:
+      tags: [deployments]
+      operationId: getReleaseReport
+      summary: Count production releases, failed releases and the time to recover.
+      description: "Counts releases by when they first took production traffic, and compares the period with the same number of days before it. A failed release was rolled back, or aborted after it took traffic."
+      parameters:
+        - name: app
+          in: query
+          required: false
+          description: Report on one app. The default covers every app of the account.
+          schema: { type: string }
+        - name: days
+          in: query
+          required: false
+          description: Days in the period.
+          schema: { type: integer, minimum: 1, maximum: 90, default: 30 }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseReport' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/unfinished:
     get:
       tags: [deployments]
@@ -45857,6 +45885,15 @@ paths:
     get:
       tags: [upstreams]
       operationId: listAppDataUpstreams
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Lists only the upstreams of one variable scope. Omitted or
+            `__all__` lists every scope. `count` always covers the whole app.
       summary: List data upstreams on an app.
       description: |
         Returns every captured (host_redacted_hash, kind, port) tuple
@@ -46811,6 +46848,91 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/release-notes:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+      - name: against
+        in: query
+        required: false
+        description: Start from this release of the app instead of the one that served before.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotes
+      summary: List what a release brought.
+      description: "Returns the commits, pull requests and authors since the release before it, and the release diff. Commits need the project's GitHub repository to be connected; otherwise commits_known is false and commits_note says why."
+      responses:
+        '200':
+          description: The release notes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotes' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/release-notes/summary:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotesSummary
+      summary: Read a release's newest AI summary.
+      parameters:
+        - name: against
+          in: query
+          required: false
+          description: The earlier release the summary starts from.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The newest summary, which may still be written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [deployments]
+      operationId: createReleaseNotesSummary
+      summary: Ask an AI model to summarize a release's commits.
+      description: "Sends commit subjects and pull request titles to a model. A Gregale-supplied model is paid from the account's AI allowance; integration_id uses the account's own provider key. An unfinished summary is returned instead of starting another."
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReleaseNotesSummaryRequest' }
+      responses:
+        '200':
+          description: The summary that exists already.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '202':
+          description: The summary is being written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: There are no commits to summarize, or they cannot be read.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: No usable AI model was named.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/deployments/{id}/check-retries:
@@ -97641,6 +97763,94 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: listDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: app, in: query, description: "Only deploys of this app (slug).", schema: { type: string } }
+        - { name: deployment, in: query, description: "Only the entries of this deployment ID.", schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: "Recent deploys, newest first."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentTrafficChangeList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: compareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: { type: string } }
+        - { name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: { type: string, format: uuid } }
+        - { name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change}).", schema: { type: string } }
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelDeploymentComparisonPreview' }
+        '202':
+          description: "The first full entry day after the deploy still has time to convert."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelReleaseComparisonPending' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [flags]
+      operationId: saveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change})."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: { type: string } }
+        - { name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change}).", schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest' }
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsReleaseReview' }
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change})."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsReleaseReview' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/event-catalog:
     get:
       tags: [flags]
@@ -99334,6 +99544,97 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes:
+    get:
+      tags: [flags]
+      operationId: orgListDeploymentTrafficChanges
+      summary: "List recent deploys in the environment that a saved funnel can be compared around in a company project."
+      description: "The newest 50 deploys within the plan's event retention. Each entry is the moment one deployment of an app took all traffic from a different one, so an app's first deploy and a canary that was given up are absent. Requires the funnel_deployment_comparison platform flag in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: app, in: query, description: "Only deploys of this app (slug) in a company project.", schema: { type: string } }
+        - { name: deployment, in: query, description: "Only the entries of this deployment ID in a company project.", schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: "Recent deploys, newest first in a company project."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentTrafficChangeList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}:
+    get:
+      tags: [flags]
+      operationId: orgCompareFunnelDeployment
+      summary: "Compare the saved funnel before and after a deploy in a company project."
+      description: "Uses equal entry periods with full conversion windows. After a canary, entrants from the shared-traffic period count on neither side. Names other deploys in the project, and the latest project release, within the observed periods, because either could explain a change in a company project."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: "Saved funnel key (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: { type: string } }
+        - { name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: { type: string, format: uuid } }
+        - { name: segment_property, in: query, description: "Optional property on the matched entry event (GET /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: { type: string } }
+      responses:
+        '200':
+          description: "The before-and-after funnel and any overlapping deploys in a company project."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelDeploymentComparisonPreview' }
+        '202':
+          description: "The first full entry day after the deploy still has time to convert in a company project."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelReleaseComparisonPending' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [flags]
+      operationId: orgSaveFunnelDeploymentComparison
+      summary: "Save the displayed deploy comparison to Release reviews in a company project."
+      description: "Stores the signed comparison exactly as shown. Submitting the same capture returns the existing review (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+      parameters:
+        - $ref: '#/components/parameters/OrgProjectOrganization'
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: "Saved funnel key (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: { type: string } }
+        - { name: change, in: path, required: true, description: "Deploy ID from GET /insights/deployment-changes (POST /insights/saved/{key}/deployment-comparison/{change} in a company project).", schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveFunnelReleaseComparisonRequest' }
+      responses:
+        '200':
+          description: "The existing saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsReleaseReview' }
+        '201':
+          description: "The saved comparison (POST /insights/saved/{key}/deployment-comparison/{change} in a company project)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsReleaseReview' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/run:
     get:
       tags: [flags]
@@ -130617,7 +130918,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, market:call, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: { type: string, format: date-time }
@@ -131290,6 +131591,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -136693,6 +136998,9 @@ components:
           type: [integer, "null"]
           minimum: 0
           maximum: 604800
+        old_tab_protection:
+          description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
+          type: [boolean, "null"]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -137868,6 +138176,10 @@ components:
           minimum: 0
           maximum: 604800
           default: 0
+        old_tab_protection:
+          description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
+          type: boolean
+          default: false
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -163355,9 +163667,22 @@ components:
         cancel_requested_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        no_result: { type: boolean, description: "The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply." }
         usage: { $ref: '#/components/schemas/HostedAgentRunUsage' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        continued_from_step: { type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end." }
+        tool_calls_after_step: { type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell." }
+        checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
+
+    HostedAgentRunCheckpoints:
+      description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
+      type: object
+      required: [steps]
+      properties:
+        steps: { type: array, items: { type: integer, minimum: 0 }, description: "Model calls, numbered from 1; 0 is the run's start." }
+        stopped: { type: string, enum: [max_steps, too_large, timeout, failed], description: "Why the run took no more checkpoints before it ended." }
+        expires_at: { type: string, format: date-time, description: "When the steps are deleted." }
 
     HostedAgentRunWorkspace:
       description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.
@@ -163921,7 +164246,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, market:call, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: { type: [string, "null"], format: date-time }
@@ -164010,7 +164335,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, market:call, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
@@ -164046,7 +164371,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, sandboxes:identity, market:call, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
@@ -166329,6 +166654,105 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    ReleaseNotes:
+      description: "What a release brought since the release before it."
+      type: object
+      required: [app, commits, total_commits, pull_requests, authors, commits_known, changes]
+      properties:
+        app: { type: string }
+        commits:
+          type: array
+          maxItems: 250
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        removed_commits:
+          type: array
+          maxItems: 250
+          description: "Commits the earlier release had and this one does not."
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        total_commits: { type: integer, minimum: 0, description: "Every new commit, including those not listed." }
+        pull_requests:
+          type: array
+          items: { $ref: '#/components/schemas/ReleaseNotesPullRequest' }
+        authors:
+          type: array
+          items: { type: string }
+        commits_known: { type: boolean }
+        commits_note: { type: string, description: "Why the commits are not listed." }
+        changes: { $ref: '#/components/schemas/ReleaseDiff' }
+        summary: { $ref: '#/components/schemas/ReleaseNotesSummary' }
+    ReleaseNotesCommit:
+      description: "One commit of a release."
+      type: object
+      required: [sha, subject, url]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+        author: { type: string, description: "GitHub login or commit author name; never an email address." }
+        url: { type: string, format: uri }
+        pull_request: { type: integer, minimum: 1 }
+    ReleaseNotesPullRequest:
+      description: "A pull request the release's commits name."
+      type: object
+      required: [number, title, url]
+      properties:
+        number: { type: integer, minimum: 1 }
+        title: { type: string }
+        author: { type: string }
+        url: { type: string, format: uri }
+    ReleaseNotesSummary:
+      description: "A short text an AI model wrote from the commit subjects."
+      type: object
+      required: [id, state, model, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [writing, ready, failed] }
+        text: { type: string }
+        model: { type: string }
+        error_code: { type: string }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    CreateReleaseNotesSummaryRequest:
+      description: "Without integration_id, a model Gregale supplies writes the summary."
+      type: object
+      properties:
+        against: { type: string, format: uuid }
+        integration_id: { type: string, format: uuid }
+        model: { type: string, maxLength: 200, description: "Required with integration_id." }
+        regenerate: { type: boolean }
+    ReleaseReport:
+      description: "How often production releases go out, how many failed and how fast they were taken back."
+      type: object
+      required: [days, from, until, current, previous, apps]
+      properties:
+        app: { type: string, description: "Set when the report covers one app." }
+        days: { type: integer, minimum: 1, maximum: 90 }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        current: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        previous: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        apps:
+          type: array
+          description: "Apps that released in either period, busiest first."
+          items: { $ref: '#/components/schemas/ReleaseReportApp' }
+        truncated: { type: boolean, description: "The oldest releases are missing because the account released more than one report reads." }
+    ReleaseReportPeriod:
+      description: "Releases that first took production traffic in a period."
+      type: object
+      required: [releases, failed, releases_per_week]
+      properties:
+        releases: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0, description: "Releases rolled back, or aborted after they took traffic." }
+        releases_per_week: { type: number, minimum: 0 }
+        failure_percent: { type: number, minimum: 0, maximum: 100, description: "Absent without releases." }
+        recovery_seconds: { type: integer, format: int64, minimum: 0, description: "Median time from a failed release's first traffic until it was taken back." }
+    ReleaseReportApp:
+      description: "One app's share of a release report."
+      type: object
+      required: [app, current, previous]
+      properties:
+        app: { type: string }
+        current: { $ref: '#/components/schemas/ReleaseReportPeriod' }
+        previous: { $ref: '#/components/schemas/ReleaseReportPeriod' }
     ReleaseDiffCode:
       description: "How the releases' source and image differ."
       type: object
@@ -179362,7 +179786,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -179562,7 +179986,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }
@@ -192737,8 +193161,10 @@ components:
         config_version: { type: integer, format: int64 }
         report_name: { type: string }
         created_at: { type: string, format: date-time }
-        kind: { type: string, enum: [funnel, retention, funnel_release_comparison], description: Older funnel reviews may omit the kind. }
-        release_id: { type: string, format: uuid, description: Release ID for a saved deployment comparison. }
+        kind: { type: string, enum: [funnel, retention, funnel_release_comparison, funnel_deployment_comparison], description: Older funnel reviews may omit the kind. }
+        release_id: { type: string, format: uuid, description: Release ID for a saved release comparison. }
+        app: { type: string, description: App slug for a saved deploy comparison. }
+        change_id: { type: string, format: uuid, description: Deploy ID from the deployment-changes list for a saved deploy comparison. }
     AnalyticsReleaseReview:
       description: "Analytics release review."
       allOf:
@@ -192753,6 +193179,7 @@ components:
             requests: { $ref: '#/components/schemas/InsightRequests' }
             retention: { $ref: '#/components/schemas/RetentionReleaseEvidence' }
             release_comparison: { $ref: '#/components/schemas/FunnelReleaseComparisonEvidence' }
+            deployment_comparison: { $ref: '#/components/schemas/FunnelDeploymentComparisonEvidence' }
     RetentionReleaseEvidence:
       description: "Retention release evidence."
       type: object
@@ -192822,6 +193249,59 @@ components:
         - type: object
           properties:
             save_token: { type: string, description: Server-signed capture to submit when saving these results. }
+    DeploymentTrafficChange:
+      description: The moment one deployment of an app took all of the environment's traffic from a different deployment.
+      type: object
+      required: [id, app, deployment_id, previous_deployment_id, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        app: { type: string, description: Slug of the deployed app. }
+        deployment_id: { type: string, format: uuid }
+        revision: { type: integer, description: Absent once the deployment is deleted. }
+        previous_deployment_id: { type: string, format: uuid }
+        previous_revision: { type: integer, description: Absent once the previous deployment is deleted. }
+        rollout_started_at: { type: string, format: date-time, description: When a canary began; both versions served from then until started_at. }
+        started_at: { type: string, format: date-time, description: When the deployment got all the traffic. }
+        ended_at: { type: string, format: date-time, description: When it stopped getting all the traffic. }
+    DeploymentTrafficChangeList:
+      description: Recent deploys in a project environment, newest first.
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/DeploymentTrafficChange' }
+    InsightFunnelDeploymentComparison:
+      description: Fully observed funnel entry periods on each side of a deploy.
+      type: object
+      required: [change, comparison, observation_until, overlapping_changes]
+      properties:
+        change: { $ref: '#/components/schemas/DeploymentTrafficChange' }
+        comparison: { $ref: '#/components/schemas/InsightFunnelPeriodComparison' }
+        observation_until: { type: string, format: date-time, description: When the last entrant after the deploy ran out of time to convert (exclusive). }
+        overlapping_changes:
+          type: array
+          maxItems: 10
+          description: The newest other deploys of any app in the project within the observed periods.
+          items: { $ref: '#/components/schemas/DeploymentTrafficChange' }
+        overlapping_release: { $ref: '#/components/schemas/ProjectReleaseActivation', description: The latest project release within the observed periods. }
+    FunnelDeploymentComparisonEvidence:
+      description: A before-and-after funnel around a deploy, observed at a fixed time.
+      allOf:
+        - $ref: '#/components/schemas/InsightFunnelDeploymentComparison'
+        - type: object
+          required: [evaluated_at]
+          properties:
+            evaluated_at: { type: string, format: date-time }
+    FunnelDeploymentComparisonPreview:
+      description: A deploy comparison that can be saved as shown.
+      allOf:
+        - $ref: '#/components/schemas/FunnelDeploymentComparisonEvidence'
+        - type: object
+          required: [funnel]
+          properties:
+            funnel: { $ref: '#/components/schemas/InsightFunnelRequest' }
+            save_token: { type: string, description: Server-signed capture to submit when saving this deploy comparison. }
     FunnelReleaseComparisonPending:
       description: "Funnel release comparison pending."
       type: object

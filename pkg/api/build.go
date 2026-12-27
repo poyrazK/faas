@@ -143,6 +143,10 @@ type BuildManifest struct {
 	// standalone tree. builderd sets it on a shared-runtime build unless
 	// FAAS_NEXT_STANDALONE=0. An older guest ignores it.
 	NextStandalone bool `json:"next_standalone,omitempty"`
+	// NextDeploymentID is set as NEXT_DEPLOYMENT_ID in a Railpack-built
+	// Next.js app, at build and at run time, so Next's own requests name the
+	// release their tab loaded (ADR-20261225160000). An older guest ignores it.
+	NextDeploymentID string `json:"next_deployment_id,omitempty"`
 	// AppLayerMaxMB is the plan's app layer cap. The Next.js standalone
 	// build keeps its standalone tree only when the full /app would not fit
 	// it; zero turns the standalone build off.

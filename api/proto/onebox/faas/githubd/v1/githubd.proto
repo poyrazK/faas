@@ -768,6 +768,10 @@ message GetCIPullRequestResponse {
   string base_repository = 9;
   string base_sha = 10;
   string merge_commit_sha = 11;
+  // GitHub's trial merge of an open pull request. Both are unset while GitHub
+  // still works it out.
+  string test_merge_sha = 12;
+  bool merge_conflict = 13;
 }
 
 message GetCIChangedFilesRequest {

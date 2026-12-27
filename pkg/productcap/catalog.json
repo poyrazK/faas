@@ -113,6 +113,24 @@
       ]
     },
     {
+      "id": "agent-insights",
+      "name": "Agent failure explanations",
+      "category": "runtime",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
+      "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/agents/{}/failures/{}/explanations"
+      ],
+      "cli": [
+        "agents failures-explain",
+        "agents failures-explanations"
+      ]
+    },
+    {
       "id": "agent-offers",
       "name": "Agent offers",
       "category": "runtime",
@@ -248,6 +266,7 @@
         "agents pull",
         "agents replay",
         "agents capture",
+        "agents export",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
@@ -1142,6 +1161,9 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
         "=/v1/browser-runs"
       ],
       "cli": [
@@ -4710,6 +4732,24 @@
       ]
     },
     {
+      "id": "old-tab-protection",
+      "name": "Old tab protection",
+      "category": "delivery",
+      "description": "Browser tabs opened before a deploy keep loading their release's scripts, styles and images, and in Next.js its page data and server actions, for up to 7 days.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/old-browser-tabs",
+      "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
+      "parent": "progressive-rollouts"
+    },
+    {
       "id": "openapi-contract-preview",
       "name": "OpenAPI contract preview",
       "category": "edge",
@@ -6106,6 +6146,48 @@
       ]
     },
     {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes"
+      ],
+      "cli": [
+        "release notes"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "release report"
+      ]
+    },
+    {
       "id": "release-review",
       "name": "Release review",
       "category": "delivery",
@@ -6887,6 +6969,23 @@
       "routes": [
         "/dashboard/service-map",
         "/v1/service-map"
+      ]
+    },
+    {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
       ]
     },
     {

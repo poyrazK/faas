@@ -422,6 +422,7 @@ jobs:
           python3 scripts/ci/trim_go_cache_test.py
           python3 scripts/ci/draft_pr_ci_test.py
           python3 scripts/ci/boot_contract_needed_test.py
+          python3 scripts/ci/release_runtime_inputs_test.py
           python3 scripts/ci/unit_smoke_test.py
           python3 scripts/ci/rollback_drill_test.py
           python3 scripts/ci/unit_watch_record_test.py
@@ -458,6 +459,7 @@ jobs:
           bash scripts/ci/edgednsd_vars_test.sh
           bash scripts/ci/postgres_runtime_roles_vars_test.sh
           bash scripts/ci/faas_environment_vars_test.sh
+          bash scripts/ci/log_archive_vars_test.sh
           bash scripts/ci/alertmanager_email_vars_test.sh
           bash scripts/ci/faas_billing_mode_test.sh
           bash scripts/ci/verify_unit_release_test.sh
@@ -923,6 +925,15 @@ jobs:
             npm --prefix examples/run-code-tool test
           else
             echo "no change to examples/run-code-tool"
+          fi
+      - name: marketplace document summary example
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          if grep -qE '^examples/doc-summary-service/' "$RUNNER_TEMP/changed-paths.txt"; then
+            npm --prefix examples/doc-summary-service test
+          else
+            echo "no change to examples/doc-summary-service"
           fi
       # A sandbox for five agent frameworks, each through its real package
       # with a local fake model: no key and no billed call.
