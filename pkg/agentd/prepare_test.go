@@ -112,11 +112,14 @@ func TestPrepareCapabilityEnv(t *testing.T) {
 	denied := base
 	denied.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityDeny}},
 		Budgets: &api.AgentCapabilityBudgets{ToolCalls: 10}}
+	turn := base // adr: 20261224213000 amendment 5: it may ask its user
+	turn.ConversationID = "conv-1"
 	for name, tc := range map[string]struct {
 		claim agentstore.Claim
 		want  string
 	}{
 		"allowed": {allowed, "http://127.0.0.1:2774/mcp"},
+		"a turn":  {turn, "http://127.0.0.1:2774/mcp"},
 		"denied":  {denied, ""},
 		"none":    {base, ""},
 	} {
