@@ -1,4 +1,4 @@
--- filename: 20261226073706100_sandbox_connectors.sql
+-- filename: 20261227160004200_sandbox_connectors.sql
 -- migration-compat: expand
 -- ADR-20261226073706: connectors that run in a customer's own network, the
 -- services of them a session may reach, and the tickets a gateway writes for

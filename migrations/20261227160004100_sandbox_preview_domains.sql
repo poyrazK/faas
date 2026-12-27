@@ -1,4 +1,4 @@
--- filename: 20261225220858100_sandbox_preview_domains.sql
+-- filename: 20261227160004100_sandbox_preview_domains.sql
 -- migration-compat: expand
 -- ADR-20261225220552: sandbox previews on a customer's own domain. apid writes the
 -- domains; edgednsd writes their certificates. An older binary reads neither.

@@ -250,7 +250,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
 		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
 		"20261225202438100_sandbox_port_allowed_ips.sql",
-		"20261225220858100_sandbox_preview_domains.sql",
+		"20261227160004100_sandbox_preview_domains.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
@@ -264,7 +264,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261226073706: connectors to a customer's network.
-		"20261226073706100_sandbox_connectors.sql",
+		"20261227160004200_sandbox_connectors.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
