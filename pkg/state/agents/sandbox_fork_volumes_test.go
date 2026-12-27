@@ -44,6 +44,13 @@ func claimFork(t *testing.T, s *agents.Store) (string, bool) {
 	return c.ID, found
 }
 
+func forkCapture(versions ...agents.SandboxNamedVolumeVersionRef) agents.SandboxCapture {
+	id := uuid.NewString()
+	prefix := "snap/sandbox-session-" + account + "/captures/" + id + "/v2/"
+	return agents.SandboxCapture{ID: id, NodeID: "node-a", StorageKey: prefix + "mem", VMStateStorageKey: prefix + "vmstate",
+		FCVersion: "1", MemBytes: 1, NamedVersions: versions}
+}
+
 func finishCopies(t *testing.T, s *agents.Store, want int) {
 	t.Helper()
 	jobs, err := s.PendingSandboxNamedVolumeCopies(context.Background(), 10)
@@ -94,8 +101,7 @@ func TestForksOfARunningWriterGetPrivateVolumes(t *testing.T) {
 	// The capture is recorded with the version it took; the forks wait for
 	// the version's upload and their copies of it, not for the capture alone.
 	version := uuid.NewString()
-	n, err := s.RecordSandboxFork(ctx, src.ID, "tok", agents.SandboxCapture{ID: uuid.NewString(), NodeID: "node-a", StorageKey: "m",
-		VMStateStorageKey: "v", FCVersion: "1", NamedVersions: []agents.SandboxNamedVolumeVersionRef{{VolumeID: vol.ID, VersionID: version}}})
+	n, err := s.RecordSandboxFork(ctx, src.ID, "tok", forkCapture(agents.SandboxNamedVolumeVersionRef{VolumeID: vol.ID, VersionID: version}))
 	if err != nil || n != 2 {
 		t.Fatalf("record fork = %d, %v", n, err)
 	}
@@ -154,10 +160,6 @@ func TestForksWithoutTheirVolumesFail(t *testing.T) {
 		}
 		return n
 	}
-	capture := func(versions ...agents.SandboxNamedVolumeVersionRef) agents.SandboxCapture {
-		return agents.SandboxCapture{ID: uuid.NewString(), NodeID: "node-a", StorageKey: "m", VMStateStorageKey: "v", FCVersion: "1",
-			NamedVersions: versions}
-	}
 	old, err := forkWriter(s, src.ID, 1, true)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +167,7 @@ func TestForksWithoutTheirVolumesFail(t *testing.T) {
 	if failed() != 0 {
 		t.Fatal("a fork waiting for its capture failed")
 	}
-	if _, err := s.RecordSandboxFork(ctx, src.ID, "tok", capture()); err != nil {
+	if _, err := s.RecordSandboxFork(ctx, src.ID, "tok", forkCapture()); err != nil {
 		t.Fatal(err)
 	}
 	if failed() != 1 {
@@ -179,7 +181,7 @@ func TestForksWithoutTheirVolumesFail(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := uuid.NewString()
-	if _, err := s.RecordSandboxFork(ctx, src.ID, "tok", capture(agents.SandboxNamedVolumeVersionRef{VolumeID: vol.ID, VersionID: version})); err != nil {
+	if _, err := s.RecordSandboxFork(ctx, src.ID, "tok", forkCapture(agents.SandboxNamedVolumeVersionRef{VolumeID: vol.ID, VersionID: version})); err != nil {
 		t.Fatal(err)
 	}
 	if failed() != 0 {
@@ -206,9 +208,9 @@ func TestForksOfAPausedWriter(t *testing.T) {
 		t.Fatalf("pause version = %v, %v", ok, err)
 	}
 	execSQL(t, pool, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key,
-		fc_version, mem_bytes, vmstate_bytes, purpose, uploaded_at) VALUES ($1, $2, $3, 'node-a', 'm', 'v', '1', 1, 1, 'pause', now())`,
-		capture, src.ID, account)
-	execSQL(t, pool, `UPDATE sandbox_sessions SET kind='persistent', state='paused', lease_token=NULL, lease_expires_at=NULL,
+		fc_version, mem_bytes, vmstate_bytes, purpose, uploaded_at) VALUES ($1, $2, $3, 'node-a', $4, $5, '1', 1, 1, 'pause', now())`,
+		capture, src.ID, account, forkCapture().StorageKey, forkCapture().VMStateStorageKey)
+	execSQL(t, pool, `UPDATE sandbox_sessions SET kind='persistent', state='paused', paused_at=now(), lease_token=NULL, lease_expires_at=NULL,
 		node_id=NULL, instance_id=NULL WHERE id=$1`, src.ID)
 	if err := s.MarkSandboxPauseVersions(ctx, src.ID, nil); err != nil {
 		t.Fatal(err)
