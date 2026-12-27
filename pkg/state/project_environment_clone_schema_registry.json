@@ -21894,6 +21894,8 @@
       "egress_deny",
       "egress_proxy_id",
       "expires_at",
+      "expiring_at",
+      "expiring_reason",
       "fork_capture_id",
       "fork_local_refused_at",
       "fork_requested_at",
@@ -21916,6 +21918,7 @@
       "lifetime_sec",
       "locale",
       "max_actions",
+      "name",
       "network_applied_revision",
       "network_credentials_update",
       "network_ipv6",
@@ -26331,6 +26334,7 @@
       "agent_id",
       "ai_budget_millicents",
       "capability_policy",
+      "checkpoints",
       "created_at",
       "deliveries",
       "harness_image",
@@ -27577,6 +27581,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "checkpoints_stopped",
       "conversation_id",
       "created_at",
       "expires_at",
@@ -27596,7 +27601,28 @@
       "account_id",
       "created_at",
       "from_run_id",
+      "from_step",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_checkpoints",
+    "columns": [
+      "account_id",
+      "attempt",
+      "created_at",
+      "expires_at",
+      "has_session",
+      "image_bytes",
+      "image_key",
+      "image_sha256",
+      "run_id",
+      "sha256",
+      "size_bytes",
+      "status",
+      "step",
+      "storage_key"
     ],
     "kind": "operational"
   },

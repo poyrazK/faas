@@ -5932,7 +5932,7 @@ Prints the resolved commit SHA and the new workspace directory. The imported arc
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network [update] [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5941,6 +5941,9 @@ Change a running session&#39;s domain rules and brokered credentials
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--clear-credentials` | remove every brokered credential |  |
 
 Examples:
@@ -5956,7 +5959,7 @@ A running session applies the change before the command returns: connections to 
 
 Change a running session&#39;s domain rules and brokered credentials
 
-`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--clear-credentials] <id>`
+`gregale sandbox session network update [--allow <RULE>] [--deny <RULE>] [--clear-rules] [--credential <SPEC>] [--credential-value <SPEC>] [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--clear-credentials] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5965,6 +5968,9 @@ Change a running session&#39;s domain rules and brokered credentials
 | `--clear-rules` | drop the session&#39;s own rules, keeping the account&#39;s policy |  |
 | `--credential <SPEC>` | broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
 | `--credential-value <SPEC>` | broker the local variable ENV&#39;s value: ENV@HOST[,HOST] (repeatable); replaces the session&#39;s credentials |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--clear-credentials` | remove every brokered credential |  |
 
 Examples:
@@ -6168,10 +6174,12 @@ gregale sandbox session token create $SANDBOX_ID 3000 --user-data '{"user_id":"u
 
 Queue one or more identical sessions as one all-or-nothing batch
 
-`gregale sandbox session create [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
+`gregale sandbox session create [--name <NAME>] [--get-or-create] [--count <N>] [--preset <P>] [--template <T>] [--kind <KIND>] [--ram-mb <N>] [--checkpoint <NAME>] [--volume <SPEC>] [--label <K=V>] [--network <MODE>] [--egress-proxy <NAME>] [--static-egress <KIND>] [--browser] [--record] [--max-actions <N>] [--lifetime <DURATION>] [--profile <NAME>] [--profile-org <ORG>] [--profile-mode <MODE>] [--locale <TAG>] [--timezone <ZONE>] [--geolocation <LAT,LONG>] [--device <NAME>] [--viewport <WxH[@SCALE]>] [--mobile] [--user-agent <UA>] [--cli-app] [--identity <NAME>] [--private-app <APP[@ENV]>]... [--private-caller <APP[@ENV]>]... [--private-group <GROUP>] [--private-name <NAME>] [--capture-bodies] [--allow-payment-frames] [--dialogs <POLICY>] [--request-rules <FILE>] [--block <TYPES>] [--docker] [--registry-credentials <PROJECT=REGISTRY[,REGISTRY]>] [--storage-state <FILE>] [--credential <ENV=GROUP/KEY@HOSTS>]... [--credential-value <ENV@HOSTS>]... [--npm-credential <GROUP/KEY[@REGISTRY_HOST]>]... [--model <INTEGRATION_ID=GROUP/KEY>]... [--credentials-file <FILE>] [--type-credential <NAME=GROUP/KEY@SITES[:totp]>]... [--type-credential-value <NAME=ENV@SITES[:totp]>]... [--idempotency-key <KEY>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--name <NAME>` | name the session among the account&#39;s open ones; free again once it is closed |  |
+| `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
 | `--template <T>` | start from this sandbox template&#39;s newest build |  |
@@ -6213,6 +6221,9 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--storage-state <FILE>` | load these logins (a Playwright storageState file) into the browser once it runs |  |
 | `--credential <ENV=GROUP/KEY@HOSTS>` | broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS |  |
 | `--credential-value <ENV@HOSTS>` | broker the local variable ENV&#39;s value the same way; it never goes in argv |  |
+| `--npm-credential <GROUP/KEY[@REGISTRY_HOST]>` | npm, pnpm, yarn and bun install private packages with this secret group token; the guest needs no .npmrc and never sees it |  |
+| `--model <INTEGRATION_ID=GROUP/KEY>` | give the session one AI gateway integration: the SDK&#39;s base URL and a placeholder for the access token in GROUP/KEY |  |
+| `--credentials-file <FILE>` | credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin |  |
 | `--type-credential <NAME=GROUP/KEY@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed&#39;s current code |  |
 | `--type-credential-value <NAME=ENV@SITES[:totp]>` | a browser&#39;s or desktop&#39;s typed credential from the local variable ENV, the same way |  |
 | `--idempotency-key <KEY>` | a key of your own; run again with the same key after a timeout and it returns the first run&#39;s sessions instead of starting more (24 h) |  |
@@ -6221,6 +6232,9 @@ Examples:
 
 ```sh
 gregale sandbox session create --count 20 --label eval=run-7
+gregale sandbox session create --name triage --get-or-create --kind persistent
+gregale sandbox session create --npm-credential ci/NPM_TOKEN
+gregale sandbox session create --network web --credentials-file credentials.json
 gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com
 OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
 gregale sandbox session create --docker
@@ -6514,19 +6528,40 @@ The session gets its own writable copy. Its changes never reach the snapshot or 
 
 List sandbox sessions, newest first
 
-`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>]`
+`gregale sandbox session list [--paused] [--state <STATE>] [--limit <N>] [--name <NAME>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--paused` | only paused persistent sessions |  |
 | `--state <STATE>` | only sessions in this state |  |
 | `--limit <N>` | sessions per page (default 50) |  |
+| `--name <NAME>` | only the open session of this name |  |
 
 Examples:
 
 ```sh
 gregale sandbox session list --paused
+gregale sandbox session list --name triage
 ```
+
+#### sandbox session update
+
+Move a session&#39;s end or change its idle timeout
+
+`gregale sandbox session update [--lifetime <DURATION>] [--idle-timeout <DURATION>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--lifetime <DURATION>` | end the session this long after its start, within the plan&#39;s longest |  |
+| `--idle-timeout <DURATION>` | end or pause the session after this long without a call |  |
+
+Examples:
+
+```sh
+gregale sandbox session update $SANDBOX_ID --lifetime 3h
+```
+
+The lifetime counts from the session&#39;s start, not from now. A persistent session has none: it pauses when idle.
 
 #### sandbox session get
 
@@ -19087,7 +19122,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.expiring` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -19100,7 +19135,7 @@ gregale webhook account add --target-url https://ops.example.com/hooks --event d
 gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
-Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.run.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.expiring, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.run.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
 
 #### webhook account get
 
@@ -19117,7 +19152,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.expiring` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -24777,7 +24812,7 @@ What the agent knows about your site
 
 #### agent knowledge import
 
-Read a website&#39;s public pages into the agent, or refresh the ones it has
+Read a website&#39;s public pages into the agent, or refresh them
 
 `gregale agent knowledge import [--path <DIR>] [--max-pages <N>] [<url>]`
 
@@ -24802,9 +24837,37 @@ It follows links and the sitemap on that site only, obeys robots.txt, and does n
 
 Deploy the agent afterwards.
 
+### agent connect
+
+Use the agent in Slack, Discord and other AI apps
+
+`gregale agent connect [--path <DIR>] <slack|discord|mcp>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <DIR>` | the agent&#39;s directory (default: this one) |  |
+
+Examples:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord --path ./support
+gregale agent connect mcp
+```
+
+slack: answers in a workspace when mentioned or written to directly. Prints a link that creates the Slack app with everything filled in, asks for its signing secret and bot token without showing them, and stores both as secrets of the app. Each thread is one conversation.
+
+discord: answers /ask in a server. Asks for the Discord app&#39;s bot token without showing it; the token adds the command and the address, and is not stored. A Discord app that already sends its commands elsewhere is refused.
+
+mcp: gives Claude, ChatGPT, Cursor and other AI apps what the agent knows. Sets &#34;mcp&#34; in agent.json and deploys the directory. Anyone with the address can read all of knowledge/ and call the tools marked public in tools.js. It never calls your model.
+
+Without a terminal, set SLACK_SIGNING_SECRET and SLACK_BOT_TOKEN, or DISCORD_BOT_TOKEN. Without them the command prints what is needed and changes nothing.
+
+Spending caps and limits per person apply as on your site.
+
 ### agent run
 
-approval · approve · deny
+approval · approve · deny · steps · rewind
 
 #### agent run approval
 
@@ -24865,6 +24928,50 @@ Examples:
 ```sh
 gregale agent run deny run_0123 apr_0456 --note "wrong repository"
 ```
+
+#### agent run steps
+
+List the steps a run can be taken back to
+
+`gregale agent run steps [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run steps run_0123
+```
+
+A step is a model call. The agent version must set checkpoints, and steps are kept for up to 7 days.
+
+TOOLS CALLED AFTER IT are calls through Gregale, before the next step; what the agent ran inside its own machine is not listed.
+
+#### agent run rewind
+
+Start a new run from a step of a finished one
+
+`gregale agent run rewind --step <N> --prompt <TEXT> [--wait] [--yes] [--json] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--step <N>` | step to go back to | required |
+| `--prompt <TEXT>` | what the agent should do from there | required |
+| `--wait` | follow the new run and print its result |  |
+| `--yes` | do not ask |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent run rewind run_0123 --step 5 --prompt "Keep the old API and add a new one"
+```
+
+The new run gets the files and the conversation from just before that model call was answered, and your prompt as the next message. The finished run does not change.
+
+Tool calls the run made after the step are not undone; they are listed first, and the command asks before it starts.
 
 ### agent input
 

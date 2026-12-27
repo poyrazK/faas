@@ -10,7 +10,8 @@ import (
 
 // OutboundRelayEndpoint is the app-facing base URL for managed outbound
 // integrations (ADR-989). Requests use /i/{integration-id}/{provider path};
-// guest-init forwards the connection bytes to the host without reading them.
+// guest-init forwards the connection bytes to the host without reading them,
+// except in an agent run with checkpoints (outbound_relay_model.go).
 const OutboundRelayEndpoint = "http://" + outboundRelayListenAddr
 
 const (
@@ -50,6 +51,10 @@ func serveOutboundRelay(ln net.Listener, dial func() (relayHostConn, error), log
 		case sem <- struct{}{}:
 			go func() {
 				defer func() { <-sem }()
+				if m := relayModelCalls.Load(); m != nil {
+					m.serve(conn)
+					return
+				}
 				relayOutboundConn(conn, dial)
 			}()
 		default:

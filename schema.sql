@@ -32074,6 +32074,22 @@ $$;
 
 
 --
+-- Name: publish_sandbox_expiring_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_expiring_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.expiring', jsonb_build_object(
+        'sandbox_id', NEW.id, 'name', NEW.name, 'labels', NEW.labels, 'kind', NEW.kind,
+        'reason', NEW.expiring_reason, 'expires_at', NEW.expiring_at));
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: publish_sandbox_job_events(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -43646,6 +43662,45 @@ CREATE TABLE public.agent_run_charges (
 
 
 --
+-- Name: agent_run_checkpoints; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_checkpoints (
+    run_id uuid NOT NULL,
+    attempt integer NOT NULL,
+    step integer NOT NULL,
+    account_id uuid NOT NULL,
+    status text NOT NULL,
+    storage_key text NOT NULL,
+    sha256 text NOT NULL,
+    size_bytes bigint NOT NULL,
+    has_session boolean DEFAULT false NOT NULL,
+    image_key text,
+    image_sha256 text,
+    image_bytes bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_run_checkpoints_attempt_check CHECK ((attempt > 0)),
+    CONSTRAINT agent_run_checkpoints_image_bytes_check CHECK ((image_bytes > 0)),
+    CONSTRAINT agent_run_checkpoints_image_check CHECK ((((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR (image_key IS NOT NULL)))),
+    CONSTRAINT agent_run_checkpoints_image_key_check CHECK (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512))),
+    CONSTRAINT agent_run_checkpoints_image_sha256_check CHECK ((image_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_checkpoints_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_run_checkpoints_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT agent_run_checkpoints_status_check CHECK ((status = ANY (ARRAY['saving'::text, 'kept'::text]))),
+    CONSTRAINT agent_run_checkpoints_step_check CHECK ((step >= 0)),
+    CONSTRAINT agent_run_checkpoints_storage_key_check CHECK (((char_length(storage_key) >= 1) AND (char_length(storage_key) <= 512)))
+);
+
+
+--
+-- Name: TABLE agent_run_checkpoints; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_checkpoints IS 'ADR-20261224211500: a run''s workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.';
+
+
+--
 -- Name: agent_run_contexts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43677,6 +43732,8 @@ CREATE TABLE public.agent_run_continuations (
     account_id uuid NOT NULL,
     from_run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    from_step integer,
+    CONSTRAINT agent_run_continuations_from_step_check CHECK ((from_step >= 0)),
     CONSTRAINT agent_run_continuations_self_check CHECK ((run_id <> from_run_id))
 );
 
@@ -43686,6 +43743,13 @@ CREATE TABLE public.agent_run_continuations (
 --
 
 COMMENT ON TABLE public.agent_run_continuations IS 'ADR-20261223080000: the finished run a run continues.';
+
+
+--
+-- Name: COLUMN agent_run_continuations.from_step; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_continuations.from_step IS 'ADR-20261224211500: the checkpoint the run starts from; NULL starts from the end of from_run_id.';
 
 
 --
@@ -44004,6 +44068,8 @@ CREATE TABLE public.agent_run_workspaces (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     conversation_id uuid,
+    checkpoints_stopped text,
+    CONSTRAINT agent_run_workspaces_checkpoints_stopped_check CHECK (((char_length(checkpoints_stopped) >= 1) AND (char_length(checkpoints_stopped) <= 64))),
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),
@@ -44019,6 +44085,13 @@ CREATE TABLE public.agent_run_workspaces (
 --
 
 COMMENT ON TABLE public.agent_run_workspaces IS 'ADR-20261223080000: the workspace a finished run left for a follow-up run, or why it left none.';
+
+
+--
+-- Name: COLUMN agent_run_workspaces.checkpoints_stopped; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_workspaces.checkpoints_stopped IS 'ADR-20261224211500: why the run kept no further checkpoints before it ended.';
 
 
 --
@@ -44301,6 +44374,7 @@ CREATE TABLE public.agent_versions (
     result_schema jsonb,
     rollout jsonb,
     memory jsonb,
+    checkpoints boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -48326,7 +48400,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -82289,6 +82363,9 @@ CREATE TABLE public.sandbox_sessions (
     record_recipient text,
     record_key_sealed bytea,
     browser_signed_requests boolean DEFAULT false NOT NULL,
+    name text,
+    expiring_at timestamp with time zone,
+    expiring_reason text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -88181,6 +88258,14 @@ ALTER TABLE ONLY public.agent_run_charge_waivers
 
 ALTER TABLE ONLY public.agent_run_charges
     ADD CONSTRAINT agent_run_charges_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_checkpoints agent_run_checkpoints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_checkpoints
+    ADD CONSTRAINT agent_run_checkpoints_pkey PRIMARY KEY (run_id, attempt, step);
 
 
 --
@@ -108752,6 +108837,20 @@ CREATE INDEX agent_run_charges_tenant_idx ON public.agent_run_charges USING btre
 
 
 --
+-- Name: agent_run_checkpoints_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_checkpoints_account_idx ON public.agent_run_checkpoints USING btree (account_id, created_at) WHERE (step = 0);
+
+
+--
+-- Name: agent_run_checkpoints_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_checkpoints_expires_idx ON public.agent_run_checkpoints USING btree (expires_at);
+
+
+--
 -- Name: agent_run_contexts_version_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -122812,6 +122911,13 @@ CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USI
 
 
 --
+-- Name: sandbox_sessions_account_name_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_sessions_account_name_open_idx ON public.sandbox_sessions USING btree (account_id, name) WHERE ((name IS NOT NULL) AND (close_requested_at IS NULL) AND (state <> ALL (ARRAY['closed'::text, 'expired'::text, 'failed'::text])));
+
+
+--
 -- Name: sandbox_sessions_browser_profile_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -133008,6 +133114,13 @@ CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_s
 --
 
 CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_sessions_expiring_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_sessions_expiring_event AFTER UPDATE OF expiring_at ON public.sandbox_sessions FOR EACH ROW WHEN (((new.expiring_at IS NOT NULL) AND (new.expiring_at IS DISTINCT FROM old.expiring_at))) EXECUTE FUNCTION public.publish_sandbox_expiring_event();
 
 
 --

@@ -534,12 +534,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
+	{"agent connect", "web-agents connect"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
+	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package checks disable", "agent-contexts package git checks off"},
 	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
@@ -553,6 +555,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent run steps", "agents runs steps"}, // ADR-20261224211500
+	{"agent run rewind", "agents runs rewind"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
 	{"agent mission list", "agents missions list"}, // ADR-20261218143724

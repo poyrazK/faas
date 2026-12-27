@@ -116,7 +116,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
 		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-		"20261225193535100_agent_run_restarts.sql"} {
+		"20261225193535100_agent_run_restarts.sql", "20261227122333100_agent_run_checkpoints.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -248,8 +248,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225223134100_sandbox_browser_run_one_call.sql",
 		// ADR-20261226130000: signed browser requests.
 		"20261226195912100_sandbox_browser_signed_requests.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
 		// ADR-20261225075804: apps that connect to sessions.
-		"20261227091056100_sandbox_private_callers.sql", "20261227091056200_sandbox_protected_save_tenants.sql",
+		"20261227132314100_sandbox_private_callers.sql", "20261227132314200_sandbox_protected_save_tenants.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -322,9 +324,37 @@ type fakeSchedd struct {
 	// one; badWorkspace makes it report another digest.
 	workspace    []byte
 	badWorkspace bool
+	// steps are the checkpoints the guest takes of a run asked for them;
+	// lost ends the stream after them, without a result.
+	steps []fakeStep
+	lost  bool
 	// result and files, when set, replace those of a run that succeeds.
 	result json.RawMessage
 	files  []agentrunproto.OutputFile
+}
+
+type fakeStep struct {
+	agentrunproto.Checkpoint
+	archive string
+	cut     bool // the last chunk never comes
+}
+
+func (f *fakeSchedd) sendSteps(stream scheddpb.Schedd_RunAgentServer) {
+	for _, s := range f.steps {
+		if s.SHA256 == "" {
+			sum := sha256.Sum256([]byte(s.archive))
+			s.SHA256 = hex.EncodeToString(sum[:])
+		}
+		s.Bytes = int64(len(s.archive))
+		head, _ := json.Marshal(s.Checkpoint)
+		for _, out := range []*scheddpb.AgentRunOutput{{Stream: agentrunproto.StreamCheckpoint, Chunk: head},
+			{Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[:2])}, {Stream: agentrunproto.StreamCheckpointData, Chunk: []byte(s.archive[2:])}} {
+			if s.cut && string(out.Chunk) == s.archive[2:] {
+				continue
+			}
+			_ = stream.Send(&scheddpb.AgentRunEvent{Frame: &scheddpb.AgentRunEvent_Output{Output: out}})
+		}
+	}
 }
 
 func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
@@ -414,6 +444,12 @@ func (f *fakeSchedd) RunAgent(stream scheddpb.Schedd_RunAgentServer) error {
 		}
 		exit := int32(143)
 		result = agentrunproto.Result{Status: agentrunproto.StatusCancelled, ExitCode: exit}
+	}
+	if run.Checkpoints != nil {
+		f.sendSteps(stream)
+		if f.lost {
+			return status.Error(codes.Unavailable, "vmmd went away")
+		}
 	}
 	if run.KeepWorkspace != nil && len(f.workspace) > 0 {
 		half := len(f.workspace) / 2
