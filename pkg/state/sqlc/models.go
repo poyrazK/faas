@@ -22816,6 +22816,7 @@ type SandboxJobPullRequestRun struct {
 	Matrix              string
 	Workflow            string
 	WorkflowRunID       pgtype.UUID
+	Forced              bool
 }
 
 type SandboxJobPullRequestTrigger struct {
@@ -22837,6 +22838,8 @@ type SandboxJobPullRequestTrigger struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
+	MergeResult      bool
 }
 
 type SandboxJobSecret struct {

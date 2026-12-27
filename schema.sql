@@ -1467,7 +1467,7 @@ CREATE FUNCTION public.app_runtime_config_change_lock_app() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
-    perform 1 from apps where id = new.app_id for update;
+    perform 1 from apps where id = new.app_id FOR NO KEY UPDATE;
     return new;
 end;
 $$;
@@ -19786,7 +19786,7 @@ BEGIN
   JOIN apps a ON a.project_id=s.project_id AND a.account_id=s.account_id
   WHERE (a.id=old_app AND e.slug=old_scope) OR (a.id=new_app AND e.slug=new_scope)
   ORDER BY s.id FOR UPDATE OF s LOOP
-  PERFORM 1 FROM apps a WHERE (a.id=old_app OR a.id=new_app) AND a.project_id=src.project_id ORDER BY a.id FOR UPDATE;
+  PERFORM 1 FROM apps a WHERE (a.id=old_app OR a.id=new_app) AND a.project_id=src.project_id ORDER BY a.id FOR NO KEY UPDATE;
   UPDATE environment_git_sources SET intent_version=intent_version+1,updated_at=now() WHERE id=src.id;
   IF src.generation>0 THEN
    INSERT INTO environment_gitops_jobs(source_id,desired_generation,next_attempt_at) VALUES(src.id,src.generation,now())
@@ -22366,7 +22366,7 @@ DECLARE gate canary_route_gates%ROWTYPE; fence jsonb;
 BEGIN
  IF NEW.status<>'live' OR NEW.traffic_percent<=0 OR coalesce(nullif(NEW.scope,''),'default') NOT IN ('default','prod','production') OR
  (TG_OP='UPDATE' AND OLD.status='live' AND NEW.traffic_percent<=OLD.traffic_percent AND NEW.app_id=OLD.app_id AND NEW.scope IS NOT DISTINCT FROM OLD.scope) THEN RETURN NEW; END IF;
- PERFORM 1 FROM apps WHERE id=NEW.app_id FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR NO KEY UPDATE;
  SELECT * INTO gate FROM canary_route_gates WHERE app_id=NEW.app_id;
 
  SELECT value INTO fence FROM jsonb_array_elements(coalesce(nullif(current_setting('faas.lifecycle_fences',true),''),'[]')::jsonb)
@@ -23161,7 +23161,7 @@ BEGIN
  (TG_OP='UPDATE' AND OLD.status='live' AND NEW.traffic_percent<=OLD.traffic_percent AND NEW.scope IS NOT DISTINCT FROM OLD.scope AND NEW.app_id=OLD.app_id) THEN RETURN NEW; END IF;
  -- Policy setters and deployment activation already take the app lock. This
  -- additionally fences direct SQL/worker/canary transitions with the policy.
- PERFORM 1 FROM apps WHERE id=NEW.app_id FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR NO KEY UPDATE;
  SELECT * INTO p FROM app_route_removal_policies WHERE app_id=NEW.app_id;
  SELECT value INTO fence FROM jsonb_array_elements(coalesce(nullif(current_setting('faas.route_removal_fences',true),''),'[]')::jsonb)
  WHERE value->>'deployment_id'=NEW.id::text LIMIT 1;
@@ -23921,7 +23921,7 @@ BEGIN
     END IF;
     IF NEW.kind = 'github' AND NEW.scope = 'default' THEN
         -- Policy edits and ordinary promotions take this same app lock.
-        PERFORM 1 FROM apps WHERE id = NEW.app_id FOR UPDATE;
+        PERFORM 1 FROM apps WHERE id = NEW.app_id FOR NO KEY UPDATE;
         SELECT * INTO policy FROM deployment_check_policies WHERE app_id = NEW.app_id;
         revision := coalesce(requirement #> '{policy,revision}', NEW.stage_state->'staged_check_policy_revision', '0'::jsonb);
         IF (requirement ? 'policy' OR cardinality(policy.required_checks) > 0
@@ -33989,7 +33989,7 @@ CREATE FUNCTION public.reject_pinned_release_secret_mutation() RETURNS trigger
 DECLARE selected_app uuid; selected_scope text;
 BEGIN
  selected_app:=coalesce(NEW.app_id,OLD.app_id); selected_scope:=coalesce(NEW.scope,OLD.scope);
- PERFORM 1 FROM apps WHERE id=selected_app AND status<>'deleted' FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=selected_app AND status<>'deleted' FOR NO KEY UPDATE;
  IF EXISTS(SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id=r.id
   JOIN deployment_release_secret_snapshots s ON s.deployment_id=m.deployment_id JOIN apps a ON a.id=m.app_id AND a.status<>'deleted'
   WHERE r.active AND r.environment_slug=selected_scope AND m.app_id=selected_app) THEN
@@ -81233,6 +81233,7 @@ CREATE TABLE public.sandbox_job_pull_request_runs (
     matrix text DEFAULT ''::text NOT NULL,
     workflow text DEFAULT ''::text NOT NULL,
     workflow_run_id uuid,
+    forced boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_job_pull_request_runs_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT sandbox_job_pull_request_runs_check CHECK (((state = 'done'::text) = (result IS NOT NULL))),
     CONSTRAINT sandbox_job_pull_request_runs_event_check CHECK ((event = ANY (ARRAY['pull_request'::text, 'push'::text, 'schedule'::text]))),
@@ -81277,7 +81278,10 @@ CREATE TABLE public.sandbox_job_pull_request_triggers (
     schedule_error text DEFAULT ''::text NOT NULL,
     matrix jsonb DEFAULT '{}'::jsonb NOT NULL,
     workflow text DEFAULT ''::text NOT NULL,
+    changes jsonb DEFAULT '{}'::jsonb NOT NULL,
+    merge_result boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_job_pull_request_triggers_base_branches_check CHECK ((cardinality(base_branches) <= 16)),
+    CONSTRAINT sandbox_job_pull_request_triggers_changes_check CHECK ((jsonb_typeof(changes) = 'object'::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_installation_id_check CHECK ((installation_id > 0)),
     CONSTRAINT sandbox_job_pull_request_triggers_matrix_check CHECK ((jsonb_typeof(matrix) = 'object'::text)),
     CONSTRAINT sandbox_job_pull_request_triggers_push_branches_check CHECK ((cardinality(push_branches) <= 16)),
