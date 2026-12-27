@@ -481,3 +481,21 @@ apid restarts.
 
 The runtime setting `sandbox_job_failure_email_enabled` starts off, until the emails are
 checked on production.
+
+## Amendment 9 (2026-12-27): import from GitHub Actions
+
+Most repositories that could use saved jobs already have a GitHub Actions workflow.
+`gregale sandbox job definition import` converts one of its jobs.
+
+- **It runs on the person's machine and sends nothing.** It writes a job file and prints
+  the commands that save the job and set its trigger. A person decides after reading
+  what did not carry over.
+- **Nothing is dropped in silence.** Each step, event or setting that has no equal becomes a
+  note. A step that needs a secret, or a value a sandbox does not have, is left out whole: a
+  command that runs with an empty value can do harm.
+- **Actions do not run.** Checkout is dropped, because a job starts with the tested commit. Cache
+  and upload-artifact map to the job's own settings. Running other actions would need GitHub's
+  runner in the sandbox.
+- **Expressions become shell variables**, for the matrix and `env` only. GitHub pastes the value into
+  the script, so the converter follows the script's quotes to keep the same result.
+- **Pull requests test the merge result**, as they do on GitHub.

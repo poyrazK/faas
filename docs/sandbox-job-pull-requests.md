@@ -48,6 +48,30 @@ Open a pull request or push to one. The Check `Gregale / ci` appears on its
 latest commit. To block merges until it passes, add `Gregale / ci` as a
 required status check in the repository's branch rules.
 
+## Start from a GitHub Actions workflow
+
+`import` turns one job of a workflow into a job file and prints the commands that
+save it and set its trigger. It reads and writes local files only:
+
+```sh
+gregale sandbox job definition import ci --file .github/workflows/ci.yml \
+  --job test --repo acme/api
+```
+
+- **What carries over:** `run` steps with their variables, shell, directory and
+  timeout; the `always()` and `failure()` conditions; the matrix; caches and artifact
+  directories inside the repository; and the pull requests, pushes, paths and
+  schedule that start the workflow.
+- **What does not:** actions other than checkout, cache and upload-artifact, steps that
+  need a secret or an unsupported expression, service containers, and tool versions.
+  The command lists each one and why. Read that list before you save the job.
+- **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
+  Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
+  template.
+- Each job of a workflow becomes its own saved job. Import them one by one.
+
+Keep the workflow on GitHub until the new Check gives the same results.
+
 ## Run on a schedule
 
 A nightly run finds what no commit shows, such as a dependency that changed. Use
