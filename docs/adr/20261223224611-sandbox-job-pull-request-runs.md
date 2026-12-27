@@ -147,7 +147,8 @@ The Check is named `Gregale / <definition>`, so it can be a required check.
   infrastructure retry runs first, under the pipeline rule for commands that
   never started.
 - The summary has the job ID, revision, each step's name, state, exit code and
-  duration, JUnit totals, and the command that shows the logs. It has **no log
+  duration, JUnit totals, the command that shows the logs, and a link to the job's
+  dashboard page, which only the owning account can read. It has **no log
   text and no output values**, because Checks on a public repository are
   public.
 - apid owns the run record. githubd is the only writer to GitHub, and keeps

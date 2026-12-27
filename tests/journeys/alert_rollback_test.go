@@ -19,7 +19,12 @@ func TestAlertRollback(t *testing.T) {
 	s := newStory(t)
 
 	if !s.step("release_v2", func(t *testing.T) {
-		tg.deployVersion(t, slug, "v2", "--rollout", "immediate")
+		// The post-release watch rolls a 5xx release back on its own within
+		// about two minutes, before this rule can fire. Without it, only the
+		// alert can bring v1 back. --rollout cannot be combined with
+		// --rollback-on-5xx, so the app's policy makes v2 take all traffic.
+		tg.ok(t, time.Minute, "app", slug, "--release-policy", "immediate")
+		tg.deployVersion(t, slug, "v2", "--rollback-on-5xx=false")
 		expectVersion(t, base, "v2", 2*time.Minute)
 	}) {
 		return
@@ -45,6 +50,8 @@ func TestAlertRollback(t *testing.T) {
 	var ruleID string
 	if !s.step("add_rule", func(t *testing.T) {
 		time.Sleep(3 * time.Minute)
+		// Still on v2 here, or something other than the rule rolled it back.
+		expectVersion(t, base, "v2", 10*time.Second)
 		res := tg.execStdin(t, randomHex(t, 16)+"\n", time.Minute, "alerts", "add", "--app", slug, "--name", tg.slug("rollback"),
 			"--metric", "error_rate_pct", "--comparison", "gt", "--threshold", "20", "--window-spec", "5m",
 			"--action", "rollback", "--post-deploy-rollback-window", "30m",
