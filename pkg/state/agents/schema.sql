@@ -2623,7 +2623,8 @@ CREATE TABLE agent_run_ai_spend (
  spent_millicents bigint NOT NULL DEFAULT 0,
  calls bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now(),
- refused_at timestamptz
+ refused_at timestamptz,
+ mission_refusal text
 );
 CREATE TABLE agent_run_timelines (
  run_id uuid PRIMARY KEY,
