@@ -3903,3 +3903,46 @@ func MCPAppGatewayDecides(ctx context.Context, client *Client, slug string, auth
 	}
 	return mcpAppGatewayDecides(ctx, client, slug, []mcpReleaseRole{role})
 }
+
+// Sandbox handoff (ADR-20261227143703).
+type SandboxHandoffRecord = sandboxHandoffRecord
+
+var (
+	ClaudeProjectKey       = claudeProjectKey
+	FindClaudeConversation = findClaudeConversation
+	LoadSandboxHandoff     = loadSandboxHandoff
+	CmdSandboxHandoff      = cmdSandboxHandoff
+)
+
+// SetSandboxHandoffPartBytesForTest makes uploads parts of n bytes.
+func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
+	old := sandboxHandoffPartBytes
+	sandboxHandoffPartBytes = n
+	t.Cleanup(func() { sandboxHandoffPartBytes = old })
+}
+
+// StartSandboxHandoffTerminal answers the started terminal's handle.
+func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80})
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// EnsureSandboxHandoffConversation is what attach does before it starts
+// Claude Code again; agree answers its question.
+func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffRecord, agree bool) int {
+	return ensureSandboxHandoffConversation(context.Background(), client, record, func() int {
+		if agree {
+			return 0
+		}
+		return 1
+	})
+}
+
+// RunningSandboxHandoffTerminal answers whether attach would reconnect.
+func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record)
+	return terminal != nil, err
+}

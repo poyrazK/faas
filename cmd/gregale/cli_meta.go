@@ -7030,6 +7030,33 @@ var cliCommands = []cliCommand{
 		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
 	},
 	{
+		// ADR-20261227143703 slice 1.
+		Name:        "sandbox-handoff",
+		DocSlug:     "sandbox-handoff",
+		Short:       "Go on with a local Claude Code task in a sandbox",
+		Positionals: []string{"[local-directory]"},
+		Flags: []cliFlag{
+			{Name: "conversation", Short: "the Claude Code conversation to send (default: the directory's newest)", Value: "ID"},
+			{Name: "send-conversation", Short: "send the conversation without asking", Bool: true},
+			{Name: "to", Short: "directory inside the sandbox workspace to work in (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+			{Name: "ram-mb", Short: "the session's memory in MB, within the plan", Value: "N"},
+			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "no-open", Short: "send the task and print how to open it", Bool: true},
+		},
+		Subcommands: []cliSub{
+			{Name: "attach", Short: "Reconnect to a task this computer handed off", Positionals: []string{"<id>"},
+				Notes:    []string{"Resumes a paused sandbox. If Claude Code has ended there, it starts again with the same conversation."},
+				Examples: []string{"gregale sandbox handoff attach 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+		},
+		HelpNotes: []string{
+			"Starts a sandbox with internet access, sends the directory's files and Git history and the conversation, and resumes Claude Code there. You sign in to Claude in the sandbox; your local login is not sent.",
+			"A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. The command asks before it sends one.",
+			"Keep the terminal connected while Claude works: the sandbox stops when nobody is connected. Attach again to go on.",
+			"To bring changed files back, run gregale sandbox session sync <id>. The conversation and the sandbox's commits do not come back yet.",
+		},
+		Examples: []string{"gregale sandbox handoff", "gregale sandbox handoff ./my-app --no-open"},
+	},
+	{
 		// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 		Name:    "sandbox-sdk",
 		DocSlug: "sandbox-sdk",
@@ -8142,6 +8169,10 @@ var cliCommands = []cliCommand{
 		{Name: "lifecycle-alerts", Short: "Read, save or preview new-issue/regression alert filters", Subcommands: issueModeSubs(issueLifecycleAlertFlags, "get", "Read the alert filters", "save", "Save the alert filters", "preview", "Preview the alerts a draft would send"), Flags: issueLifecycleAlertFlags},
 		{Name: "explain", Short: "Ask an agent run to explain an issue from its evidence and source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue explain ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "no-source", Bool: true, Short: "use the issue's evidence only, without the repository"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the answer"})},
 		{Name: "explanations", Short: "Show an issue's explanations", Positionals: []string{"<issue-id>"}, Flags: issueAppFlags},
+		{Name: "fix", Short: "Ask an agent run to draft a fix from an explanation that read the source", Positionals: []string{"<issue-id>"}, Examples: []string{"gregale debug issue fix start ISSUE_ID --app my-api --wait"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "explanation", Short: "explanation UUID; the newest usable one by default", Value: "UUID"}, cliFlag{Name: "integration", Short: "AI integration UUID; needed when the account has several", Value: "UUID"}, cliFlag{Name: "wait", Bool: true, Short: "wait for the change"})},
+		{Name: "fixes", Short: "Show an issue's fixes", Positionals: []string{"<issue-id>"}, Flags: issueAppFlags},
+		{Name: "fix-show", Short: "Show a fix with its diff", Positionals: []string{"<issue-id>", "<fix-id>"}, Flags: issueAppFlags},
+		{Name: "fix-open-pr", Short: "Show a fix's diff and open it as a draft pull request", Positionals: []string{"<issue-id>", "<fix-id>"}, Examples: []string{"gregale debug issue fix open-pr ISSUE_ID FIX_ID --app my-api"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "changes-sha256", Short: "digest of the changes you reviewed", Value: "SHA256"}, cliFlag{Name: "yes", Bool: true, Short: "do not ask; needs --changes-sha256"})},
 		{Name: "ownership-rules", Short: "Read or replace automatic assignment rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON policy file to replace rules; use - for stdin", Value: "PATH"})}, {Name: "tokens", Short: "List ingest credentials", Flags: issueAppFlags}, {Name: "delete", Short: "Delete an issue and its retained events", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "yes", Bool: true, Short: "confirm the delete", Req: true})}, {Name: "frequency-alerts", Short: "Read or replace event-rate alert rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON {\"rules\": [...]} to replace the rules; use - for stdin", Value: "PATH"})}, {Name: "create-token", Short: "Create a deployment-bound ingest credential for outside reporters", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "deployment", Short: "deployment UUID or vN the credential is bound to", Req: true, Value: "UUID|vN"}, cliFlag{Name: "name", Short: "token name (default issues)", Value: "NAME"}, cliFlag{Name: "expires-in", Short: "token lifetime, at most 90 days (default 24h)", Value: "D"}, cliFlag{Name: "environment", Short: "project release environment (alias --env; default application)", Value: "ENV"})}, {Name: "revoke-token", Short: "Revoke an ingest credential", Positionals: []string{"<token-id>"}, Flags: issueAppFlags},
 	}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "application slug"}, {Name: "deployment", Value: "UUID", Short: "fixed or token-bound deployment"}, {Name: "state", Value: "STATE", Short: "filter issue state"}, {Name: "environment", Value: "ENV", Short: "environment filter"}, {Name: "cursor", Value: "CURSOR", Short: "issue-list or occurrence cursor"}, {Name: "release-cursor", Value: "CURSOR", Short: "release history cursor"}, {Name: "activity-cursor", Value: "CURSOR", Short: "activity history cursor"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER", Short: "list filter me, unassigned, or account UUID; assignment owner UUID"}, {Name: "sort", Value: "ORDER", Short: "list order: recent or impact by verified customers in 24h"}, {Name: "tag", Value: "KEY=VALUE", Short: "allowed operational tag filter over retained occurrences in 24h"}, {Name: "min-customers", Value: "N", Short: "issue list threshold, or impact-alert policy threshold (0 disables)"}, {Name: "since", Value: "RFC3339", Short: "impact window start"}, {Name: "until", Value: "RFC3339", Short: "ignore until"}, {Name: "name", Value: "NAME", Short: "credential name"}, {Name: "expires-in", Value: "D", Short: "credential lifetime"}, {Name: "rules-file", Value: "PATH", Short: "ownership-rules JSON policy file to replace rules; use - for stdin"}}},
 

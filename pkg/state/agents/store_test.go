@@ -294,7 +294,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
 		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
 		// ADR-20261225075804: apps that connect to sessions.
-		"20261227193527100_sandbox_private_callers.sql", "20261227193527200_sandbox_protected_save_tenants.sql",
+		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -346,7 +346,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
-	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
 	"20261227122333100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {

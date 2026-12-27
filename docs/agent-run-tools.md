@@ -445,6 +445,46 @@ which your callers can influence, so check it before you act on it.
 
 The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 
+### Draft a fix
+
+When an explanation has read your source, another agent run can draft a fix
+from it. You see the diff first, and nothing reaches GitHub until you ask for
+the pull request.
+
+```sh
+gregale debug issue fix start ISSUE_ID --app my-api --wait
+gregale debug issue fix list ISSUE_ID --app my-api
+gregale debug issue fix get ISSUE_ID FIX_ID --app my-api
+gregale debug issue fix open-pr ISSUE_ID FIX_ID --app my-api
+```
+
+The run edits a copy of the commit that failed. Gregale compares the files and
+shows you the diff. **No tests are run**, and an AI model wrote the change, so
+review it as you would any pull request.
+
+`open-pr` shows the diff again and asks before it pushes a new branch. Your CI
+then runs on that branch. The pull request is always a draft, to your
+production branch, and Gregale never merges it. In a script, pass `--yes` with
+`--changes-sha256`, the digest `get` shows.
+
+- Your provider bills the model calls, at most $1.00 for each fix.
+- One fix runs for an issue at a time. An account can start 5 a day on Hobby,
+  25 on Pro and 100 on Scale.
+- The Gregale GitHub App needs write access to contents and pull requests. A
+  fix cannot change GitHub Actions workflows.
+- The commit that failed must be in your production branch. A fix for a failure
+  in another branch shows its diff, but Gregale does not open it: the pull
+  request would also bring that branch's other commits.
+- A file that `.gitattributes` leaves out of source archives, or rewrites in
+  them, shows `source_differs` instead of a diff. A fix that changes one cannot
+  be opened.
+- GitHub has no draft pull requests in private repositories on its free plan.
+  The changes are then left on the branch, and the error names it.
+- Deleting the issue erases its fixes. A pull request stays on GitHub.
+
+The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/fixes`, `GET
+.../fixes/{id}` and `POST .../fixes/{id}/pull-request`.
+
 ## Limits
 
 | Limit | Free | Hobby | Pro | Scale |
