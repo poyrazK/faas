@@ -31,7 +31,7 @@ func ReadDefinition(dir string) (Definition, error) {
 		return Definition{}, err
 	}
 	defer func() { _ = settings.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(settings, api.AgentDefinitionMaxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(settings, int64(api.AgentDefinitionMaxBytes)+1))
 	switch {
 	case err != nil:
 		return Definition{}, fmt.Errorf("agentcode: read settings: %w", err)
