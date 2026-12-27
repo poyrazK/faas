@@ -16413,6 +16413,8 @@ type OutboundAdmissionLease struct {
 	AiTags                   []string
 	AiTraceID                pgtype.Text
 	AiPlatformTenantID       pgtype.UUID
+	// ADR-20261223121730 amendment 2: the caller, model, estimated usage and canary call of a billable AI call. outboundd settles an expired lease that has it at its reservation.
+	AiCall []byte
 }
 
 type OutboundAdmissionState struct {
