@@ -24668,7 +24668,7 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
   coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
-  coalesce(src.requires_app_read, false)::boolean AS requires_app_read,
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read, coalesce(src.tenant_id::text, '')::text AS tenant_id,
   (k.state='ready' OR (k.state='saving' AND k.volume_gb IS NULL AND c.id IS NOT NULL AND c.volume_backup_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes v WHERE v.checkpoint_id=k.id)))::boolean AS startable
  FROM sandbox_checkpoints k
@@ -24712,6 +24712,7 @@ type ListSandboxCheckpointsRow struct {
 	CaptureBytes    int64
 	VolumeBytes     int64
 	RequiresAppRead bool
+	TenantID        string
 	Startable       bool
 }
 
@@ -24758,6 +24759,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.RequiresAppRead,
+			&i.TenantID,
 			&i.Startable,
 		); err != nil {
 			return nil, err

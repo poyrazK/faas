@@ -192,3 +192,30 @@ func TestWarnSandboxExpiringIsFencedAndOncePerEnd(t *testing.T) {
 		t.Fatalf("expiring_at = %v with %d events, want %v once", at, n, end)
 	}
 }
+
+// adr: 20261224200000 amendment 2 — a checkpoint reports its source's tenant,
+// which is the tenant of the sessions started from it.
+func TestSandboxCheckpointTenant(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	src, checkpoint := startSource(t, pool, s)
+	if k, err := s.SandboxCheckpoint(ctx, account, checkpoint); err != nil || k.TenantID != "" {
+		t.Fatalf("checkpoint = %+v, %v, want no tenant", k, err)
+	}
+	const tenant = "00000000-0000-4000-8000-00000000d00d"
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, tenant, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_sessions SET tenant_id=$2 WHERE id=$1", src.ID, tenant); err != nil {
+		t.Fatal(err)
+	}
+	k, err := s.SandboxCheckpoint(ctx, account, checkpoint)
+	if err != nil || k.TenantID != tenant {
+		t.Fatalf("checkpoint = %+v, %v, want its source's tenant", k, err)
+	}
+	got, err := s.StartSandboxCheckpoint(ctx, agents.SandboxCheckpointStart{AccountID: account, Ref: checkpoint, Count: 1,
+		Kind: agents.SandboxEphemeral, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil || len(got) != 1 || got[0].TenantID != k.TenantID {
+		t.Fatalf("started = %+v, %v", got, err)
+	}
+}

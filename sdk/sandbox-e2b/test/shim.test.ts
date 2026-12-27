@@ -26,12 +26,16 @@ type Exec = {
 };
 
 const FORK = 'f0f0f0f0-0000-4000-8000-000000000001';
+const FORK2 = 'f0f0f0f0-0000-4000-8000-000000000002';
 
 class FakeGregale {
   state = 'queued';
   kind = 'ephemeral';
   controls: string[] = [];
   forkReq?: Record<string, unknown>;
+  /** The second fork of a request fails to start. */
+  failFork = false;
+  forksDeleted: string[] = [];
   checkpointReq?: Record<string, unknown>;
   checkpointPolls = 0;
   /** ADR-20261209094558 amendment 1: resume bodies, and agentd's refusal. */
@@ -84,6 +88,11 @@ class FakeGregale {
         this.checkpointPolls++;
         return json(200, { id: 'kp-1', name: 'warm', state: this.checkpointPolls >= 2 ? 'ready' : 'saving' });
       }
+      if (method === 'GET' && path === `/v1/sandboxes/${FORK2}`) return json(200, { ...this.view(), id: FORK2, state: this.failFork ? 'failed' : 'ready' });
+      if (method === 'DELETE' && (path === `/v1/sandboxes/${FORK}` || path === `/v1/sandboxes/${FORK2}`)) {
+        this.forksDeleted.push(path.slice('/v1/sandboxes/'.length));
+        return json(200, { ...this.view(), state: 'closed' });
+      }
       if (method === 'GET' && path === `/v1/sandboxes/${FORK}`) return json(200, { ...this.view(), id: FORK, state: 'ready', kind: 'ephemeral', forked_from: ID });
       if (method === 'POST' && /^\/(pause|resume|fork)$/.test(path.slice(base.length))) {
         const op = path.slice(base.length);
@@ -103,7 +112,7 @@ class FakeGregale {
         }
         else if (op === '/fork') {
           this.forkReq = JSON.parse(text);
-          return json(201, { forks: [{ ...this.view(), id: FORK, state: 'queued', kind: 'ephemeral', forked_from: ID }] });
+          return json(201, { forks: [FORK, FORK2].slice(0, Number(this.forkReq?.count)).map((id) => ({ ...this.view(), id, state: 'queued', kind: 'ephemeral', forked_from: ID })) });
         }
         return json(202, this.view());
       }
@@ -748,6 +757,10 @@ test('a persistent session pauses, resumes on connect and forks', async () => {
   const forks = await back.fork(1, { name: 'idea', metadata: { run: 'a' } });
   assert.deepEqual(fake.forkReq, { count: 1, name: 'idea', labels: { run: 'a' } });
   assert.deepEqual(forks.map((f) => f.sandboxId), [FORK]);
+  // One that fails to start closes them all: their names are free for a retry.
+  fake.failFork = true;
+  await assert.rejects(back.fork(2, { name: 'idea' }), /failed/);
+  assert.deepEqual(fake.forksDeleted.sort(), [FORK, FORK2]);
 });
 
 // adr: 20261218140941 amendment 20 — the target's data plane makes the

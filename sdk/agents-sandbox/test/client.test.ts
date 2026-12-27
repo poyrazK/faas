@@ -50,6 +50,10 @@ class FakeGregale {
   }
   /** A get_or_create that finds an open session. */
   reused = false;
+  labels: Record<string, string> = {};
+  /** Runs before each read of the session, as a second client acting meanwhile. */
+  onRead?: () => void;
+  refuseHydrate = false;
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -233,7 +237,9 @@ class FakeGregale {
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints/warm') return json(200, this.checkpointView('ready'));
     if (control && method === 'GET' && path === base) {
+      this.onRead?.();
       this.reads++;
       if (this.state === 'queued') this.state = 'starting';
       else if (this.state === 'starting' || this.state === 'resuming') this.state = 'ready';
@@ -380,6 +386,7 @@ class FakeGregale {
         });
       }
       case 'POST /workspace:hydrate':
+        if (this.refuseHydrate) return json(507, { code: 'sandbox_disk_full', status: 507 });
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
     }
@@ -419,7 +426,7 @@ class FakeGregale {
       ram_mb: 1024,
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
-      labels: {},
+      labels: this.labels,
       ...(this.outcome ? { outcome: this.outcome } : {}),
       // As apid: every live session's read mints a token; a paused one's
       // names no VM, and a call with it resumes the session.
@@ -517,6 +524,8 @@ test('getOrCreate', async () => {
   assert.equal(made.fake.created?.get_or_create, true);
   assert.equal(made.fake.hydrated.length, 1);
   assert.equal(first.state.workspaceReady, true);
+  const setup1 = (made.fake.created?.labels as Record<string, string>)['gregale-workspace']!;
+  assert.equal(new TextDecoder().decode(made.fake.files.get('.gregale-workspace')), setup1);
 
   const found = setup();
   found.fake.reused = true;
@@ -527,17 +536,57 @@ test('getOrCreate', async () => {
   assert.equal(again.state.workspaceReady, true);
   assert.deepEqual(again.state.environment, { MODE: 'ci' });
 
-  for (const reused of [true, false]) {
+  // A failed start deletes only a session no other call can be using: one
+  // this call started and has not finished filling.
+  for (const [reused, args, deleted] of [[true, { manifest }, 0], [false, undefined, 0], [false, { manifest }, 1]] as const) {
     const broken = setup();
     broken.fake.reused = reused;
     broken.fake.state = 'failed';
-    await assert.rejects(broken.client.getOrCreate('triage'));
-    assert.equal(broken.fake.deleted, reused ? 0 : 1);
+    await assert.rejects(broken.client.getOrCreate('triage', args));
+    assert.equal(broken.fake.deleted, deleted);
   }
+  const unfilled = setup();
+  unfilled.fake.refuseHydrate = true;
+  await assert.rejects(unfilled.client.getOrCreate('triage', { manifest }));
+  assert.equal(unfilled.fake.deleted, 1);
+  assert.equal(unfilled.fake.files.has('.gregale-workspace'), false);
+  const labelled = setup();
+  await labelled.client.getOrCreate('triage', { manifest, options: { checkpoint: 'warm' } });
+  assert.equal((labelled.fake.created?.labels as Record<string, string>).team, 'a', "the checkpoint's labels are kept");
   const warm = setup();
   await warm.client.getOrCreate('triage', { options: { checkpoint: 'warm' } });
   assert.deepEqual(warm.fake.created, { checkpoint: 'warm', name: 'triage', get_or_create: true });
   await assert.rejects(made.client.getOrCreate(''), /needs a name/);
+});
+
+// adr: 20261224200000 amendment 2 — a second getOrCreate waits for the first
+// to fill the workspace, and never returns a half-filled one.
+test('getOrCreate waits for the workspace another call fills', async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const { fake, client } = setup();
+  fake.reused = true;
+  fake.labels = { 'gregale-workspace': 'aa' };
+  // A checkpoint's or snapshot's own file is another setup's.
+  fake.files.set('.gregale-workspace', text('old'));
+  fake.onRead = () => {
+    if (fake.reads === 5) fake.files.set('.gregale-workspace', text('aa'));
+  };
+  await client.getOrCreate('triage');
+  assert.ok(fake.reads >= 5, `returned after ${fake.reads} reads`);
+
+  const gone = setup();
+  gone.fake.reused = true;
+  gone.fake.labels = { 'gregale-workspace': 'aa' };
+  gone.fake.onRead = () => {
+    if (gone.fake.reads === 4) gone.fake.state = 'closed';
+  };
+  await assert.rejects(gone.client.getOrCreate('triage'), /is closed/);
+
+  const stuck = setup();
+  stuck.fake.reused = true;
+  stuck.fake.labels = { 'gregale-workspace': 'aa' };
+  await assert.rejects(stuck.client.getOrCreate('triage', { options: { readyTimeoutMs: 600 } }), /still being filled/);
+  assert.equal(stuck.fake.deleted, 0);
 });
 
 test('unsupported manifests fail before a session is created', async () => {

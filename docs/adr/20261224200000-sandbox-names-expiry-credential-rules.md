@@ -86,9 +86,10 @@ The first version named only a plain create, so a client that forked or started 
 
 - **One field.** `POST /v1/sandboxes/{id}/fork`, `/v1/sandbox-checkpoints/{id}/start` and `/v1/sandboxes:batch_create` take `name`. One session gets the name itself; several get `name-1`, `name-2` and so on. The numbered names must be valid names too. A list of names was the alternative: more to type, and the count could disagree with it.
 - **All or none.** The names are checked before the plan's caps, under the account's lock. If an open session has one of them, the request is `409 sandbox_name_taken` naming it, and no session starts.
-- **`get_or_create`** finds one session, so it stays on `POST /v1/sandboxes`, now with `checkpoint` too. A fork copies a moment of its source; answering with an older fork would hide that, so forks have none.
+- **`get_or_create`** finds one session, so it stays on `POST /v1/sandboxes`, now with `checkpoint` too. The session has the tenant of the checkpoint's source, so that tenant, not the request's, decides whether an open session is the one asked for. A fork copies a moment of its source; answering with an older fork would hide that, so forks have none.
 - A fork does not take its source's name.
-- The OpenAI Agents SDK client gets `getOrCreate(name, args)`. An open session keeps its files: the manifest is written into a new one only.
+- The OpenAI Agents SDK client gets `getOrCreate(name, args)`. An open session keeps its files: the manifest is written into a new one only. The client fills the workspace after the create, so a second caller could get it half filled. A create with something to fill sets a label with a random value and writes that value to a file in the workspace when done; a caller that finds the label waits for the file. Its own value per create keeps a checkpoint's or snapshot's copy of the file from counting. The creator deletes the session when filling fails, since the others are still waiting, and leaves it when there was nothing to fill, since they may be working in it.
+- An SDK `fork` in which one session fails to start closes all of that call's forks, as a batch does: the caller never gets their ids, and they would hold their names.
 - No migration and no switch: an older apid refuses the request with 400, since it knows no such field or option there.
 
 ## Consequences

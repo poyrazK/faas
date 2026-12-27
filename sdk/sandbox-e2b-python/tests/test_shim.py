@@ -79,6 +79,8 @@ class FakeGregale:
         self.refuse_resume = False
         self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
+        self.fork_state = "ready"
+        self.forks_deleted = 0
         self.checkpoint_req: Optional[Dict[str, Any]] = None
         self.checkpoint_polls = 0
         self.created: Optional[Dict[str, Any]] = None
@@ -144,7 +146,10 @@ class FakeGregale:
                 return js(200, {"id": "kp-1", "name": "warm", "state": "ready" if self.checkpoint_polls >= 2 else "saving"})
             if method == "GET" and path == f"/v1/sandboxes/{FORK}":
                 self.state = "ready" if self.state == "queued" else self.state
-                return js(200, {**self.view(), "id": FORK, "state": "ready", "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+                return js(200, {**self.view(), "id": FORK, "state": self.fork_state, "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
+            if method == "DELETE" and path == f"/v1/sandboxes/{FORK}":
+                self.forks_deleted += 1
+                return js(200, {**self.view(), "state": "closed"})
             if method == "POST" and path in (f"{base}/pause", f"{base}/resume", f"{base}/fork"):
                 op = path[len(base):]
                 self.controls.append(op)
@@ -869,6 +874,11 @@ class ShimTest(unittest.TestCase):
         forks = back.fork(1, name="idea", metadata={"run": "a"})
         self.assertEqual(self.fake.fork_req, {"count": 1, "name": "idea", "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+        # One that fails to start is closed: its name is free for a retry.
+        self.fake.fork_state = "failed"
+        with self.assertRaises(SandboxException):
+            back.fork(1, name="idea")
+        self.assertEqual(self.fake.forks_deleted, 1)
 
     # adr: 20261218140941 amendment 20 — the target's data plane makes the
     # transfer; the source is named with its own token.

@@ -65,6 +65,9 @@ type SandboxCheckpoint struct {
 	// RequiresAppRead: the source is linked to an app, so its sessions
 	// need app read access, as the source's own calls do.
 	RequiresAppRead bool
+	// TenantID is the source's platform tenant, which its sessions get; ''
+	// for none.
+	TenantID string
 	// StoredBytes is the capture's memory and vmstate plus its volume
 	// backup's data chunks, metered as sandbox storage.
 	StoredBytes int64
@@ -206,7 +209,7 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, toolVersionID
 		k := SandboxCheckpoint{ID: r.ID, AccountID: r.AccountID, Name: r.Name, State: r.State, OutcomeCode: r.OutcomeCode,
 			OutcomeMessage: r.OutcomeMessage, SourceID: r.SourceSessionID, CaptureID: r.CaptureID, Kind: r.Kind, Preset: r.Preset,
 			RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, VolumeGB: int(r.VolumeGb), Browser: r.Browser,
-			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, Startable: r.Startable,
+			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, TenantID: r.TenantID, Startable: r.Startable,
 			CreatedAt: r.CreatedAt.Time.UTC(), ReadyAt: optTime(r.ReadyAt)}
 		if err := json.Unmarshal(r.Labels, &k.Labels); err != nil {
 			return nil, fmt.Errorf("decode checkpoint labels: %w", err)

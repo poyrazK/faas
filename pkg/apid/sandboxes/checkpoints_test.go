@@ -49,7 +49,7 @@ func (c *checkpointStore) StartSandboxCheckpoint(_ context.Context, a agentstore
 	out := make([]agentstore.Sandbox, a.Count)
 	for i := range out {
 		out[i] = agentstore.Sandbox{ID: "00000000-0000-4000-8000-00000000000" + string(rune('a'+i)), AccountID: account,
-			Kind: a.Kind, State: agentstore.SandboxQueued, CheckpointID: c.k.ID, Name: api.SandboxNumberedName(a.Name, i, a.Count)}
+			Kind: a.Kind, State: agentstore.SandboxQueued, CheckpointID: c.k.ID, TenantID: c.k.TenantID, Name: api.SandboxNumberedName(a.Name, i, a.Count)}
 		c.sessions = append(c.sessions, out[i])
 	}
 	return out, nil

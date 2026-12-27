@@ -179,14 +179,6 @@ func (h *Handler) StartCheckpoint(w http.ResponseWriter, r *http.Request, acct s
 // createFromCheckpoint is POST /v1/sandboxes {checkpoint}: one session from
 // the checkpoint. The request names no shape of its own.
 func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, acct state.Account, body createBody) {
-	if !h.capabilityOn(acct, checkpointsCapability) {
-		api.WriteProblem(w, api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet"))
-		return
-	}
-	store, ok := h.checkpoints(w)
-	if !ok {
-		return
-	}
 	in := body.CreateSandboxRequest
 	// Every other field is refused, not dropped: the session is the
 	// checkpoint's.
@@ -197,11 +189,22 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, name, get_or_create, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}
+	if !h.capabilityOn(acct, checkpointsCapability) {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet"))
+		return
+	}
+	store, ok := h.checkpoints(w)
+	if !ok {
+		return
+	}
+	if in.GetOrCreate && h.answerNamedFrom(w, r, acct, store, body) {
+		return
+	}
 	sessions, prob := h.startCheckpoint(r, acct, store, in.Checkpoint,
 		api.StartSandboxCheckpointRequest{Name: in.Name, Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
 	if prob != nil && prob.Code == api.CodeSandboxNameTaken {
 		// Another create took the name after the lookup.
-		if in.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		if in.GetOrCreate && h.answerNamedFrom(w, r, acct, store, body) {
 			return
 		}
 		prob = api.ErrSandboxNameTaken(in.Name)
@@ -212,6 +215,18 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	}
 	h.audit(r.Context(), "sandbox.created", sessions[0])
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sessions[0], true))
+}
+
+// answerNamedFrom is answerNamed for a get_or_create from a checkpoint, whose
+// session has the tenant of the checkpoint's source. A deleted checkpoint has
+// none: a session without a tenant is still found by its name.
+func (h *Handler) answerNamedFrom(w http.ResponseWriter, r *http.Request, acct state.Account, store CheckpointStore, body createBody) bool {
+	k, err := store.SandboxCheckpoint(r.Context(), acct.ID, body.Checkpoint)
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		api.WriteProblem(w, h.checkpointProblem(acct, "sandbox.checkpoint.read", body.Checkpoint, err))
+		return true
+	}
+	return h.answerNamed(w, r, acct, body, k.TenantID)
 }
 
 // CheckpointStartable says whether the caller may start sessions from the

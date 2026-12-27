@@ -188,7 +188,7 @@ The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/s
 - **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
 - A name is 1-63 lowercase letters, digits and inner hyphens.
 
-`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only.
+`client.getOrCreate('triage', { manifest })` in `@gregale/agents-sandbox` does the same for the OpenAI Agents SDK. It writes the manifest's files into a new session only. A second call that finds a session still being filled waits until the files are in it, and throws if they are not within `readyTimeoutMs`; delete the sandbox if the call that started it stopped partway. To know when they are, a new session with files gets the label `gregale-workspace` and the file `/workspace/.gregale-workspace`.
 
 Forks, batches and starts from a checkpoint take a `name` too. One session gets the name itself; several get `name-1`, `name-2` and so on:
 
@@ -198,7 +198,7 @@ gregale sandbox session create --count 5 --name eval                # eval-1 to 
 gregale sandbox checkpoint start warm-env --name reviewer           # reviewer
 ```
 
-If an open session has one of the names, the answer is 409 `sandbox_name_taken`, which says which, and nothing starts. `get_or_create` finds one session, so a fork, a batch and `checkpoint start` do not take it. To get a named session from a checkpoint or make it, use `gregale sandbox session create --checkpoint warm-env --name reviewer --get-or-create`.
+If an open session has one of the names, the answer is 409 `sandbox_name_taken`, which says which, and nothing starts. If a fork made with an SDK's `fork` then fails to start, the SDK closes all the forks of that call, so you can retry under the same name. `get_or_create` finds one session, so a fork, a batch and `checkpoint start` do not take it. To get a named session from a checkpoint or make it, use `gregale sandbox session create --checkpoint warm-env --name reviewer --get-or-create`.
 
 ## Keep a session longer
 

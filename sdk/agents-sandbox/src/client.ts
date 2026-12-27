@@ -3,6 +3,7 @@
 // stays in the developer's process; commands and files run in a microVM on
 // Gregale.
 
+import { randomBytes } from 'node:crypto';
 import { BrowserRuns } from './browser-runs.js';
 import { DesktopOneCallRuns } from './desktop-one-call-runs.js';
 import {
@@ -376,6 +377,12 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
    * open one is returned as it is, resumed first when it is paused, and the
    * manifest's files are not written into it. The manifest's environment
    * applies to the commands this client runs in either.
+   *
+   * A session another getOrCreate is still filling is returned once its
+   * manifest's files and storageState are in it. If they are not within
+   * readyTimeoutMs, or that call failed, this one throws: it never returns a
+   * half-filled workspace. A new session with files or storageState to load
+   * gets the label gregale-workspace and the file .gregale-workspace for that.
    */
   async getOrCreate(
     name: string,
@@ -384,8 +391,14 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   ): Promise<GregaleSandboxSession> {
     if (!name) throw new SandboxConfigurationError('getOrCreate needs a name', { name });
     const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    // What a second caller must wait for: the label says there is something,
+    // and the file, holding the label's value, that it is done. The value is
+    // this call's own, as a fork, checkpoint or snapshot keeps the file.
+    const fills = Object.keys(normalized.manifest.validatedEntries()).length > 0 || options.storageState !== undefined;
+    const setup = fills ? randomBytes(8).toString('hex') : undefined;
+    const labels = setup ? { ...(await this.#labelsFor(options)), [SETUP_LABEL]: setup } : options.labels;
     const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', {
-      json: { ...createBody({ ...options, name }), get_or_create: true },
+      json: { ...createBody({ ...options, name, labels }), get_or_create: true },
     });
     const session = this.#session(
       { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: view.reused === true },
@@ -395,15 +408,27 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       // Someone else's work may be in it: a failure here never deletes it.
       await session.resumeIfPaused({ acceptOlderVolumeVersions: options.acceptOlderVolumeVersions === true });
       await session.waitReady();
+      const filling = view.labels?.[SETUP_LABEL];
+      if (filling) await waitForSetup(session, filling, options.readyTimeoutMs ?? 120_000);
       return session;
     }
     try {
       await startSession(session, normalized.manifest, options);
+      if (setup) await session.writeFile(SETUP_FILE, setup);
     } catch (err) {
-      await session.delete().catch(() => undefined);
+      // With nothing to fill, another getOrCreate may already work in it.
+      // Otherwise the others are still waiting, and a half-filled session
+      // under the name would only make them wait in vain.
+      if (setup) await session.delete().catch(() => undefined);
       throw err;
     }
     return session;
+  }
+
+  /** The labels a new session would get: a checkpoint's own when none are given. */
+  async #labelsFor(options: GregaleSandboxClientOptions): Promise<Record<string, string> | undefined> {
+    if (options.labels || !options.checkpoint) return options.labels;
+    return (await this.#api.control<CheckpointView>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(options.checkpoint)}`)).labels;
   }
 
   /**
@@ -790,6 +815,29 @@ function checkpointCreateBody(options: GregaleSandboxClientOptions): Record<stri
 }
 
 /** Waits until a new session runs and builds its workspace from the manifest. */
+/** Marks a getOrCreate session whose workspace its creator fills. */
+const SETUP_LABEL = 'gregale-workspace';
+const SETUP_FILE = '/workspace/.gregale-workspace';
+
+/** Waits until the getOrCreate that started the session has filled its workspace. */
+async function waitForSetup(session: GregaleSandboxSession, setup: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+    if (await session.pathExists(SETUP_FILE)) {
+      if (new TextDecoder().decode(await session.readFile({ path: SETUP_FILE })) === setup) return;
+    }
+    if (Date.now() >= deadline) {
+      throw new SandboxLifecycleError(
+        `Gregale sandbox ${session.sandboxId} is still being filled by the getOrCreate that started it, or that call stopped partway; delete the sandbox to start again`,
+        { sandboxId: session.sandboxId },
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    // Throws once the creator has given up and deleted it.
+    await session.waitReady();
+  }
+}
+
 async function startSession(session: GregaleSandboxSession, manifest: Manifest, options: GregaleSandboxClientOptions): Promise<void> {
   await session.waitReady();
   await session.applyManifest(manifest);

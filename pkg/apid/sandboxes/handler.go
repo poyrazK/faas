@@ -435,11 +435,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, prob)
 		return
 	}
-	if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
-		return
-	}
 	if body.Checkpoint != "" {
 		h.createFromCheckpoint(w, r, acct, body)
+		return
+	}
+	if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -451,7 +451,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
-		if body.GetOrCreate && h.answerNamed(w, r, acct, body) {
+		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
 			return
 		}
 		api.WriteProblem(w, api.ErrSandboxNameTaken(body.Name))

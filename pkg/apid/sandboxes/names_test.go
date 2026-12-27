@@ -165,6 +165,32 @@ func TestCheckpointStartNames(t *testing.T) {
 	}
 }
 
+// A session from a tenant's checkpoint has that tenant: the same request finds
+// it again, and one for no tenant or from another's checkpoint does not.
+func TestCheckpointGetOrCreateOfATenant(t *testing.T) {
+	k := readyCheckpoint()
+	k.TenantID = tenant
+	f, cs := checkpointFixture(t, k)
+	const body = `{"checkpoint":"warm","name":"solo","get_or_create":true}`
+	first, code := f.create(t, pro(), body)
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	if again, code := f.create(t, pro(), body); code != http.StatusOK || again.ID != first.ID || !again.Reused {
+		t.Fatalf("get_or_create = %d %+v", code, again)
+	}
+	if _, code := f.create(t, pro(), `{"checkpoint":"warm","name":"solo","get_or_create":true,"tenant":"`+tenant+`"}`); code != http.StatusBadRequest {
+		t.Fatalf("a tenant with a checkpoint = %d, want 400 whether or not the name is open", code)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","name":"solo","get_or_create":true}`); code != http.StatusConflict {
+		t.Fatalf("a request for no tenant = %d, want 409", code)
+	}
+	cs.k.TenantID = ""
+	if _, code := f.create(t, pro(), body); code != http.StatusConflict {
+		t.Fatalf("another source's checkpoint = %d, want 409", code)
+	}
+}
+
 func TestListByName(t *testing.T) {
 	f := newFixture(t)
 	sb, _ := f.create(t, pro(), `{"preset":"codex","name":"one"}`)

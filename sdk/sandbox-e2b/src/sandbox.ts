@@ -688,7 +688,8 @@ export class Sandbox {
    * Gregale only: starts count new sessions from this one's memory and
    * /workspace as they are now, and waits until they run. A running
    * session is captured without stopping; a paused one forks from its
-   * pause. Within the plan's SandboxForkMax.
+   * pause. Within the plan's SandboxForkMax. If one fork fails to start,
+   * every fork of the call is closed and the error is thrown.
    */
   async fork(count = 1, opts: ForkOpts = {}): Promise<Sandbox[]> {
     const res = await this.#conn.control<{ forks: SandboxView[] }>('POST', '/fork', {
@@ -699,7 +700,13 @@ export class Sandbox {
     const forks = res.forks.map(
       (v) => new (this.constructor as typeof Sandbox)(new Connection({ api, sandboxId: v.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility ?? this.#portVisibility),
     );
-    await Promise.all(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const started = await Promise.allSettled(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      // The caller never gets their ids: left open, they would run on and keep their names.
+      await Promise.all(forks.map((f) => f.kill().catch(() => undefined)));
+      throw failed.reason;
+    }
     return forks;
   }
 

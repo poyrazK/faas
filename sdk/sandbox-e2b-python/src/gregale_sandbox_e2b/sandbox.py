@@ -455,6 +455,7 @@ class Sandbox:
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
         folders: Optional[Dict[str, str]] = None,
+        name: Optional[str] = None,
         ready_timeout: float = 120.0,
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
@@ -476,7 +477,7 @@ class Sandbox:
         if storage_state is not None and not opts.get("browser"):
             raise InvalidArgumentException("storage_state needs browser=True")
         connection = {"api_key": api_key, "api_base": api_base, "request_timeout": request_timeout, "transport": transport}
-        body = {**_create_body(resolve_template(template, connection), **opts), "count": count}
+        body = {**_create_body(resolve_template(template, connection), **opts), "name": name or None, "count": count}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             page = api.control("POST", "/v1/sandboxes:batch_create", json_body=body)
@@ -748,7 +749,8 @@ class Sandbox:
         from its pause. Forks are ephemeral unless kind="persistent"; their
         labels are the source's unless metadata is given. name names the fork
         among the account's open sessions, or several forks name-1, name-2 and
-        so on; if one of the names is taken, no fork starts.
+        so on; if one of the names is taken, no fork starts. If a fork then fails
+        to start, every fork of the call is closed and the error is raised.
         """
         res = self._conn.control("POST", "/fork", json_body={"count": count, "name": name or None, "kind": kind, "labels": metadata})
         forks = [
@@ -758,8 +760,14 @@ class Sandbox:
             )
             for v in res["forks"]
         ]
-        for f in forks:
-            f._conn.wait_ready()
+        try:
+            for f in forks:
+                f._conn.wait_ready()
+        except BaseException:
+            # The caller never gets their ids: left open, they would run on
+            # and keep their names.
+            _kill_quietly(forks)
+            raise
         return forks
 
     def expose_port(self, port: int, visibility: Optional[str] = None, tcp: Optional[bool] = None, allowed_ips: Optional[List[str]] = None) -> str:
