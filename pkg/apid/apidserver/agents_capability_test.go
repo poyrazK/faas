@@ -57,6 +57,9 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodPut, "/v1/sandbox-templates/tools", nil, nil),
 			e.do(t, http.MethodGet, sandbox+"/ports", nil, nil),
 			e.do(t, http.MethodPost, "/v1/sandbox-jobs", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agents/triage/stats", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-telemetry", nil, nil),
+			e.do(t, http.MethodDelete, "/v1/agent-telemetry/honeycomb", nil, nil),
 			e.do(t, http.MethodGet, sandboxJob, nil, nil),
 			e.do(t, http.MethodPut, sandboxSecret, nil, nil),
 		}
@@ -102,7 +105,6 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-tests/00000000-0000-4000-8000-0000000000aa", nil, nil))
 	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agent-runs/00000000-0000-4000-8000-0000000000aa/inputs", nil, nil))
 	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agents/triage/rollout", nil, nil))
-	assertUnregisteredRoute(t, e.do(t, http.MethodGet, "/v1/agents/triage/stats", nil, nil))
 	e.s.SeedPlatformFlag(capabilityFlag(t, "agents-as-code"), platformflags.Definition{Enabled: true, Default: true})
 	if res := dev(); res.Code == http.StatusNotFound {
 		t.Fatalf("released agents as code = %d %s", res.Code, res.Body.String())

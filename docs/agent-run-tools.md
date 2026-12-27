@@ -206,7 +206,7 @@ within about a minute. Keep the tool's API key in a
 ```bash
 gregale secret-group create observability
 printf 'HONEYCOMB_KEY=%s\n' "$HONEYCOMB_KEY" | gregale secret-group set observability --from-stdin
-gregale agent telemetry add honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
+gregale agent telemetry create honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
 gregale agent telemetry list
 ```
 
@@ -223,7 +223,7 @@ to which Gregale adds `/v1/traces`. The secret is sent as a bearer token unless
 `--auth` says `basic` or `header`:
 
 ```bash
-gregale agent telemetry add collector --endpoint https://otel.example.com \
+gregale agent telemetry create collector --endpoint https://otel.example.com \
   --secret observability/OTEL_KEY --auth header --auth-header X-Api-Key
 ```
 

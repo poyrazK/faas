@@ -7363,10 +7363,10 @@ var cliCommands = []cliCommand{
 				Examples: []string{"gregale agent capture pr-triage --run 7f9c2ba4-0000-4000-8000-000000000000 --case flags-missing-tests --expect /verdict=needs_work"}},
 			{Name: "telemetry", Short: "Send finished runs to your own tracing tool", Subcommands: []cliSub{
 				{Name: subList, Short: "List where finished runs are sent as OpenTelemetry traces"},
-				{Name: "add", Short: "Send every finished run to your observability tool", Positionals: []string{"<name>"},
+				{Name: "create", Short: "Send every finished run to your observability tool", Positionals: []string{"<name>"},
 					Notes: []string{
 						"Paid plans only. The credential is a value of one of your secret groups, read again for each delivery, so a rotated value is used at once.",
-						"Prompts, answers and tool results are left out unless you add --content. They exist only for agent versions with record_content, already redacted.",
+						"Prompts, answers and tool results are left out unless you give --content. They exist only for agent versions with record_content, already redacted.",
 						"Langfuse and Braintrust need --project. For Grafana Cloud, the secret is INSTANCE_ID:TOKEN and --region the stack's, such as prod-us-east-0.",
 					},
 					Flags: []cliFlag{
@@ -7380,8 +7380,8 @@ var cliCommands = []cliCommand{
 						{Name: "header", Short: "another header, not secret, as 'Name: value' (repeatable)", Value: "HEADER"},
 						{Name: "content", Short: "also send recorded prompts, answers and tool results", Bool: true},
 					},
-					Examples: []string{"gregale agent telemetry add honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY",
-						"gregale agent telemetry add collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN"}},
+					Examples: []string{"gregale agent telemetry create honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY",
+						"gregale agent telemetry create collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN"}},
 				{Name: "update", Short: "Change, pause or resume a destination", Positionals: []string{"<name>"},
 					Flags: []cliFlag{
 						{Name: "secret", Short: "the new credential, a value of a secret group", Value: "GROUP/KEY"},
@@ -7391,7 +7391,7 @@ var cliCommands = []cliCommand{
 						{Name: "disable", Short: "stop sending and drop the runs that wait", Bool: true},
 					},
 					Examples: []string{"gregale agent telemetry update honeycomb --disable"}},
-				{Name: subRm, Short: "Delete a destination and what waits for it", Positionals: []string{"<name>"}},
+				{Name: "delete", Short: "Delete a destination and what waits for it", Positionals: []string{"<name>"}},
 			}},
 			{Name: "stats", Short: "Compare an agent's versions: success, cost per success, time and tools", Positionals: []string{"<name>"},
 				Notes: []string{

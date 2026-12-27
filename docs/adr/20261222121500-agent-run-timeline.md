@@ -193,7 +193,7 @@ common tools and any public HTTPS endpoint; the credential is an existing
 Gregale secret; steps only, with recorded text as an opt-in.
 
 1. **An account has telemetry destinations.** `/v1/agent-telemetry` and
-   `gregale agent telemetry` add, change and delete them. A preset fills in the
+   `gregale agent telemetry` create, change and delete them. A preset fills in the
    endpoint, region and headers of Braintrust, Grafana Cloud, Honeycomb,
    Langfuse or LangSmith. Any other OTLP/HTTP receiver is added by its URL.
 2. **The credential is a secret group's value**, named as `GROUP/KEY`, because

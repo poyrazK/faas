@@ -25364,7 +25364,7 @@ Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s o
 
 ### agent telemetry
 
-list · add · update · rm
+list · create · update · delete
 
 #### agent telemetry list
 
@@ -25372,11 +25372,11 @@ List where finished runs are sent as OpenTelemetry traces
 
 `gregale agent telemetry list`
 
-#### agent telemetry add
+#### agent telemetry create
 
 Send every finished run to your observability tool
 
-`gregale agent telemetry add [--preset <NAME>] [--region <REGION>] [--project <PROJECT>] [--endpoint <URL>] [--secret <GROUP/KEY>] [--auth <KIND>] [--auth-header <NAME>] [--header <HEADER>] [--content] <name>`
+`gregale agent telemetry create [--preset <NAME>] [--region <REGION>] [--project <PROJECT>] [--endpoint <URL>] [--secret <GROUP/KEY>] [--auth <KIND>] [--auth-header <NAME>] [--header <HEADER>] [--content] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25393,13 +25393,13 @@ Send every finished run to your observability tool
 Examples:
 
 ```sh
-gregale agent telemetry add honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
-gregale agent telemetry add collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN
+gregale agent telemetry create honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
+gregale agent telemetry create collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN
 ```
 
 Paid plans only. The credential is a value of one of your secret groups, read again for each delivery, so a rotated value is used at once.
 
-Prompts, answers and tool results are left out unless you add --content. They exist only for agent versions with record_content, already redacted.
+Prompts, answers and tool results are left out unless you give --content. They exist only for agent versions with record_content, already redacted.
 
 Langfuse and Braintrust need --project. For Grafana Cloud, the secret is INSTANCE_ID:TOKEN and --region the stack&#39;s, such as prod-us-east-0.
 
@@ -25423,11 +25423,11 @@ Examples:
 gregale agent telemetry update honeycomb --disable
 ```
 
-#### agent telemetry rm
+#### agent telemetry delete
 
 Delete a destination and what waits for it
 
-`gregale agent telemetry rm <name>`
+`gregale agent telemetry delete <name>`
 
 ### agent oauth
 

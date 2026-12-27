@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	agentTelemetryUsage       = "usage: gregale agent telemetry <list|add|update|rm> [args]"
-	agentTelemetryAddUsage    = "usage: gregale agent telemetry add <name> (--preset NAME [--region R] [--project P] | --endpoint URL [--auth bearer|basic|header] [--auth-header NAME]) [--secret GROUP/KEY] [--header 'Name: value']... [--content]"
+	agentTelemetryUsage       = "usage: gregale agent telemetry <list|create|update|delete> [args]"
+	agentTelemetryCreateUsage = "usage: gregale agent telemetry create <name> (--preset NAME [--region R] [--project P] | --endpoint URL [--auth bearer|basic|header] [--auth-header NAME]) [--secret GROUP/KEY] [--header 'Name: value']... [--content]"
 	agentTelemetryUpdateUsage = "usage: gregale agent telemetry update <name> [--secret GROUP/KEY] [--content|--no-content] [--enable|--disable]"
-	agentTelemetryRmUsage     = "usage: gregale agent telemetry rm <name>"
+	agentTelemetryDeleteUsage = "usage: gregale agent telemetry delete <name>"
 )
 
 func cmdAgentTelemetry(args []string) int {
@@ -26,12 +26,12 @@ func cmdAgentTelemetry(args []string) int {
 		switch args[0] {
 		case subList:
 			return cmdAgentTelemetryList(args[1:])
-		case "add":
-			return cmdAgentTelemetryAdd(args[1:])
+		case "create":
+			return cmdAgentTelemetryCreate(args[1:])
 		case "update":
 			return cmdAgentTelemetryUpdate(args[1:])
-		case subRm:
-			return cmdAgentTelemetryRm(args[1:])
+		case "delete":
+			return cmdAgentTelemetryDelete(args[1:])
 		}
 	}
 	PrintUsage(os.Stderr, agentTelemetryUsage, "agents")
@@ -55,7 +55,7 @@ func cmdAgentTelemetryList(args []string) int {
 		return jsonOut(writeNDJSON(out.Destinations))
 	}
 	if len(out.Destinations) == 0 {
-		printEmptyResult("telemetry destinations", "add one with gregale agent telemetry add <name> --preset honeycomb --secret GROUP/KEY", "")
+		printEmptyResult("telemetry destinations", "create one with gregale agent telemetry create <name> --preset honeycomb --secret GROUP/KEY", "")
 		return 0
 	}
 	for _, d := range out.Destinations {
@@ -86,8 +86,8 @@ func agentTelemetryState(d api.AgentTelemetryDestination) string {
 	return fmt.Sprintf("%d runs sent, last %s", d.SentTotal, d.LastSuccessAt.Local().Format(time.DateTime))
 }
 
-func cmdAgentTelemetryAdd(args []string) int {
-	fs := newFlagSet("agents telemetry add", flag.ContinueOnError)
+func cmdAgentTelemetryCreate(args []string) int {
+	fs := newFlagSet("agents telemetry create", flag.ContinueOnError)
 	var req api.CreateAgentTelemetryRequest
 	fs.StringVar(&req.Preset, "preset", "", "a known tool: "+strings.Join(api.AgentTelemetryPresets(), ", "))
 	fs.StringVar(&req.Region, "region", "", "the tool's region")
@@ -103,7 +103,7 @@ func cmdAgentTelemetryAdd(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || (req.Preset == "") == (req.Endpoint == "") {
-		PrintUsage(os.Stderr, agentTelemetryAddUsage, "agents")
+		PrintUsage(os.Stderr, agentTelemetryCreateUsage, "agents")
 		return 1
 	}
 	req.Name = fs.Arg(0)
@@ -129,12 +129,12 @@ func cmdAgentTelemetryAdd(args []string) int {
 	}
 	d, err := client.CreateAgentTelemetry(context.Background(), req)
 	if err != nil {
-		return printErr("Could not add the telemetry destination", err)
+		return printErr("Could not create the telemetry destination", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(d))
 	}
-	PrintOK(osStdout, "Added telemetry destination %s (%s)", d.Name, terminalSafe(d.Endpoint))
+	PrintOK(osStdout, "Created telemetry destination %s (%s)", d.Name, terminalSafe(d.Endpoint))
 	_, _ = fmt.Fprintln(osStdout, "Runs that finish from now on are sent within a minute; check it with gregale agent telemetry list")
 	return 0
 }
@@ -178,9 +178,9 @@ func cmdAgentTelemetryUpdate(args []string) int {
 	return 0
 }
 
-func cmdAgentTelemetryRm(args []string) int {
+func cmdAgentTelemetryDelete(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, agentTelemetryRmUsage, "agents")
+		PrintUsage(os.Stderr, agentTelemetryDeleteUsage, "agents")
 		return 1
 	}
 	client, err := authedClient()

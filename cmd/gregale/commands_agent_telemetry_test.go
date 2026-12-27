@@ -35,11 +35,11 @@ func TestAgentTelemetry(t *testing.T) {
 	t.Setenv("FAAS_CAPABILITY_FLAGS_RELEASE_ALL", "1")
 
 	for _, tc := range []struct{ args, request, body string }{
-		{"add honeycomb --preset honeycomb --secret obs/KEY", "POST /v1/agent-telemetry", `{"name":"honeycomb","preset":"honeycomb","secret":"obs/KEY"}`},
-		{"add own --endpoint https://otel.example.com --header X-Team:a --content", "POST /v1/agent-telemetry",
+		{"create honeycomb --preset honeycomb --secret obs/KEY", "POST /v1/agent-telemetry", `{"name":"honeycomb","preset":"honeycomb","secret":"obs/KEY"}`},
+		{"create own --endpoint https://otel.example.com --header X-Team:a --content", "POST /v1/agent-telemetry",
 			`{"name":"own","endpoint":"https://otel.example.com","headers":{"X-Team":"a"},"include_content":true}`},
 		{"update honeycomb --no-content --disable", "PATCH /v1/agent-telemetry/honeycomb", `{"include_content":false,"enabled":false}`},
-		{"rm honeycomb", "DELETE /v1/agent-telemetry/honeycomb", ""},
+		{"delete honeycomb", "DELETE /v1/agent-telemetry/honeycomb", ""},
 	} {
 		code, out := runAgentRuns(t, append([]string{"agent", "telemetry"}, strings.Fields(tc.args)...)...)
 		if code != 0 || request != tc.request || strings.TrimSpace(body) != tc.body {
@@ -53,8 +53,8 @@ func TestAgentTelemetry(t *testing.T) {
 	}
 
 	// Refused before a request is made.
-	for _, args := range []string{"add x", "add x --preset nope --secret obs/KEY", "add x --preset langfuse --secret obs/KEY",
-		"add x --preset honeycomb --endpoint https://a.example --secret obs/KEY", "update x", "update x --enable --disable"} {
+	for _, args := range []string{"create x", "create x --preset nope --secret obs/KEY", "create x --preset langfuse --secret obs/KEY",
+		"create x --preset honeycomb --endpoint https://a.example --secret obs/KEY", "update x", "update x --enable --disable"} {
 		request = ""
 		if code, _ := runAgentRuns(t, append([]string{"agent", "telemetry"}, strings.Fields(args)...)...); code == 0 || request != "" {
 			t.Errorf("%s: exit %d, sent %q", args, code, request)
