@@ -36,6 +36,19 @@ func (s *PgStore) beginDeploymentTrafficMutation(ctx context.Context, id string)
 }
 
 func (s *PgStore) updateTrafficDeploymentStatus(ctx context.Context, id string, status DeploymentStatus, errMsg string) error {
+	return retryDeploymentTraffic(ctx, func() error { return s.updateTrafficDeploymentStatusOnce(ctx, id, status, errMsg) })
+}
+
+// retryDeploymentTraffic reruns op, a complete deployment change, after a
+// serialization failure or an analysis that ran out of time.
+func retryDeploymentTraffic(ctx context.Context, op func() error) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error {
+		_, err := retryTrafficSerialization(ctx, func() (struct{}, error) { return struct{}{}, op() })
+		return err
+	})
+}
+
+func (s *PgStore) updateTrafficDeploymentStatusOnce(ctx context.Context, id string, status DeploymentStatus, errMsg string) error {
 	tx, err := s.beginDeploymentTrafficMutation(ctx, id)
 	if err != nil {
 		return err
