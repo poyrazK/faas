@@ -13632,6 +13632,10 @@ var (
 	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
 	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
 
+	// IssueFixesPerDay bounds the issue fixes an account starts per UTC day
+	// (ADR-20261226173000). Each also counts as an agent run.
+	IssueFixesPerDay = [4]int{0, 5, 25, 100}
+
 	// AgentInsightExplanationsPerDay bounds the failure explanations an
 	// account starts per UTC day (ADR-20261224201600). Each also counts as an
 	// agent run.
@@ -20117,6 +20121,22 @@ const (
 	// a request names none.
 	IssueExplanationIntegrationsMax = 100
 	IssueExplanationRequestMaxBytes = 4 << 10
+)
+
+// Issue fixes (ADR-20261226173000): one capped agent run per request, and a
+// draft pull request once someone has seen its diff.
+const (
+	// IssueFixAIBudgetMillicents caps one run's model spend at $1.00, billed
+	// by the customer's own model provider.
+	IssueFixAIBudgetMillicents = 100_000
+	// IssueFixTimeoutSec is lowered to a plan's AgentRunTimeoutMaxSec.
+	IssueFixTimeoutSec = 600
+	// IssueFixPatchMaxBytes bounds the patches of one answer; a file past it
+	// is listed without one.
+	IssueFixPatchMaxBytes = 4 << 20
+	// IssueFixGitHubMax bounds the fixes one apid replica reads from or opens
+	// on GitHub at once; each download is a whole repository.
+	IssueFixGitHubMax = 8
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

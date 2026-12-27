@@ -21,10 +21,10 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 ## API
 
 - `POST /v1/apps/{slug}/issues/{issue_id}/fixes` with `{explanation_id}` answers 202. One fix runs per issue; a second request while one is unfinished answers 200 with that one. `IssueFixesPerDay` bounds an account.
-- `GET .../fixes` and `GET .../fixes/{id}` return the state, the summary, `changes_sha256`, the changed files with their diff, and the pull request once it exists.
+- `GET .../fixes/{id}` returns the state, the summary, `changes_sha256`, the changed files with their diff, and the pull request once it exists. `GET .../fixes` lists the newest ten without digest and files, because each diff downloads the repository.
 - `POST .../fixes/{id}/pull-request` with `{changes_sha256}` opens it. The digest must be the one the reader was shown, or the request is refused with `issue_fix_changed`. Asking again returns the same pull request.
 - Starting a fix and opening a pull request need deploy-write scope and MFA. Reading needs read scope.
-- CLI: `gregale debug issue fix start`, `list` and `open-pr`. `open-pr` prints the diff and asks for confirmation; `--yes` needs `--changes-sha256`.
+- CLI: `gregale debug issue fix start`, `list`, `get` and `open-pr`. `open-pr` prints the diff and asks for confirmation; `--yes` needs `--changes-sha256`.
 
 ## The run
 
@@ -36,7 +36,8 @@ The internal capability `issue-fixes`, a child of `issue-explanations`. It is of
 ## The diff
 
 - Gregale computes it. guest-init records which files changed and their new content; apid reads the old content of those files at the source commit through githubd. The model's own account of its change is shown as text and is never the diff.
-- Text in the diff is untrusted: control and invisible characters are shown as escapes, so they cannot hide a change. Binary files are listed by name and size.
+- `changes_sha256` is the digest of the stored file list. When the source commit cannot be read there is no diff, so the digest is left out and the fix cannot be opened.
+- Text in the diff is untrusted: control and invisible characters are shown as escapes, so they cannot hide a change. Binary files are listed by name and size, and so is a file whose diff does not fit in `IssueFixPatchMaxBytes`; both say why there is no diff.
 - Limits are those of `AgentRepositoryChanges*`. Changes over the limit fail the fix; they are never cut.
 - A fix with no changes ends as `no_changes`, with the run's explanation.
 
