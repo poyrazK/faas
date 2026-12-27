@@ -295,7 +295,7 @@ func TestSandboxHandoffSendsALostConversationAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, parts := api.NewClient(f.url, "account"), f.parts
+	client, parts := api.NewClient(f.url, "fp_command_fixture"), f.parts
 	if code := main.EnsureSandboxHandoffConversation(client, record, false); code != 0 || f.parts != parts {
 		t.Fatalf("asked although the conversation is there: exit %d, %s", code, f.stderr)
 	}
