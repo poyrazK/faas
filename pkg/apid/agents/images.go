@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/tarball"
 )
 
 // Images built from the repository (ADR-20261223120000 §6). An image is the
@@ -242,7 +243,16 @@ func (h *Handler) fetchDevSource(ctx context.Context, accountID, source, path st
 		return err
 	}
 	_, err = io.Copy(out, archive)
-	return errors.Join(err, out.Close())
+	if err := errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	return checkUploaded(path)
+}
+
+// checkUploaded refuses an uploaded folder that a deploy would refuse. It
+// runs before the folder is read, as a small upload can expand to a huge one.
+func checkUploaded(path string) error {
+	return tarball.ValidateShape(path, api.SourceArchiveMaxEntries, api.SourceArchiveMaxExpandedBytes)
 }
 
 // ErrImageContext is an uploaded build folder with other files than the

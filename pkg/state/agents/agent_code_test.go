@@ -168,7 +168,7 @@ func TestSameBundleNeedsNoTestsAndNoRollout(t *testing.T) {
 		if err := f.define(f.waiting()[0], nil); err != nil {
 			t.Fatal(err)
 		}
-		tests, err := f.s.QueueReleaseTests(ctx, dep)
+		tests, err := f.s.QueueReleaseTests(context.Background(), dep)
 		if err != nil {
 			t.Fatal(err)
 		}

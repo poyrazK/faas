@@ -157,7 +157,7 @@ func TestBuildSourceImagesOfCode(t *testing.T) {
 		}
 		return errors.Join(agentimage.ErrNoDockerfile, os.WriteFile(path, raw, 0o600))
 	}
-	f, err := os.Open(folder)
+	f, err := os.Open(folder) //nolint:forbidigo // the test wrote it.
 	if err != nil {
 		t.Fatal(err)
 	}

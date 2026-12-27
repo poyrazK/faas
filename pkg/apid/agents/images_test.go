@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/tarball"
 )
 
 const buildYAML = `agents:
@@ -229,5 +230,31 @@ func TestUploadedContextMustMatch(t *testing.T) {
 	}
 	if err := agents.CheckContext(path, strings.Repeat("a", 64)); !errors.Is(err, agents.ErrImageContext) {
 		t.Fatalf("accepted another folder: %v", err)
+	}
+}
+
+// A small upload that declares a huge file is refused before it is read.
+func TestUploadedFolderIsBounded(t *testing.T) {
+	for size, want := range map[int64]tarball.ShapeErrorKind{4: "", api.SourceArchiveMaxExpandedBytes + 1: tarball.ShapeTooLarge} {
+		path := filepath.Join(t.TempDir(), "folder.tar.gz")
+		var raw bytes.Buffer
+		gz := gzip.NewWriter(&raw)
+		tw := tar.NewWriter(gz)
+		if err := tw.WriteHeader(&tar.Header{Name: "agent.ts", Mode: 0o644, Size: size}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte("code")); err != nil {
+			t.Fatal(err)
+		}
+		// The huge file's content is missing, so only its header can be judged.
+		_ = tw.Close()
+		if err := errors.Join(gz.Close(), os.WriteFile(path, raw.Bytes(), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		err := agents.CheckUploaded(path)
+		var shape *tarball.ShapeError
+		if want == "" && err != nil || want != "" && (!errors.As(err, &shape) || shape.Kind != want) {
+			t.Fatalf("size %d: %v", size, err)
+		}
 	}
 }

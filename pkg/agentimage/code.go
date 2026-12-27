@@ -118,7 +118,7 @@ func findCode(entries map[string]string, file string) (Code, error) {
 
 // WriteContext writes the build context of c: the files of the
 // gzip-compressed archive folder, which has the content of c.Dir at its root,
-// and the recipe.
+// and the recipe. The caller has checked the archive's expanded size.
 func (c Code) WriteContext(folder io.Reader, out io.Writer) error {
 	gz, err := gzip.NewReader(folder)
 	if err != nil {
@@ -141,7 +141,7 @@ func (c Code) WriteContext(folder io.Reader, out io.Writer) error {
 		if err := tw.WriteHeader(h); err != nil {
 			return fmt.Errorf("agentimage: write context: %w", err)
 		}
-		if _, err := io.Copy(tw, tr); err != nil {
+		if _, err := io.Copy(tw, tr); err != nil { //nolint:gosec // G110: the caller checked the archive's expanded size.
 			return fmt.Errorf("agentimage: write context: %w", err)
 		}
 	}
