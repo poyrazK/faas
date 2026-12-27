@@ -985,6 +985,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
 		}
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentTelemetry(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
