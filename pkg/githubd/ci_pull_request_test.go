@@ -139,6 +139,27 @@ func TestCIPullRequestServiceOwnershipAndRecoveryDecorator(t *testing.T) {
 	}
 }
 
+func TestCIPullRequestTrialMerge(t *testing.T) {
+	merge := strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name, state, mergeable, want string
+		conflict                     bool
+	}{
+		{"merges", "open", "true", merge, false},
+		{"conflicts", "open", "false", "", true},
+		{"GitHub is still trying", "open", "null", "", false},
+		{"closed", "closed", "true", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(ciPullRequestJSON(), `"state":"open",`, `"state":"`+tc.state+`","mergeable":`+tc.mergeable+`,"merge_commit_sha":"`+merge+`",`, 1)
+			pr, err := decodeCIPullRequest([]byte(raw), 42)
+			if err != nil || pr.TestMergeSHA != tc.want || pr.Conflict != tc.conflict || pr.MergeCommitSHA != "" {
+				t.Fatalf("pull request = %+v (%v), want trial merge %q", pr, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCIPullRequestMergeCommitRequiresExplicitConfirmation(t *testing.T) {
 	merge := strings.Repeat("c", 40)
 	for _, tc := range []struct {

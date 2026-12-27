@@ -215,6 +215,14 @@ func superviseJobCommandWithStdio(m JobManifest, proc jobProcess, grace time.Dur
 		// image's USER or the -u override (ADR-1790).
 		cmd.SysProcAttr.Credential = proc.Credential
 	}
+	if err == nil && proc.Cgroup != "" {
+		var cgroup *os.File
+		//nolint:forbidigo // the guest's own cgroup2 mount
+		if cgroup, err = os.Open(proc.Cgroup); err == nil {
+			defer func() { _ = cgroup.Close() }()
+			cmd.SysProcAttr.UseCgroupFD, cmd.SysProcAttr.CgroupFD = true, int(cgroup.Fd())
+		}
+	}
 	if err != nil {
 		log.Error("runJob: attach command stdio", "err", err)
 		return JobExitPayload{

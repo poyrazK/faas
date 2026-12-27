@@ -40,6 +40,11 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	// steps are the run's checkpoints; countedAfter is the run and step whose
+	// later tool calls were counted.
+	steps        agentstore.RunSteps
+	countedAfter string
+	countErr     error
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
 	// failures is what RunFailures answers for failureDays.
@@ -129,6 +134,9 @@ func (f *fakeStore) DeleteAgent(context.Context, string, string) error { return 
 
 func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.admission = a
+	if f.run != nil {
+		return *f.run, f.existing, f.err
+	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
 }
 

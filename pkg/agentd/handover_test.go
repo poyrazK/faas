@@ -28,6 +28,8 @@ type stepRunner struct {
 	started chan struct{}
 	ended   chan struct{}
 	stopped bool
+	// stream names the stream of what is printed; nil: standard output.
+	stream func(text string) (stream, chunk string)
 }
 
 func (f *stepRunner) Run(ctx context.Context, a sched.AgentRunAdmission, _ agentrunproto.Request, placed func(sched.AgentRunPlacement) error, hooks sched.AgentRunHooks, cancel <-chan struct{}) (agentrunproto.Result, error) {
@@ -42,7 +44,11 @@ func (f *stepRunner) Run(ctx context.Context, a sched.AgentRunAdmission, _ agent
 			if !more {
 				return agentrunproto.Result{Status: agentrunproto.StatusSucceeded}, nil
 			}
-			if err := hooks.Output(ctx, "stdout", []byte(text)); err != nil {
+			stream := "stdout"
+			if f.stream != nil {
+				stream, text = f.stream(text)
+			}
+			if err := hooks.Output(ctx, stream, []byte(text)); err != nil {
 				return agentrunproto.Result{}, err
 			}
 		case <-cancel:
@@ -80,10 +86,15 @@ func handoverReplica(store agentd.Store, schedd scheddpb.ScheddClient, owner str
 // replica, and returns the run's lease token.
 func startHandover(t *testing.T, store *agentstore.Store, schedd scheddpb.ScheddClient, runner *stepRunner, printed func(string)) {
 	t.Helper()
+	startHandoverOn(t, handoverReplica(store, schedd, "agentd-1"), runner, printed)
+}
+
+func startHandoverOn(t *testing.T, replica *agentd.Agentd, runner *stepRunner, printed func(string)) {
+	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	done := make(chan error, 1)
-	go func() { _, err := handoverReplica(store, schedd, "agentd-1").ClaimOnce(ctx); done <- err }()
+	go func() { _, err := replica.ClaimOnce(ctx); done <- err }()
 	select {
 	case <-runner.started:
 	case <-time.After(10 * time.Second):

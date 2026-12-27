@@ -98,6 +98,12 @@ func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused b
 	return nil
 }
 
+// unsettledRunReservation is true for a reservation whose call is still to be
+// settled from its lease because its host died (ADR-20261223121730
+// amendment 2).
+const unsettledRunReservation = `EXISTS (SELECT 1 FROM outbound_admission_leases lease
+				 WHERE lease.lease_id::text = agent_run_ai_reservations.lease_id AND lease.ai_call IS NOT NULL)`
+
 // ReserveAgentRunSpend serializes the run's calls on its spend row, drops
 // reservations that lapsed, and holds reserve if it fits under budget. A
 // refusal says what is left and how much of it is held.
@@ -117,10 +123,10 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 		var held int64
 		if err := tx.QueryRow(ctx, `
 			WITH lapsed AS (
-				DELETE FROM agent_run_ai_reservations WHERE run_id = $1::uuid AND expires_at <= clock_timestamp()
+				DELETE FROM agent_run_ai_reservations WHERE run_id = $1::uuid AND expires_at <= clock_timestamp() AND NOT `+unsettledRunReservation+`
 			)
 			SELECT coalesce(sum(reserved_millicents), 0)::bigint FROM agent_run_ai_reservations
-			 WHERE run_id = $1::uuid AND expires_at > clock_timestamp()`, runID).Scan(&held); err != nil {
+			 WHERE run_id = $1::uuid AND (expires_at > clock_timestamp() OR `+unsettledRunReservation+`)`, runID).Scan(&held); err != nil {
 			return fmt.Errorf("read agent run reservations: %w", err)
 		}
 		fits := spent < budget && spent+held+reserve <= budget
@@ -145,18 +151,23 @@ func (a *PostgresAgentRuns) ReserveAgentRunSpend(ctx context.Context, runID, acc
 	return decision, nil
 }
 
-// SettleAgentRunSpend adds the call's cost and drops its reservation in one
-// statement. The handler settles each call once.
+// SettleAgentRunSpend drops the call's reservation and adds its cost. The
+// handler settles each call once, before its usage; a call the lost call
+// sweep already settled is not added again. The reservation goes first: the
+// sweep holds it until it commits, so the second statement, which has its own
+// snapshot, sees that settlement.
 func (a *PostgresAgentRuns) SettleAgentRunSpend(ctx context.Context, runID, leaseID string, cost int64) error {
 	if _, err := uuid.Parse(runID); err != nil || cost < 0 {
 		return fmt.Errorf("settle agent run spend: invalid run or cost")
 	}
-	_, err := a.pool.Exec(ctx, `
-		WITH released AS (DELETE FROM agent_run_ai_reservations WHERE lease_id = $2)
+	batch := &pgx.Batch{} // one implicit transaction
+	batch.Queue(`DELETE FROM agent_run_ai_reservations WHERE lease_id = $1`, leaseID)
+	batch.Queue(`
 		UPDATE agent_run_ai_spend
-		   SET spent_millicents = spent_millicents + $3, calls = calls + 1, updated_at = now()
-		 WHERE run_id = $1::uuid`, runID, leaseID, cost)
-	if err != nil {
+		   SET spent_millicents = spent_millicents + $2, calls = calls + 1, updated_at = now()
+		 WHERE run_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM outbound_ai_settlements WHERE lease_id = $3::uuid)`,
+		runID, cost, taskUUID(leaseID))
+	if err := a.pool.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("settle agent run spend: %w", err)
 	}
 	return nil

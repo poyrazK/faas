@@ -16541,6 +16541,7 @@
   {
     "table": "outbound_admission_leases",
     "columns": [
+      "ai_call",
       "ai_end_user",
       "ai_platform_tenant_id",
       "ai_reserved_cost_millicents",
@@ -21628,6 +21629,7 @@
       "branch",
       "claim",
       "event",
+      "forced",
       "generation",
       "head_sha",
       "id",
@@ -21658,9 +21660,11 @@
     "columns": [
       "account_id",
       "base_branches",
+      "changes",
       "created_at",
       "installation_id",
       "matrix",
+      "merge_result",
       "name",
       "push_branches",
       "repository",
@@ -21870,6 +21874,8 @@
       "egress_deny",
       "egress_proxy_id",
       "expires_at",
+      "expiring_at",
+      "expiring_reason",
       "fork_capture_id",
       "fork_local_refused_at",
       "fork_requested_at",
@@ -21892,6 +21898,7 @@
       "lifetime_sec",
       "locale",
       "max_actions",
+      "name",
       "network_applied_revision",
       "network_credentials_update",
       "network_ipv6",
@@ -26306,6 +26313,7 @@
       "agent_id",
       "ai_budget_millicents",
       "capability_policy",
+      "checkpoints",
       "created_at",
       "deliveries",
       "harness_image",
@@ -27552,6 +27560,7 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "checkpoints_stopped",
       "conversation_id",
       "created_at",
       "expires_at",
@@ -27571,7 +27580,28 @@
       "account_id",
       "created_at",
       "from_run_id",
+      "from_step",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_checkpoints",
+    "columns": [
+      "account_id",
+      "attempt",
+      "created_at",
+      "expires_at",
+      "has_session",
+      "image_bytes",
+      "image_key",
+      "image_sha256",
+      "run_id",
+      "sha256",
+      "size_bytes",
+      "status",
+      "step",
+      "storage_key"
     ],
     "kind": "operational"
   },
@@ -31434,6 +31464,148 @@
       "review_url",
       "state",
       "title"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_publishers",
+    "columns": [
+      "account_id",
+      "created_at",
+      "display_name",
+      "handle"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listings",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "id",
+      "kind",
+      "name",
+      "price_revision",
+      "revision",
+      "state",
+      "state_reason",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listing_revisions",
+    "columns": [
+      "content",
+      "created_at",
+      "created_by",
+      "listing_id",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_price_revisions",
+    "columns": [
+      "created_at",
+      "created_by",
+      "existing_from",
+      "fee_basis_points",
+      "listing_id",
+      "price",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscriptions",
+    "columns": [
+      "allowance_id",
+      "buyer_account_id",
+      "buyer_org_id",
+      "created_at",
+      "created_by",
+      "ended_at",
+      "id",
+      "joined_price_revision",
+      "listing_id",
+      "monthly_limit_millicents"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscription_months",
+    "columns": [
+      "charged_millicents",
+      "month",
+      "reserved_millicents",
+      "subscription_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_balances",
+    "columns": [
+      "account_id",
+      "balance_millicents",
+      "reserved_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_call_jobs",
+    "columns": [
+      "call_id",
+      "created_at",
+      "invocation_id",
+      "meters"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_calls",
+    "columns": [
+      "buyer_account_id",
+      "charged_millicents",
+      "created_at",
+      "expires_at",
+      "fee_basis_points",
+      "id",
+      "listing_id",
+      "listing_revision",
+      "metered",
+      "month",
+      "outcome",
+      "price_revision",
+      "publisher_account_id",
+      "reserved_millicents",
+      "settled_at",
+      "state",
+      "subscription_id",
+      "tool",
+      "units"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_ledger_entries",
+    "columns": [
+      "buyer_account_id",
+      "buyer_millicents",
+      "call_id",
+      "created_at",
+      "created_by",
+      "credit_millicents",
+      "fee_millicents",
+      "id",
+      "kind",
+      "listing_id",
+      "livemode",
+      "publisher_account_id",
+      "publisher_millicents",
+      "reason"
     ],
     "kind": "operational"
   },

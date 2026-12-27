@@ -28,6 +28,25 @@ func (m *Manager) SandboxPrivateBytes(instance string) (int64, error) {
 	return reader.VMPrivateBytes(inst.Lease)
 }
 
+// KillSandboxVM ends a session VM's process without marking it stopped, so
+// its exit is handled as one nobody asked for: SandboxVMEnded closes and
+// the session's owner tears the VM down. It reports false for an instance
+// that is not a live session's, or a VMM that cannot end a process.
+func (m *Manager) KillSandboxVM(instance string) bool {
+	m.mu.Lock()
+	inst := m.live[instance]
+	m.mu.Unlock()
+	if inst == nil || inst.SandboxID == "" {
+		return false
+	}
+	killer, ok := m.vmm.(interface{ killProcess(instance string) })
+	if !ok {
+		return false
+	}
+	killer.killProcess(instance)
+	return true
+}
+
 // SandboxFsUsage asks a session's guest how full /workspace's filesystem
 // is. The caller must not ask a frozen VM: the dial would wait on it. A
 // guest-init from before fs_usage answers with a *sandboxproto.GuestError.
