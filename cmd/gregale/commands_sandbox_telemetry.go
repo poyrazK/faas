@@ -21,9 +21,9 @@ import (
 const (
 	sandboxTelemetryUsage       = "usage: gregale sandbox telemetry <list|add|update|rm> [args]"
 	sandboxTelemetryListUsage   = "usage: gregale sandbox telemetry list"
-	sandboxTelemetryAddUsage    = "usage: gregale sandbox telemetry add <name> --endpoint URL [--headers-file FILE|-] [--signal metrics|logs]..."
+	sandboxTelemetryAddUsage    = "usage: gregale sandbox telemetry create <name> --endpoint URL [--headers-file FILE|-] [--signal metrics|logs]..."
 	sandboxTelemetryUpdateUsage = "usage: gregale sandbox telemetry update <name> [--endpoint URL] [--headers-file FILE|-|--no-headers] [--signal metrics|logs]... [--enable|--disable]"
-	sandboxTelemetryRmUsage     = "usage: gregale sandbox telemetry rm <name>"
+	sandboxTelemetryRmUsage     = "usage: gregale sandbox telemetry delete <name>"
 )
 
 func cmdSandboxTelemetry(args []string) int {
@@ -62,7 +62,7 @@ func cmdSandboxTelemetryList(args []string) int {
 		return jsonOut(writeNDJSON(out.Destinations))
 	}
 	if len(out.Destinations) == 0 {
-		printEmptyResult("telemetry destinations", "add one with gregale sandbox telemetry add <name> --endpoint https://otel.example.com --headers-file headers.txt", "")
+		printEmptyResult("telemetry destinations", "add one with gregale sandbox telemetry create <name> --endpoint https://otel.example.com --headers-file headers.txt", "")
 		return 0
 	}
 	for _, d := range out.Destinations {

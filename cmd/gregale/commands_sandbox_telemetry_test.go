@@ -21,30 +21,7 @@ import (
 
 func TestSandboxTelemetryCommands(t *testing.T) {
 	var method, path, body string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		method, path, body = r.Method, r.URL.Path, string(raw)
-		sent := time.Now()
-		d := api.SandboxTelemetryDestination{Name: "grafana", Endpoint: "https://otlp.example.com", Signals: []string{"metrics", "logs"}, Enabled: true,
-			HeaderNames: []string{"Authorization"}, LastSuccessAt: &sent, LastError: "/v1/logs: the endpoint answered 503", DroppedTotal: 4}
-		switch r.Method {
-		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(api.SandboxTelemetryList{Destinations: []api.SandboxTelemetryDestination{d}})
-		case http.MethodPost:
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(d)
-		case http.MethodPatch:
-			_ = json.NewEncoder(w).Encode(d)
-		case http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	main.ResetJSONOut(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("FAAS_TOKEN", "fp_test_x")
-	t.Setenv("FAAS_API", srv.URL)
+	serveSandboxTelemetry(t, &method, &path, &body)
 	dir := t.TempDir()
 	headers, bad := filepath.Join(dir, "headers.txt"), filepath.Join(dir, "bad.txt")
 	for file, text := range map[string]string{headers: "# token\nAuthorization: Basic c2VjcmV0:x\n\n", bad: "Authorization Basic c2VjcmV0\n"} {
@@ -93,5 +70,49 @@ func TestSandboxTelemetryCommands(t *testing.T) {
 				t.Errorf("list = %s", out.String())
 			}
 		})
+	}
+}
+
+// serveSandboxTelemetry fakes the destination routes and records the last
+// request.
+func serveSandboxTelemetry(t *testing.T, method, path, body *string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		*method, *path, *body = r.Method, r.URL.Path, string(raw)
+		sent := time.Now()
+		d := api.SandboxTelemetryDestination{Name: "grafana", Endpoint: "https://otlp.example.com", Signals: []string{"metrics", "logs"}, Enabled: true,
+			HeaderNames: []string{"Authorization"}, LastSuccessAt: &sent, LastError: "/v1/logs: the endpoint answered 503", DroppedTotal: 4}
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(api.SandboxTelemetryList{Destinations: []api.SandboxTelemetryDestination{d}})
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(d)
+		case http.MethodPatch:
+			_ = json.NewEncoder(w).Encode(d)
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	t.Setenv("FAAS_API", srv.URL)
+}
+
+func TestSandboxTelemetryJSON(t *testing.T) {
+	var method, path, body string
+	serveSandboxTelemetry(t, &method, &path, &body)
+	for _, args := range [][]string{{"list"}, {"create", "grafana", "--endpoint", "https://otlp.example.com"}, {"update", "grafana", "--enable"}} {
+		out, restore := main.CaptureStdout(t)
+		code := main.Run(append(append([]string{"sandbox-telemetry"}, args...), "--json"))
+		restore()
+		var got api.SandboxTelemetryDestination
+		if err := json.Unmarshal(out.Bytes(), &got); code != 0 || err != nil || got.Name != "grafana" || got.DroppedTotal != 4 {
+			t.Errorf("%v: exit %d, %v\n%s", args, code, err, out)
+		}
 	}
 }

@@ -6986,8 +6986,8 @@ var cliCommands = []cliCommand{
 				{Name: "signal", Short: "what to send: metrics or logs (repeatable; default both)", Value: "SIGNAL"},
 			}, Notes: []string{"Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.",
 				"Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted."},
-				Examples: []string{"gregale sandbox telemetry add grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt",
-					"gregale sandbox telemetry add collector --endpoint https://otel.example.com --signal metrics"}},
+				Examples: []string{"gregale sandbox telemetry create grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt",
+					"gregale sandbox telemetry create collector --endpoint https://otel.example.com --signal metrics"}},
 			{Name: "update", Short: "Change, pause or resume a destination", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "endpoint", Short: "the new https base URL; give the headers again with it", Value: "URL"},
 				{Name: "headers-file", Short: "replace every header from a file of \"Name: value\" lines, or - for stdin", Value: "FILE"},
