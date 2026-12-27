@@ -28,6 +28,7 @@ type pullRequestRunStore interface {
 	StartSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, agentstore.SandboxJob) error
 	StopSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string) error
 	ReplaceSandboxJobPullRequestRuns(context.Context, agentstore.SandboxJobPullRequestRun) (int, error)
+	SandboxJobPushBaseline(context.Context, agentstore.SandboxJobPullRequestRun, int) (string, error)
 	RetrySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration) error
 	FinishSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string, string) error
 }
@@ -251,6 +252,13 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	}
 	if run.Workflow != "" {
 		return h.startPullRequestPipeline(ctx, store, run)
+	}
+	unchanged, err := h.pathsUnchanged(ctx, store, run, trigger.Changes)
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		return finish(agentstore.SandboxJobPullRequestSuccess, agentstore.SandboxJobPullRequestPathsUnchanged)
 	}
 	return h.startPullRequestJob(ctx, store, run)
 }

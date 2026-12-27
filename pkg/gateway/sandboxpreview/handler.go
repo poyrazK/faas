@@ -380,6 +380,27 @@ func stripPlatform(r *http.Request) {
 	}
 }
 
+// clientAddrHeaders are the headers web frameworks read a client address
+// from (as the app gateway's clientIPAliasHeaders).
+var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"}
+
+// setClientAddr gives the guest's server the client address gatewayd-public
+// pinned, in X-Forwarded-For and X-Real-Ip, and drops every copy the caller
+// sent. A caller's own X-Real-Ip used to pass through with no true address
+// beside it, so a preview app that limits or allows by client address
+// trusted whatever the caller wrote. The proxy's own X-Forwarded-For is the
+// hop from gatewayd-public, never the client, so it is replaced too.
+func setClientAddr(out http.Header, client netip.Addr) {
+	out.Del("X-Forwarded-For")
+	for _, name := range clientAddrHeaders {
+		out.Del(name)
+	}
+	if client.IsValid() {
+		out.Set("X-Forwarded-For", client.String())
+		out.Set("X-Real-Ip", client.String())
+	}
+}
+
 func (h *Handler) init() {
 	transport := &http.Transport{
 		DialContext: h.dial,
@@ -396,6 +417,7 @@ func (h *Handler) init() {
 			pr.Out.Host = pr.In.Host
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			setClientAddr(pr.Out.Header, clientAddr(pr.In))
 		},
 		Transport:     transport,
 		FlushInterval: -1,
