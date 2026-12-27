@@ -191,7 +191,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
 		// ADR-20261227150000 §4: private volumes of forks.
-		"20261227211958100_sandbox_fork_volumes.sql", "20261227211958200_sandbox_fork_volumes_index.sql",
+		"20261227233343100_sandbox_fork_volumes.sql", "20261227233343200_sandbox_fork_volumes_index.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -275,7 +275,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227143718200_agent_mission_task_records.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
 		// ADR-20261224185300: filesystem pauses.
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.

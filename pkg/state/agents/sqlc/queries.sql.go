@@ -4391,7 +4391,8 @@ func (q *Queries) AgentRunAccountPlan(ctx context.Context, db DBTX, accountID st
 }
 
 const agentRunBudgetStop = `-- name: AgentRunBudgetStop :one
-SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents
+SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
+  coalesce(s.mission_refusal, '')::text AS mission_refusal
   FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
  WHERE s.run_id=$1::text::uuid AND s.refused_at IS NOT NULL
 `
@@ -4399,14 +4400,15 @@ SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget
 type AgentRunBudgetStopRow struct {
 	SpentMillicents  int64
 	BudgetMillicents int64
+	MissionRefusal   string
 }
 
 // ADR-20261224190100: what a run spent, when its latest model call was
-// refused by its cap.
+// refused by its cap, or by a mission (ADR-20261225073835 amendment 4).
 func (q *Queries) AgentRunBudgetStop(ctx context.Context, db DBTX, runID string) (AgentRunBudgetStopRow, error) {
 	row := db.QueryRow(ctx, agentRunBudgetStop, runID)
 	var i AgentRunBudgetStopRow
-	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents)
+	err := row.Scan(&i.SpentMillicents, &i.BudgetMillicents, &i.MissionRefusal)
 	return i, err
 }
 
@@ -30530,8 +30532,9 @@ func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg O
 const openAgentMissionTaskRuns = `-- name: OpenAgentMissionTaskRuns :many
 SELECT c.mission_id, c.number, c.claim_number, c.participant_id, r.id AS run_id, r.account_id, r.state,
  coalesce(r.outcome_code, '')::text AS outcome_code, coalesce(r.outcome_message, '')::text AS outcome_message,
- (c.ended_at IS NOT NULL)::boolean AS ended, t.lease_until
+ (c.ended_at IS NOT NULL)::boolean AS ended, t.lease_until, coalesce(s.mission_refusal, '')::text AS mission_refusal
  FROM agent_mission_task_claims c JOIN agent_runs r ON r.id = c.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id = c.run_id
  JOIN agent_mission_tasks t ON t.mission_id = c.mission_id AND t.number = c.number
  WHERE c.run_open AND (c.ended_at IS NOT NULL OR r.state IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
   OR t.lease_until < $1::timestamptz)
@@ -30555,6 +30558,7 @@ type OpenAgentMissionTaskRunsRow struct {
 	OutcomeMessage string
 	Ended          bool
 	LeaseUntil     pgtype.Timestamptz
+	MissionRefusal string
 }
 
 // Runs of claims that may still be running, longest claimed first.
@@ -30579,6 +30583,7 @@ func (q *Queries) OpenAgentMissionTaskRuns(ctx context.Context, db DBTX, arg Ope
 			&i.OutcomeMessage,
 			&i.Ended,
 			&i.LeaseUntil,
+			&i.MissionRefusal,
 		); err != nil {
 			return nil, err
 		}
