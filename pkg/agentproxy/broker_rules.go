@@ -65,7 +65,11 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 	}
 	sent := sentHeaders(req.Header)
 	d := brokerDecision{}
-	open, limited := false, []BrokerCredential{}
+	// allowed: a rule, of the host or of a credential, allows the request.
+	// open: a credential without rules leaves the host open, unless the host
+	// has rules of its own.
+	allowed, open, hostRules := false, false, []BrokerCredential{}
+	limited := []BrokerCredential{}
 	pathForward := false
 	for i := range creds {
 		c := creds[i]
@@ -75,6 +79,9 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 				return brokerDecision{forward: &c}
 			}
 			pathForward = true
+		case c.Use == api.SandboxCredentialUseRules:
+			hostRules = append(hostRules, c)
+			allowed = allowed || anyRule(c.Allow, req, sent, segs)
 		case c.Use == api.SandboxCredentialUseNPM:
 			// npm narrows itself to package reads.
 			open = true
@@ -83,7 +90,7 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 			open = true
 			d.credentials = append(d.credentials, c)
 		case anyRule(c.Allow, req, sent, segs):
-			open = true
+			allowed = true
 			d.credentials = append(d.credentials, c)
 		default:
 			limited = append(limited, c)
@@ -94,16 +101,16 @@ func (b *Broker) decide(req *http.Request, host string) brokerDecision {
 		// one a forward names.
 		return brokerDecision{refused: "its path has an encoded slash, and requests to this host are forwarded by path"}
 	}
-	for _, c := range limited {
-		if !open || carriesPlaceholder(req, c.Placeholder) {
-			return brokerDecision{refused: missingRule(limited, carrying(req, limited))}
-		}
+	if carried := carrying(req, limited); len(carried) > 0 {
+		return brokerDecision{refused: missingRule(carried)}
+	}
+	if len(limited)+len(hostRules) > 0 && !allowed && (!open || len(hostRules) > 0) {
+		return brokerDecision{refused: missingRule(append(hostRules, limited...))}
 	}
 	return d
 }
 
-// carrying are the limited credentials the request tries to use, or all of
-// them when it uses none.
+// carrying are the limited credentials the request tries to use.
 func carrying(req *http.Request, limited []BrokerCredential) []BrokerCredential {
 	var out []BrokerCredential
 	for _, c := range limited {
@@ -114,13 +121,14 @@ func carrying(req *http.Request, limited []BrokerCredential) []BrokerCredential 
 	return out
 }
 
-func missingRule(limited, carried []BrokerCredential) string {
-	if len(carried) > 0 {
-		limited = carried
-	}
+func missingRule(ruled []BrokerCredential) string {
 	var parts []string
-	for _, c := range limited {
-		parts = append(parts, fmt.Sprintf("credential %s allows %s", c.Name, describeRules(c.Allow)))
+	for _, c := range ruled {
+		who := "credential " + c.Name + " allows "
+		if c.Use == api.SandboxCredentialUseRules {
+			who = "the host's rules allow "
+		}
+		parts = append(parts, who+describeRules(c.Allow))
 	}
 	return "no rule allows it; " + strings.Join(parts, "; ")
 }
@@ -159,7 +167,7 @@ func writeNotAllowed(w http.ResponseWriter, r *http.Request, host, why string) {
 		path = path[:api.SandboxCredentialRulePathMaxBytes] + "..."
 	}
 	body, _ := json.Marshal(map[string]any{
-		"type": "about:blank", "title": "Request not allowed by the sandbox's credential rules", "status": http.StatusForbidden,
+		"type": "about:blank", "title": "Request not allowed by the sandbox's request rules", "status": http.StatusForbidden,
 		"code":     CodeRequestNotAllowed,
 		"detail":   fmt.Sprintf("Gregale did not send %s https://%s%s: %s", r.Method, host, path, why),
 		"docs_url": api.SandboxCredentialsDocsURL,
