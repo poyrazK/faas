@@ -46,6 +46,13 @@ func (s *Store) SandboxJobTriggerSource(ctx context.Context, account, name strin
 	if len(out.Matrix) == 0 {
 		out.Matrix = nil
 	}
+	var changes api.SandboxChanges
+	if err := json.Unmarshal(row.Changes, &changes); err != nil {
+		return out, 0, fmt.Errorf("decode sandbox job trigger changes: %w", err)
+	}
+	if len(changes.Include)+len(changes.Exclude) > 0 {
+		out.Changes = &changes
+	}
 	if row.ScheduleCron != "" {
 		out.Schedule = &api.SandboxJobSchedule{Cron: row.ScheduleCron, Timezone: row.ScheduleTimezone, Branch: row.ScheduleBranch,
 			NextRunAt: optTime(row.ScheduleNextAt), LastError: row.ScheduleError}
@@ -66,6 +73,13 @@ func (s *Store) PutSandboxJobTrigger(ctx context.Context, account, name string, 
 		var err error
 		if matrix, err = json.Marshal(t.Matrix); err != nil {
 			return fmt.Errorf("encode sandbox job trigger matrix: %w", err)
+		}
+	}
+	changes := []byte("{}")
+	if t.Changes != nil {
+		var err error
+		if changes, err = json.Marshal(t.Changes); err != nil {
+			return fmt.Errorf("encode sandbox job trigger changes: %w", err)
 		}
 	}
 	schedule := sqlc.PutSandboxJobTriggerParams{}
@@ -95,7 +109,7 @@ func (s *Store) PutSandboxJobTrigger(ctx context.Context, account, name string, 
 		return s.q.PutSandboxJobTrigger(ctx, tx, sqlc.PutSandboxJobTriggerParams{
 			AccountID: account, Name: name, Repository: t.Repository, RepositoryID: repositoryID, InstallationID: t.InstallationID,
 			BaseBranches: append([]string{}, t.BaseBranches...), PushBranches: append([]string{}, t.PushBranches...), SkipPullRequests: t.SkipPullRequests,
-			ScheduleCron: schedule.ScheduleCron, ScheduleTimezone: schedule.ScheduleTimezone, ScheduleBranch: schedule.ScheduleBranch, ScheduleNextAt: schedule.ScheduleNextAt, Matrix: matrix, Workflow: t.Workflow,
+			ScheduleCron: schedule.ScheduleCron, ScheduleTimezone: schedule.ScheduleTimezone, ScheduleBranch: schedule.ScheduleBranch, ScheduleNextAt: schedule.ScheduleNextAt, Matrix: matrix, Workflow: t.Workflow, Changes: changes,
 		})
 	})
 }
