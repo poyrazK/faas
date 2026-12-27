@@ -213,6 +213,38 @@ package of its own would need another name to publish and version for about a
 hundred lines. Site builders need no plugin: each has a place for the line, and
 `docs/add-agent-to-site.md` names it.
 
+### 11. Other places use the same app
+
+`gregale agent connect slack|discord|mcp`. Each place is a route of the agent's
+own app and one file of the starter, so the knowledge, tools, limits and caps
+are the same and nothing new runs on the platform.
+
+- **The place keeps the conversation.** The agent reads the Slack thread each
+  time. A Discord command arrives without the messages around it, so each
+  `/ask` stands alone.
+- **The app hands work to itself.** Slack and Discord want an answer within three
+  seconds. The app acknowledges, then sends itself the message in a second
+  request, signed with `AGENT_SECRET`, that stays open until the answer is
+  posted. Work after a response would stop, because an app without a request is
+  paused. Async invocations would do the same but are not on Free and need an
+  API key in the app. If the app cannot reach itself, it answers in place.
+- **Discord by command, not by bot connection.** A bot that reads messages holds
+  a WebSocket open, so the app could never park.
+- **Setup asks for as little as possible.** Slack gets a link with the whole app
+  description. Discord's bot token sets the address and the command, and is not
+  stored: the running agent needs only the public key.
+- **An answer notifies nobody.** Slack markup is escaped and Discord mentions are
+  off, whatever the model wrote. Bots are ignored, so two agents cannot talk
+  to each other without end.
+- **MCP gives knowledge, not answers.** Another AI app brings its own model, so
+  `search` and `fetch` cost the developer no model call. A tool for asking
+  the agent would let anyone's AI spend the developer's budget. It is off until
+  asked for, because it makes all of `knowledge/` readable at once. Tools need
+  `public: true`, because no model of the developer's stands in front of them.
+- **MCP is written out, not taken from the SDK.** Revision 2026-07-28 has no
+  sessions, and this server has three methods. It also answers clients of the
+  older revisions from 2025-03-26 on.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -261,7 +293,8 @@ hundred lines. Site builders need no plugin: each has a place for the line, and
 7. **Models supplied by Gregale** (built, decision 9). They wait for the
    `gregale_models` flag and a supplier.
 8. **React and install guides** (built, decision 10).
-9. **More places:** Slack and Discord, native SDKs.
+9. **More places** (built, decision 11): Slack, Discord and MCP. Native SDKs are
+   left for later.
 
 ## Consequences
 

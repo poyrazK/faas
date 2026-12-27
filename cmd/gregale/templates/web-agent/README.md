@@ -148,6 +148,36 @@ per network address. The chat of a signed-in user is theirs alone: it is
 cleared when someone else signs in or they sign out. If your site does that
 without loading a page, call `agent.user(...)` again, with `null` to sign out.
 
+## Use it in other places
+
+The same agent, with the same knowledge, tools and caps:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord
+gregale agent connect mcp
+```
+
+- **Slack.** The command prints a link that creates the Slack app with
+  everything filled in, then asks for two values to copy from it. Mention the
+  agent in a channel, or write to it directly. It reads the thread it is asked
+  in, so a thread is one conversation.
+- **Discord.** The command asks for your Discord app's bot token, adds `/ask` and
+  forgets the token. Each `/ask` stands alone.
+- **MCP.** Claude, ChatGPT, Cursor and other AI apps get an address,
+  `https://<your-app-url>/mcp`, with the tools `search` and `fetch` for what the
+  agent knows. They use their own model, never yours. **Anyone with the address
+  can read all of `knowledge/`.** Give them a tool from `tools.js` with
+  `public: true`. They call it directly, so check its input.
+
+People there are anonymous to your site: tools with `signedIn: true` are not
+offered, and neither are functions of your page. Limits count per person in
+Slack and Discord, and per network address over MCP.
+
+To disconnect, run `gregale env unset --app <slug> SLACK_BOT_TOKEN --restart`, or
+the same with `DISCORD_PUBLIC_KEY`, or set `"mcp": false` in `agent.json` and
+deploy.
+
 ## Make it yours
 
 | File | What it holds |
