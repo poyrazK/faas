@@ -328,7 +328,13 @@ SELECT EXISTS (SELECT 1 FROM customer_outreach_opt_outs o WHERE o.tenant_id = $1
                WHERE m.tenant_id = $1::uuid AND m.id IS DISTINCT FROM $2::uuid
                  AND m.trigger = $3::text
                  AND (m.contacted_at > $5::timestamptz
-                      OR m.status = 'dismissed' AND m.finished_at > $5::timestamptz))::boolean AS trigger_recent
+                      OR m.status = 'dismissed' AND m.finished_at > $5::timestamptz))::boolean AS trigger_recent,
+       EXISTS (SELECT 1 FROM customer_outreach_messages m
+               WHERE m.tenant_id = $1::uuid AND m.id IS DISTINCT FROM $2::uuid
+                 AND m.trigger = $3::text
+                 AND m.status = 'failed' AND m.finished_at > $6::timestamptz
+                 AND NOT EXISTS (SELECT 1 FROM customer_outreach_keys k
+                                 WHERE k.app_id = m.app_id AND k.updated_at > m.finished_at))::boolean AS failed_recent
 `
 
 type GetCustomerOutreachBlocksParams struct {
@@ -337,6 +343,7 @@ type GetCustomerOutreachBlocksParams struct {
 	Trigger      string
 	RecentSince  pgtype.Timestamptz
 	TriggerSince pgtype.Timestamptz
+	FailedSince  pgtype.Timestamptz
 }
 
 type GetCustomerOutreachBlocksRow struct {
@@ -344,12 +351,15 @@ type GetCustomerOutreachBlocksRow struct {
 	Open          bool
 	Recent        bool
 	TriggerRecent bool
+	FailedRecent  bool
 }
 
 // What stops a message with this trigger: the customer's stop, an open
 // message, an email since recent_since (which an ending trial ignores), or
 // one of the same trigger since trigger_since. Of a message being sent it is
 // not yet known whether it arrives, so it counts. message_id is left out.
+// failed_recent is one of the same trigger that failed since failed_since,
+// unless its app has a newer key.
 func (q *Queries) GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error) {
 	row := db.QueryRow(ctx, getCustomerOutreachBlocks,
 		arg.TenantID,
@@ -357,6 +367,7 @@ func (q *Queries) GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg Ge
 		arg.Trigger,
 		arg.RecentSince,
 		arg.TriggerSince,
+		arg.FailedSince,
 	)
 	var i GetCustomerOutreachBlocksRow
 	err := row.Scan(
@@ -364,6 +375,7 @@ func (q *Queries) GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg Ge
 		&i.Open,
 		&i.Recent,
 		&i.TriggerRecent,
+		&i.FailedRecent,
 	)
 	return i, err
 }

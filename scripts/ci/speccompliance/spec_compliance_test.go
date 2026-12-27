@@ -447,6 +447,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
+	"GET /v1/customer-outreach/stop":                                               true, // hosted HTML stop page (ADR-20261224150000)
+	"POST /v1/customer-outreach/stop":                                              true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)

@@ -266,6 +266,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
+	"GET /v1/customer-outreach/stop":                                               true, // hosted HTML stop page (ADR-20261224150000)
+	"POST /v1/customer-outreach/stop":                                              true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"POST /v1/product-control/customer/{slug}/session/refresh":                     true,

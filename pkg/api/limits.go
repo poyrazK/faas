@@ -25646,7 +25646,12 @@ const (
 // are kept CustomerOutreachHistoryDays. A send is tried at most
 // CustomerOutreachMaxAttempts times, each under a CustomerOutreachLease. An
 // owner's own title and body are bounded so the stop link still fits the
-// Auth app's notify limits.
+// Auth app's notify limits. The sender looks every CustomerOutreachSendTick
+// and mails for CustomerOutreachSendAccounts accounts at once, at most
+// CustomerOutreachSendsPerPass each; the Auth app has
+// CustomerOutreachSendTimeout to answer. After a message failed, its trigger
+// waits CustomerOutreachFailedPause for that customer, or until the owner
+// saves a new key. A plan link in a message opens for CustomerOutreachLinkTTL.
 const (
 	CustomerOutreachInterval        = 7 * 24 * time.Hour
 	CustomerOutreachTriggerInterval = 30 * 24 * time.Hour
@@ -25654,6 +25659,14 @@ const (
 	CustomerOutreachHistoryDays     = 400
 	CustomerOutreachMaxAttempts     = 5
 	CustomerOutreachLease           = 2 * time.Minute
+	CustomerOutreachSendTick        = time.Minute
+	CustomerOutreachSendTimeout     = time.Minute
+	CustomerOutreachSendAccounts    = 4
+	CustomerOutreachSendsPerPass    = 50
+	CustomerOutreachFailedPause     = 24 * time.Hour
+	CustomerOutreachLinkTTL         = 7 * 24 * time.Hour
+	CustomerOutreachStopsPerMinute  = 30 // page requests from one address
+	CustomerOutreachMaxKeyBytes     = 512
 	CustomerOutreachMaxTitleChars   = 150
 	CustomerOutreachMaxBodyBytes    = 3000
 	// The Auth app's notify limit for a body, stop link included, and what
