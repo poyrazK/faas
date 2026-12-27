@@ -323,6 +323,9 @@ type Admission struct {
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
 	Issue *IssueLink
+	// MissionTask links a run to the mission task claim it works on
+	// (ADR-20261225073835 §5).
+	MissionTask *MissionTaskLink
 	// Failure links a run to the failure group it explains
 	// (ADR-20261224201600).
 	Failure *FailureLink
@@ -814,7 +817,7 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback, s.linkMissionTask} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
