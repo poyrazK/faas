@@ -366,6 +366,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	}
 	job, err := h.admitJob(r, acct, run.Key(), agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink, Matrix: run.Matrix,
+		GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: run.Event, MergeResult: run.MergeSHA != ""},
 	})
 	if err == nil {
 		return store.StartSandboxJobPullRequestRun(ctx, run, job)

@@ -127,7 +127,7 @@ func Convert(raw []byte, name string) (Result, error) {
 	if j.Uses != "" {
 		return Result{}, fmt.Errorf("job %s calls the workflow %s: import that file instead", name, j.Uses)
 	}
-	c := converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults}
+	c := converter{Result: Result{Job: name, Notes: []string{}}, defaults: j.Defaults, jobCondition: fixed(true)}
 	if c.defaults.Run.Shell == "" {
 		c.defaults.Run.Shell = w.Defaults.Run.Shell
 	}
@@ -143,6 +143,10 @@ func Convert(raw []byte, name string) (Result, error) {
 	}
 	c.addEnv("the workflow's env", w.Env)
 	c.addEnv("the job's env", j.Env)
+	if err := c.convertJobCondition(string(j.If)); err != nil {
+		return Result{}, err
+	}
+	c.readSteps(j.Steps)
 	for i, s := range j.Steps {
 		c.convertStep(i, s)
 	}
@@ -184,6 +188,17 @@ type converter struct {
 	// matrix maps a GitHub matrix key to the job's environment variable.
 	matrix map[string]string
 	names  map[string]bool
+
+	jobCondition test
+	// own holds the variables of the step whose script is being converted.
+	own map[string]scalar
+	// wanted has the steps whose outputs others read, and outputs those that
+	// are converted. saved has the directories that the job saves.
+	wanted, outputs map[string]bool
+	saved           []string
+	// envFile and pathFile say that an earlier step writes GITHUB_ENV or
+	// GITHUB_PATH.
+	envFile, pathFile bool
 }
 
 type variable struct{ name, value string }
@@ -200,9 +215,6 @@ func (c *converter) convertRunner(j *job) error {
 	if len(j.Needs) > 0 {
 		c.note("The job needs %s first. A saved job runs on its own. To keep the order, run the saved jobs as a pipeline", strings.Join(j.Needs, ", "))
 	}
-	if j.If != "" {
-		c.note("The job's condition %q is not converted, so the job always runs", j.If)
-	}
 	if !j.Services.IsZero() {
 		c.note("Service containers are not converted. Set \"docker\": true in the file and start them in a step")
 	}
@@ -213,6 +225,23 @@ func (c *converter) convertRunner(j *job) error {
 	if j.ContinueOnError != "" && j.ContinueOnError != "false" {
 		c.note("The job's continue-on-error is not converted, so its failure fails the Check")
 	}
+	return nil
+}
+
+// convertJobCondition makes the job's condition a part of each step's.
+func (c *converter) convertJobCondition(text string) error {
+	status, condition, err := c.condition(text)
+	if err != nil {
+		c.note("The job's condition is not converted, so the job always runs: %v", err)
+		condition = fixed(true)
+	}
+	if status == api.SandboxJobIfFailure {
+		c.note("The job runs only after a failure in GitHub Actions. The saved job always runs")
+	}
+	if condition.known && !condition.value {
+		return fmt.Errorf("job %s never runs in a sandbox: its condition is false there", c.Job)
+	}
+	c.jobCondition = condition
 	return nil
 }
 
@@ -290,10 +319,7 @@ func (c *converter) addEnv(where string, env map[string]scalar) {
 		delete(c.lost, name)
 		if err != nil {
 			c.note("%s in %s is left out, and so are the steps that name it: %v", name, where, err)
-			if c.lost == nil {
-				c.lost = map[string]error{}
-			}
-			c.lost[name] = err
+			c.lose(name, err)
 			continue
 		}
 		c.env = append(c.env, variable{name, value})

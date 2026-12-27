@@ -73,6 +73,9 @@ type SandboxJobInput struct {
 	AdmittedRAMMB         int                                 `json:"admitted_ram_mb,omitempty"`
 	WorkflowStage         *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
 	PullRequest           *SandboxJobPullRequestLink          `json:"pull_request,omitempty"`
+	// GitHubEvent is what the job's commands learn about the event. It says
+	// nothing about the request's identity, so SameRequest leaves it out.
+	GitHubEvent *SandboxJobGitHubEvent `json:"github_event,omitempty"`
 	// Matrix is the trigger combination the job runs, as NAME=value,NAME=value.
 	Matrix                   string                         `json:"matrix,omitempty"`
 	PreviousOutputs          api.SandboxJobOutputs          `json:"previous_outputs,omitempty"`
@@ -87,6 +90,13 @@ type SandboxJobInput struct {
 	WorkspaceSource          *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
 	WorkspaceCheckout        *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
 	SourceSnapshot           *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
+}
+
+// SandboxJobGitHubEvent describes the GitHub event or schedule behind a job.
+type SandboxJobGitHubEvent struct {
+	Name string `json:"name"`
+	// MergeResult is set when the job tests a pull request as merged.
+	MergeResult bool `json:"merge_result,omitempty"`
 }
 
 type SandboxJob struct {

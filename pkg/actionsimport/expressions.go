@@ -24,18 +24,34 @@ func (c *converter) resolve(expr string) (name, text string, err error) {
 		}
 		return "", "", fmt.Errorf("it needs the secret %s, and jobs that GitHub starts have no secrets", secret)
 	}
-	if expr == "runner.os" {
+	switch expr {
+	case "runner.os":
 		return "", "Linux", nil
+	case "runner.arch":
+		return "", "X64", nil
+	}
+	if name := githubVariables[expr]; name != "" {
+		return name, "", nil
+	}
+	if m := outputReference.FindStringSubmatch(expr); m != nil && m[0] == expr {
+		if !c.outputs[m[1]] {
+			return "", "", fmt.Errorf("it uses an output of the step %s, which is not converted", m[1])
+		}
+		return outputVariable(m[1], m[2]), "", nil
 	}
 	if key, ok := strings.CutPrefix(expr, "matrix."); ok && c.matrix[key] != "" {
 		return c.matrix[key], "", nil
 	}
 	if key, ok := strings.CutPrefix(expr, "env."); ok {
-		if _, ok := c.envValue(key); ok {
+		_, own := c.own[key]
+		if _, ok := c.envValue(key); ok || own {
 			return key, "", nil
 		}
 		if lost := c.lost[key]; lost != nil {
 			return "", "", fmt.Errorf("it uses %s: %w", key, lost)
+		}
+		if c.envFile && validVariable(key) {
+			return key, "", nil
 		}
 	}
 	return "", "", fmt.Errorf("it uses the expression ${{ %s }}, which has no value in a sandbox", expr)
@@ -63,7 +79,7 @@ func (c *converter) quote(value string) (string, error) {
 		if literal := value[last:m[0]] + text; literal != "" {
 			out.WriteString(singleQuote(literal))
 		}
-		if value, ok := c.envValue(name); ok {
+		if value, ok := c.envValue(name); ok && !c.envFile && c.own == nil {
 			out.WriteString(value)
 		} else if name != "" {
 			out.WriteString(`"${` + name + `}"`)
