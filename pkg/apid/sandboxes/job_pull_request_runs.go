@@ -1,6 +1,7 @@
 package sandboxes
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -241,6 +242,10 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 		}
 		return finish(result, reason)
 	}
+	if trigger.MergeResult && run.Branch == "" && run.MergeSHA == "" {
+		// GitHub tries the merge in the background after each push.
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), agentstore.SandboxJobPullRequestMergeUnknown)
+	}
 	// Only the current head gets this far, so it may stop the older runs. It
 	// starts once their sandboxes are gone.
 	live, err := store.ReplaceSandboxJobPullRequestRuns(ctx, run)
@@ -282,6 +287,9 @@ func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJob
 		return "", "", err
 	}
 	run.BaseBranch = pr.BaseBranch
+	if trigger.MergeResult {
+		run.MergeSHA = pr.TestMergeSHA
+	}
 	result, reason := checkPullRequest(*run, trigger, pr)
 	return result, reason, nil
 }
@@ -321,6 +329,8 @@ func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.Sandb
 		return cancelled, agentstore.SandboxJobPullRequestDraft
 	case !trigger.MatchesBase(pr.BaseBranch):
 		return cancelled, agentstore.SandboxJobPullRequestBaseBranch
+	case trigger.MergeResult && pr.Conflict:
+		return agentstore.SandboxJobPullRequestFailure, agentstore.SandboxJobPullRequestMergeConflict
 	}
 	return "", ""
 }
@@ -344,7 +354,7 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets)
 	}
 	source := api.SandboxJobDefinitionRun{SandboxCheckoutRequest: api.SandboxCheckoutRequest{
-		Repository: run.Repository, InstallationID: run.InstallationID, Ref: run.HeadSHA}}
+		Repository: run.Repository, InstallationID: run.InstallationID, Ref: cmp.Or(run.MergeSHA, run.HeadSHA)}}
 	req, prob := source.Resolve(def.Spec)
 	if prob != nil {
 		return fail("definition_invalid")
