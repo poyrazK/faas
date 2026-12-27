@@ -1,0 +1,183 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// conversationAPI answers every request with the scripted bodies of its
+// "METHOD path", in order; the last one repeats.
+func conversationAPI(t *testing.T, script map[string][]string) (out *bytes.Buffer, calls *[]string) {
+	t.Helper()
+	calls = &[]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*calls = append(*calls, strings.TrimSpace(r.Method+" "+r.URL.RequestURI()+" "+string(body)))
+		key := r.Method + " " + r.URL.Path
+		left := script[key]
+		if len(left) == 0 {
+			t.Errorf("unexpected %s", key)
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		if len(left) > 1 {
+			script[key] = left[1:]
+		}
+		if strings.HasSuffix(r.URL.Path, "/stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		_, _ = io.WriteString(w, left[0])
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	out = &bytes.Buffer{}
+	oldOut, oldErr, oldJSON := osStdout, osStderr, jsonOutput
+	osStdout, osStderr, jsonOutput = out, io.Discard, false
+	t.Cleanup(func() { osStdout, osStderr, jsonOutput = oldOut, oldErr, oldJSON })
+	return out, calls
+}
+
+func sse(kind string, id int, data string) string {
+	if id > 0 {
+		return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", id, kind, data)
+	}
+	return fmt.Sprintf("event: %s\ndata: %s\n\n", kind, data)
+}
+
+const conversationMessages = "/v1/agent-conversations/c1/messages"
+
+// adr: 20261224213000 — send prints the reply to its own message, over a
+// stream that closes on the way, and nothing of another turn.
+func TestAgentConversationSend(t *testing.T) {
+	out, calls := conversationAPI(t, map[string][]string{
+		"POST " + conversationMessages: {`{"seq":3,"role":"user","state":"queued","content":"two"}`},
+		"GET /v1/agent-conversations/c1/stream": {
+			sse("message", 3, `{"seq":3,"role":"user","state":"queued","content":"two"}`) + sse("message", 4, `{"seq":4,"role":"assistant","state":"done","content":"ONE","reply_to":1}`),
+			sse("message", 5, `{"seq":5,"role":"assistant","state":"done","content":"TWO\u001b[2J","reply_to":3}`),
+		},
+	})
+	if code := cmdAgentConversations([]string{"send", "c1", "two"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := out.String(); got != "TWO\\x1b[2J\n" {
+		t.Errorf("printed %q", got)
+	}
+	want := []string{`POST /v1/agent-conversations/c1/messages {"content":"two"}`, "GET /v1/agent-conversations/c1/stream?after=2", "GET /v1/agent-conversations/c1/stream?after=4"}
+	if strings.Join(*calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls:\n%s", strings.Join(*calls, "\n"))
+	}
+}
+
+// A message that is refused or cancelled while it waits gets no reply: send
+// must not wait for one.
+func TestAgentConversationSendWithoutReply(t *testing.T) {
+	_, _ = conversationAPI(t, map[string][]string{
+		"POST " + conversationMessages: {`{"seq":3,"role":"user","state":"queued"}`},
+		"GET /v1/agent-conversations/c1/stream": {sse("message", 3, `{"seq":3,"role":"user","state":"queued"}`) +
+			sse("state", 0, `{"state":"working","run_id":"r1","queued_messages":1}`) + sse("state", 0, `{"state":"idle","queued_messages":0}`)},
+		"GET " + conversationMessages: {`{"items":[{"seq":3,"role":"user","state":"queued"}]}`,
+			`{"items":[{"seq":3,"role":"user","state":"cancelled","error":{"code":"cancelled"}}]}`},
+	})
+	if code := cmdAgentConversations([]string{"send", "c1", "two"}); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+}
+
+func TestAgentConversationCommands(t *testing.T) {
+	const conv = `{"id":"c1","agent":"support","agent_version":2,"state":"working","message_count":1}`
+	out, calls := conversationAPI(t, map[string][]string{
+		"POST /v1/agents/support/conversations":    {conv},
+		"GET /v1/agent-conversations/c1/stream":    {sse("message", 2, `{"seq":2,"role":"assistant","state":"failed","reply_to":1,"error":{"code":"timed_out"}}`)},
+		"GET /v1/agent-conversations":              {`{"items":[` + conv + `],"next_before":"c1"}`},
+		"GET /v1/agent-conversations/c1":           {conv},
+		"GET " + conversationMessages:              {`{"items":[{"seq":1,"role":"user","state":"done","content":"a\nb"}],"next_after":1}`},
+		"POST /v1/agent-conversations/c1/stop":     {conv},
+		"DELETE /v1/agent-conversations/c1":        {``},
+		"POST /v1/agent-conversations/c1/tokens":   {`{"token":"gcv_x","max_messages":5,"allowed_origins":["https://a.example"]}`},
+		"DELETE /v1/agent-conversations/c1/tokens": {``},
+	})
+	for _, tc := range []struct {
+		args  []string
+		code  int
+		call  string // the first request
+		print string
+	}{
+		{args: []string{"start", "support", "hi", "--agent-version", "2", "--untrusted"}, code: 1,
+			call: `POST /v1/agents/support/conversations {"version":2,"input_untrusted":true,"message":{"content":"hi"}}`},
+		{args: []string{"start", "support"}, call: "POST /v1/agents/support/conversations {}"},
+		{args: []string{"list", "--agent", "support"}, call: "GET /v1/agent-conversations?agent=support", print: "--before c1"},
+		{args: []string{"get", "c1"}, call: "GET /v1/agent-conversations/c1", print: "support, version 2"},
+		{args: []string{"messages", "c1", "--after", "3"}, call: "GET /v1/agent-conversations/c1/messages?after=3", print: "    a\n    b\n"},
+		{args: []string{"stop", "c1"}, call: "POST /v1/agent-conversations/c1/stop"},
+		{args: []string{"delete", "c1", "--yes"}, call: "DELETE /v1/agent-conversations/c1", print: "deleted"},
+		{args: []string{"token-create", "c1", "--origin", "https://a.example", "--ttl", "10m", "--max-messages", "5"}, print: "gcv_x\n",
+			call: `POST /v1/agent-conversations/c1/tokens {"allowed_origins":["https://a.example"],"ttl_seconds":600,"max_messages":5}`},
+		{args: []string{"token-revoke", "c1"}, call: "DELETE /v1/agent-conversations/c1/tokens"},
+		{args: []string{"send", "c1"}, code: 1},
+		{args: []string{"send", "c1", " "}, code: 1},
+		{args: []string{"token-create", "c1"}, code: 1},
+		{args: []string{"nope"}, code: 1},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			*calls = nil
+			out.Reset()
+			if code := cmdAgentConversations(tc.args); code != tc.code {
+				t.Errorf("exit %d, want %d", code, tc.code)
+			}
+			first := ""
+			if len(*calls) > 0 {
+				first = (*calls)[0]
+			}
+			if first != tc.call {
+				t.Errorf("called %q, want %q", first, tc.call)
+			}
+			if !strings.Contains(out.String(), tc.print) {
+				t.Errorf("printed %q, want %q in it", out, tc.print)
+			}
+		})
+	}
+}
+
+// On a terminal the reply grows as it is written, and its saved text adds only
+// what the draft did not show.
+func TestAgentReplyPrinter(t *testing.T) {
+	draft := func(text string, reset bool) api.AgentConversationDraft {
+		return api.AgentConversationDraft{Text: text, Reset: reset}
+	}
+	for name, tc := range map[string]struct {
+		live   bool
+		drafts []api.AgentConversationDraft
+		reply  string
+		want   string
+	}{
+		"grows":               {live: true, drafts: []api.AgentConversationDraft{draft("Hel", true), draft("lo", false)}, reply: "Hello there", want: "Hello there\n"},
+		"shown in full":       {live: true, drafts: []api.AgentConversationDraft{draft("Hello\n", true)}, reply: "Hello", want: "Hello\n"},
+		"a second model call": {live: true, drafts: []api.AgentConversationDraft{draft("Looking.", true), draft("Found", true)}, reply: "Found it", want: "Looking.\nFound it\n"},
+		"after a reconnect":   {live: true, drafts: []api.AgentConversationDraft{draft("Hel", true), draft("Hello", true)}, reply: "Hello", want: "Hello\n"},
+		"another text":        {live: true, drafts: []api.AgentConversationDraft{draft("Draft", true)}, reply: "Saved", want: "Draft\nSaved\n"},
+		"not a terminal":      {drafts: []api.AgentConversationDraft{draft("Hel", true)}, reply: "a\nb", want: "a\nb\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			p := agentReplyPrinter{w: &out, live: tc.live}
+			for _, d := range tc.drafts {
+				p.draft(d)
+			}
+			p.reply(api.AgentConversationMessage{Content: tc.reply})
+			if out.String() != tc.want {
+				t.Errorf("printed %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
