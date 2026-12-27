@@ -1144,6 +1144,12 @@ test('checkpoints save a session and start sessions from it', async () => {
   await client.create({ options: { volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro', version: 'v2' }] } });
   assert.deepEqual((fake.created as Record<string, unknown> | undefined)?.volumes, [{ volume: 'data', mount_path: '/data', mode: 'ro', version: 'v2' }]);
 
+  // adr: 20261227155200 — save the disk when the session ends.
+  await client.create({ options: { snapshotOnExit: true } });
+  assert.equal((fake.created as Record<string, unknown> | undefined)?.snapshot_on_exit, true);
+  await client.create({ options: { checkpoint: 'warm', snapshotOnExit: true } });
+  assert.deepEqual(fake.created, { checkpoint: 'warm', snapshot_on_exit: true });
+
   const started = await client.startCheckpoint('warm', { count: 2, labels: { eval: 'run-1' } });
   assert.equal(started.length, 2);
   assert.deepEqual(fake.checkpointStart, { count: 2, labels: { eval: 'run-1' } });

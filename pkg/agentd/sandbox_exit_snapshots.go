@@ -34,6 +34,7 @@ var exitSnapshotOutcomes = map[string]bool{
 	agentstore.SandboxOutcomeKeyRevoked:         true,
 	agentstore.SandboxOutcomeBudgetExceeded:     true,
 	agentstore.SandboxOutcomeAllowanceExhausted: true,
+	agentstore.SandboxOutcomeSpendCapReached:    true,
 }
 
 // sendClose asks vmmd to end the session's VM, capturing its disk first when

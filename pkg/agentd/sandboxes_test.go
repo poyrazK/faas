@@ -56,6 +56,9 @@ type fakeSandboxSchedd struct {
 	volumeDeletes []string
 	// forks are the capture IDs fork frames named.
 	forks []string
+	// exits are the capture IDs closes named, "" for a close without one
+	// (ADR-20261227155200).
+	exits []string
 	// namedVersions are the named volume versions the fake vmmd stored, as
 	// volume/version, final ones last.
 	namedVersions []string
@@ -378,9 +381,21 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			if err := f.sendNamedVersions(stream, start, true, false, false); err != nil {
 				return err
 			}
-			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{
+			exit := f.exitFrame(script, start, frame.GetClose().GetExitCaptureId())
+			if exit.GetPauseRefused() != nil {
+				if err := stream.Send(exit); err != nil {
+					return err
+				}
+			}
+			if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{
 				Method: 1, Samples: 4, ExpectedSamples: 4, MeasuredMs: 4000, PausedMs: 2000, FrozenMs: 1000, BillableMbMs: 528_000,
-				PeakPrivateMb: 300, Final: true}}})
+				PeakPrivateMb: 300, Final: true}}}); err != nil {
+				return err
+			}
+			if exit.GetPaused() != nil {
+				return stream.Send(exit)
+			}
+			return nil
 		}
 	}
 }

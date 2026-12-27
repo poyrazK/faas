@@ -299,3 +299,33 @@ func TestSandboxVolumePublishWaits(t *testing.T) {
 		t.Fatalf("polls = %d, want the CLI to wait", f.vpolls)
 	}
 }
+
+// adr: 20261227155200 — --snapshot-on-exit asks for it on create, and a
+// session's print says how it went.
+func TestSandboxSessionSnapshotOnExit(t *testing.T) {
+	f := &fakeCheckpointAPI{}
+	if code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "session", "create", "--snapshot-on-exit", "--json"); code != 0 {
+		t.Fatalf("code = %d; out %q", code, out)
+	}
+	var req api.CreateSandboxRequest
+	_ = json.Unmarshal(f.bodies["POST /v1/sandboxes"], &req)
+	if !req.SnapshotOnExit {
+		t.Fatalf("request = %+v", req)
+	}
+	for _, tc := range []struct {
+		exit *api.SandboxExitSnapshot
+		want string
+	}{
+		{api.NewSandboxExitSnapshot("", "", false), "when the session ends"},
+		{api.NewSandboxExitSnapshot("kp-1", "", true), "saved as checkpoint kp-1"},
+		{api.NewSandboxExitSnapshot("", api.SandboxExitSnapshotCheckpointLimit, true), "failed: the account is at its plan's checkpoint limit"},
+		{nil, ""},
+	} {
+		out, restore := main.CaptureStdout(t)
+		main.PrintSandboxSession(api.Sandbox{ID: "s1", State: "closed", ExitSnapshot: tc.exit})
+		restore()
+		if got := out.String(); strings.Contains(got, "exit_snapshot") != (tc.want != "") || !strings.Contains(got, tc.want) {
+			t.Errorf("print = %q, want %q", got, tc.want)
+		}
+	}
+}

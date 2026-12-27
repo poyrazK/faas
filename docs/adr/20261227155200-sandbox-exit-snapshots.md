@@ -25,7 +25,7 @@ A persistent session already keeps its files. This is for ephemeral ones.
 
 ### 2. Which ends are saved
 
-Saved: a close, the idle timeout, the lifetime, a revoked key, a spent budget or allowance, a node that stops serving sessions, and a failed network update.
+Saved: a close, the idle timeout, the lifetime, a revoked key, a spent budget, allowance or spend cap, a node that stops serving sessions, and a failed network update.
 
 Not saved: an end Gregale forces on the account or the session (operator close, suspension, abuse hold, deletion, egress abuse), reported as `ended_by_platform`; and a session whose VM is already gone (`vm_lost`, `lease_lost`), reported as `not_captured`. A process killed for memory does not end the session, so that case is covered.
 

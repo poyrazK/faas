@@ -50,7 +50,7 @@ test('Volume creates, reads, lists versions, publishes, grows and deletes', asyn
 });
 
 test('Sandbox lists, reads and deletes checkpoints', async () => {
-  const k = { id: 'kp-1', name: 'warm', state: 'ready' };
+  const k = { id: 'kp-1', name: 'warm', state: 'ready', disk_only: true, expires_at: '2027-01-26T00:00:00Z' };
   const f = fake((c) => {
     if (c.method === 'GET' && c.path === '/v1/sandbox-checkpoints') return { status: 200, body: { items: [k] } };
     if (c.method === 'GET' && c.path === '/v1/sandbox-checkpoints/warm') return { status: 200, body: k };
@@ -59,6 +59,7 @@ test('Sandbox lists, reads and deletes checkpoints', async () => {
   });
   assert.equal((await Sandbox.listCheckpoints(f.opts))[0]?.name, 'warm');
   assert.equal((await Sandbox.getCheckpoint('warm', f.opts)).state, 'ready');
+  assert.equal((await Sandbox.getCheckpoint('warm', f.opts)).expires_at, '2027-01-26T00:00:00Z');
   assert.equal(await Sandbox.deleteCheckpoint('warm', f.opts), true);
   assert.equal(await Sandbox.deleteCheckpoint('cold', f.opts), false);
   await assert.rejects(Sandbox.getCheckpoint('cold', f.opts), NotFoundError);

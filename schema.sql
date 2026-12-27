@@ -81078,6 +81078,7 @@ CREATE TABLE public.sandbox_checkpoints (
     ready_at timestamp with time zone,
     deleted_at timestamp with time zone,
     tool_version_id uuid,
+    expires_at timestamp with time zone,
     CONSTRAINT sandbox_checkpoints_check CHECK (((state <> 'failed'::text) OR (outcome_code IS NOT NULL))),
     CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
     CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
@@ -81103,6 +81104,13 @@ COMMENT ON TABLE public.sandbox_checkpoints IS 'ADR-20261209094558 §1: a runnin
 --
 
 COMMENT ON COLUMN public.sandbox_checkpoints.tool_version_id IS 'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
+
+
+--
+-- Name: COLUMN sandbox_checkpoints.expires_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_checkpoints.expires_at IS 'ADR-20261227155200: when an exit snapshot is deleted; NULL for a checkpoint a customer made.';
 
 
 --
@@ -82104,7 +82112,7 @@ CREATE TABLE public.sandbox_session_captures (
     disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
     CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
-    CONSTRAINT sandbox_session_captures_disk_only_check CHECK (((NOT disk_only) OR ((purpose = 'pause'::text) AND (mem_bytes = 0) AND (vmstate_bytes = 0) AND (NOT has_backing) AND (delta_base IS NULL)))),
+    CONSTRAINT sandbox_session_captures_disk_only_v2_check CHECK (((NOT disk_only) OR ((purpose = ANY (ARRAY['pause'::text, 'checkpoint'::text])) AND (mem_bytes = 0) AND (vmstate_bytes = 0) AND (NOT has_backing) AND (delta_base IS NULL)))),
     CONSTRAINT sandbox_session_captures_live_v2_check CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (disk_only OR (mem_bytes > 0))))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
@@ -82367,6 +82375,9 @@ CREATE TABLE public.sandbox_sessions (
     name text,
     expiring_at timestamp with time zone,
     expiring_reason text,
+    exit_snapshot boolean DEFAULT false NOT NULL,
+    exit_checkpoint_id uuid,
+    exit_snapshot_error text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -82378,6 +82389,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
     CONSTRAINT sandbox_sessions_device_check CHECK (((device IS NULL) OR (device ~ '^[a-z0-9][a-z0-9-]{0,31}$'::text))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
+    CONSTRAINT sandbox_sessions_exit_snapshot_check CHECK (((exit_snapshot OR ((exit_checkpoint_id IS NULL) AND (exit_snapshot_error IS NULL))) AND ((exit_checkpoint_id IS NULL) OR (exit_snapshot_error IS NULL)) AND ((exit_snapshot_error IS NULL) OR ((char_length(exit_snapshot_error) >= 1) AND (char_length(exit_snapshot_error) <= 64))))),
     CONSTRAINT sandbox_sessions_geolocation_check CHECK ((((geo_latitude IS NULL) AND (geo_longitude IS NULL) AND (geo_accuracy_m IS NULL)) OR ((geo_latitude IS NOT NULL) AND (geo_longitude IS NOT NULL) AND (geo_accuracy_m IS NOT NULL) AND ((geo_latitude >= ('-90'::integer)::double precision) AND (geo_latitude <= (90)::double precision)) AND ((geo_longitude >= ('-180'::integer)::double precision) AND (geo_longitude <= (180)::double precision)) AND ((geo_accuracy_m >= 1) AND (geo_accuracy_m <= 100000))))),
     CONSTRAINT sandbox_sessions_identity_name_chk CHECK (((identity_name IS NULL) OR ((kind = 'ephemeral'::text) AND (identity_name ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'::text)))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
@@ -82609,6 +82621,13 @@ COMMENT ON COLUMN public.sandbox_sessions.record_recipient IS 'ADR-2026120108151
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-20261201081510 amendment 1: record_recipient''s private key, sealed to the account domain; only apid opens it, to serve the recording.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.exit_snapshot; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.exit_snapshot IS 'ADR-20261227155200: save the session''s disk as a checkpoint when it ends.';
 
 
 --

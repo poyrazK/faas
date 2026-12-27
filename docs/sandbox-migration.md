@@ -279,6 +279,8 @@ E2B's `createSnapshot()` captures the whole sandbox. The Gregale call with that 
 
 If your E2B code installs packages, snapshots, and starts sandboxes from the snapshot, move it to checkpoints, or build the packages into a template. A session with session environment variables set cannot be checkpointed. Checkpoints are switched on per account during the beta; until yours has them, the call throws. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 
+To keep a sandbox's files without calling anything before it ends, create it with `snapshotOnExit: true`. Its whole disk is then saved as the checkpoint `exit-<sandboxId>` when it is killed, goes idle or reaches its lifetime. A session with environment variables set can use it: the disk is saved, the memory is not. See [Save a sandbox's files when it ends](sandbox-checkpoints-volumes.md#save-a-sandboxs-files-when-it-ends).
+
 ## Pause, resume and fork
 
 A persistent session keeps its memory and its `/workspace` volume when it pauses, for days, and picks up where it was when it resumes: a running dev server, a loaded model or a REPL's state is still there. Ephemeral sessions (the default) end with their lifetime. Persistent sessions are off until they are switched on.

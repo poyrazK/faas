@@ -22695,6 +22695,8 @@ type SandboxCheckpoint struct {
 	DeletedAt       pgtype.Timestamptz
 	// ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account's own.
 	ToolVersionID pgtype.UUID
+	// ADR-20261227155200: when an exit snapshot is deleted; NULL for a checkpoint a customer made.
+	ExpiresAt pgtype.Timestamptz
 }
 
 // ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint's sessions attach.
@@ -23323,6 +23325,10 @@ type SandboxSession struct {
 	Name                  pgtype.Text
 	ExpiringAt            pgtype.Timestamptz
 	ExpiringReason        pgtype.Text
+	// ADR-20261227155200: save the session's disk as a checkpoint when it ends.
+	ExitSnapshot      bool
+	ExitCheckpointID  pgtype.UUID
+	ExitSnapshotError pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

@@ -353,6 +353,15 @@ test('Sandbox.create asks for Docker', async () => {
   assert.deepEqual(fake.created, { preset: 'codex', docker: true });
 });
 
+test('Sandbox.create saves the disk when the sandbox ends', async () => {
+  // adr: 20261227155200 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, snapshotOnExit: true });
+  assert.deepEqual(fake.created, { preset: 'codex', snapshot_on_exit: true });
+  await Sandbox.create('base', { ...opts, checkpoint: 'warm', snapshotOnExit: true });
+  assert.deepEqual(fake.created, { checkpoint: 'warm', snapshot_on_exit: true });
+});
+
 test('Sandbox.create names an egress proxy on a web session', async () => {
   // adr: 20261202083459 §1
   const { fake, opts } = setup();

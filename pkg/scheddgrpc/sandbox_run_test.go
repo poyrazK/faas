@@ -35,6 +35,8 @@ type fakeSandboxRunner struct {
 	// agentd's record of it.
 	persist  bool
 	recorded chan sched.SandboxPersistRecorded
+	// exitCapture is the capture the close named (ADR-20261227155200).
+	exitCapture string
 
 	mu            sync.Mutex
 	volumeDeletes []string
@@ -68,6 +70,7 @@ func (f *fakeSandboxRunner) RunSandbox(ctx context.Context, a sched.SandboxAdmis
 		case req := <-control:
 			switch req.Op {
 			case sched.SandboxOpClose:
+				f.exitCapture = req.CaptureID
 				// vmmd's last domain log and final usage record go up
 				// before the stream ends.
 				_ = hooks.WebDomains(ctx, []sched.SandboxWebDomain{{Domain: "example.com", Refused: "budget", At: time.UnixMilli(9)}})
@@ -160,7 +163,7 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 	if ev, err := stream.Recv(); err != nil || ev.GetThawed() == nil {
 		t.Fatalf("after freeze: %v, %v; want thawed", ev, err)
 	}
-	send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+	send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{ExitCaptureId: "capture-1"}}})
 	ev, err = stream.Recv()
 	if d := ev.GetWebDomains().GetDomains(); err != nil || len(d) != 1 || d[0].GetDomain() != "example.com" ||
 		d[0].GetRefused() != "budget" || d[0].GetAtUnixMs() != 9 {
@@ -178,6 +181,9 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 	}
 	if r := runner.admission.Resume; r == nil || !r.Fork || r.ForkedFrom != "src" || !r.DiskOnly {
 		t.Fatalf("admitted resume = %+v", r)
+	}
+	if runner.exitCapture != "capture-1" {
+		t.Fatalf("the close named capture %q", runner.exitCapture)
 	}
 }
 

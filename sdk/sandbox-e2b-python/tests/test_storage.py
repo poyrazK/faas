@@ -73,7 +73,7 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(Volume.delete("gone", **opts))
 
     def test_checkpoints(self) -> None:
-        k = {"id": "kp-1", "name": "warm", "state": "ready", "stored_bytes": 7}
+        k = {"id": "kp-1", "name": "warm", "state": "ready", "stored_bytes": 7, "disk_only": True, "expires_at": "2027-01-26T00:00:00Z"}
 
         def answer(method: str, path: str, body: Any) -> Tuple[int, Any]:
             routes = {
@@ -85,7 +85,8 @@ class StorageTest(unittest.TestCase):
 
         _, opts = fake(answer)
         self.assertEqual(Sandbox.list_checkpoints(**opts)[0].name, "warm")
-        self.assertEqual(Sandbox.get_checkpoint("warm", **opts).stored_bytes, 7)
+        got = Sandbox.get_checkpoint("warm", **opts)
+        self.assertEqual((got.stored_bytes, got.disk_only, got.expires_at), (7, True, "2027-01-26T00:00:00Z"))
         self.assertTrue(Sandbox.delete_checkpoint("warm", **opts))
         self.assertFalse(Sandbox.delete_checkpoint("cold", **opts))
         with self.assertRaises(NotFoundException):

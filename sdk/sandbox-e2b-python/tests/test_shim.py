@@ -449,6 +449,11 @@ class ShimTest(unittest.TestCase):
         Sandbox.create("base", docker=True, **self.opts)
         self.assertEqual(self.fake.created, {"preset": "codex", "docker": True})
 
+    def test_create_saves_the_disk_when_the_sandbox_ends(self) -> None:
+        # adr: 20261227155200 §1
+        Sandbox.create("base", snapshot_on_exit=True, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "snapshot_on_exit": True})
+
     def test_create_sets_device_viewport_and_user_agent(self) -> None:
         # adr: 20261205144118 §1, §4
         Sandbox.create("base", browser=True, device="iphone-15", user_agent="UA/{chrome}", **self.opts)

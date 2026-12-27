@@ -101,6 +101,11 @@ func TestSandboxCheckpointAndVolumeTools(t *testing.T) {
 	}
 	callTool(t, ctx, cs, "gregale_delete_sandbox_volume", map[string]any{"name": "data"}, false)
 
+	// adr: 20261227155200
+	callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"checkpoint": "warm", "snapshot_on_exit": true}, false)
+	if got := f.created[len(f.created)-1]; got.Checkpoint != "warm" || !got.SnapshotOnExit {
+		t.Fatalf("exit snapshot request = %+v", got)
+	}
 	callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{"checkpoint": "warm", "volumes": []map[string]any{
 		{"volume": "data", "mount_path": "/data"}, {"volume": "cache", "mount_path": "/cache", "mode": "ro", "version": "v1"}}}, false)
 	got := f.created[len(f.created)-1]
