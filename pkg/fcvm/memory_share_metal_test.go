@@ -366,6 +366,10 @@ type pathlessStore struct{ storage.StorageBackend }
 // passes keep swapping the cached memory file under it (ADR-956, amendment
 // 2026-12-27). Every wake must be a snapshot restore. Run with TMPDIR on XFS.
 func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
+	// Publish as with production's object store: a new file renamed over the
+	// cache entry. Any other store kind rewrites the entry in place when the
+	// jail is on another filesystem, which production never does.
+	t.Setenv("FAAS_STORAGE_BACKEND", "s3")
 	work := t.TempDir()
 	kernel, base, layer := memoryShareMetalImages(t, work)
 	fcVersion, err := DetectFirecrackerVersion(context.Background())
