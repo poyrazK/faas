@@ -6262,6 +6262,12 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Save a job file as a definition's next revision", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "file", Short: "version 1 JSON job definition without a source", Value: "PATH", Req: true},
 				}, Examples: []string{"gregale sandbox job definition set ci --file sandbox-job.json"}},
+				{Name: "import", Short: "Turn a GitHub Actions job into a job file, and list what does not carry over", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
+					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
+					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
 					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},
