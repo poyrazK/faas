@@ -77,6 +77,9 @@ type Handler struct {
 	// JobSchedulesAllowed reports whether the account may still use sandbox
 	// jobs when a schedule is due. Nil allows every account.
 	JobSchedulesAllowed func(state.Account) bool
+	// JobFailureMail emails an account when a saved job starts to fail on a push
+	// branch or on its schedule; nil sends nothing.
+	JobFailureMail *JobFailureMail
 	// JobPullRequest reads a pull request's current state from GitHub.
 	JobPullRequest func(ctx context.Context, accountID string, installationID int64, repository string, number int64) (ci.PullRequestState, error)
 	// JobSteps gates admission until all apid workers understand step progress.
@@ -334,6 +337,15 @@ type Handler struct {
 	// under namespace; nil refuses registering one.
 	EgressProxies   bool
 	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+	// Telemetry is FAAS_SANDBOX_TELEMETRY: OpenTelemetry destinations
+	// (ADR-20261226103000), on once meterd, agentd, schedd and vmmd carry
+	// them. SealTelemetryHeaders seals a destination's headers to the
+	// alerting domain; nil refuses headers. CheckTelemetryEgress refuses an
+	// endpoint on a private address; nil skips the check, which delivery
+	// makes again.
+	Telemetry            bool
+	SealTelemetryHeaders func(namespace string, plain []byte) ([]byte, error)
+	CheckTelemetryEgress func(ctx context.Context, endpoint string) *api.Problem
 	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
 	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
 	// carry them. SealCredentials seals a session's credentials to the

@@ -4,7 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
-from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncVolume, AsyncWatchHandle
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncTemplate, AsyncVolume, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -41,6 +41,7 @@ from .syncrun import RunSyncedResult
 from .syncwatch import SyncWatch
 from .transfer import TransferChange, TransferConflict, TransferResult
 from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
+from .template import TEMPLATE_CONTEXT_MAX_BYTES, Template
 from .volume import Volume
 from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
@@ -60,6 +61,7 @@ __all__ = [
     "AsyncPty",
     "AsyncSandbox",
     "AsyncSandboxPaginator",
+    "AsyncTemplate",
     "AsyncVolume",
     "AsyncWatchHandle",
     "AuthenticationException",
@@ -111,6 +113,8 @@ __all__ = [
     "SyncSide",
     "SyncWatch",
     "CheckpointInfo",
+    "TEMPLATE_CONTEXT_MAX_BYTES",
+    "Template",
     "TransferChange",
     "TransferConflict",
     "TransferResult",

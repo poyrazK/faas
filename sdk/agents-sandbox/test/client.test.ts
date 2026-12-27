@@ -38,6 +38,7 @@ class FakeGregale {
   requestRules: Record<string, unknown> = {};
   runStates: string[] = [];
   runRequest?: Record<string, unknown>;
+  runPath?: string;
   runQueries: string[] = [];
   runView(state: string) {
     return {
@@ -135,7 +136,8 @@ class FakeGregale {
       this.runRequest = JSON.parse(text);
       return json(202, this.runView('queued'));
     }
-    if (control && method === 'POST' && path === '/v1/browser-runs') {
+    if (control && method === 'POST' && (path === '/v1/browser-runs' || path === '/v1/desktop-runs')) {
+      this.runPath = path;
       this.runRequest = JSON.parse(text);
       return json(202, this.runView('queued'));
     }
@@ -1202,6 +1204,23 @@ test('browserRuns.run opens a run on a page and long-polls it on its session', a
   assert.deepEqual(fake.runRequest, {
     start_url: 'https://shop.example.com', goal: 'price', integration_id: 'int-1', model: 'claude-sonnet-5-5',
     credentials: [{ use: 'type', name: 'shop', hosts: ['shop.example.com'], secret: { group: 'shop', key: 'PASSWORD' } }],
+  });
+  assert.equal(run.state, 'succeeded');
+  assert.equal(fake.runQueries.length, 2);
+});
+
+// adr: 20261215080439 amendment 7
+test('client.desktopRuns.run opens a desktop for the run and long-polls it', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['thinking', 'succeeded'];
+  const run = await client.desktopRuns.run({
+    goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5', resolution: '1280x800', network: 'none',
+    credentials: [{ name: 'crm', hosts: ['crm.example.com'], secret: { group: 'crm', key: 'PASSWORD' } }],
+  });
+  assert.equal(fake.runPath, '/v1/desktop-runs');
+  assert.deepEqual(fake.runRequest, {
+    goal: 'export leads', integration_id: 'int-1', model: 'claude-sonnet-5-5', resolution: '1280x800', network: { mode: 'none' },
+    credentials: [{ use: 'type', name: 'crm', hosts: ['crm.example.com'], secret: { group: 'crm', key: 'PASSWORD' } }],
   });
   assert.equal(run.state, 'succeeded');
   assert.equal(fake.runQueries.length, 2);

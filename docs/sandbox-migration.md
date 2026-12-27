@@ -155,7 +155,7 @@ An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com
 harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
 ```
 
-A task needs a prebuilt image, or a template built from its `Dockerfile`. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
+A task needs a prebuilt image or a `Dockerfile`. For a `Dockerfile`, add `--ek build=true`: the first trial builds a template with the `gregale` CLI, so log in first, and later runs reuse it. Each such task uses one of your plan's templates until you delete it. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
 
 ## Batch create
 
@@ -298,7 +298,7 @@ POST /v1/sandboxes
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
 - A persistent session pauses on its own after `SandboxPersistentIdlePauseSec` without calls, and after running `SandboxPersistentRunMaxSec`. A paused session is deleted after `SandboxPausedRetentionDays`.
-- **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes, session environment variables and `/tmp` are not, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
+- **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes and session environment variables are not, nor is `/tmp` unless the session started from an image or a template, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
 - Plan limits: `SandboxPersistentMax` persistent sessions per account, `SandboxVolumeMaxGB` per volume (10 GB by default), `SandboxPersistentRAMMBMax` and `SandboxPersistentVCPUMax` per session, `SandboxForkMax` forks per request. Free has none.
 - Sessions above 4 GB or 2 vCPUs run on large nodes only.
 - The volume is backed up every 10 minutes while the session runs and at each pause. If the node is lost while the session runs, the session loses its memory since its last pause and up to the last 10 minutes of `/workspace` writes; it resumes from its last pause in object storage, or boots fresh on its newest volume backup (`resumed_cold`).
@@ -380,6 +380,9 @@ New codes may be added, so treat one you do not know by its `ended_in_error`. A 
   - The history starts again after a pause and resume.
 - **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
 
+To send these numbers to Grafana, Datadog or your own collector every minute,
+see [Export sandbox telemetry](sandbox-telemetry.md).
+
 ### Compare use by label
 
 Label sessions when you create them (`"labels": {"team": "search"}`), then ask what each value used:
@@ -426,7 +429,7 @@ await desktop.kill();
 - **Pause and fork:** with `kind: 'persistent'`, a paused desktop resumes with its windows open, and forks start with the same screen.
 - **Keep the desktop's home between sessions:** create it with `"desktop_profile": {"name": "work"}` (agents SDK `desktopProfile: { name: 'work' }`). The desktop starts with the profile's home (browser and app logins, settings, `~/Desktop`, `~/Documents`), and a `read_write` session (the default) saves home back when it closes, when the last person leaves the interactive live view, and on `POST …/desktop-profile:save` (`session.saveDesktopProfile()`). Caches, the trash and links are left out, and so are session cookies, which Chromium never writes to disk. Profiles are sealed at rest; one live session at a time may hold one `read_write`, any number `read_only`. Desktop and browser profiles share names. `gregale sandbox desktop profiles list` and `rm <name>` manage them. They count toward the snapshot storage quota, with a count and size limit per plan (`SandboxDesktopProfilesMax`, `SandboxDesktopProfileMaxMB`: 250 MB on Hobby, 500 MB on Pro, 1 GB on Scale), and one unused for `SandboxBrowserProfileIdleDays` is deleted.
 - **Record and replay:** create the desktop with `"record": true` (`Desktop.create({ record: true })`) to keep its screen, two frames a second and only when it changes, with a timeline of focused windows and `gregale-desktop act` actions. Recording pauses while anyone is connected to the interactive live view (6080), never for the view-only one, so what a person types there is not kept. It is read, replayed and limited like a browser recording (below).
-- **[Hosted computer-use runs](desktop-runs.md) (beta):** `POST /v1/sandboxes/{id}/runs` with a `goal` and one of your Anthropic or OpenAI AI gateway `integration_id`s has Gregale drive the desktop until the goal is done, asking a person when it is stuck (`gregale sandbox desktop run`, MCP `gregale_start_sandbox_desktop_run`). A session runs one at a time, and an account has at most `SandboxDesktopRunsActiveMax` active runs across its desktops (5 on Pro, 20 on Scale); one more answers 429 `agent_limit`.
+- **[Hosted computer-use runs](desktop-runs.md) (beta):** `POST /v1/sandboxes/{id}/runs` with a `goal` and one of your Anthropic or OpenAI AI gateway `integration_id`s has Gregale drive the desktop until the goal is done, asking a person when it is stuck (`gregale sandbox desktop run`, MCP `gregale_start_sandbox_desktop_run`). `POST /v1/desktop-runs` opens a desktop for the run and closes it with the run. A session runs one at a time, and an account has at most `SandboxDesktopRunsActiveMax` active runs across its desktops (5 on Pro, 20 on Scale); one more answers 429 `agent_limit`.
 - **Start time:** a new desktop is ready in about 5 s; a resume or fork restores in about 2–3 s.
 
 ## Move workspaces
@@ -448,8 +451,12 @@ POST /v1/sandboxes
 - A private image takes `registry_auth` (`{"username", "password"}`; prefer a short-lived read-only token). It is stored sealed for the image's registry and never returned. `"pull": "always"` pulls a cached image again, so a moved tag such as `latest` resolves to its new image.
 - Images share the image-run cache and its plan limit. A cached image a live session uses is never evicted; when every cached image is in use, create answers `image_run_cache_full`.
 - Commands run as `app` (uid 1000) in `/workspace`, or as root with `user: 'root'`. The image needs a shell (`/bin/sh`) for commands.
+- `/tmp` is a directory on the image's disk, as in Docker. In a preset session it is in memory, and holds up to half the session's RAM.
 
 ## Build a template
+
+To write the image in your program instead, as with E2B's `Template()`, see
+[Write a sandbox image in code](sandbox-images-in-code.md).
 
 Run `gregale sandbox template publish` in a directory with an `e2b.Dockerfile` (or a `Dockerfile`) and, optionally, an `e2b.toml`:
 

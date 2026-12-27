@@ -315,59 +315,80 @@ func (h *Handler) functionBuildArtifact(ctx context.Context, runtime, archivePat
 }
 
 func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, archivePath, recordedRef string) ([]io.Reader, string, func(), error) {
+	return h.functionBuildArtifactWithImage(ctx, runtime, archivePath, recordedRef, nil)
+}
+
+// functionBuildArtifactWithImage also keeps what a function's image added to
+// the runtime base (ADR-20261225170000): the first layers come back whole,
+// because packages and commands write anywhere in the filesystem.
+func (h *Handler) functionBuildArtifactWithImage(ctx context.Context, runtime, archivePath, recordedRef string, image *api.FunctionImage) ([]io.Reader, string, func(), error) {
+	none := func() {}
 	sourcePath, _, err := functionHandlerPaths(runtime)
 	if err != nil {
-		return nil, "", func() {}, err
+		return nil, "", none, err
 	}
 	goRuntime := runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary
+	splits := !goRuntime || !image.IsZero()
 	var baseRef string
 	var base runnerBaseLayers
-	if !goRuntime {
+	if splits {
 		// Resolved first, so the load does not decompress the base's layers.
 		if baseRef, base, err = h.runtimeBaseLayers(ctx, runtime, recordedRef); err != nil {
-			return nil, "", func() {}, err
+			return nil, "", none, err
 		}
 	}
 	config, layers, cleanup, err := loadLocalOCIArchiveWithProvenance(ctx, archivePath, nil, base)
 	if err != nil {
-		return nil, "", func() {}, fmt.Errorf("load built OCI image: %w", err)
+		return nil, "", none, fmt.Errorf("load built OCI image: %w", err)
 	}
+	fail := func(err error) ([]io.Reader, string, func(), error) {
+		cleanup()
+		return nil, "", none, err
+	}
+	var additions, own []io.ReadCloser
+	if splits {
+		above, err := oci.LayersAboveBase(base.DiffIDs, config.DiffIDs)
+		if err != nil {
+			return fail(fmt.Errorf("runtime base %q does not match builder artifact: %w", baseRef, err))
+		}
+		start := len(config.DiffIDs) - len(above)
+		if start < 0 || start > len(layers) {
+			return fail(fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(layers)))
+		}
+		if additions, own, err = splitFunctionImageLayers(layers[start:], image); err != nil {
+			return fail(err)
+		}
+	}
+	var function []io.Reader
+	var functionCleanup func()
 	if goRuntime {
 		executable, err := goFunctionExecutable(runtime, config)
 		if err != nil {
-			cleanup()
-			return nil, "", func() {}, err
+			return fail(err)
 		}
 		goLayer, goCleanup, err := makeGoHandlerLayer(layers, executable)
 		if err != nil {
-			cleanup()
-			return nil, "", func() {}, err
+			return fail(err)
 		}
-		return []io.Reader{goLayer}, sourcePath, func() {
+		function, functionCleanup = []io.Reader{goLayer}, goCleanup
+		// Finding the executable read every layer.
+		if err := rewindLayers(additions); err != nil {
 			goCleanup()
-			cleanup()
-		}, nil
+			return fail(err)
+		}
+	} else if function, functionCleanup, err = makeFunctionAppLayers(own); err != nil {
+		return fail(fmt.Errorf("select runtime function files: %w", err))
 	}
-
-	above, err := oci.LayersAboveBase(base.DiffIDs, config.DiffIDs)
-	if err != nil {
+	if len(additions) == 0 {
+		// The selected files are self-contained, so release the much larger
+		// local OCI extraction before rootfs assembly begins.
 		cleanup()
-		return nil, "", func() {}, fmt.Errorf("runtime base %q does not match builder artifact: %w", baseRef, err)
+		return function, sourcePath, functionCleanup, nil
 	}
-	start := len(config.DiffIDs) - len(above)
-	if start < 0 || start > len(layers) {
+	return append(layersAsReaders(additions), function...), sourcePath, func() {
+		functionCleanup()
 		cleanup()
-		return nil, "", func() {}, fmt.Errorf("runtime base layer boundary %d is outside artifact layer count %d", start, len(layers))
-	}
-	filtered, filteredCleanup, err := makeFunctionAppLayers(layers[start:])
-	if err != nil {
-		cleanup()
-		return nil, "", func() {}, fmt.Errorf("select runtime function files: %w", err)
-	}
-	// The filtered files are self-contained, so release the much larger local
-	// OCI extraction before rootfs assembly begins.
-	cleanup()
-	return filtered, sourcePath, filteredCleanup, nil
+	}, nil
 }
 
 // runtimeBaseDiffIDs resolves a runtime's runner base and returns its layer

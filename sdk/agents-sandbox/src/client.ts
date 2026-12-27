@@ -4,6 +4,7 @@
 // Gregale.
 
 import { BrowserRuns } from './browser-runs.js';
+import { DesktopOneCallRuns } from './desktop-one-call-runs.js';
 import {
   Manifest,
   SandboxConfigurationError,
@@ -554,6 +555,11 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** Browser runs in one call: a page and a goal in, an answer out. */
   get browserRuns(): BrowserRuns {
     return new BrowserRuns(this.#api);
+  }
+
+  /** Desktop runs in one call: a goal in, an answer out; the run's desktop closes with it. */
+  get desktopRuns(): DesktopOneCallRuns {
+    return new DesktopOneCallRuns(this.#api);
   }
 
   /** The account's saved browser profiles, by name. */

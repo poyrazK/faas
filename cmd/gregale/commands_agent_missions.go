@@ -15,9 +15,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | read <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
+const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | read <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD | start | finish | participants | join | invite | worker | revoke | feed | task [--json]"
 
 func cmdAgentMissions(args []string) int {
+	if len(args) > 0 && slices.Contains(missionVerbs, args[0]) {
+		return cmdAgentMissionTasks(args)
+	}
 	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "read", "cancel", "budget"}, args[0]) {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
@@ -120,10 +123,17 @@ func printAgentMissions(out api.AgentMissionList) int {
 func printAgentMission(m api.AgentMission) {
 	l := m.Limits
 	_, _ = fmt.Fprintf(osStdout, "Mission %s  %s\n  %s\n", m.ID, m.State, terminalSafe(terminalSafeLine(m.Title, api.AgentMissionTitleMaxBytes)))
-	_, _ = fmt.Fprintf(osStdout, "  Root: %s thread %s\n", terminalSafe(m.RootApp), terminalSafe(m.RootThread))
+	if m.StartedBy != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Started by %s\n", terminalSafe(m.StartedBy))
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "  Root: %s thread %s\n", terminalSafe(m.RootApp), terminalSafe(m.RootThread))
+	}
 	_, _ = fmt.Fprintf(osStdout, "  Live threads %d/%d  handoffs %d/%d  jobs %d/%d  max depth %d\n",
 		m.LiveThreads, l.MaxThreads, m.Handoffs, l.MaxHandoffs, m.Jobs, l.MaxJobs, l.MaxDepth)
 	_, _ = fmt.Fprintf(osStdout, "  Budget %s  spent %s", centsUSD(m.BudgetCents), centsUSD(m.SpentMillicents/api.MillicentsPerCent))
+	if m.ReportedMillicents > 0 || m.UnreportedClaims > 0 {
+		_, _ = fmt.Fprintf(osStdout, " (%s reported by agents, not billed; %d claims reported no cost)", centsUSD(m.ReportedMillicents/api.MillicentsPerCent), m.UnreportedClaims)
+	}
 	if m.BudgetReached {
 		_, _ = fmt.Fprint(osStdout, "  REACHED: new work waits; raise it with gregale agent mission budget "+m.ID+" --set USD")
 	}

@@ -143,7 +143,7 @@ func (s *server) applySourceFunctionAppSettings(ctx context.Context, acct state.
 		fields = append(fields, "warmup")
 	}
 	manifest, ok := stateManifestForUpdate(app, &req)
-	if req.ServiceBindingTargets != nil || req.ServiceBindingPolicy != nil || req.FunctionCallables != nil {
+	if req.ServiceBindingTargets != nil || req.ServiceBindingPolicy != nil || req.FunctionCallables != nil || req.FunctionImage != nil {
 		if !ok {
 			copied := app.Manifest
 			manifest, ok = &copied, true
@@ -159,6 +159,10 @@ func (s *server) applySourceFunctionAppSettings(ctx context.Context, acct state.
 		if req.FunctionCallables != nil {
 			manifest.FunctionCallables = nonEmptyCallables(*req.FunctionCallables)
 			fields = append(fields, "function_callables")
+		}
+		if req.FunctionImage != nil {
+			manifest.FunctionImage = nonEmptyFunctionImage(req.FunctionImage)
+			fields = append(fields, "function_image")
 		}
 	}
 	if ok {
@@ -298,6 +302,9 @@ func functionSettingsRequest(spec gregalemanifest.FunctionSpec, app state.App) (
 	if spec.Concurrency != 0 && max(app.Manifest.FunctionConcurrency, 1) != spec.Concurrency {
 		concurrency := spec.Concurrency
 		req.FunctionConcurrency, changed = &concurrency, true
+	}
+	if spec.Image != nil && !spec.Image.Equal(app.Manifest.FunctionImage) {
+		req.FunctionImage, changed = spec.Image, true
 	}
 	return req, changed
 }

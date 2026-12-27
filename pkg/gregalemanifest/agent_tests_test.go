@@ -21,6 +21,9 @@ func TestAgentTestCases(t *testing.T) {
 		"managed user":         {yaml: "    tests: [{ name: one, checkout: jane_acme/.github@" + commit + " }]\n"},
 		"checkout of dots":     {yaml: "    tests: [{ name: one, checkout: ../shop@" + commit + " }]\n", want: "checkout"},
 		"checkout of a branch": {yaml: "    tests: [{ name: one, checkout: acme/shop@main }]\n", want: "checkout"},
+		"pull request":         {yaml: "    tests: [{ name: one, checkout: acme/shop@" + commit + ", pull_request: 12 }]\n"},
+		"pull request alone":   {yaml: "    tests: [{ name: one, pull_request: 12 }]\n", want: "needs checkout"},
+		"bad pull request":     {yaml: "    tests: [{ name: one, checkout: acme/shop@" + commit + ", pull_request: -1 }]\n", want: "pull_request"},
 		"tool not declared":    {yaml: tools + "    tests: [{ name: one, allow_tools: [gregale_sandbox] }]\n", want: "allow_tools"},
 		"connection tool":      {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__refund] }]\n"},
 		"denied connection":    {yaml: connection + "    tests: [{ name: one, allow_tools: [billing__drop] }]\n", want: "allow_tools"},
@@ -50,7 +53,7 @@ func TestAgentTestCases(t *testing.T) {
 
 func TestResolveAgentTestInputs(t *testing.T) {
 	parse := func() *gregalemanifest.Manifest {
-		m, err := gregalemanifest.ParseBytes([]byte(oneAgent("    tests:\n      - { name: one, inputs: agents/tests/one.json, expect: [{ pointer: /ok, equals: true }] }\n      - { name: two, inputs: { pr: 7 }, checkout: acme/shop@0123456789abcdef0123456789abcdef01234567 }\n")))
+		m, err := gregalemanifest.ParseBytes([]byte(oneAgent("    tests:\n      - { name: one, inputs: agents/tests/one.json, expect: [{ pointer: /ok, equals: true }] }\n      - { name: two, inputs: { pr: 7 }, checkout: acme/shop@0123456789abcdef0123456789abcdef01234567, pull_request: 12 }\n")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,6 +82,9 @@ func TestResolveAgentTestInputs(t *testing.T) {
 	}
 	if c := cases[1].Checkout; cases[0].Checkout != nil || c == nil || c.Repository != "acme/shop" || c.Commit != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("checkouts = %+v, %+v", cases[0].Checkout, c)
+	}
+	if g := cases[1].GitHubTarget(); cases[0].GitHubTarget() != nil || g == nil || g.Repository != "acme/shop" || g.Number != 12 {
+		t.Fatalf("pull requests = %+v, %+v", cases[0].GitHubTarget(), g)
 	}
 	for _, body := range []string{"", "[1]", "not json"} {
 		files["agents/tests/one.json"] = body
