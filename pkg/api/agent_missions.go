@@ -46,6 +46,13 @@ type AgentMission struct {
 	// WaitingCalls are member calls waiting for a person to raise the
 	// budget or cancel the mission (slice 1d); they run once it is raised.
 	WaitingCalls int `json:"waiting_calls"`
+	// StartedBy names who started a mission that no hosted thread is the
+	// root of (ADR-20261225073835). ReportedMillicents is the part of the
+	// spend agents reported for work outside Gregale; UnreportedClaims is
+	// how many claims ended without a report.
+	StartedBy          string `json:"started_by,omitempty"`
+	ReportedMillicents int64  `json:"reported_millicents,omitempty"`
+	UnreportedClaims   int    `json:"unreported_claims,omitempty"`
 	// Cost is worked out when the mission is read on its own, not in lists.
 	Cost *AgentMissionCost `json:"cost,omitempty"`
 }
@@ -59,8 +66,9 @@ type AgentMissionCost struct {
 
 // AgentMissionCostItem is one app's cost from one source: run_model,
 // run_compute, sandbox, task, pipeline, model_tagged (AI gateway calls
-// tagged with the mission, with no app), or other_account (paid skills of
-// agents in other accounts, under the receiving agent's name).
+// tagged with the mission, with no app), other_account (paid skills of
+// agents in other accounts, under the receiving agent's name), or reported
+// (what a task's holder says it cost outside Gregale, under its name).
 type AgentMissionCostItem struct {
 	App        string `json:"app,omitempty"`
 	Source     string `json:"source"`
