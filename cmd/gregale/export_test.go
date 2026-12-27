@@ -3911,6 +3911,7 @@ var (
 	ClaudeProjectKey       = claudeProjectKey
 	FindClaudeConversation = findClaudeConversation
 	LoadSandboxHandoff     = loadSandboxHandoff
+	CmdSandboxHandoff      = cmdSandboxHandoff
 )
 
 // SetSandboxHandoffPartBytesForTest makes uploads parts of n bytes.

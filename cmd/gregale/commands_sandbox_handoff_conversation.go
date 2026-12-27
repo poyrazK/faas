@@ -127,7 +127,7 @@ func findClaudeConversation(local, id string) (claudeConversation, error) {
 // lastPrompt is the user's last message, or "" when the file's end names
 // none.
 func (c claudeConversation) lastPrompt() string {
-	f, err := os.Open(c.Path)
+	f, err := openCustomerFile(c.Path)
 	if err != nil {
 		return ""
 	}
@@ -163,7 +163,7 @@ func completeLines(f *os.File) (int64, error) {
 	for end := info.Size(); end > 0; {
 		start := max(0, end-int64(len(buffer)))
 		n, err := f.ReadAt(buffer[:end-start], start)
-		if err != nil && !(errors.Is(err, io.EOF) && int64(n) == end-start) {
+		if err != nil && (!errors.Is(err, io.EOF) || int64(n) != end-start) {
 			return 0, err
 		}
 		if i := bytes.LastIndexByte(buffer[:n], '\n'); i >= 0 {
@@ -197,7 +197,7 @@ func placeClaudeConversation(ctx context.Context, client *Client, session api.Sa
 	if len(key) > claudeProjectKeyMax {
 		return 0, "", fmt.Errorf("the sandbox directory %s is too long for Claude Code", workdir)
 	}
-	f, err := os.Open(c.Path)
+	f, err := openCustomerFile(c.Path)
 	if err != nil {
 		return 0, "", err
 	}

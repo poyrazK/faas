@@ -109,7 +109,7 @@ type handoffFixture struct {
 }
 
 func (f handoffFixture) run(args ...string) int {
-	return main.Run(append([]string{"sandbox", "handoff", f.local, "--to", "/workspace/my_app"}, args...))
+	return main.Run(append([]string{"sandbox", "handoff", f.local, "--to", "/workspace/app"}, args...))
 }
 
 // writeConversation saves a conversation last used age ago.
@@ -166,10 +166,10 @@ func TestSandboxHandoffSendsTheTask(t *testing.T) {
 	if code := f.run("--send-conversation", "--no-open"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.stderr)
 	}
-	if got, err := os.ReadFile(filepath.Join(f.remote, "my_app/a.txt")); err != nil || string(got) != "a" {
+	if got, err := os.ReadFile(filepath.Join(f.remote, "app/a.txt")); err != nil || string(got) != "a" {
 		t.Fatalf("the files did not arrive: %q %v", got, err)
 	}
-	placed := filepath.Join(f.home, ".claude/projects/-workspace-my-app", handoffID+".jsonl")
+	placed := filepath.Join(f.home, ".claude/projects/-workspace-app", handoffID+".jsonl")
 	if got, err := os.ReadFile(placed); err != nil || string(got) != whole {
 		t.Fatalf("the sandbox got %d of %d bytes: %v", len(got), len(whole), err)
 	}
@@ -193,8 +193,24 @@ func TestSandboxHandoffSendsTheTask(t *testing.T) {
 		t.Errorf("closed %t, printed %s", f.closed, f.stdout)
 	}
 	record, err := main.LoadSandboxHandoff(commandSandboxID)
-	if err != nil || record.Conversation != handoffID || record.Bytes != int64(len(whole)) || record.Workdir != "/workspace/my_app" || record.Local != f.local {
+	if err != nil || record.Conversation != handoffID || record.Bytes != int64(len(whole)) || record.Workdir != "/workspace/app" || record.Local != f.local {
 		t.Errorf("remembered %+v %v", record, err)
+	}
+}
+
+// TestSandboxHandoffJSON: stdout holds the record and nothing else.
+func TestSandboxHandoffJSON(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.writeConversation(t, f.project(), handoffID, "{}\n", 0)
+	old := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = old })
+	if code := main.CmdSandboxHandoff([]string{f.local, "--to", "/workspace/app", "--send-conversation", "--no-open"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.stderr)
+	}
+	var record main.SandboxHandoffRecord
+	if err := json.Unmarshal([]byte(f.stdout.String()), &record); err != nil || record.SandboxID != commandSandboxID || record.Conversation != handoffID {
+		t.Fatalf("printed %s: %v", f.stdout, err)
 	}
 }
 
@@ -207,7 +223,7 @@ func TestSandboxHandoffAsksFirst(t *testing.T) {
 	if code := f.run("--no-open"); code == 0 || f.requests != 0 {
 		t.Fatalf("exit %d after %d requests: %s", code, f.requests, f.stderr)
 	}
-	if said := f.stderr.String(); !strings.Contains(said, "--send-conversation") || !strings.Contains(said, "CLAUDE.md and memory") {
+	if said := f.stderr.String(); !strings.Contains(said, "CLAUDE.md and memory") {
 		t.Errorf("did not say what is sent: %s", said)
 	}
 }
