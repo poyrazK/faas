@@ -85,7 +85,7 @@ func TestPauseSyncsTheGuest(t *testing.T) {
 			vmm := &pausedGuestVMM{syncErr: tc.syncErr}
 			s := New(vmm, nil, "1.17.0", nil)
 			paused, refused, err := s.pauseSandbox(t.Context(), "vm-a", &sandboxActivity{namedWriters: tc.writers},
-				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"})
+				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10"}, false)
 			if err != nil || refused != nil || paused == nil {
 				t.Fatalf("pause = %v, refused %v, err %v", paused, refused, err)
 			}
@@ -111,7 +111,7 @@ func TestFilesystemPauseSyncsOrKeepsTheMemory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			vmm := &pausedGuestVMM{syncErr: tc.syncErr}
 			paused, refused, err := New(vmm, nil, "1.17.0", nil).pauseSandbox(t.Context(), "vm-a", &sandboxActivity{},
-				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10", DiskOnly: true})
+				&vmmdpb.RunSandboxPause{CaptureId: "0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10", DiskOnly: true}, false)
 			if err != nil || refused != nil || paused.GetPaused().GetDiskOnly() != tc.diskOnly || (vmm.syncedAtPause == 1) != tc.diskOnly {
 				t.Fatalf("pause = %v, refused %v, err %v after %d syncs", paused, refused, err, vmm.syncedAtPause)
 			}

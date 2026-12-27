@@ -25,9 +25,10 @@ func heldExitSession(t *testing.T, pool *pgxpool.Pool, s *agents.Store, asked bo
 
 func exitSnapshotOf(sessionID, lease string) agents.SandboxExitSnapshot {
 	id := uuid.NewString()
+	dir := "snap/sandbox-session-" + account + "/captures/" + id + "/v2/"
 	return agents.SandboxExitSnapshot{AccountID: account, SessionID: sessionID, LeaseToken: lease, Max: 2, Retention: time.Hour,
-		Capture: agents.SandboxCapture{ID: id, SessionID: sessionID, AccountID: account, NodeID: "node", StorageKey: "snap/" + id + "/mem",
-			VMStateStorageKey: "snap/" + id + "/vmstate", FCVersion: "1.10.0", DiskOnly: true}}
+		Capture: agents.SandboxCapture{ID: id, SessionID: sessionID, AccountID: account, NodeID: "node", StorageKey: dir + "mem",
+			VMStateStorageKey: dir + "vmstate", FCVersion: "1.10.0", DiskOnly: true}}
 }
 
 // adr: 20261227155200 §4 — an exit snapshot is recorded whole or not at all:
