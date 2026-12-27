@@ -7026,6 +7026,33 @@ var cliCommands = []cliCommand{
 		Examples: []string{"gregale sandbox dev . --port 3000 -- sh -c 'npm install && npm run dev'", "gregale sandbox dev . -- npm test", "gregale sandbox dev . --session 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"},
 	},
 	{
+		// ADR-20261227143703 slice 1.
+		Name:        "sandbox-handoff",
+		DocSlug:     "sandbox-handoff",
+		Short:       "Go on with a local Claude Code task in a sandbox",
+		Positionals: []string{"[local-directory]"},
+		Flags: []cliFlag{
+			{Name: "conversation", Short: "the Claude Code conversation to send (default: the directory's newest)", Value: "ID"},
+			{Name: "send-conversation", Short: "send the conversation without asking", Bool: true},
+			{Name: "to", Short: "directory inside the sandbox workspace to work in (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
+			{Name: "ram-mb", Short: "the session's memory in MB, within the plan", Value: "N"},
+			{Name: "git", Short: "let the sandbox fetch a repository's commit from origin and send only local changes (default true; --git=false sends the whole tree)", Bool: true},
+			{Name: "no-open", Short: "send the task and print how to open it", Bool: true},
+		},
+		Subcommands: []cliSub{
+			{Name: "attach", Short: "Reconnect to a task this computer handed off", Positionals: []string{"<id>"},
+				Notes:    []string{"Resumes a paused sandbox. If Claude Code has ended there, it starts again with the same conversation."},
+				Examples: []string{"gregale sandbox handoff attach 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+		},
+		HelpNotes: []string{
+			"Starts a sandbox with internet access, sends the directory's files and Git history and the conversation, and resumes Claude Code there. You sign in to Claude in the sandbox; your local login is not sent.",
+			"A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. The command asks before it sends one.",
+			"Keep the terminal connected while Claude works: the sandbox stops when nobody is connected. Attach again to go on.",
+			"To bring changed files back, run gregale sandbox session sync <id>. The conversation and the sandbox's commits do not come back yet.",
+		},
+		Examples: []string{"gregale sandbox handoff", "gregale sandbox handoff ./my-app --no-open"},
+	},
+	{
 		// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 		Name:    "sandbox-sdk",
 		DocSlug: "sandbox-sdk",
