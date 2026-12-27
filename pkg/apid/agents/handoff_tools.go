@@ -502,6 +502,7 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	var refusal *agentstore.MissionRefusal
 	var contract *agentstore.HandoffContractError
 	var allowance *agentstore.AllowanceLimitError
+	var sold *agentstore.MarketError
 	switch {
 	case errors.Is(err, agentstore.ErrArtifactCopyRemoving):
 		return h.answerTool(ctx, g, inv, err.Error())
@@ -519,7 +520,7 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 		return h.answerTool(ctx, g, inv, "Handoff state or call ID conflict. Check gregale_get_handoff with a new call ID.")
 	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
 		errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience),
-		errors.Is(err, agentstore.ErrSkillRequired), errors.As(err, &allowance),
+		errors.Is(err, agentstore.ErrSkillRequired), errors.As(err, &allowance), errors.As(err, &sold),
 		errors.Is(err, agentstore.ErrNotA2A), errors.Is(err, agentstore.ErrA2AInputPending),
 		errors.Is(err, agentstore.ErrA2ANotOutbound), errors.Is(err, agentstore.ErrA2ANoQuestion),
 		errors.Is(err, agentstore.ErrA2ARemoteChanged), errors.Is(err, agentstore.ErrA2AOutboundContract):
