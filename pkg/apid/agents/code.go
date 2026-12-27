@@ -128,7 +128,7 @@ func (h *Handler) defineCodeVersion(ctx context.Context, store CodeStore, v agen
 	digest, _ := agentimage.Digest(v.Image)
 	declared, prob := h.definedAgent(v.Agent, v.Code.File, digest, []byte(v.Definition), acct.Plan)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, declared.Spec.KeepWorkspace)
+		prob = h.runWorkspaceProblem(acct, declared.Spec.KeepWorkspace, declared.Spec.Checkpoints)
 	}
 	if prob == nil && len(declared.Spec.Triggers) > 0 {
 		app, err := h.App(ctx, v.Code.AppID)

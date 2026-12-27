@@ -159,6 +159,13 @@ agents:
   checked at that moment and not when the deploy is created. A mistake fails
   the release with `agent_definition_invalid`, naming the setting. The live
   release stays.
+- **A refused definition is not final.** The same content deployed again is
+  checked again: an integration that was missing may exist now, or the plan may
+  have changed.
+- **A full image list makes room.** Every change of the code is a new image, so
+  an account reaches `AgentImagesPerAccount` in normal work. The image unused
+  the longest then goes, when no run, deployment or rollout needs it and it was
+  not used for `AgentImageEvictIdle`. Otherwise the limit error stays.
 - **An unrelated change must not cost test runs.** In an agents-only repository
   the folder is the whole repository, so a new README is a new version. The
   build therefore also records a digest of the bundle, its native packages and
