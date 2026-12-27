@@ -147,11 +147,11 @@ func (c *fakeCards) Checkout(_ context.Context, _ state.Account, _, success, can
 	c.success, c.cancel = success, cancel
 	return "https://checkout.stripe.example/x", c.refuse
 }
-func (c *fakeCards) Complete(_ context.Context, _ state.Account, _, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
+func (c *fakeCards) Complete(ctx context.Context, _ state.Account, _, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
 	if checkout != "cs_live_done" {
 		return nil, api.ErrValidation("this Checkout saved no card")
 	}
-	return c.Card(context.Background(), state.Account{}, "")
+	return c.Card(ctx, state.Account{}, "")
 }
 func (c *fakeCards) Card(context.Context, state.Account, string) (*api.ProductPaymentMethod, *api.Problem) {
 	return &api.ProductPaymentMethod{Brand: "visa", Last4: "4242", ExpMonth: 1, ExpYear: 2030}, nil
