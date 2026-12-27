@@ -43,7 +43,8 @@ func (a *Agentd) wireCheckpoints(claim agentstore.Claim, req *agentrunproto.Requ
 	if limit == 0 {
 		return
 	}
-	req.Checkpoints = &agentrunproto.Checkpoints{MaxBytes: limit, MaxSteps: api.AgentRunCheckpointsMax, SessionResultKey: preset.SessionResultKey}
+	req.Checkpoints = &agentrunproto.Checkpoints{MaxBytes: limit, MaxSteps: api.AgentRunCheckpointsMax, SessionResultKey: preset.SessionResultKey,
+		ConversationHeaders: preset.ConversationHeaders}
 }
 
 // checkpointLeaveTimeout bounds storing what arrived before a hand-over; it
