@@ -155,7 +155,7 @@ An agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com
 harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 --env harbor_gregale:GregaleEnvironment
 ```
 
-A task needs a prebuilt image, or a template built from its `Dockerfile`. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
+A task needs a prebuilt image or a `Dockerfile`. For a `Dockerfile`, add `--ek build=true`: the first trial builds a template with the `gregale` CLI, so log in first, and later runs reuse it. Each such task uses one of your plan's templates until you delete it. A task whose network allowlist names hosts also needs `--ek allow_subdomains=true`, because a Gregale rule for a host opens its subdomains too. In both packages the agent is one command, so the plan's command time cap applies (300 s on Hobby, 1,800 s on Pro, 3,600 s on Scale).
 
 ## Batch create
 
@@ -453,6 +453,9 @@ POST /v1/sandboxes
 - Commands run as `app` (uid 1000) in `/workspace`, or as root with `user: 'root'`. The image needs a shell (`/bin/sh`) for commands.
 
 ## Build a template
+
+To write the image in your program instead, as with E2B's `Template()`, see
+[Write a sandbox image in code](sandbox-images-in-code.md).
 
 Run `gregale sandbox template publish` in a directory with an `e2b.Dockerfile` (or a `Dockerfile`) and, optionally, an `e2b.toml`:
 

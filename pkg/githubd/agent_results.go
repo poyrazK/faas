@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubpr"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -249,8 +250,7 @@ func (g agentGitHub) commit(ctx context.Context, t githubdgrpc.AgentTarget, pr a
 	if t.Commit == "" || t.Commit == pr.Head.SHA {
 		return pr.Head.SHA, nil
 	}
-	diffs := &httpPullRequestDiffs{tokens: g.tokens, client: g.client}
-	ours, err := diffs.hasCommit(ctx, g.token, githubdgrpc.PullRequestDiffQuery{Repository: t.Repository, Number: t.Number, HeadSHA: t.Commit})
+	ours, err := pullRequestReader(g.client, g.token).HasCommit(ctx, githubpr.Query{Repository: t.Repository, Number: t.Number, HeadSHA: t.Commit})
 	if err != nil {
 		return "", status.Error(codes.Unavailable, "githubd: the pull request's commits could not be read")
 	}

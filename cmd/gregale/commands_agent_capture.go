@@ -28,11 +28,14 @@ type agentCaptureOptions struct {
 }
 
 type agentSavedTest struct {
-	Agent    string   `json:"agent"`
-	Case     string   `json:"case"`
-	RunID    string   `json:"run_id"`
-	Checkout string   `json:"checkout,omitempty"`
-	Files    []string `json:"files"`
+	Agent    string `json:"agent"`
+	Case     string `json:"case"`
+	RunID    string `json:"run_id"`
+	Checkout string `json:"checkout,omitempty"`
+	// PullRequest is the pull request the run was about.
+	PullRequest int64    `json:"pull_request,omitempty"`
+	Files       []string `json:"files"`
+	Warnings    []string `json:"warnings,omitempty"`
 }
 
 // cmdAgentCapture turns a past run into a test case of the local
@@ -64,6 +67,9 @@ func cmdAgentCapture(args []string) int {
 	for _, file := range saved.Files {
 		PrintOK(osStdout, "Wrote %s", terminalSafe(file))
 	}
+	for _, warning := range saved.Warnings {
+		PrintWarn(osStderr, "%s", terminalSafe(warning))
+	}
 	PrintWarn(osStderr, "The inputs are real data from run %s; read %s before you commit it", terminalSafe(saved.RunID), terminalSafe(saved.Files[0]))
 	_, _ = fmt.Fprintf(osStdout, "Run it with `gregale agent test %s --case %s`.\n", terminalSafe(saved.Agent), terminalSafe(saved.Case))
 	return 0
@@ -79,11 +85,22 @@ func saveAgentTest(ctx context.Context, client *Client, o agentCaptureOptions) (
 		}
 		test.Expect = append(test.Expect, check)
 	}
-	inputs, checkout, err := testableRun(ctx, client, o)
+	inputs, checkout, pullRequest, err := testableRun(ctx, client, o)
 	if err != nil {
 		return saved, err
 	}
 	test.Checkout, saved.Checkout = checkout, checkout
+	test.PullRequest, saved.PullRequest = pullRequest, pullRequest
+	if pullRequest > 0 {
+		repository, _, _ := strings.Cut(checkout, "@")
+		warning, err := checkCapturedPullRequest(ctx, repository, pullRequest)
+		if err != nil {
+			return saved, err
+		}
+		if warning != "" {
+			saved.Warnings = append(saved.Warnings, warning)
+		}
+	}
 	edit, exists, err := manifestFileEdit(o.dir, "gregale agent capture edits gregale.yaml or gregale.yml; this project uses gregale.toml, which cannot declare agents")
 	if err != nil {
 		return saved, err
@@ -106,45 +123,64 @@ func saveAgentTest(ctx context.Context, client *Client, o agentCaptureOptions) (
 	return saved, nil
 }
 
+// checkCapturedPullRequest refuses an issue: a run names both by number, and
+// a test case can only be about a pull request. The run does not say which it
+// was, so GitHub is asked; the case is saved with a warning when it cannot say.
+func checkCapturedPullRequest(ctx context.Context, repository string, number int64) (warning string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, agentExportGitHubTimeout)
+	defer cancel()
+	ok, err := githubUserReader(githubUserToken(ctx)).IsPullRequest(ctx, repository, number)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("GitHub did not say whether %s#%d is a pull request (%v). If it is an issue, remove the case: its run would get no diff", repository, number, err), nil
+	case !ok:
+		return "", fmt.Errorf("the run is about %s#%d, which is an issue; a test case can only be about a pull request. Compare the run with gregale agent replay", repository, number)
+	}
+	return "", nil
+}
+
 // testableRun reads what a test case can say about a run, and refuses a run
 // that started from more than that.
-func testableRun(ctx context.Context, client *Client, o agentCaptureOptions) (inputs []byte, checkout string, err error) {
+func testableRun(ctx context.Context, client *Client, o agentCaptureOptions) (inputs []byte, checkout string, pullRequest int64, err error) {
 	run, err := client.GetAgentRun(ctx, o.run)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	switch {
 	case run.Agent != o.agent:
-		return nil, "", fmt.Errorf("run %s is of agent %q", o.run, run.Agent)
+		return nil, "", 0, fmt.Errorf("run %s is of agent %q", o.run, run.Agent)
 	case run.ContinuedFrom != "":
-		return nil, "", errors.New("the run continued another one, which a test case cannot")
+		return nil, "", 0, errors.New("the run continued another one, which a test case cannot")
 	case run.Context != "":
-		return nil, "", errors.New("the run started from an agent context, which a test case cannot")
-	case run.GitHub != nil:
-		return nil, "", errors.New("the run started from a pull request or issue, which a test case cannot; compare it with gregale agent replay")
+		return nil, "", 0, errors.New("the run started from an agent context, which a test case cannot")
+	case run.GitHub != nil && (run.Checkout == nil || !strings.EqualFold(run.Checkout.Repository, run.GitHub.Repository)):
+		return nil, "", 0, errors.New("the run is about a pull request or issue but had no checkout of its repository, which a test case needs; compare it with gregale agent replay")
 	case run.Trigger == api.AgentRunTriggerDev && run.Checkout == nil:
-		return nil, "", errors.New("the run is a dev run and may have used local working files, which a test case cannot")
+		return nil, "", 0, errors.New("the run is a dev run and may have used local working files, which a test case cannot")
 	}
 	started, err := client.GetAgentRunInputs(ctx, o.run)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	if started.Prompt != nil && *started.Prompt != "" {
-		return nil, "", errors.New("the run had its own prompt, which a test case cannot; put it in the agent's prompt file or an input")
+		return nil, "", 0, errors.New("the run had its own prompt, which a test case cannot; put it in the agent's prompt file or an input")
 	}
 	if c := run.Checkout; c != nil {
 		checkout = c.Repository + "@" + c.Commit
 	}
+	if run.GitHub != nil {
+		pullRequest = run.GitHub.Number
+	}
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, started.Inputs, "", "  "); err != nil {
-		return nil, "", fmt.Errorf("read the run's inputs: %w", err)
+		return nil, "", 0, fmt.Errorf("read the run's inputs: %w", err)
 	}
 	pretty.WriteByte('\n')
 	if pretty.Len() > api.AgentRunInputsMaxBytes {
 		// Indenting must not push inputs over the limit they were under.
-		return append(bytes.TrimSpace(started.Inputs), '\n'), checkout, nil
+		return append(bytes.TrimSpace(started.Inputs), '\n'), checkout, pullRequest, nil
 	}
-	return pretty.Bytes(), checkout, nil
+	return pretty.Bytes(), checkout, pullRequest, nil
 }
 
 // agentTestExpectation reads POINTER=VALUE. A value that is JSON is that
