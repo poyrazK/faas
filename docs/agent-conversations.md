@@ -5,6 +5,16 @@ one turn: the agent runs in a fresh microVM, continues where the last turn
 ended, and its answer is saved as a reply. You can send messages from your
 backend, and let a web page talk in one conversation with a short-lived token.
 
+## Try it from your terminal
+
+```bash
+gregale agent conversation start support "My deploy fails. Can you look?"
+gregale agent conversation send <conversation-id> "It is the api app."
+```
+
+Both wait for the reply and show it while the agent writes it. `watch` follows a
+conversation, `message list` shows all of it, and `stop` and `delete` end it.
+
 ## Start one and send messages
 
 ```bash
@@ -92,6 +102,10 @@ const res = await fetch("https://api.gregale.dev/v1/agent-chat/stream", {
 ```
 
 Use `fetch` for the stream, because `EventSource` cannot send the header.
+
+`gregale init --template agent-chat-node` gives you a working chat page: a small
+server that makes the tokens, and a client that follows the stream, reconnects
+and shows drafts. `gregale agent conversation token create` makes a token by hand.
 
 - Anyone who has the token can read the whole conversation and send its remaining
   messages. `allowed_origins` stops other sites in a browser, not a copied token
