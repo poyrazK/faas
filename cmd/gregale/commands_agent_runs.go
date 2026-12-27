@@ -273,9 +273,9 @@ func readAgentRunTrace(ctx context.Context, client *Client, id string, follow, c
 
 // agentRunSteps finds the tools a harness ran inside its own machine: a model
 // call names them, and a later one returns their results by the same IDs.
-type agentRunSteps map[string]agentRunStep
+type agentRunSteps map[string]agentRunToolStart
 
-type agentRunStep struct {
+type agentRunToolStart struct {
 	name     string
 	calledAt time.Time
 }
@@ -304,7 +304,7 @@ func (s agentRunSteps) print(w io.Writer, e api.AgentRunEvent) {
 	}
 	for _, call := range d.ToolCalls {
 		if call.ID != "" {
-			s[call.ID] = agentRunStep{name: call.Name, calledAt: e.At}
+			s[call.ID] = agentRunToolStart{name: call.Name, calledAt: e.At}
 		}
 	}
 }
