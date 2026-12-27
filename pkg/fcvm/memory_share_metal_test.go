@@ -392,7 +392,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	if err := cache.Put(ctx, layerKey, bytes.NewReader(readFileRange(t, memPath, 16<<20, 1<<20))); err != nil {
 		t.Fatal(err)
 	}
-	stop, stopped, swaps := make(chan struct{}), make(chan struct{}), 0
+	stop, stopped, passes, swaps := make(chan struct{}), make(chan struct{}), 0, 0
 	go func() {
 		defer close(stopped)
 		for {
@@ -407,7 +407,11 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 				t.Errorf("pass: %v", err)
 				return
 			}
-			if got.SharedBytes > 0 {
+			if passes++; passes <= 5 {
+				_, layerCached, layerErr := cache.LocalPath(layerKey)
+				t.Logf("pass %d: %+v; layer cached: %v, %v", passes, got, layerCached, layerErr)
+			}
+			if got.SharedBytes > 0 && !got.Skipped {
 				swaps++
 			}
 		}
@@ -430,7 +434,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	}
 	close(stop)
 	<-stopped
-	t.Logf("%d swaps during the wakes", swaps)
+	t.Logf("%d passes, %d swaps during the wakes", passes, swaps)
 	if swaps == 0 {
 		t.Fatal("no pass swapped the memory file; is TMPDIR on XFS with reflink=1?")
 	}

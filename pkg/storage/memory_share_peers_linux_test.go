@@ -186,6 +186,8 @@ func newTestCache(t *testing.T, dir string) *LocalCacheBackend {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reads update an entry's mtime in the background; tests set their own.
+	cache.chtimes = func(string, time.Time, time.Time) error { return nil }
 	return cache
 }
 

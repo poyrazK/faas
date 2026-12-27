@@ -47,6 +47,9 @@ type shareClone struct {
 	target string
 	path   string
 	orig   os.FileInfo
+	// opened keeps the original's inode in use. Once it is freed, the
+	// filesystem can give its number to the file that replaces it.
+	opened *os.File
 	// shared are the ranges of the original that shared blocks with another
 	// file before the clone was made; in the clone every range does.
 	shared []interval
@@ -105,7 +108,7 @@ func (c *shareClone) create() error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = src.Close() }()
+	c.opened = src
 	if c.orig, err = src.Stat(); err != nil {
 		return err
 	}
@@ -135,5 +138,8 @@ func (c *shareClone) create() error {
 // original open or linked keep it.
 func (c *shareClone) discard() {
 	_ = os.Remove(c.path)
+	if c.opened != nil {
+		_ = c.opened.Close()
+	}
 	shareClones.Delete(c.target)
 }
