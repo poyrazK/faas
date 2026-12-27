@@ -42,10 +42,10 @@ var missionVerbs = []string{"start", "finish", "participants", "join", "invite",
 
 func cmdAgentMissionTasks(args []string) int {
 	if args[0] == "task" {
-		return cmdMissionTask(args[1:])
+		return cmdAgentMissionTask(args[1:])
 	}
 	if args[0] == "worker" {
-		return cmdMissionWorker(args[1:])
+		return cmdAgentMissionWorker(args[1:])
 	}
 	verb := args[0]
 	fs := newFlagSet("agent mission "+verb, flag.ContinueOnError)
@@ -132,9 +132,9 @@ func cmdAgentMissionTasks(args []string) int {
 	return 0
 }
 
-// cmdMissionWorker is `gregale agent mission worker create`: a hosted agent
+// cmdAgentMissionWorker is `gregale agent mission worker create`: a hosted agent
 // whose runs take the mission's tasks.
-func cmdMissionWorker(args []string) int {
+func cmdAgentMissionWorker(args []string) int {
 	fs := newFlagSet("agent mission worker create", flag.ContinueOnError)
 	var in api.AddAgentMissionParticipantRequest
 	var labels stringList
@@ -302,7 +302,7 @@ func (f *missionTaskFlags) set(verb string) *flag.FlagSet {
 	return fs
 }
 
-func cmdMissionTask(args []string) int {
+func cmdAgentMissionTask(args []string) int {
 	if len(args) == 0 || missionTaskVerbs[args[0]] == "" && args[0] != "redact" {
 		PrintUsage(os.Stderr, missionTaskUsage, "agents")
 		return 1
