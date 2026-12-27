@@ -5,7 +5,7 @@
 // That key only checks requests. The bot's token is not needed here.
 import { createPublicKey, verify } from "node:crypto";
 import { split } from "./answer.js";
-import { json, parseJSON, readBody } from "./http.js";
+import { deliver, json, parseJSON, readBody } from "./http.js";
 import { userID } from "./state.js";
 
 const api = "https://discord.com/api/v10";
@@ -40,20 +40,28 @@ export function createDiscord({ publicKey, secret, answer, hand, fetch = globalT
   // reply answers one command. Its token works for 15 minutes.
   async function reply({ app, token, user, text }) {
     const send = async (method, path, content) => {
-      const res = await fetch(`${api}/webhooks/${encodeURIComponent(app)}/${encodeURIComponent(token)}${path}`, {
+      const res = await deliver(fetch, `${api}/webhooks/${encodeURIComponent(app)}/${encodeURIComponent(token)}${path}`, {
         method,
         headers: { "content-type": "application/json", "user-agent": "DiscordBot (https://gregale.dev, 1)" },
         // Whatever the model wrote, the answer notifies nobody.
         body: JSON.stringify({ content, allowed_mentions: { parse: [] }, flags: 4 }), // 4: no link previews
-        signal: AbortSignal.timeout(20_000),
-      });
+      }, { repeatable: method === "PATCH" });
       if (!res.ok) throw new Error(`Discord answered ${res.status}`);
     };
     const reply = await answer({ message: text.trim(), who: userID(secret, `discord:${user}`), surface: "discord", note });
     const question = text.trim().replace(/\s+/g, " ");
     const [first, ...more] = split(`> ${question.length > 200 ? `${question.slice(0, 200)}…` : question}\n${reply}`, messageChars);
-    await send("PATCH", "/messages/@original", first);
-    for (const part of more) await send("POST", "", part);
+    const update = (text) => send("PATCH", "/messages/@original", text);
+    let shown = false;
+    try {
+      await update(first);
+      shown = true;
+      for (const part of more) await send("POST", "", part);
+    } catch (err) {
+      // Nobody should wait for the rest, or take half an answer for a whole one.
+      await (shown ? send("POST", "", "The rest of my answer did not arrive. Please ask again.") : update("I couldn't post my answer. Please ask again.")).catch(() => {});
+      throw err;
+    }
   }
 
   return { interactions, reply };

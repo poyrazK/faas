@@ -24,7 +24,9 @@ const (
 type fakePlaces struct {
 	api *fakeWebAgentAPI
 	// old is an agent whose starter predates the feature.
-	old        bool
+	old bool
+	// stale is an agent that never gets its new secrets.
+	stale      bool
 	slackError string
 	endpoint   string // what the Discord app sends to
 	calls      []string
@@ -52,8 +54,10 @@ func (p *fakePlaces) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/app/") && p.old:
 		answer(404, map[string]string{"code": "not_found"})
-	case call == "POST /app/slack/events":
+	case call == "POST /app/slack/events" && body["type"] == "url_verification":
 		answer(200, map[string]any{"challenge": body["challenge"]})
+	case call == "POST /app/slack/events":
+		answer(map[bool]int{true: 401, false: 503}[p.secret("SLACK_BOT_TOKEN") != "" && !p.stale], nil)
 	case call == "POST /app/discord/interactions":
 		answer(map[bool]int{true: 401, false: 503}[p.secret("DISCORD_PUBLIC_KEY") != ""], nil)
 	case call == "POST /app/mcp":
@@ -173,6 +177,28 @@ func TestCmdWebAgentConnectSlack(t *testing.T) {
 	if p.secret("SLACK_BOT_TOKEN") != "xoxb-1-test" || p.secret("SLACK_SIGNING_SECRET") == "" || !slices.Contains(p.api.calls, "POST /v1/apps/support/restart") {
 		t.Fatalf("calls = %v; want both secrets stored and a restart", p.api.calls)
 	}
+
+	p.api.restart = "failed"
+	if code, _ := connect(t, "slack"); code == 0 {
+		t.Error("connected although the restart failed")
+	}
+	p.api.restart, p.stale = "", true
+	main.WebAgentPlaces.Wait = 20 * time.Millisecond
+	if code, _ := connect(t, "slack"); code == 0 {
+		t.Error("connected although the agent runs without the secrets")
+	}
+}
+
+func TestCmdWebAgentConnectTakesFlagsFirst(t *testing.T) {
+	connectedAgent(t)
+	if code := main.CmdWebAgents([]string{"connect", "--path", "support", "slack"}); code != 0 {
+		t.Errorf("connect --path support slack = %d", code)
+	}
+	for _, args := range [][]string{{"connect", "--path", "support"}, {"connect", "slack", "mcp", "--path", "support"}} {
+		if code := main.CmdWebAgents(args); code == 0 {
+			t.Errorf("%v was accepted", args)
+		}
+	}
 }
 
 func TestCmdWebAgentConnectDiscord(t *testing.T) {
@@ -196,6 +222,10 @@ func TestCmdWebAgentConnectDiscord(t *testing.T) {
 	}
 	if code, _ := connect(t, "discord"); code != 0 {
 		t.Fatalf("a second run = %d", code)
+	}
+	p.api.canonical = "https://help.acme.test"
+	if code, _ := connect(t, "discord"); code != 0 || p.endpoint != "https://help.acme.test/discord/interactions" {
+		t.Fatalf("with a custom domain = %d, endpoint %q", code, p.endpoint)
 	}
 }
 

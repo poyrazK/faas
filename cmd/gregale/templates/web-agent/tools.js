@@ -13,7 +13,8 @@
 //
 // A tool with public: true is also offered to other AI apps, if the agent has an
 // MCP address (README.md). They call it directly, so check the input: no model
-// of yours has seen it.
+// of yours has seen it. They learn only that a call failed, not the message of
+// a thrown error: return text for what they should read.
 //
 //   {
 //     name: "my_orders",

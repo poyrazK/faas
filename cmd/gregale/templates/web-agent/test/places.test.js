@@ -34,7 +34,8 @@ async function serve(t, client, outside, options = {}) {
     const call = { url, method: init.method, body, headers: init.headers };
     sent.push(call);
     waiting.splice(0).forEach((wake) => wake());
-    return Response.json(outside?.(call) ?? {});
+    const out = outside?.(call) ?? {};
+    return out instanceof Response ? out : Response.json(out);
   };
   const app = createApp({ client, secret, config: { name: "Acme Help", model: "m", ...options.config }, system: "sys", tools: options.tools ?? [], docs: options.docs,
     slack: options.slack ?? { signingSecret, botToken: "xoxb-1" }, discord: options.discord, gateway: true, log: quiet, fetch: fetchFake });
@@ -110,7 +111,7 @@ test("Slack: only signed, new questions from people reach the model", async (t) 
 
 test("Slack: a message sent again is answered once", async (t) => {
   const client = fakeClient(text("Yes"), text("again"));
-  const { base, until, sent } = await serve(t, client, slack([{ ...mention }, { user: "UBOT", bot_id: "B1", ts: "12.0", text: "Yes" }]));
+  const { base, until, sent } = await serve(t, client, slack([{ ...mention }, { user: "UBOT", bot_id: "B1", ts: "12.0", text: "Yes", metadata: { event_type: "gregale_agent_answer", event_payload: { ts: mention.ts } } }]));
   await slackRequest(base, mention, { event_id: "Same" });
   await until(3);
   await slackRequest(base, mention, { event_id: "Same" }); // this instance knows it
@@ -119,6 +120,46 @@ test("Slack: a message sent again is answered once", async (t) => {
   await new Promise((done) => setTimeout(done, 50));
   assert.equal(client.calls.length, 1);
   assert.equal(sent.filter((c) => method(c) === "chat.postMessage").length, 1);
+});
+
+test("Slack: a message sent again is answered although a later one already was", async (t) => {
+  const client = fakeClient(text("Yes"));
+  const { base, until } = await serve(t, client, slack([{ ...mention }, { user: "U1", ts: "12.0", text: "And B?" },
+    { user: "UBOT", bot_id: "B1", ts: "13.0", text: "B", metadata: { event_type: "gregale_agent_answer", event_payload: { ts: "12.0" } } }]));
+  await slackRequest(base, mention, { headers: { "x-slack-retry-num": "1" } });
+  const sent = await until(4);
+  assert.equal(sent[1].body.include_all_metadata, "true");
+  assert.deepEqual(JSON.parse(sent[2].body.metadata), { event_type: "gregale_agent_answer", event_payload: { ts: "10.0" } });
+  assert.equal(sent[3].body.text, "Yes");
+});
+
+test("Slack: a long thread is read to its end", async (t) => {
+  const client = fakeClient(text("Yes"));
+  const first = { user: "U2", ts: "1.0", text: "first" };
+  const { base, until } = await serve(t, client, (call) => (method(call) !== "conversations.replies" ? slack()(call)
+    : call.body.cursor ? { ok: true, messages: [first, { user: "U2", ts: "9.0", text: "newest" }] }
+      : { ok: true, messages: [first], has_more: true, response_metadata: { next_cursor: "next" } }));
+  await slackRequest(base, { ...mention, thread_ts: "1.0" });
+  await until(5);
+  assert.deepEqual(client.calls[0].params.messages.map((m) => m.content), ["first", "newest", "do you ship to http://acme.com?"]);
+});
+
+test("Slack: it waits when asked to, and never leaves half an answer unexplained", async (t) => {
+  const busy = () => new Response('{"ok":false,"error":"ratelimited"}', { status: 429, headers: { "retry-after": "0" } });
+  let posts = 0;
+  const waits = await serve(t, fakeClient(text("Yes")), (call) => (method(call) === "chat.postMessage" && ++posts === 1 ? busy() : slack()(call)));
+  await slackRequest(waits.base, mention);
+  assert.equal((await waits.until(4)).at(-1).body.text, "Yes");
+
+  let updates = 0;
+  const refused = await serve(t, fakeClient(text("Yes")), (call) => (method(call) === "chat.update" && ++updates === 1 ? { ok: false, error: "msg_too_long" } : slack()(call)));
+  await slackRequest(refused.base, mention);
+  assert.match((await refused.until(4)).at(-1).body.text, /couldn't post my answer/);
+
+  let more = 0;
+  const cut = await serve(t, fakeClient(text("word ".repeat(1_500))), (call) => (method(call) === "chat.postMessage" && ++more === 2 ? { ok: false, error: "fatal_error" } : slack()(call)));
+  await slackRequest(cut.base, mention);
+  assert.match((await cut.until(5)).at(-1).body.text, /rest of my answer did not arrive/);
 });
 
 test("Slack: the address is confirmed before the secrets are set", async (t) => {
@@ -169,6 +210,13 @@ test("Discord: /ask is answered below the question", async (t) => {
   assert.equal(client.calls[0].options.headers["X-Gregale-AI-Tags"], "agent=acme-help,surface=discord");
 });
 
+test("Discord: it tries again after a brief failure", async (t) => {
+  let calls = 0;
+  const { base, until } = await serve(t, fakeClient(text("Yes")), () => (++calls === 1 ? new Response("", { status: 503, headers: { "retry-after": "0" } }) : {}), { discord: { publicKey: rawKey } });
+  await discordRequest(base, ask("Do you ship?"));
+  assert.match((await until(2))[1].body.content, /Yes$/);
+});
+
 test("Discord: an unsigned or old request is refused", async (t) => {
   const client = fakeClient();
   const { base } = await serve(t, client, null, { discord: { publicKey: rawKey } });
@@ -206,6 +254,20 @@ test("MCP: other AI apps search, read and call public tools, without the model",
   assert.deepEqual((await rpc(base, "tools/call", { name: "stock" })).result.structuredContent, { left: 3 });
   for (const name of ["private", "orders", "constructor"]) assert.equal((await rpc(base, "tools/call", { name })).error.code, -32602);
   assert.equal(client.calls.length, 0);
+});
+
+test("MCP: your tool replaces ours of the same name, and its errors stay private", async (t) => {
+  const own = { name: "search", description: "Products", input_schema: { type: "object" }, public: true, run: async ({ q }) => {
+    if (!q) throw new Error("connect postgres://admin:hunter2@10.0.0.5 failed");
+    return { product: q };
+  } };
+  const { base } = await serve(t, fakeClient(), null, { config: { mcp: true }, docs, tools: [own] });
+  assert.deepEqual((await rpc(base, "tools/list")).result.tools.map((tool) => tool.name), ["fetch", "search"]);
+  assert.deepEqual((await rpc(base, "tools/call", { name: "search", arguments: { q: "tea" } })).result.structuredContent, { product: "tea" });
+  const failed = (await rpc(base, "tools/call", { name: "search" })).result;
+  assert.equal(failed.isError, true);
+  assert.doesNotMatch(failed.content[0].text, /postgres|hunter2|10\.0/);
+  assert.match((await rpc(base, "tools/call", { name: "fetch", arguments: { id: "nope" } })).result.content[0].text, /use an id from search/);
 });
 
 test("MCP: older clients connect too", async (t) => {

@@ -71,8 +71,10 @@ type webAgentConnection struct {
 
 type webAgentConnect struct {
 	dir, slug, url string
-	name           string
-	client         *api.Client
+	// platformURL keeps working when url moves to a custom domain.
+	platformURL string
+	name        string
+	client      *api.Client
 }
 
 func cmdWebAgentConnect(args []string) int {
@@ -82,17 +84,14 @@ func cmdWebAgentConnect(args []string) int {
 		PrintUsage(os.Stderr, webAgentConnectUsage, "web-agents")
 		return 1
 	}
-	connect, ok := places[args[0]]
-	if !ok {
-		return printErr("Invalid agent connect arguments", errors.New(webAgentConnectUsage))
-	}
-	fs := newFlagSet("web-agents connect "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("web-agents connect", flag.ContinueOnError)
 	dir := fs.String("path", ".", "the agent's directory")
-	if err := parseInterspersed(fs, args[1:]); err != nil || fs.NArg() != 0 {
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || places[fs.Arg(0)] == nil {
 		return printErr("Invalid agent connect arguments", errors.New(webAgentConnectUsage))
 	}
+	place := fs.Arg(0)
 	c := &webAgentConnect{dir: *dir}
-	if err := c.checkFiles(args[0]); err != nil {
+	if err := c.checkFiles(place); err != nil {
 		return printErr("Cannot connect this agent yet", err)
 	}
 	client, err := authedClient()
@@ -106,7 +105,8 @@ func cmdWebAgentConnect(args []string) int {
 		return printErr("Could not read the agent's app", err)
 	}
 	c.url = strings.TrimRight(canonicalAppURL(app), "/")
-	return connect(c, ctx)
+	c.platformURL = strings.TrimRight(app.URL, "/")
+	return places[place](c, ctx)
 }
 
 // checkFiles reads the agent in the directory without the network.
@@ -214,14 +214,18 @@ func (c *webAgentConnect) secrets(steps string, names, labels []string, check []
 	return values, nil
 }
 
-// store seals the secrets in the app and restarts it with them.
+// store seals the secrets in the app and waits until it runs with them.
 func (c *webAgentConnect) store(ctx context.Context, names, values []string) error {
 	for i, name := range names {
 		if err := c.client.SetSecretWithScope(ctx, c.slug, name, values[i], ""); err != nil {
 			return fmt.Errorf("store %s: %w", name, err)
 		}
 	}
-	if _, _, err := restartAfterSecretChange(ctx, c.client, c.slug, ""); err != nil {
+	wakeID, parked, err := restartAfterSecretChange(ctx, c.client, c.slug, "")
+	if err == nil && !parked { // a parked app reads them when it next wakes
+		err = waitSecretRestart(ctx, c.client, c.slug, wakeID)
+	}
+	if err != nil {
 		return fmt.Errorf("restart the agent: %w", err)
 	}
 	return nil
@@ -320,6 +324,13 @@ func (c *webAgentConnect) slack(ctx context.Context) int {
 	if err := c.store(ctx, names, values); err != nil {
 		return printErr("Slack is not connected", err)
 	}
+	// With the secrets it refuses an unsigned event; without them it says 503.
+	if err := c.waitFor(ctx, func() bool {
+		status, _, err := c.post(ctx, "/slack/events", map[string]string{"type": "event_callback"}, nil)
+		return err == nil && status == http.StatusUnauthorized
+	}); err != nil {
+		return printErr("Slack is not connected", err)
+	}
 	team, _ := who["team"].(string)
 	return c.done(webAgentConnection{Place: "slack", Connected: true, Name: team}, func(out io.Writer) {
 		PrintOK(out, "%s is in Slack: %s", c.name, team)
@@ -361,7 +372,7 @@ func (c *webAgentConnect) discord(ctx context.Context) int {
 	key, _ := app["verify_key"].(string)
 	name, _ := app["name"].(string)
 	endpoint := c.url + "/discord/interactions"
-	if old, _ := app["interactions_endpoint_url"].(string); old != "" && old != endpoint {
+	if old, _ := app["interactions_endpoint_url"].(string); old != "" && old != endpoint && old != c.platformURL+"/discord/interactions" {
 		return printErr("Discord is not connected; nothing was changed", fmt.Errorf("the Discord app %s already sends its commands to %s; create another app for this agent", name, old))
 	}
 	if err := c.store(ctx, []string{webAgentDiscordKey}, []string{key}); err != nil {

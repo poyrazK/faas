@@ -228,7 +228,8 @@ adds it to an AI app can search and read what your agent knows, from there:
 
 The AI app uses its own model, so this costs you no model calls. **Anyone with
 the address can read everything in `knowledge/`.** To offer a function from
-`tools.js` too, add `public: true` to it and check its input.
+`tools.js` too, add `public: true` to it and check its input. An error it
+throws reaches them without its message.
 
 The README in your agent's directory says how to disconnect each one.
 

@@ -25,6 +25,24 @@ export function visitorError(err, log) {
   return { code: "unavailable", message: "I can't answer right now. Please try again in a moment." };
 }
 
+// deliver calls another service's API. It waits and tries again when the
+// service asks for that, and after a brief failure if the call is repeatable:
+// one that does no harm when it arrives twice.
+export async function deliver(fetch, url, init, { repeatable = false, tries = 4 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+    } catch (err) {
+      if (!repeatable || attempt === tries) throw err;
+    }
+    if (res && (attempt === tries || !(res.status === 429 || (repeatable && res.status >= 500)))) return res;
+    const seconds = Number(res?.headers.get("retry-after") ?? attempt);
+    await res?.body?.cancel();
+    await new Promise((done) => setTimeout(done, Math.min(seconds >= 0 ? seconds : attempt, 60) * 1_000));
+  }
+}
+
 export async function readBody(req) {
   const chunks = [];
   let size = 0;
