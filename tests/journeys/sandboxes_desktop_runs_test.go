@@ -294,9 +294,13 @@ func (j *desktopRunsJourney) traceAndGrouping(t *testing.T) {
 			t.Errorf("%s ran as action %d (error %q), want the turn's one action %d", a.Member, a.Seq, a.Error, chain[0].Seq)
 		}
 	}
-	// A wait joins the group once faas_sandbox_desktop_run_wait_steps is on
-	// (amendment 5); before, it runs no action and splits the turn.
-	t.Logf("metric desktop_run_wait_grouped=%d", map[bool]int{true: 1}[waited[1].Seq != 0 && waited[1].Seq == waited[2].Seq])
+	// A wait between the turn's actions is a step of the same action
+	// (amendment 5, faas_sandbox_desktop_run_wait_steps).
+	for _, a := range waited {
+		if a.Error != "" || a.Seq == 0 || a.Seq != waited[0].Seq {
+			t.Errorf("%s in the turn with a wait ran as action %d (error %q), want the turn's one action %d", a.Member, a.Seq, a.Error, waited[0].Seq)
+		}
+	}
 	if failed[0].Error == "" || failed[0].Seq != 0 || !strings.HasPrefix(failed[1].Error, "Not executed") || failed[1].Seq != 0 {
 		t.Errorf("the click off the screen and the typing after it: %+v", failed)
 	}
