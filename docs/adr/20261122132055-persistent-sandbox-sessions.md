@@ -326,6 +326,7 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **Owner.** agentd already reattaches a persistent session whose stream ended `Unavailable` (Step 7). An ephemeral session without a task becomes detachable too, behind its own switch on the control plane. Until that switch is on, ephemeral sessions are evacuated as before.
 - **Not adopted, evacuated as before:** sessions that use an egress proxy (the proxy registration holds credentials that are not journaled), sessions running a task, and sessions with a pause or fork in flight.
 - **Fallbacks.** A session the successor cannot adopt answers the reattach with `NotFound`. A persistent session then resumes from its capture or volume, and an ephemeral one ends with `vm_lost`. Evacuation stays as the path for sessions that are not adopted.
+- **Adoption off (2026-12-27).** A vmmd that starts without restart adoption ends the VMs of the sessions a crashed vmmd left behind, before it serves. Nothing can reattach to such a VM, and no orphan sweep takes it, because its journal record protects it. Left running, it would hold its memory and keep its volume image open while the session resumes from that same image. Its slot stays quarantined until the restart after that.
 
 **Rollout (expand, then contract).** The journal reader refuses an unknown kind or field, and a vmmd that cannot read its journal does not start, so:
 
@@ -416,6 +417,11 @@ Owner's decisions, 2026-12-13. They answer open question 1 for stored bytes; `k`
 
   agentd stays the only writer of `sandbox_storage_hours`; apid only reads it. The "meterd, `sandbox_storage` meter kind" wording above is superseded.
 - **Shipping:** dark in three PRs: (1) this amendment and the limits; (2) the month records and the loop, policy `off`; (3) the provider meter, the spend cap and the `docs/plans.md` section. Customers see the price only once (3) is live. The financial model gets the same line.
+
+### Amendment to §2: a resume that cannot restore, or is slow to (2026-12-27)
+
+- **The captured drive mounts by itself.** guest-init syncs drive1 right after it grows its filesystem. ext4 checks the group descriptors before it replays its journal, so a capture taken while the new descriptors were only in the journal did not mount, and a resume whose memory could not restore ended the session. vmmd syncs the guest before a capture, but captures it anyway when the guest does not answer.
+- **A session's own capture gets 20 s for its resume hook,** not the 5 s of an app's snapshot. An app's snapshot is a cache. A session's capture is the only copy of its processes and memory, and the cold boot that follows a missed limit loses them and takes longer than the wait. Warm snapshots and apps keep 5 s.
 
 ## Open questions
 

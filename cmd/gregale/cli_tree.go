@@ -245,6 +245,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	// ADR-20261214102716 §6: a session's request rules.
 	{"sandbox browser rule", "sandbox-browser rules"},
+	// ADR-20261226090000: a recipe is made from a succeeded run.
+	{"sandbox browser recipes create", "sandbox-browser recipes save"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
@@ -534,6 +536,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
+	{"agent connect", "web-agents connect"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
