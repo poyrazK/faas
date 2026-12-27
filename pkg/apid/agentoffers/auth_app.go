@@ -24,7 +24,7 @@ import (
 // proves an address: the browser then gets the link an email would carry.
 
 var (
-	accessToken = regexp.MustCompile(`^[A-Za-z0-9._-]{1,8192}$`)
+	accessToken = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	// errAuthUser means the Auth app did not vouch for an address.
 	errAuthUser = errors.New("agent offers: the Auth app vouches for no address")
 )
