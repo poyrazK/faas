@@ -33,7 +33,7 @@ type runFilesVMM struct {
 }
 
 func (v runFilesVMM) DialSandboxSession(context.Context, string, string) (net.Conn, error) {
-	return execGuest(v.t, v.handler), nil
+	return execGuest(v.t, v.handler), nil //nolint:contextcheck // the fake guest lives as long as the test, not the dial
 }
 
 func runFilesServer(t *testing.T, handler sandboxproto.Handler) (*Server, *storage.LocalStorageBackend) {
