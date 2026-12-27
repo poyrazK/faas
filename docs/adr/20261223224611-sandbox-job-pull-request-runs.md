@@ -317,7 +317,8 @@ Re-run and switch.
 - **No secrets**, as for every trigger.
 
 Not chosen: stored workflows' schedules, which need an app and a stored workflow
-and give the commit no Check. This adds no notification for a failed run.
+and give the commit no Check. This adds no notification for a failed run
+(amendment 8 does).
 
 ## Amendment 4 (2026-12-25): matrix runs
 
@@ -447,3 +448,36 @@ conflict rules, and could differ from what GitHub merges.
 
 githubd's reply gains two fields. An apid that gets a reply without them waits, so release
 githubd with or before apid, or leave the option unused until both run.
+
+## Amendment 8 (2026-12-27): failure emails
+
+The author of a pull request looks at its Checks. Nobody watches the Checks of a
+branch's last commit, so a broken nightly run can go unseen for weeks. The webhook
+`sandbox.job.finished` only helps people who already expect this.
+
+**One email when a branch starts to fail, one when it passes again.** A branch here is a
+trigger's push branch, or its schedule. Pull requests send none.
+
+- **The verdict** is that of the newest commit whose runs have all ended. One failed
+  matrix combination fails it, and the email lists each. Replaced and cancelled runs and
+  commits skipped by their paths say nothing. "Passes again" needs a run that ended after
+  the failure was recorded.
+- **A schedule that could not start** its last slot fails too: a deleted branch would
+  otherwise stop the nightly run in silence. An account that may not run jobs is left out.
+- **At most one failure email per branch every 6 hours.** A later one waits, and is dropped
+  when the branch passes first.
+- **Recipients:** the account's verified address, or the owners of its organization, as for
+  failed secret syncs.
+- **The text** names the job, branch, commit and reason and links to the logs. It holds no
+  output. Each attempt sends the first one's text, because the mail service refuses a used
+  key with other content.
+- **On by default** per trigger, since the person who needs it does not know to ask.
+  `skip_failure_email` turns it off.
+
+`sandbox_job_branch_health` holds one row per branch that has failed; apid is its only
+writer and compares it with the runs each minute. Deriving the change from the runs, and
+not recording it where a run ends, covers runs that end without a job and loses nothing when
+apid restarts.
+
+The runtime setting `sandbox_job_failure_email_enabled` starts off, until the emails are
+checked on production.
