@@ -52,7 +52,9 @@ func runNodeStarterTests(t *testing.T, name, testFile string) {
 }
 
 func TestWebAgentStarter(t *testing.T) {
-	runNodeStarterTests(t, "web-agent", "test/app.test.js")
+	for _, file := range []string{"test/app.test.js", "test/places.test.js"} {
+		runNodeStarterTests(t, "web-agent", file)
+	}
 }
 
 // TestWebAgentModelHasAGatewayPrice — under a cost cap the AI gateway refuses
