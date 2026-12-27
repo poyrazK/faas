@@ -44153,7 +44153,13 @@ CREATE TABLE public.agent_run_issues (
     app_id uuid,
     issue_id uuid,
     deployment_id uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'explanation'::text NOT NULL,
+    explanation_run_id uuid,
+    pull_request_number bigint,
+    pull_request_url text,
+    CONSTRAINT agent_run_issues_kind_check CHECK ((kind = ANY (ARRAY['explanation'::text, 'fix'::text]))),
+    CONSTRAINT agent_run_issues_pull_request_check CHECK ((((pull_request_number IS NULL) = (pull_request_url IS NULL)) AND ((pull_request_number IS NULL) OR ((kind = 'fix'::text) AND (pull_request_number > 0) AND ((char_length(pull_request_url) >= 1) AND (char_length(pull_request_url) <= 512))))))
 );
 
 
@@ -44162,6 +44168,20 @@ CREATE TABLE public.agent_run_issues (
 --
 
 COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.';
+
+
+--
+-- Name: COLUMN agent_run_issues.kind; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_issues.kind IS 'ADR-20261226173000: whether the run explains the issue or fixes it.';
+
+
+--
+-- Name: COLUMN agent_run_issues.explanation_run_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_issues.explanation_run_id IS 'ADR-20261226173000: the explanation a fix started from.';
 
 
 --

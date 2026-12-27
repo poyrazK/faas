@@ -1,4 +1,4 @@
--- filename: 20261227193734100_agent_run_fanouts.sql
+-- filename: 20261227223304100_agent_run_fanouts.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -8,7 +8,7 @@ SET LOCAL lock_timeout = '5s';
 
 -- +goose StatementBegin
 -- ADR-20261224162000: how a version's runs fan out; null runs once.
--- 20261227193734200 validates the CHECK.
+-- 20261227223304200 validates the CHECK.
 ALTER TABLE agent_versions ADD COLUMN IF NOT EXISTS fanout jsonb;
 DO $check$
 BEGIN

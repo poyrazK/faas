@@ -134,26 +134,34 @@ func (s *server) issueExplanationInput(ctx context.Context, acct state.Account, 
 	if err != nil || failed.AppID != app.ID || failed.CommitSHA == "" {
 		return out, nil //nolint:nilerr // The evidence explains the issue without its source.
 	}
-	if out.Repository, out.InstallationID = s.issueRepository(ctx, acct, app); out.Repository != "" {
-		out.Commit = failed.CommitSHA
+	if repo := s.issueRepository(ctx, acct, app); repo.name != "" {
+		out.Repository, out.InstallationID, out.Commit = repo.name, repo.installationID, failed.CommitSHA
 	}
 	return out, nil
 }
 
+// issueSource is a repository and the branch that goes to production, if it
+// is known.
+type issueSource struct {
+	name           string
+	installationID int64
+	branch         string
+}
+
 // issueRepository is the repository the app deploys from: its project's, or
 // the one linked to the app itself. Empty: none the account can read.
-func (s *server) issueRepository(ctx context.Context, acct state.Account, app state.App) (string, int64) {
+func (s *server) issueRepository(ctx context.Context, acct state.Account, app state.App) issueSource {
 	if app.ProjectID != "" {
 		project, err := s.store.ProjectByID(ctx, app.ProjectID)
 		if err == nil && project.AccountID == acct.ID && project.RepoFullName != "" {
-			return project.RepoFullName, project.InstallID
+			return issueSource{project.RepoFullName, project.InstallID, project.ProductionBranch}
 		}
 	}
 	binding, err := s.store.GetGithubInstallBindingForApp(ctx, app.ID, acct.ID)
 	if err != nil {
-		return "", 0
+		return issueSource{}
 	}
-	return binding.RepoFullName, binding.InstallID
+	return issueSource{binding.RepoFullName, binding.InstallID, binding.ProductionBranch}
 }
 
 func (s *server) issueReleaseBefore(ctx context.Context, appID, deploymentID string) *issues.ExplanationRelease {

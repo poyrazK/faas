@@ -27348,7 +27348,11 @@
       "app_id",
       "created_at",
       "deployment_id",
+      "explanation_run_id",
       "issue_id",
+      "kind",
+      "pull_request_number",
+      "pull_request_url",
       "run_id"
     ],
     "kind": "operational"
