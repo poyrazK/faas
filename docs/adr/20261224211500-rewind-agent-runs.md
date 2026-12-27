@@ -183,6 +183,9 @@ Not covered: a real model. Parallel model calls are in amendment 1.
   `gregale agent pull` writes it. Dev, test and replay runs drop it with `keep_workspace`.
 - **Rollout:** outboundd first, then the order of ADR-20261223080000, then the flag. An
   older outboundd passes the header on to the provider.
+  An older guest refuses a request with a field it does not know, and the run fails: a
+  release that adds one, as amendment 1 adds `conversation_headers`, goes out with
+  `FAAS_AGENTD_RUN_CHECKPOINTS` off until every node has its guest.
 
 ## Open questions
 

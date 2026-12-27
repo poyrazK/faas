@@ -158,17 +158,20 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	}
 }
 
-// The step comes from the guest: only a positive number with a time is kept, and the
-// header never travels on.
+// The step comes from the guest: only a positive number is kept, with its
+// time if that is valid, and the header never travels on.
 func TestTakeAgentRunStep(t *testing.T) {
-	for value, want := range map[string]int32{"": 0, "7;0": 7, "8;99999999": 8, "7": 0, "0;1": 0, "-3;1": 0, "3;-1": 0, "99999999999;1": 0, "2; x": 0} {
+	for value, want := range map[string]struct {
+		step  int32
+		timed bool
+	}{"": {}, "7;0": {7, true}, "8;99999999": {8, true}, "7": {7, false}, "0;1": {}, "-3;1": {}, "3;-1": {3, false}, "99999999999;1": {}, "2; x": {2, false}} {
 		r := (&http.Request{Header: http.Header{}}).WithContext(context.Background())
 		if value != "" {
 			r.Header.Set(api.AgentRunStepHeader, value)
 		}
 		r = takeAgentRunStep(r)
-		if got, ms := agentRunStepOf(r.Context()); got != want || (ms > 0) != (want > 0) || ms > 2*agentRunStepHeldMax.Milliseconds() || r.Header.Get(api.AgentRunStepHeader) != "" {
-			t.Errorf("%q: step %d, header %v", value, got, r.Header)
+		if got, ms := agentRunStepOf(r.Context()); got != want.step || (ms > 0) != want.timed || ms > 2*agentRunStepHeldMax.Milliseconds() || r.Header.Get(api.AgentRunStepHeader) != "" {
+			t.Errorf("%q: step %d %d ms, header %v", value, got, ms, r.Header)
 		}
 	}
 }

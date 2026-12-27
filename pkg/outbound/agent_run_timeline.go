@@ -140,24 +140,28 @@ const agentRunStepHeldMax = time.Minute
 
 // takeAgentRunStep moves the step header of an agent run's model call,
 // "NUMBER;MILLISECONDS HELD", to the request's context, so no provider sees it.
+// An older guest sends the number alone: its step has no time.
 func takeAgentRunStep(r *http.Request) *http.Request {
 	raw, held, _ := strings.Cut(r.Header.Get(api.AgentRunStepHeader), ";")
 	r.Header.Del(api.AgentRunStepHeader)
 	number, err := strconv.ParseInt(raw, 10, 32)
-	ms, heldErr := strconv.ParseInt(held, 10, 32)
-	if err != nil || heldErr != nil || number < 1 || ms < 0 {
+	if err != nil || number < 1 {
 		return r
 	}
-	step := agentRunStep{number: int32(number), began: time.Now().Add(-min(time.Duration(ms)*time.Millisecond, agentRunStepHeldMax))}
+	step := agentRunStep{number: int32(number)}
+	if ms, err := strconv.ParseInt(held, 10, 32); err == nil && ms >= 0 {
+		step.began = time.Now().Add(-min(time.Duration(ms)*time.Millisecond, agentRunStepHeldMax))
+	}
 	return r.WithContext(context.WithValue(r.Context(), agentRunStepKey{}, step))
 }
 
 // agentRunStepOf returns the call's number and how long ago its checkpoint
-// began, at least 1 ms; both are 0 for a run without checkpoints.
+// began, at least 1 ms. Both are 0 for a run without checkpoints, and the time
+// alone when the guest did not say.
 func agentRunStepOf(ctx context.Context) (number int32, ms int64) {
 	step, ok := ctx.Value(agentRunStepKey{}).(agentRunStep)
-	if !ok {
-		return 0, 0
+	if !ok || step.began.IsZero() {
+		return step.number, 0
 	}
 	return step.number, max(time.Since(step.began).Milliseconds(), 1)
 }
