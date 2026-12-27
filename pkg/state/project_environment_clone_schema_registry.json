@@ -21648,6 +21648,7 @@
       "branch",
       "claim",
       "event",
+      "forced",
       "generation",
       "head_sha",
       "id",
@@ -21678,6 +21679,7 @@
     "columns": [
       "account_id",
       "base_branches",
+      "changes",
       "created_at",
       "installation_id",
       "matrix",

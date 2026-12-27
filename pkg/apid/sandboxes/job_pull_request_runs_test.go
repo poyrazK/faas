@@ -26,6 +26,7 @@ type pullRequestFixture struct {
 	*triggerFixture
 	run      agentstore.SandboxJobPullRequestRun
 	live     int
+	baseline string
 	did      string
 	recorded []agentstore.SandboxJobPullRequestEvent
 	rerun    agentstore.SandboxJobPullRequestRerun
@@ -69,6 +70,13 @@ func (s *pullRequestFixture) StopSandboxJobPullRequestRun(_ context.Context, _ a
 
 func (s *pullRequestFixture) ReplaceSandboxJobPullRequestRuns(context.Context, agentstore.SandboxJobPullRequestRun) (int, error) {
 	return s.live, nil
+}
+
+func (s *pullRequestFixture) SandboxJobPushBaseline(_ context.Context, run agentstore.SandboxJobPullRequestRun, revision int) (string, error) {
+	if run.RunID != s.run.RunID || revision != 1 {
+		return "", fmt.Errorf("baseline of run %s, revision %d", run.RunID, revision)
+	}
+	return s.baseline, nil
 }
 
 func (s *pullRequestFixture) RetrySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration) error {

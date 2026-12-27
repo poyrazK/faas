@@ -497,7 +497,10 @@ func printSandboxUsage(u api.SandboxUsage) {
 	row := func(k, v string) { _, _ = fmt.Fprintf(osStdout, "%-10s %s\n", k+":", v) }
 	secs := func(s float64) string { return (time.Duration(s * float64(time.Second))).Round(time.Second).String() }
 	row("running", secs(u.RunningSeconds))
-	row("paused", fmt.Sprintf("%s (%s frozen)", secs(u.PausedSeconds), secs(u.FrozenSeconds)))
+	// PausedSeconds counts frozen time too. An ephemeral session never
+	// pauses, so the row is not called "paused": its idle time is frozen.
+	row("idle", fmt.Sprintf("%s, not billed (%s frozen, %s paused)", secs(u.PausedSeconds), secs(u.FrozenSeconds),
+		secs(max(u.PausedSeconds-u.FrozenSeconds, 0))))
 	row("memory", fmt.Sprintf("%.4f GB-hours, peak %d MB", u.GBHours, u.PeakMemoryMB))
 	row("charge", sandboxChargeText(u))
 	switch {
