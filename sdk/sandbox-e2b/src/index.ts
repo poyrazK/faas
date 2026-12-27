@@ -30,6 +30,7 @@ export type { SyncWatch, SyncWatchOpts } from './syncwatch.js';
 export type { KeptSync, UndoSyncOpts, UndoSyncResult } from './synckeep.js';
 export type { BulkDelete as SyncBulkDelete, Selected as SyncSelected } from './wsync.js';
 export type { SyncOpts, SyncPlannedOp, SyncResult, SyncSide } from './sync.js';
+export type { TransferChange, TransferConflict, TransferOpts, TransferResult } from './transfer.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
 export { BROWSER_CDP_PORT, STORAGE_STATE_MAX_BYTES } from './browser.js';
 export type { BrowserAction, BrowserEndpoint, BrowserExtractOpts, BrowserPdf, BrowserPdfOpts, BrowserRequestRules } from './browser.js';

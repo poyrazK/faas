@@ -6354,6 +6354,7 @@ type Querier interface {
 	// App UPDATE triggers lock their parent account. Acquire it before the app
 	// row so account/app foreign-key writers cannot form a reverse lock cycle.
 	// The parent is a resource namespace (#4882), locked after any account row.
+	// FOR NO KEY UPDATE for the reason LockTrafficPolicyAccount gives.
 	LockAppConfigAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error)
 	LockAppConfigGuardForRestore(ctx context.Context, db DBTX, id pgtype.UUID) (AppConfigGuard, error)
 	// ADR-1451: config revisions and config guards.
@@ -6934,6 +6935,10 @@ type Querier interface {
 	// Acquire before app/FK locks so different apps and shared presets serialize.
 	// Owners are resource namespaces (#4882): an organization has no account row,
 	// so the namespace row is the lock, after an account's own row when one exists.
+	// FOR NO KEY UPDATE, not FOR UPDATE: a request journal insert takes KEY SHARE
+	// on its app and then the namespace, so a mutation that held the namespace and
+	// waited for the app deadlocked with it, over and over under steady traffic
+	// (ADR-20261223170000). Every other mutation still conflicts.
 	LockTrafficPolicyAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error)
 	LockTriggerReplayLane(ctx context.Context, db DBTX, arg LockTriggerReplayLaneParams) error
 	LockUDPListenerAppOwner(ctx context.Context, db DBTX, appID string) (string, error)
