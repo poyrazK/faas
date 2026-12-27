@@ -760,8 +760,9 @@ UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, l
 
 -- name: AgentRunBudgetStop :one
 -- ADR-20261224190100: what a run spent, when its latest model call was
--- refused by its cap.
-SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents
+-- refused by its cap, or by a mission (ADR-20261225073835 amendment 4).
+SELECT s.spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
+  coalesce(s.mission_refusal, '')::text AS mission_refusal
   FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
  WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.refused_at IS NOT NULL;
 
@@ -9442,16 +9443,22 @@ SELECT coalesce(max(checkpoints_stopped), '')::text AS stopped FROM agent_run_wo
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: CountAgentRunToolCallsAfterStep :one
--- The tool calls a run finished after a step's model call. known is false
--- when its timeline does not have that call, or left events out. An attempt
--- that was lost does not count: the run started again.
-SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
-  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > at.seq)::bigint AS calls
+-- The tool calls a run finished after a step's checkpoint began. A model call
+-- is noted when it ends, and step_ms says how long before that its checkpoint
+-- began: a subagent may finish calls in between. known is false when the
+-- timeline cannot tell: it does not have the step's call and time, or left
+-- events out. Step 0 is the run's start. An attempt that was lost does not
+-- count: the run started again.
+SELECT ((at.seq IS NOT NULL OR sqlc.arg(step)::integer = 0) AND t.dropped = 0)::boolean AS known,
+  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > a.seq
+    AND (sqlc.arg(step)::integer = 0 OR e.seq > at.seq OR e.created_at >= at.began))::bigint AS calls
  FROM agent_run_timelines t
- LEFT JOIN LATERAL (SELECT m.seq FROM agent_run_events m
-   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint >= sqlc.arg(step)::integer
-    AND m.seq > coalesce((SELECT max(l.seq) FROM agent_run_events l
-      WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1), 0)
+ CROSS JOIN LATERAL (SELECT coalesce(max(l.seq), 0) AS seq FROM agent_run_events l
+   WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1) a
+ LEFT JOIN LATERAL (SELECT m.seq, m.created_at - (m.data->>'step_ms')::bigint * interval '1 millisecond' AS began
+   FROM agent_run_events m
+   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint = sqlc.arg(step)::integer
+    AND m.data ? 'step_ms' AND m.seq > a.seq
    ORDER BY m.seq LIMIT 1) at ON true
  WHERE t.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid;
 
@@ -9979,8 +9986,9 @@ UPDATE agent_mission_task_claims SET run_id = sqlc.arg(run_id), run_budget_milli
 -- Runs of claims that may still be running, longest claimed first.
 SELECT c.mission_id, c.number, c.claim_number, c.participant_id, r.id AS run_id, r.account_id, r.state,
  coalesce(r.outcome_code, '')::text AS outcome_code, coalesce(r.outcome_message, '')::text AS outcome_message,
- (c.ended_at IS NOT NULL)::boolean AS ended, t.lease_until
+ (c.ended_at IS NOT NULL)::boolean AS ended, t.lease_until, coalesce(s.mission_refusal, '')::text AS mission_refusal
  FROM agent_mission_task_claims c JOIN agent_runs r ON r.id = c.run_id
+ LEFT JOIN agent_run_ai_spend s ON s.run_id = c.run_id
  JOIN agent_mission_tasks t ON t.mission_id = c.mission_id AND t.number = c.number
  WHERE c.run_open AND (c.ended_at IS NOT NULL OR r.state IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
   OR t.lease_until < sqlc.arg(renew_before)::timestamptz)

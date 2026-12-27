@@ -328,6 +328,7 @@ type agentRunEventData struct {
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
 	Step           int    `json:"step"`
+	StepMS         int64  `json:"step_ms"`
 	Cached         bool   `json:"cached"`
 	Thread         string `json:"thread"`
 	ToolCalls      []struct {

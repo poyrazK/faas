@@ -43701,7 +43701,9 @@ CREATE TABLE public.agent_run_ai_spend (
     calls bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     refused_at timestamp with time zone,
+    mission_refusal text,
     CONSTRAINT agent_run_ai_spend_calls_check CHECK ((calls >= 0)),
+    CONSTRAINT agent_run_ai_spend_mission_refusal_check CHECK (((mission_refusal IS NULL) OR ((refused_at IS NOT NULL) AND (mission_refusal = ANY (ARRAY['mission_budget_reached'::text, 'mission_closed'::text, 'tagged_mission_budget_reached'::text, 'tagged_mission_closed'::text]))))),
     CONSTRAINT agent_run_ai_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
 );
 
@@ -43718,6 +43720,13 @@ COMMENT ON TABLE public.agent_run_ai_spend IS 'ADR-20261027090010 §7 per-run mo
 --
 
 COMMENT ON COLUMN public.agent_run_ai_spend.refused_at IS 'ADR-20261224190100: the run''s latest model call was refused by its spend cap.';
+
+
+--
+-- Name: COLUMN agent_run_ai_spend.mission_refusal; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_run_ai_spend.mission_refusal IS 'ADR-20261225073835: the mission stop that refused the run''s latest model call; tagged_ when only the call''s tag named the mission. NULL when the run''s own cap refused it.';
 
 
 --

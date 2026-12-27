@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,7 +94,7 @@ func (c *checkpointed) done(t *testing.T) (reason string, steps []int) {
 	if left, err := os.ReadDir(c.spool); err != nil || len(left) != 0 {
 		t.Errorf("the spool holds %d files, %v", len(left), err)
 	}
-	c.beforeModelCall(modelCall("{}"))() // a call that outlives the harness changes nothing
+	c.beforeModelCall(modelCall("{}")) // a call that outlives the harness changes nothing
 	return reason, steps
 }
 
@@ -122,7 +123,11 @@ func TestAgentCheckpointsWaitForTheSession(t *testing.T) {
 	const one, two, three = `{"tool_use_id":"one"}`, `{"tool_use_id": "two"}`, `{"tool_use_id":"three"}`
 	call := func(body string) time.Duration {
 		r, begun := modelCall(body), time.Now()
-		c.beforeModelCall(r)()
+		c.beforeModelCall(r)
+		_, ms, _ := strings.Cut(r.Header.Get(api.AgentRunStepHeader), ";")
+		if held, err := strconv.Atoi(ms); err != nil || time.Duration(held)*time.Millisecond > time.Since(begun) || time.Since(begun)-time.Duration(held)*time.Millisecond > 100*time.Millisecond {
+			t.Errorf("held for %s and says %q", time.Since(begun), ms)
+		}
 		if got, err := io.ReadAll(r.Body); err != nil || string(got) != body {
 			t.Errorf("the call goes on with %q, %v; want %q", got, err, body)
 		}
@@ -155,7 +160,7 @@ func TestAgentCheckpointsAreNotHeldByAnUnfinishedCall(t *testing.T) {
 	stuck.Body = body
 	go func() {
 		defer close(over)
-		c.beforeModelCall(stuck)()
+		c.beforeModelCall(stuck)
 	}()
 	go func() {
 		_, _ = sender.Write([]byte("{")) // returns once the call is being read
@@ -165,7 +170,7 @@ func TestAgentCheckpointsAreNotHeldByAnUnfinishedCall(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		c.beforeModelCall(modelCall("{}"))()
+		c.beforeModelCall(modelCall("{}"))
 		if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1}) {
 			t.Errorf("stopped %q, steps %v", reason, steps)
 		}
@@ -189,7 +194,7 @@ func TestAgentCheckpointsSayWhySomeWereNotSent(t *testing.T) {
 		return nil
 	})
 	for range 4 { // past its count as well
-		c.beforeModelCall(modelCall("{}"))()
+		c.beforeModelCall(modelCall("{}"))
 	}
 	if reason, steps := c.done(t); reason != agentrunproto.CheckpointsFailed || !slices.Equal(steps, []int{0}) {
 		t.Errorf("a failed send: stopped %q, steps %v", reason, steps)
@@ -202,40 +207,32 @@ func TestAgentCheckpointsSayWhySomeWereNotSent(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	c.beforeModelCall(modelCall("{}"))()
+	c.beforeModelCall(modelCall("{}"))
 	if reason := c.finish(20 * time.Millisecond); reason != agentrunproto.CheckpointsTimeout || len(c.sent) != 1 {
 		t.Errorf("a slow send: stopped %q, sent %d", reason, len(c.sent))
 	}
 }
 
-func TestAgentCheckpointsSkipOverlappingCalls(t *testing.T) {
-	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10})
-	first := c.beforeModelCall(modelCall("{}"))
-	second := c.beforeModelCall(modelCall("{}")) // while the first is open
-	first()
-	third := c.beforeModelCall(modelCall("{}")) // while the second is open
-	second()
-	third()
-	fourth := modelCall("{}")
-	fourth.Header.Set(api.AgentRunStepHeader, "1") // the harness's own is replaced
-	c.beforeModelCall(fourth)()
-	if got := fourth.Header.Values(api.AgentRunStepHeader); !slices.Equal(got, []string{"4"}) {
-		t.Errorf("the call is labelled %v", got)
+// Only calls of the first conversation are steps to go back to, whatever else
+// is under way: a resumed harness goes on with that conversation.
+func TestAgentCheckpointsFollowTheMainConversation(t *testing.T) {
+	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10, SessionResultKey: "tool_use_id",
+		ConversationHeaders: []string{"X-Session", "X-Agent"}})
+	for i, call := range [][3]string{{"main", "", "{}"}, {"main", "sub1", `{"tool_use_id":"unwritten"}`}, {"main", "sub2", "{}"}, {"main", "", "{}"},
+		{"another harness", "", "{}"}, {"main", "", "{}"}} {
+		r := modelCall(call[2])
+		r.Header.Set("X-Session", call[0])
+		if call[1] != "" {
+			r.Header.Set("X-Agent", call[1])
+		}
+		r.Header.Set(api.AgentRunStepHeader, "9") // the harness's own is replaced
+		c.write(t, strconv.Itoa(i), "x")
+		c.beforeModelCall(r)
+		if got := r.Header.Values(api.AgentRunStepHeader); len(got) != 1 || !strings.HasPrefix(got[0], strconv.Itoa(i+1)+";") {
+			t.Errorf("call %d is labelled %v", i+1, got)
+		}
 	}
-	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 4}) {
-		t.Fatalf("stopped %q, steps %v", reason, steps)
-	}
-}
-
-// A harness may make its next call before the relay is done with the last.
-func TestAgentCheckpointsWaitForACallThatIsEnding(t *testing.T) {
-	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10})
-	for range 5 {
-		after := c.beforeModelCall(modelCall("{}"))
-		time.AfterFunc(10*time.Millisecond, after)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 2, 3, 4, 5}) {
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1, 4, 6}) {
 		t.Fatalf("stopped %q, steps %v", reason, steps)
 	}
 }
@@ -243,28 +240,28 @@ func TestAgentCheckpointsWaitForACallThatIsEnding(t *testing.T) {
 func TestAgentCheckpointsStopAtTheirLimits(t *testing.T) {
 	c := checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 2})
 	for range 4 {
-		c.beforeModelCall(modelCall("{}"))()
+		c.beforeModelCall(modelCall("{}"))
 	}
 	if reason, steps := c.done(t); reason != agentrunproto.CheckpointsMaxSteps || !slices.Equal(steps, []int{0, 1, 2}) {
 		t.Errorf("max steps: stopped %q, steps %v", reason, steps)
 	}
 
 	c = checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 10, MaxSteps: 10})
-	c.beforeModelCall(modelCall("{}"))()
+	c.beforeModelCall(modelCall("{}"))
 	random := make([]byte, 4<<10)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
 	}
 	c.write(t, "big", string(random))
-	c.beforeModelCall(modelCall("{}"))()
-	c.beforeModelCall(modelCall("{}"))()
+	c.beforeModelCall(modelCall("{}"))
+	c.beforeModelCall(modelCall("{}"))
 	if reason, steps := c.done(t); reason != agentrunproto.CheckpointsTooLarge || !slices.Equal(steps, []int{0, 1}) {
 		t.Errorf("too large: stopped %q, steps %v", reason, steps)
 	}
 
 	c = checkpointRun(t, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10})
 	c.freezeErr = agentrunproto.ErrWorkspaceTimeout
-	c.beforeModelCall(modelCall("{}"))()
+	c.beforeModelCall(modelCall("{}"))
 	if reason, steps := c.done(t); reason != agentrunproto.CheckpointsTimeout || !slices.Equal(steps, []int{0}) {
 		t.Errorf("freeze timeout: stopped %q, steps %v", reason, steps)
 	}
