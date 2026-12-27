@@ -195,6 +195,8 @@ func TestPullRequestRunIsRefused(t *testing.T) {
 			f.pr.HeadSHA, f.s.run.Age = strings.Repeat("b", 40), 5*time.Second
 		}, "delay 10s "},
 		{"GitHub unavailable", func(f *pullRequestTest) { f.prErr = errors.New("offline") }, "delay 5s github_unavailable"},
+		{"merge conflict", func(f *pullRequestTest) { f.s.trigger.MergeResult, f.pr.Conflict = true, true }, "finish failure merge_conflict"},
+		{"GitHub has not tried the merge", func(f *pullRequestTest) { f.s.trigger.MergeResult = true }, "delay 5s merge_unknown"},
 		{"older run still ending", func(f *pullRequestTest) { f.s.live = 1 }, "delay 2s "},
 		{"definition gained a secret", func(f *pullRequestTest) {
 			f.s.defs[0].Spec.Secrets = []api.SandboxJobSecretRef{{Env: "TOKEN", Reference: "web/production/TOKEN"}}
@@ -219,6 +221,28 @@ func TestPullRequestRunIsRefused(t *testing.T) {
 				t.Fatal("a refused run started a job")
 			}
 		})
+	}
+}
+
+func TestPullRequestRunTestsTheMergeResult(t *testing.T) {
+	for _, merge := range []bool{false, true} {
+		f := newPullRequestTest(t)
+		f.pr.TestMergeSHA = strings.Repeat("e", 40)
+		f.s.trigger.MergeResult = merge
+		f.step(t, "start")
+		want := f.pr.HeadSHA
+		if merge {
+			want = f.pr.TestMergeSHA
+		}
+		if got := f.jobs.job.Request.Ref; got != want {
+			t.Errorf("merge result %t tests %s, want %s", merge, got, want)
+		}
+	}
+	// A push has nothing to merge.
+	f, _, _ := newPushTest(t)
+	f.s.trigger.SkipPullRequests, f.s.trigger.MergeResult = false, true
+	if f.step(t, "start"); f.jobs.job.Request.Ref != f.pr.HeadSHA {
+		t.Fatalf("a push tests %s", f.jobs.job.Request.Ref)
 	}
 }
 
