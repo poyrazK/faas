@@ -403,9 +403,16 @@ func ValidSandboxTemplateName(name string) bool {
 // SandboxIdleExpirySec and a lifetime of the plan's SandboxMaxLifetimeSec.
 type CreateSandboxRequest struct {
 	Preset string `json:"preset"`
-	Kind   string `json:"kind,omitempty"`
-	RAMMB  int    `json:"ram_mb,omitempty"`
-	Tenant string `json:"tenant,omitempty"`
+	// Name names the session among the account's open ones: 1-63 lowercase
+	// letters, digits and inner hyphens. It is free again once the session is
+	// closed or ends (ADR-20261224200000 §1).
+	Name string `json:"name,omitempty"`
+	// GetOrCreate returns the open session of Name when there is one, as it
+	// is: the request's other fields shape only a new session.
+	GetOrCreate bool   `json:"get_or_create,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	RAMMB       int    `json:"ram_mb,omitempty"`
+	Tenant      string `json:"tenant,omitempty"`
 	// CLIApp grants the session read-only CLI access to one personal app.
 	CLIApp string `json:"cli_app,omitempty"`
 	// Identity names the OIDC identity processes in the session can mint
@@ -492,6 +499,10 @@ type CreateSandboxRequest struct {
 	// payment providers' frames (ADR-20261128180713 §4); without it they
 	// read them, and type and select there are refused.
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests has the browser session sign its requests as Gregale's
+	// browser (Web Bot Auth, ADR-20261226130000), so a site can tell it from
+	// one that only claims to be.
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -1193,7 +1204,12 @@ type ForkSandboxResponse struct {
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
 type Sandbox struct {
-	ID           string            `json:"id"`
+	ID string `json:"id"`
+	// Name is the session's name, if it has one.
+	Name string `json:"name,omitempty"`
+	// Reused is set when a get_or_create answered with a session that was
+	// already open.
+	Reused       bool              `json:"reused,omitempty"`
 	State        string            `json:"state"`
 	Kind         string            `json:"kind"`
 	Preset       string            `json:"preset"`
@@ -1271,6 +1287,9 @@ type Sandbox struct {
 	// AllowPaymentFrames says the browser session's agents may type into
 	// payment providers' frames (ADR-20261128180713 §4).
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests says the browser session signs its requests
+	// (ADR-20261226130000).
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`

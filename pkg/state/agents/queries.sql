@@ -133,19 +133,19 @@ UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
 
 -- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,spec_digest,triggers,tests,result_schema,rollout)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,spec_digest,triggers,tests,result_schema,rollout)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,
   sqlc.narg(harness_preset)::text,sqlc.narg(harness_image)::text,sqlc.arg(harness_run)::text[],sqlc.arg(harness_models)::jsonb,
   sqlc.arg(prompt_template)::text,sqlc.narg(ram_mb)::integer,sqlc.arg(timeout_sec)::integer,
   sqlc.arg(model_integrations)::jsonb,sqlc.narg(ai_budget_millicents)::bigint,sqlc.arg(deliveries)::jsonb,
-  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,
+  sqlc.arg(pause_during_model_calls)::boolean,sqlc.narg(capability_policy)::jsonb,sqlc.arg(record_content)::boolean,sqlc.arg(keep_workspace)::boolean,sqlc.arg(checkpoints)::boolean,sqlc.narg(memory)::jsonb,
   sqlc.narg(spec_digest)::text,sqlc.arg(triggers)::jsonb,sqlc.arg(tests)::jsonb,sqlc.narg(result_schema)::jsonb,sqlc.narg(rollout)::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema;
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema;
 
 -- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,result_schema FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,memory,result_schema FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND version=sqlc.arg(version)::integer;
 
 -- name: AgentVersionByDigest :one
@@ -479,9 +479,14 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
-  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
-  w.expires_at AS workspace_expires_at
+  w.expires_at AS workspace_expires_at,
+  -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
+  (r.state='succeeded'
+    AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
+    AND NOT EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
@@ -494,9 +499,14 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
   r.queued_at,r.started_at,r.running_at,r.finished_at,r.updated_at,
   r.checkout_repository,r.checkout_commit,r.checkout_installation_id,
   r.exit_code,r.github_repository,r.github_number,r.github_installation_id,
-  coalesce(cont.from_run_id::text, '')::text AS continued_from,
+  coalesce(cont.from_run_id::text, '')::text AS continued_from,cont.from_step AS continued_from_step,
   w.status AS workspace_status,w.reason AS workspace_reason,w.size_bytes AS workspace_bytes,w.has_session AS workspace_session,
-  w.expires_at AS workspace_expires_at
+  w.expires_at AS workspace_expires_at,
+  -- A conversation turn answers with its reply, and an erased issue's run lost its result later.
+  (r.state='succeeded'
+    AND EXISTS (SELECT 1 FROM agent_run_outputs o WHERE o.run_id=r.id AND o.result IS NULL AND o.files='[]'::jsonb)
+    AND NOT EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.issue_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages m WHERE m.run_id=r.id))::boolean AS no_result
  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
  LEFT JOIN agent_run_continuations cont ON cont.run_id=r.id
  LEFT JOIN agent_run_workspaces w ON w.run_id=r.id AND w.status IN ('kept','not_kept')
@@ -572,7 +582,9 @@ SELECT h.account_id::text AS account_id FROM heads h
 -- unless it waits for its next try or the account is blocked. customer_room
 -- says whether a run a customer started may still start. Read under the
 -- account's lock, so it sees every claim committed before it.
-SELECT h.id::text AS id FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
+SELECT h.id::text AS id, coalesce(h.ram_mb, 0)::integer AS ram_mb, coalesce(h.harness_preset, '')::text AS preset
+ FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at, r.ram_mb, v.harness_preset
+   FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued'
    AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (sqlc.arg(customer_room)::boolean OR NOT r.customer_started)
@@ -601,13 +613,30 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-runs:' || sqlc.arg(acco
 -- name: AccountAgentLoad :one
 -- Live sandbox sessions share the account's concurrency with live runs
 -- (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
--- those customers started.
+-- those customers started. A session being paused still has its VM and one
+-- being resumed is getting one, so both are live: a claim checks this load
+-- before it moves a paused session to resuming, never after.
 SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
-  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id
+     AND sb.state IN ('starting','ready','frozen','pausing','resuming')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
     FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
  WHERE a.id=sqlc.arg(account_id)::text::uuid;
+
+-- name: AccountAgentMemory :many
+-- The plan RAM the account's live runs and sessions hold, by size
+-- (ADR-20261226180000). ram_mb is 0 for a run sized by its preset's default,
+-- which RunRAMMB resolves. A session that is pausing or resuming holds its
+-- VM's memory too.
+SELECT coalesce(r.ram_mb, 0)::integer AS ram_mb, coalesce(v.harness_preset, '')::text AS preset, true AS is_run, count(*)::integer AS vms
+ FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state IN ('starting','running','delivering')
+ GROUP BY 1,2
+UNION ALL
+SELECT sb.ram_mb, ''::text, false, count(*)::integer FROM sandbox_sessions sb
+ WHERE sb.account_id=sqlc.arg(account_id)::text::uuid AND sb.state IN ('starting','ready','frozen','pausing','resuming')
+ GROUP BY 1;
 
 -- name: StartAgentRun :execrows
 UPDATE agent_runs SET state='starting', lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
@@ -620,8 +649,10 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   v.harness_preset, v.harness_image, v.harness_run, v.harness_models, v.prompt_template, v.model_integrations, v.ai_budget_millicents,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id, r.source_sha256, r.source_bytes, r.queued_at, v.pause_during_model_calls,
   (CASE WHEN r.attempt > 1 THEN coalesce(r.node_id, '') ELSE '' END)::text AS lost_node_id,
-  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content,
+  r.github_repository, r.github_number, r.github_installation_id, v.capability_policy, v.record_content, (v.memory IS NOT NULL)::boolean AS has_memory,
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
+  -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
+  (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -1093,9 +1124,9 @@ SELECT image_storage_key::text AS storage_key FROM jobs
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -1105,7 +1136,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(max_actions)::integer,sqlc.narg(locale)::text,sqlc.narg(timezone)::text,sqlc.narg(geo_latitude)::double precision,
   sqlc.narg(geo_longitude)::double precision,sqlc.narg(geo_accuracy_m)::integer,sqlc.narg(device)::text,
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
-  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.arg(browser_payment_frames)::boolean,sqlc.narg(browser_dialogs)::text,sqlc.narg(browser_request_rules)::jsonb,
+  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.arg(browser_payment_frames)::boolean,sqlc.arg(browser_signed_requests)::boolean,sqlc.narg(browser_dialogs)::text,sqlc.narg(browser_request_rules)::jsonb,
   -- Create-time rules are revision 1, and the guest runs them from its
   -- first page (ADR-20261214102716 §3).
   (CASE WHEN sqlc.narg(browser_request_rules)::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
@@ -1115,7 +1146,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
   sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
   sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb,
-  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(identity_name)::text)
+  sqlc.narg(created_by_key_id)::text::uuid,sqlc.narg(created_by_run_token_id)::text::uuid,sqlc.narg(lifetime_sec)::integer,sqlc.narg(name)::text,sqlc.narg(identity_name)::text)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -1126,7 +1157,7 @@ SELECT count(*)::bigint FROM sandbox_sessions
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming');
 
 -- name: GetSandboxSession :one
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -1136,7 +1167,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, browser_signed_requests, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
@@ -1155,7 +1186,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
 
 -- name: ListSandboxSessions :many
 -- Newest first; a page continues before the (created_at, id) of the last row.
-SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
+SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
@@ -1165,7 +1196,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, browser_signed_requests, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
@@ -1186,6 +1217,21 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
  AND (sqlc.narg(created_by_key_id)::text IS NULL OR created_by_key_id=sqlc.narg(created_by_key_id)::text::uuid)
  AND (sqlc.narg(before_created_at)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_created_at)::timestamptz, sqlc.narg(before_id)::text::uuid))
  ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: OpenSandboxSessionNamed :one
+-- The account's open session of a name (ADR-20261224200000 §1): the
+-- predicate of sandbox_sessions_account_name_open_idx.
+SELECT id::text AS id FROM sandbox_sessions
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text
+ AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed');
+
+-- name: WarnSandboxSessionExpiring :execrows
+-- Records the end a held session is warned about; the trigger publishes
+-- sandbox.expiring once per end (ADR-20261224200000 §2).
+UPDATE sandbox_sessions SET expiring_at=sqlc.arg(expiring_at)::timestamptz, expiring_reason=sqlc.arg(reason)::text
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
+ AND close_requested_at IS NULL AND state IN ('ready','frozen')
+ AND expiring_at IS DISTINCT FROM sqlc.arg(expiring_at)::timestamptz;
 
 -- name: UpdateSandboxSessionTimeouts :execrows
 -- A live session's idle timeout and end; a terminal one is unchanged. A new
@@ -1515,7 +1561,7 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- lock (ListClaimableSandboxSessions). Its own statement keeps a plain
 -- account_id index condition in a cached generic plan. The eligibility
 -- must match ListClaimableSandboxSessions: TestClaimEligibilityMatches.
-SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions sb
+SELECT sb.id::text AS id,sb.account_id::text AS account_id,sb.ram_mb FROM sandbox_sessions sb
  WHERE sb.account_id=sqlc.arg(account_id)::text::uuid
  AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
  AND ((sb.state='queued' AND sb.expires_at > now()
@@ -1601,7 +1647,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.credentials_set::text, '')::text AS credentials_set,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
-  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies, sb.browser_payment_frames,
+  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies, sb.browser_payment_frames, sb.browser_signed_requests,
   coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
   sb.network_revision, sb.network_applied_revision,
   coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
@@ -1775,12 +1821,18 @@ UPDATE sandbox_sessions SET state=CASE WHEN state='pausing' THEN 'pausing'
 -- one of it. A persistent session's resume runs a new VM under a new lease
 -- whose counters start at zero: its first record keeps the totals so far as
 -- the base, and every record of the run adds the base, so usage sums across
--- pauses (ADR-20261122132055).
+-- pauses (ADR-20261122132055). A reattach takes a new lease on the VM that
+-- is still running, whose counters carry on: its records keep the run's
+-- base, or the time before the reattach would count twice. A reattached VM
+-- whose counters did start again (they read below the run's own total) is
+-- a new run.
 WITH prev AS (
   SELECT p.samples, p.expected_samples, p.measured_ms, p.paused_ms, p.frozen_ms, p.private_mb_ms, p.unpaused_private_mb_ms,
          p.billable_mb_ms, p.peak_private_mb, p.base_samples, p.base_expected_samples, p.base_measured_ms, p.base_paused_ms,
          p.base_frozen_ms, p.base_private_mb_ms, p.base_unpaused_private_mb_ms, p.base_billable_mb_ms,
-         (p.lease_token IS DISTINCT FROM sqlc.arg(lease_token)::text AND (p.final OR p.lease_token IS NOT NULL)) AS new_run
+         (p.lease_token IS DISTINCT FROM sqlc.arg(lease_token)::text AND (p.final OR p.lease_token IS NOT NULL)
+          AND NOT (sqlc.arg(reattached)::boolean AND NOT p.final
+                   AND sqlc.arg(measured_ms)::bigint >= p.measured_ms - p.base_measured_ms)) AS new_run
     FROM sandbox_session_usage p WHERE p.sandbox_id=sqlc.arg(session_id)::text::uuid
 ), base AS (
   SELECT CASE WHEN new_run THEN samples ELSE base_samples END AS samples,
@@ -1827,10 +1879,22 @@ SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, pri
        billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
--- name: RequeueSandboxSession :execrows
--- Only a starting session, which has no VM, goes back to the queue.
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
+-- name: RequeueSandboxSession :one
+-- Only a starting session, which has no VM, goes back to the queue. One
+-- asked to close meanwhile closes here: in the queue it would start again.
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting'
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved;
 
 -- name: RequeueSandboxForkElsewhere :execrows
 -- A fork, or a session from a checkpoint (ADR-20261209094558 §1.4), its
@@ -1857,9 +1921,21 @@ UPDATE sandbox_sessions SET state=sqlc.arg(state)::text, outcome_code=sqlc.arg(o
  AND state IN ('starting','ready','frozen','pausing','resuming')
  AND sqlc.arg(state)::text IN ('closed','expired','failed');
 
--- name: RequeueExpiredStartingSandboxSessions :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE state='starting' AND lease_expires_at < now();
+-- name: RequeueExpiredStartingSandboxSessions :one
+-- As RequeueSandboxSession: a session asked to close closes.
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE state='starting' AND lease_expires_at < now()
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved;
 
 -- name: PauseExpiredPersistentSandboxSessions :execrows
 -- A persistent session with a volume whose replica stopped renewing lost
@@ -2247,14 +2323,14 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_payment_frames,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
@@ -4203,7 +4279,8 @@ SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
+       COALESCE(t.merge_result,false)::boolean AS merge_result
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
@@ -4215,17 +4292,18 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sqlc.arg(repository_id),sqlc.arg(installation_id),sqlc.arg(base_branches)::text[],
         sqlc.arg(push_branches)::text[],sqlc.arg(skip_pull_requests),
         sqlc.arg(schedule_cron),sqlc.arg(schedule_timezone),sqlc.arg(schedule_branch),sqlc.narg(schedule_next_at)::timestamptz,sqlc.narg(schedule_next_at)::timestamptz,
-        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow))
+        sqlc.arg(matrix)::jsonb,sqlc.arg(workflow),sqlc.arg(changes)::jsonb,sqlc.arg(merge_result))
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now();
+    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
+    merge_result=excluded.merge_result, updated_at=now();
 
 -- name: DeleteSandboxJobTrigger :execrows
 DELETE FROM sandbox_job_pull_request_triggers
@@ -4293,7 +4371,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(repository),sql
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow=excluded.workflow, workflow_run_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL, forced=false,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY(sqlc.arg(repeatable)::text[]));
 
@@ -4307,12 +4385,13 @@ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.repository_id=sqlc.arg
 ORDER BY r.name, r.event, r.pull_number, r.branch, r.matrix FOR UPDATE OF r;
 
 -- name: RerunSandboxJobPullRequestRun :exec
--- Starts an ended run over, or ends the new attempt at once with a result.
+-- Starts an ended run over, or ends the new attempt at once with a result. A
+-- person asked for this run, so the trigger's paths do not apply to it.
 UPDATE sandbox_job_pull_request_runs SET
     repository=sqlc.arg(repository), installation_id=sqlc.arg(installation_id),
     state=CASE WHEN sqlc.arg(result)::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF(sqlc.arg(result)::text,''), reason=sqlc.arg(reason),
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow_run_id=NULL,
+    workflow_run_id=NULL, forced=true,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=sqlc.arg(id)::text::uuid AND state='done';
 
@@ -4336,9 +4415,20 @@ SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>sqlc.arg(claim_se
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
     r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
-    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.forced, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds;
+
+-- name: GetSandboxJobPushBaseline :one
+-- The branch's newest commit that passed this run's job, with the definition as
+-- it is now. A skipped commit ran no job and is no baseline, so changes since
+-- then add up until one matters.
+SELECT o.head_sha FROM sandbox_job_pull_request_runs r
+JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+  AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.matrix=r.matrix
+WHERE r.id=sqlc.arg(id)::text::uuid AND r.event='push' AND o.id<>r.id
+  AND o.state='done' AND o.result='success' AND o.job_id IS NOT NULL AND o.revision=sqlc.arg(revision)::int
+ORDER BY o.recorded_at DESC, o.id LIMIT 1;
 
 -- name: DelaySandboxJobPullRequestRun :execrows
 -- An event or a stop that arrived after the claim is handled soon.
@@ -4987,6 +5077,21 @@ SELECT sb.identity_name::text AS identity_name
        WHERE config_key='sandbox_identity_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
    );
 
+-- name: ResolveSandboxSigning :one
+-- ADR-20261226130000: whether a live browser session may have its requests signed,
+-- while its owner is in good standing. The placement predicate is
+-- ResolveSandboxCLI's.
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb JOIN accounts owner ON owner.id=sb.account_id
+     WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+       AND sb.browser AND sb.browser_signed_requests
+       AND ((sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text AND sb.instance_id=sqlc.arg(instance_id)::text)
+         OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text AND sb.placed_instance_id=sqlc.arg(instance_id)::text))
+       AND sb.close_requested_at IS NULL
+       AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+       AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+)::boolean AS allowed;
+
 -- name: SandboxIdentityEnabled :one
 SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries
@@ -5407,7 +5512,7 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_payment_frames,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
 SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
@@ -5415,7 +5520,7 @@ SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid())
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_payment_frames,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- A tool version's checkpoint never passes credentials on (ADR-20261218142233 §1):
   -- calls, a grantee's too, must not run with the publisher's, even ones added
@@ -6507,11 +6612,12 @@ DELETE FROM agent_memory_calls m WHERE (m.endpoint_id,m.thread_id,m.tool_call_id
 -- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
 -- is not a desktop, or is full inserts nothing.
 INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
-  max_steps, typed_credentials, view, confirm, start_url, closes_session)
+  max_steps, typed_credentials, view, confirm, start_url, closes_session, recipe, recipe_revision, replay, skip_answer)
 SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
   sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
   sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb, sqlc.narg(view)::text, sqlc.narg(confirm)::text,
-  sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean
+  sqlc.narg(start_url)::text, sqlc.arg(closes_session)::boolean, sqlc.narg(recipe)::text, sqlc.narg(recipe_revision)::integer,
+  sqlc.narg(replay)::jsonb, sqlc.arg(skip_answer)::boolean
  FROM sandbox_sessions sb
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -6549,7 +6655,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -6561,7 +6670,10 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(view, '')::text AS view, coalesce(confirm, '')::text AS confirm, coalesce(start_url, '')::text AS start_url,
   coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
   coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
-  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at,
+  coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
+  coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
+  coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -6595,7 +6707,207 @@ UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), update
 RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
   r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
   coalesce(r.view, '')::text AS view, coalesce(r.confirm, '')::text AS confirm,
-  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens;
+  coalesce(r.start_url, '')::text AS start_url, r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens,
+  r.replay, r.skip_answer, coalesce(r.replay_stop_step, 0)::integer AS replay_stop_step,
+  coalesce(r.replay_stop_reason, '')::text AS replay_stop_reason;
+
+-- name: StopSandboxDesktopRunReplay :execrows
+-- ADR-20261226090000 §4: outboundd ends a claimed run's repeat, once: at its
+-- last step without a reason, or at the step that no longer fits and why.
+UPDATE sandbox_desktop_runs SET replay_stop_step = sqlc.arg(stop_step)::integer,
+  replay_stop_reason = sqlc.narg(stop_reason)::text, updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND replay_stop_step IS NULL;
+
+-- name: InsertSandboxBrowserRecipe :one
+-- ADR-20261226090000 §1: apid saves a recipe under the account's lock. A
+-- name in use inserts nothing.
+INSERT INTO sandbox_browser_recipes (account_id, name, goal, start_url, integration_id, model, schema, confirm, inputs, steps, source_run_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(goal)::text, sqlc.arg(start_url)::text,
+  sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb, sqlc.arg(confirm)::text,
+  sqlc.arg(inputs)::jsonb, sqlc.arg(steps)::jsonb, sqlc.arg(source_run_id)::text::uuid)
+ON CONFLICT (account_id, name) DO NOTHING
+RETURNING id::text AS id;
+
+-- name: ReplaceSandboxBrowserRecipe :execrows
+-- ...and saves over one when the caller says so, as its next revision.
+UPDATE sandbox_browser_recipes SET revision = revision + 1, goal = sqlc.arg(goal)::text, start_url = sqlc.arg(start_url)::text,
+  integration_id = sqlc.arg(integration_id)::text::uuid, model = sqlc.arg(model)::text, schema = sqlc.narg(schema)::jsonb,
+  confirm = sqlc.arg(confirm)::text, inputs = sqlc.arg(inputs)::jsonb, steps = sqlc.arg(steps)::jsonb,
+  source_run_id = sqlc.arg(source_run_id)::text::uuid, updated_at = now()
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
+
+-- name: CountSandboxBrowserRecipes :one
+SELECT count(*)::integer FROM sandbox_browser_recipes WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxBrowserRecipes :many
+-- The account's recipes by name; with a name, that one.
+SELECT id::text AS id, name, revision, goal, start_url, integration_id::text AS integration_id, model, schema, confirm, inputs, steps,
+  source_run_id::text AS source_run_id, created_at, updated_at
+ FROM sandbox_browser_recipes
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND (sqlc.arg(name)::text = '' OR name = sqlc.arg(name)::text)
+ ORDER BY name LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: DeleteSandboxBrowserRecipe :execrows
+DELETE FROM sandbox_browser_recipes WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
+
+-- name: UpsertBrowserRunSchedule :exec
+-- ADR-20261226110000 §2: apid saves a schedule under the account's lock. A
+-- paused one has no next run.
+INSERT INTO sandbox_browser_run_schedules (account_id, name, cron, timezone, paused, request, key_account_id, key_id, next_at, try_at)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(cron)::text, sqlc.arg(timezone)::text, sqlc.arg(paused)::boolean,
+  sqlc.arg(request)::jsonb, NULLIF(sqlc.arg(key_account_id)::text, '')::uuid, NULLIF(sqlc.arg(key_id)::text, '')::uuid,
+  sqlc.narg(next_at)::timestamptz, sqlc.narg(next_at)::timestamptz)
+ON CONFLICT (account_id, name) DO UPDATE SET cron = EXCLUDED.cron, timezone = EXCLUDED.timezone, paused = EXCLUDED.paused,
+  request = EXCLUDED.request, key_account_id = EXCLUDED.key_account_id, key_id = EXCLUDED.key_id, next_at = EXCLUDED.next_at,
+  try_at = EXCLUDED.try_at, last_error = '', updated_at = now();
+
+-- name: CountBrowserRunSchedules :one
+SELECT count(*)::integer FROM sandbox_browser_run_schedules WHERE account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: ListBrowserRunSchedules :many
+-- The account's schedules by name; with a name, that one.
+SELECT name, cron, timezone, paused, request, next_at, last_error, created_at, updated_at FROM sandbox_browser_run_schedules
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND (sqlc.arg(name)::text = '' OR name = sqlc.arg(name)::text)
+ ORDER BY name LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: DeleteBrowserRunSchedule :execrows
+DELETE FROM sandbox_browser_run_schedules WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text;
+
+-- name: ClaimBrowserRunSchedule :one
+-- Leases the slot that has waited longest. The slot moves only when its batch
+-- is recorded or it is skipped, so a worker that dies loses nothing.
+WITH due AS (
+ SELECT account_id, name FROM sandbox_browser_run_schedules
+ WHERE try_at <= now() ORDER BY try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_schedules s SET try_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
+ FROM due WHERE s.account_id = due.account_id AND s.name = due.name
+RETURNING s.account_id::text AS account_id, s.name, s.cron, s.timezone, s.last_error, s.next_at,
+  COALESCE(s.key_account_id::text, '')::text AS key_account_id, COALESCE(s.key_id::text, '')::text AS key_id,
+  EXTRACT(EPOCH FROM now() - s.next_at)::bigint AS late_seconds;
+
+-- name: AdvanceBrowserRunSchedule :execrows
+-- Matching the slot keeps a second worker, or one that read the schedule
+-- before it was replaced, from starting it again.
+UPDATE sandbox_browser_run_schedules
+   SET next_at = sqlc.arg(next_at)::timestamptz, try_at = sqlc.arg(next_at)::timestamptz, last_error = sqlc.arg(error)::text
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: DelayBrowserRunSchedule :exec
+UPDATE sandbox_browser_run_schedules
+   SET try_at = now() + make_interval(secs => sqlc.arg(delay_seconds)::integer), last_error = sqlc.arg(error)::text
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: PauseBrowserRunSchedule :exec
+-- Stops a schedule whose key no longer works; saving it again starts it.
+UPDATE sandbox_browser_run_schedules SET paused = true, next_at = NULL, try_at = NULL, last_error = sqlc.arg(error)::text, updated_at = now()
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND name = sqlc.arg(name)::text AND next_at = sqlc.arg(due_at)::timestamptz;
+
+-- name: BrowserRunScheduleBusy :one
+-- Whether a run the schedule started is still waiting or active.
+SELECT EXISTS (SELECT 1 FROM sandbox_browser_run_batches b
+  JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+  LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+  WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.schedule = sqlc.arg(schedule)::text
+    AND (i.state = 'waiting' OR r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')))::boolean AS busy;
+
+-- name: InsertBrowserRunBatchOfSchedule :one
+INSERT INTO sandbox_browser_run_batches (account_id, schedule, request, key_account_id, key_id)
+SELECT s.account_id, s.name, s.request, s.key_account_id, s.key_id FROM sandbox_browser_run_schedules s
+ WHERE s.account_id = sqlc.arg(account_id)::text::uuid AND s.name = sqlc.arg(name)::text
+RETURNING id::text AS id;
+
+-- name: InsertBrowserRunBatch :one
+INSERT INTO sandbox_browser_run_batches (account_id, request, key_account_id, key_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(request)::jsonb, NULLIF(sqlc.arg(key_account_id)::text, '')::uuid,
+  NULLIF(sqlc.arg(key_id)::text, '')::uuid)
+RETURNING id::text AS id;
+
+-- name: InsertBrowserRunBatchItems :exec
+INSERT INTO sandbox_browser_run_batch_items (batch_id, n, inputs)
+SELECT sqlc.arg(batch_id)::text::uuid, item.n::integer, item.inputs
+ FROM jsonb_array_elements(sqlc.arg(inputs)::jsonb) WITH ORDINALITY AS item(inputs, n);
+
+-- name: CountWaitingBrowserRunItems :one
+SELECT count(*)::integer FROM sandbox_browser_run_batches b JOIN sandbox_browser_run_batch_items i ON i.batch_id = b.id
+ WHERE b.account_id = sqlc.arg(account_id)::text::uuid AND b.next_at IS NOT NULL AND i.state = 'waiting';
+
+-- name: ClaimBrowserRunBatch :one
+-- Leases the batch with items waiting that was looked at longest ago.
+WITH due AS (
+ SELECT id FROM sandbox_browser_run_batches
+ WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE sandbox_browser_run_batches b SET next_at = now() + make_interval(secs => sqlc.arg(claim_seconds)::integer)
+ FROM due WHERE b.id = due.id
+RETURNING b.id::text AS id, b.account_id::text AS account_id, b.request, COALESCE(b.key_account_id::text, '')::text AS key_account_id,
+  COALESCE(b.key_id::text, '')::text AS key_id, EXTRACT(EPOCH FROM now() - b.created_at)::bigint AS age_seconds;
+
+-- name: WaitingBrowserRunItems :many
+SELECT n, inputs FROM sandbox_browser_run_batch_items
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting' ORDER BY n LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: ReleaseBrowserRunBatch :exec
+-- Looks at the batch again after a delay while it has items waiting.
+UPDATE sandbox_browser_run_batches b SET next_at = CASE WHEN EXISTS (SELECT 1 FROM sandbox_browser_run_batch_items i
+    WHERE i.batch_id = b.id AND i.state = 'waiting') THEN now() + make_interval(secs => sqlc.arg(delay_seconds)::integer) END
+ WHERE b.id = sqlc.arg(batch_id)::text::uuid;
+
+-- name: StartBrowserRunItem :execrows
+-- Ties an item to its run in the transaction that creates the run, so an item
+-- starts once and a cancelled one never.
+UPDATE sandbox_browser_run_batch_items SET state = 'started', session_id = sqlc.arg(session_id)::text::uuid, run_id = sqlc.arg(run_id)::text::uuid
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND n = sqlc.arg(n)::integer AND state = 'waiting';
+
+-- name: FailBrowserRunItems :exec
+-- Fails one waiting item, or with n 0 all of them.
+UPDATE sandbox_browser_run_batch_items SET state = 'failed', error_code = sqlc.arg(error_code)::text,
+  error_detail = left(sqlc.arg(error_detail)::text, 2000)
+ WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting' AND (sqlc.arg(n)::integer = 0 OR n = sqlc.arg(n)::integer);
+
+-- name: CancelBrowserRunBatch :execrows
+UPDATE sandbox_browser_run_batches SET next_at = NULL, cancelled_at = COALESCE(cancelled_at, now())
+ WHERE account_id = sqlc.arg(account_id)::text::uuid AND id = sqlc.arg(batch_id)::text::uuid;
+
+-- name: CancelWaitingBrowserRunItems :exec
+UPDATE sandbox_browser_run_batch_items SET state = 'cancelled' WHERE batch_id = sqlc.arg(batch_id)::text::uuid AND state = 'waiting';
+
+-- name: ActiveBrowserRunItems :many
+SELECT i.session_id::text AS session_id, i.run_id::text AS run_id FROM sandbox_browser_run_batch_items i
+ JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+ ORDER BY i.n;
+
+-- name: ListBrowserRunBatches :many
+-- The account's batches, newest first, each with its items counted; with an
+-- ID, that one; with a schedule, that schedule's.
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+ FROM (SELECT * FROM sandbox_browser_run_batches l WHERE l.account_id = sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(batch_id)::text = '' OR l.id = NULLIF(sqlc.arg(batch_id)::text, '')::uuid)
+   AND (sqlc.arg(schedule)::text = '' OR l.schedule = sqlc.arg(schedule)::text)
+   ORDER BY l.created_at DESC, l.id LIMIT sqlc.arg(row_limit)::integer) b
+ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE i.state = 'waiting')::integer AS waiting,
+   count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
+   count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
+   count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
+ ORDER BY b.created_at DESC, b.id;
+
+-- name: ListBrowserRunItems :many
+SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
+  COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+ FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
+ WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND i.n > sqlc.arg(after)::integer
+ ORDER BY i.n LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: PruneBrowserRunBatches :exec
+-- Deletes old batches with nothing waiting. Their runs stay.
+DELETE FROM sandbox_browser_run_batches WHERE id IN (
+ SELECT id FROM sandbox_browser_run_batches WHERE next_at IS NULL AND created_at < now() - make_interval(days => sqlc.arg(keep_days)::integer)
+ ORDER BY created_at LIMIT 500);
 
 -- name: InsertSandboxDesktopRunStep :execrows
 -- outboundd stores a claimed run's model turn as its next step (§3).
@@ -8865,13 +9177,13 @@ SELECT r.id::text AS id
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
-INSERT INTO agent_run_continuations (run_id, account_id, from_run_id)
-VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(from_run_id)::text::uuid);
+INSERT INTO agent_run_continuations (run_id, account_id, from_run_id, from_step)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(from_run_id)::text::uuid, sqlc.narg(from_step)::integer);
 
 -- name: GetAgentRunContinuation :one
 -- The run a claimed run continues and that run's workspace, whatever its
 -- expiry: a workspace a queued run needs is not deleted.
-SELECT c.from_run_id::text AS from_run_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
+SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
   coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
  FROM agent_run_continuations c
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
@@ -8901,18 +9213,22 @@ UPDATE agent_run_workspaces SET status='kept',
   has_session=sqlc.arg(has_session)::boolean AND (
     EXISTS (SELECT 1 FROM agent_run_ai_spend s JOIN agent_runs r ON r.id=s.run_id
       WHERE s.run_id=sqlc.arg(run_id)::text::uuid AND s.calls > 0 AND (r.attempt=1 OR s.updated_at >= r.running_at))
-    OR EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_run_workspaces f ON f.run_id=c.from_run_id
-      WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND f.has_session))
+    OR EXISTS (SELECT 1 FROM agent_run_continuations c
+      LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+      LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+      WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
+  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id;
 
 -- name: RefuseAgentRunWorkspace :exec
 -- Records why a run left no workspace. A reserved object keeps its key, so
 -- pruning still deletes it.
-INSERT INTO agent_run_workspaces (run_id, account_id, status, reason, expires_at)
+INSERT INTO agent_run_workspaces (run_id, account_id, status, reason, expires_at, checkpoints_stopped)
 VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, 'not_kept', sqlc.arg(reason)::text,
-  now() + make_interval(days=>sqlc.arg(retention_days)::integer))
-ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason WHERE agent_run_workspaces.status='saving';
+  now() + make_interval(days=>sqlc.arg(retention_days)::integer), sqlc.narg(checkpoints_stopped)::text)
+ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason, checkpoints_stopped=excluded.checkpoints_stopped WHERE agent_run_workspaces.status='saving';
 
 -- name: ExpireExtraAgentRunWorkspaces :exec
 -- Expires the account's oldest kept workspaces past what its plan holds.
@@ -8935,8 +9251,206 @@ SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_ke
 -- name: DeleteAgentRunWorkspace :exec
 DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
+-- name: ReserveAgentRunCheckpoint :execrows
+-- Names a checkpoint's object before it is written (ADR-20261224211500), so
+-- an upload cut short is still found and deleted. A run's checkpoints expire
+-- together. Session files count as a conversation once a model may have
+-- answered: from the second call, or when the run itself resumed one. Each
+-- attempt has its own rows and objects, so a lost one that still writes
+-- cannot touch those of the next.
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
+  sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
+      LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
+      LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
+        AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+      WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
+  coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
+      WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND sqlc.arg(step)::integer > 0),
+    now() + make_interval(days=>sqlc.arg(retention_days)::integer))
+  FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
+ON CONFLICT (run_id, attempt, step) DO NOTHING;
+
+-- name: ExpireAgentRunCheckpoints :exec
+-- The next attempt of a lost run takes its own (ADR-20261224110000).
+UPDATE agent_run_checkpoints SET expires_at=now()
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND expires_at > now();
+
+-- name: KeepAgentRunCheckpoint :execrows
+UPDATE agent_run_checkpoints SET status='kept'
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND attempt=sqlc.arg(attempt)::integer AND step=sqlc.arg(step)::integer AND status='saving';
+
+-- name: ExpireExtraAgentRunCheckpoints :exec
+-- Expires the checkpoints of all but the account's newest runs that have any.
+UPDATE agent_run_checkpoints c SET expires_at=now()
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.expires_at > now() AND c.run_id IN (
+  SELECT k.run_id FROM agent_run_checkpoints k
+   WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.step=0 AND k.expires_at > now()
+   ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
+
+-- name: AgentRunCheckpointAvailable :one
+-- Whether a run can go back to a step: every checkpoint its last attempt took
+-- up to there is stored.
+SELECT (coalesce(bool_and(c.status='kept' AND c.expires_at > now()), false)
+  AND coalesce(bool_or(c.step=0), false) AND coalesce(bool_or(c.step=sqlc.arg(step)::integer), false))::boolean AS available
+  FROM agent_run_checkpoints c
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid AND c.step <= sqlc.arg(step)::integer
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id);
+
+-- name: ListAgentRunSteps :many
+-- The steps a run can be taken back to: those before the first checkpoint
+-- that is not stored or has expired.
+SELECT c.step, c.expires_at FROM agent_run_checkpoints c
+ WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND c.account_id=sqlc.arg(account_id)::text::uuid
+ AND c.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=c.run_id)
+ AND EXISTS (SELECT 1 FROM agent_run_checkpoints f WHERE f.run_id=c.run_id AND f.attempt=c.attempt AND f.step=0)
+ AND NOT EXISTS (SELECT 1 FROM agent_run_checkpoints b
+   WHERE b.run_id=c.run_id AND b.attempt=c.attempt AND b.step <= c.step AND (b.status <> 'kept' OR b.expires_at <= now()))
+ ORDER BY c.step;
+
+-- name: GetAgentRunCheckpointsStopped :one
+SELECT coalesce(max(checkpoints_stopped), '')::text AS stopped FROM agent_run_workspaces
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: CountAgentRunToolCallsAfterStep :one
+-- The tool calls a run finished after a step's model call. known is false
+-- when its timeline does not have that call, or left events out. An attempt
+-- that was lost does not count: the run started again.
+SELECT (at.seq IS NOT NULL AND t.dropped = 0)::boolean AS known,
+  (SELECT count(*) FROM agent_run_events e WHERE e.run_id=t.run_id AND e.type='tool_finished' AND e.seq > at.seq)::bigint AS calls
+ FROM agent_run_timelines t
+ LEFT JOIN LATERAL (SELECT m.seq FROM agent_run_events m
+   WHERE m.run_id=t.run_id AND m.type='model_call' AND (m.data->>'step')::bigint >= sqlc.arg(step)::integer
+    AND m.seq > coalesce((SELECT max(l.seq) FROM agent_run_events l
+      WHERE l.run_id=t.run_id AND l.type='state' AND (l.data->>'attempt')::integer > 1), 0)
+   ORDER BY m.seq LIMIT 1) at ON true
+ WHERE t.run_id=sqlc.arg(run_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: ListAgentRunCheckpointsTo :many
+-- The checkpoints of a run's last attempt up to a step, whatever their
+-- expiry: those a queued run needs are not deleted.
+SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
+  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
+  FROM agent_run_checkpoints k
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step <= sqlc.arg(step)::integer
+ AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ ORDER BY step;
+
+-- name: ReserveAgentRunRewindImage :execrows
+-- Names a step's input image before it is written, so that it is deleted
+-- with its checkpoint.
+UPDATE agent_run_checkpoints k SET image_key=sqlc.arg(image_key)::text
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer AND status='kept';
+
+-- name: KeepAgentRunRewindImage :execrows
+UPDATE agent_run_checkpoints k SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
+ WHERE k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
+ AND run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step=sqlc.arg(step)::integer
+ AND image_key IS NOT NULL;
+
+-- name: ListExpiredAgentRunCheckpoints :many
+-- Expired checkpoints no unfinished run goes back to. The five minutes cover
+-- an admission that read them just before they expired. Those a lost attempt
+-- left wait for their run to end, so an upload it has not finished is over.
+SELECT k.run_id::text AS run_id, k.attempt, k.step, k.storage_key, coalesce(k.image_key, '')::text AS image_key FROM agent_run_checkpoints k
+ WHERE k.expires_at < now() - interval '5 minutes'
+ AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=k.run_id AND c.from_step IS NOT NULL AND r.state IN ('queued','starting','running'))
+ AND NOT EXISTS (SELECT 1 FROM agent_runs own WHERE own.id=k.run_id AND own.state IN ('queued','starting','running'))
+ ORDER BY k.expires_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteAgentRunCheckpoint :exec
+DELETE FROM agent_run_checkpoints WHERE run_id=sqlc.arg(run_id)::text::uuid AND attempt=sqlc.arg(attempt)::integer AND step=sqlc.arg(step)::integer;
+
 -- name: AgentRunAccountPlan :one
 SELECT plan FROM accounts WHERE id=sqlc.arg(account_id)::text::uuid;
+
+-- Failure groups (ADR-20261224201600).
+
+-- name: AgentRunFailureGroups :many
+-- The window's latest failed runs, grouped by how they ended and the last
+-- tool call that went wrong. Dev and test runs are not the agent's failures.
+WITH failed AS (
+  SELECT r.id, r.agent_version, r.tenant_id, r.state, coalesce(r.outcome_code, '') AS outcome_code, coalesce(r.outcome_message, '') AS outcome_message,
+    r.exit_code, r.finished_at, coalesce(t.tool, '') AS tool, coalesce(t.tool_status, '') AS tool_status
+   FROM (SELECT * FROM agent_runs x WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.agent_id=sqlc.arg(agent_id)::text::uuid
+     AND x.queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND x.state IN ('failed','timed_out','out_of_memory') AND x.trigger NOT IN ('dev','test')
+     ORDER BY x.queued_at DESC, x.id DESC LIMIT sqlc.arg(max_runs)::integer) r
+   LEFT JOIN LATERAL (
+     SELECT e.data->>'tool' AS tool, CASE e.type WHEN 'tool_refused' THEN 'refused' ELSE e.data->>'status' END AS tool_status
+      FROM agent_run_events e WHERE e.run_id=r.id AND (e.type='tool_refused' OR (e.type='tool_finished' AND e.data->>'status' <> 'ok'))
+      ORDER BY e.seq DESC LIMIT 1) t ON true
+), grouped AS (
+  SELECT f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code, count(*) AS runs, count(DISTINCT f.tenant_id) AS tenants,
+    min(f.finished_at) AS first_seen, max(f.finished_at) AS last_seen, min(f.agent_version) AS first_version, max(f.agent_version) AS last_version,
+    (array_agg(f.outcome_message ORDER BY f.finished_at DESC, f.id))[1] AS message,
+    (array_agg(f.id::text ORDER BY f.finished_at DESC, f.id))[1:sqlc.arg(max_samples)::integer] AS run_ids
+   FROM failed f GROUP BY f.state, f.outcome_code, f.tool, f.tool_status, f.exit_code
+)
+SELECT g.state, g.outcome_code::text AS outcome_code, g.tool::text AS tool, g.tool_status::text AS tool_status, g.exit_code, g.runs, g.tenants,
+  g.first_seen::timestamptz AS first_seen, g.last_seen::timestamptz AS last_seen, g.first_version::integer AS first_version, g.last_version::integer AS last_version,
+  g.message::text AS message, g.run_ids::text[] AS run_ids,
+  (SELECT count(*) FROM agent_runs n WHERE n.account_id=sqlc.arg(account_id)::text::uuid AND n.agent_id=sqlc.arg(agent_id)::text::uuid
+    AND n.queued_at > g.last_seen AND n.agent_version > g.last_version AND n.finished_at IS NOT NULL AND n.state <> 'cancelled'
+    AND n.trigger NOT IN ('dev','test')) AS runs_since
+ FROM grouped g ORDER BY g.runs DESC, g.last_seen DESC, g.state, g.outcome_code, g.tool, g.tool_status, g.exit_code LIMIT sqlc.arg(max_groups)::integer;
+
+-- name: AgentRunFailureCounts :one
+SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+  AND queued_at > now()-make_interval(days=>sqlc.arg(days)::integer) AND finished_at IS NOT NULL AND state <> 'cancelled' AND trigger NOT IN ('dev','test');
+
+-- name: ListFailureSamples :many
+-- The runs an explanation reads, newest first, with what made each untrusted.
+SELECT r.id::text AS id, r.agent_version, r.trigger, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.finished_at,
+  (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS tainted
+ FROM agent_runs r LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+ WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.id::text=ANY(sqlc.arg(run_ids)::text[])
+ ORDER BY r.finished_at DESC, r.id;
+
+-- name: ListFailureSampleEvents :many
+-- A sample's last events, newest first, with the content still kept.
+SELECT e.seq, e.type, e.data, e.created_at, coalesce(c.input, '')::text AS input, coalesce(c.output, '')::text AS output
+ FROM agent_run_events e LEFT JOIN agent_run_event_contents c ON c.run_id=e.run_id AND c.seq=e.seq
+   AND c.created_at > now() - make_interval(days=>sqlc.arg(retention_days)::integer)
+ WHERE e.run_id=sqlc.arg(run_id)::text::uuid ORDER BY e.seq DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ActiveFailureExplanation :one
+SELECT r.id::text AS id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+  AND r.finished_at IS NULL ORDER BY l.created_at DESC LIMIT 1;
+
+-- name: CountFailureExplanationsToday :one
+SELECT count(*)::integer FROM agent_run_failure_explanations
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: InsertFailureExplanation :exec
+INSERT INTO agent_run_failure_explanations (run_id, account_id, agent_id, group_id, version, untrusted, had_content)
+VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(agent_id)::text::uuid, sqlc.arg(group_id)::text,
+  sqlc.arg(version)::integer, sqlc.arg(untrusted)::boolean, sqlc.arg(had_content)::boolean);
+
+-- name: ListFailureExplanations :many
+SELECT l.run_id::text AS run_id, l.group_id, l.untrusted, l.had_content, r.state, coalesce(r.outcome_code, '')::text AS outcome_code,
+  coalesce(r.outcome_message, '')::text AS outcome_message, r.queued_at, r.running_at, r.finished_at, o.result,
+  coalesce((SELECT v.prompt_template FROM agent_versions v WHERE v.agent_id=l.agent_id AND v.version=l.version), '')::text AS prompt_template,
+  coalesce((SELECT sum(s.spent_millicents) FROM agent_run_ai_spend s WHERE s.run_id=l.run_id),0)::bigint AS spend_millicents
+ FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id LEFT JOIN agent_run_outputs o ON o.run_id=l.run_id
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.agent_id=sqlc.arg(agent_id)::text::uuid AND l.group_id=sqlc.arg(group_id)::text
+ ORDER BY l.created_at DESC, l.run_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearFailureExplanationInputs :execrows
+-- The samples' content was copied for the run only, so it goes with the run's
+-- end and not with the run.
+WITH done AS (
+  UPDATE agent_run_failure_explanations SET inputs_cleared=true WHERE run_id IN (
+    SELECT l.run_id FROM agent_run_failure_explanations l JOIN agent_runs r ON r.id=l.run_id
+     WHERE NOT l.inputs_cleared AND r.finished_at IS NOT NULL ORDER BY l.created_at LIMIT sqlc.arg(max_rows)::integer)
+  RETURNING run_id)
+UPDATE agent_runs r SET inputs='{}' FROM done WHERE r.id=done.run_id;
 
 -- name: InsertPageLink :one
 INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,link_sha256,expires_at)
@@ -9092,6 +9606,63 @@ UPDATE agent_customer_emails SET notices_sent=CASE WHEN count_day=(now() AT TIME
 
 -- name: DeleteRunNotice :exec
 DELETE FROM agent_run_notices WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- Memory of agent runs (ADR-20261224201500).
+
+-- name: InsertAgentRunMemoryJob :exec
+-- Dev and test runs work with made-up input, so they teach the agent nothing.
+INSERT INTO agent_run_memory_jobs (run_id, account_id)
+SELECT r.id, r.account_id FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.state='succeeded' AND r.trigger NOT IN ('dev','test')
+   AND v.memory IS NOT NULL AND v.record_content
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: ListAgentRunMemories :many
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid AND m.expires_at > now()
+  AND (sqlc.arg(state)::text='' OR m.state=sqlc.arg(state)::text)
+  AND (NOT sqlc.arg(by_tenant)::boolean OR m.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid)
+  AND (sqlc.narg(before_created_at)::timestamptz IS NULL
+      OR (m.created_at,m.id) < (sqlc.narg(before_created_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
+ ORDER BY m.created_at DESC, m.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockAgentRunMemory :one
+SELECT m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at
+ FROM agent_run_memories m
+ WHERE m.id=sqlc.arg(id)::text::uuid AND m.account_id=sqlc.arg(account_id)::text::uuid AND m.agent_id=sqlc.arg(agent_id)::text::uuid
+  AND m.expires_at > now() FOR UPDATE;
+
+-- name: DecideAgentRunMemory :one
+-- A person's word keeps a fact as long as a run confirming it does.
+UPDATE agent_run_memories m SET body=sqlc.arg(body)::text, state=sqlc.arg(state)::text, decided_by=sqlc.arg(decided_by)::text, replaces=sqlc.narg(replaces)::text::uuid,
+  confirmed_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp() ELSE m.confirmed_at END,
+  expires_at=CASE WHEN sqlc.arg(state)::text='active' THEN clock_timestamp()+make_interval(days=>sqlc.arg(keep_days)::integer) ELSE m.expires_at END
+ WHERE m.id=sqlc.arg(id)::text::uuid
+RETURNING m.id::text AS id, coalesce(m.tenant_id::text, '')::text AS tenant_id, m.body, m.state, m.source_run_id::text AS source_run_id,
+  coalesce(m.replaces::text, '')::text AS replaces, coalesce(m.decided_by, '')::text AS decided_by, m.created_at, m.confirmed_at, m.expires_at;
+
+-- name: DeleteAgentRunMemory :execrows
+DELETE FROM agent_run_memories WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid;
+
+-- name: DropAgentRunMemoryJobs :exec
+-- Runs whose facts are being forgotten and that no one has read yet.
+DELETE FROM agent_run_memory_jobs j USING agent_runs r WHERE r.id=j.run_id
+ AND r.account_id=sqlc.arg(account_id)::text::uuid AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR r.tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
+
+-- name: DeleteAgentRunMemories :execrows
+DELETE FROM agent_run_memories WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent_id=sqlc.arg(agent_id)::text::uuid
+ AND (NOT sqlc.arg(by_tenant)::boolean OR tenant_id IS NOT DISTINCT FROM sqlc.narg(tenant_id)::text::uuid);
+
+-- name: RecentAgentRunMemories :many
+-- The facts a starting run is told. Only active ones of the run's own tenant.
+SELECT m.body FROM agent_runs r JOIN agent_run_memories m ON m.agent_id=r.agent_id AND m.account_id=r.account_id
+  AND m.tenant_id IS NOT DISTINCT FROM r.tenant_id
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND m.state='active' AND m.expires_at > now()
+ ORDER BY m.confirmed_at DESC, m.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- Conversations with hosted agents (ADR-20261224213000). Locks are taken in
 -- one order: the account, workspaces, a run, the conversation. Ending a run
@@ -9295,10 +9866,18 @@ UPDATE agent_conversation_messages SET error_code='cancelled'
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL;
 
 -- name: AgentConversationWorkspaceRun :one
--- The newest turn whose workspace is kept, for the next turn to continue.
+-- The newest turn whose workspace is kept, for the next turn to continue. A
+-- workspace that a turn could not start from is passed over, so the next turn
+-- goes on from the transcript. A missing object looks like a lost machine:
+-- two turns lost before their VMs booted count as one that could not start.
 SELECT m.run_id::text AS run_id, m.seq, w.has_session
  FROM agent_run_workspaces w JOIN agent_conversation_messages m ON m.run_id=w.run_id AND m.role='user'
  WHERE w.conversation_id=sqlc.arg(conversation_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
+  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.outcome_code IN ('workspace','workspace_unavailable'))
+  AND (SELECT count(*) FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
+   WHERE c.from_run_id=w.run_id AND r.state='failed' AND r.boot_ms IS NULL
+    AND r.outcome_code IN ('transport_failed','lease_lost')) < 2
  ORDER BY m.seq DESC LIMIT 1;
 
 -- name: AgentConversationHistory :many
@@ -9337,6 +9916,18 @@ SELECT c.id::text AS id, c.account_id::text AS account_id FROM agent_conversatio
 -- name: AgentConversationOutputFiles :many
 SELECT o.files FROM agent_conversation_messages m JOIN agent_run_outputs o ON o.run_id=m.run_id
  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND o.files <> '[]'::jsonb;
+
+-- name: DropAgentConversationMemoryJobs :exec
+-- Only a deleted conversation takes what was learned from it along. After an
+-- expired one, facts live as long as any other (ADR-20261224201500 §8).
+DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND j.run_id=m.run_id;
+
+-- name: EraseAgentConversationMemories :exec
+DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
+ AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
 
 -- name: EraseAgentConversationRuns :exec
 -- The runs stay, without what was said in them: bills refer to them.

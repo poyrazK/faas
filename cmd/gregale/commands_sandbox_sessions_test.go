@@ -268,7 +268,7 @@ func TestSandboxSessionResumeFromAnOlderVolumeVersion(t *testing.T) {
 func TestSandboxSessionUsage(t *testing.T) {
 	srv := (&fakeSessionAPI{state: "ready"}).serve(t)
 	code, out := runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID)
-	for _, want := range []string{"running:   1h30m0s", "paused:    1h0m0s (40m0s frozen)", "3.0000 GB-hours, peak 2100 MB",
+	for _, want := range []string{"running:   1h30m0s", "idle:      1h0m0s, not billed (40m0s frozen, 20m0s paused)", "3.0000 GB-hours, peak 2100 MB",
 		"$0.15 at $0.05/GB-hour, not billed", "final, 2026-12-14T16:00:00Z"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Fatalf("usage = %d %q, want %q", code, out, want)

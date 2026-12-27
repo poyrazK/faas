@@ -58,7 +58,7 @@ func TestIssueRepositoryOfALinkedApp(t *testing.T) {
 	if repo, install := e.s.IssueRepository(ctx, e.acct, app); repo != "" || install != 0 {
 		t.Fatalf("unlinked app reads %q through %d", repo, install)
 	}
-	if err := e.store.UpsertGithubInstallBinding(ctx, state.GitHubBinding{AppID: app.ID, AccountID: e.acct.ID, InstallID: 42,
+	if err := e.store.UpsertGithubInstallBinding(ctx, state.GitHubBinding{AppID: app.ID, AccountID: e.acct.ID, BindingID: "shop-link", InstallID: 42,
 		RepoFullName: "acme/shop", ProductionBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}

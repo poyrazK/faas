@@ -161,6 +161,12 @@ func IsSandboxSessionInstance(instance string) bool {
 	return strings.HasPrefix(instance, "sandbox-")
 }
 
+// IsAgentRunInstance reports a hosted agent run's VM by its instance name
+// (sched.AgentRunInstanceID).
+func IsAgentRunInstance(instance string) bool {
+	return strings.HasPrefix(instance, "agent-")
+}
+
 // withSandboxBalloonStats returns cfg with balloon statistics on for a
 // sandbox session VM when the squeeze is enabled. Firecracker accepts a
 // statistics interval change at runtime only on a balloon that booted with

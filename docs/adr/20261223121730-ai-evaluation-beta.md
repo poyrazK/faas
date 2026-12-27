@@ -61,8 +61,8 @@ rc.420, 2026-12-23, for one account:
 | Real provider | met: `TestAIEvaluationRealProvider` on Gemini |
 | Comparisons, studies, credentials | met: one journey each |
 | Deployment changes during a canary | local tests only |
-| Failover while streaming, across gateway hosts | **not measured** |
-| Overhead and database contention under load | **not measured** |
+| Failover while streaming, across gateway hosts | measured locally 2026-12-25 (Amendment 1); its two gaps are closed (Amendment 2), and production runs one gateway host |
+| Overhead and database contention under load | measured on a laptop 2026-12-25 (Amendment 1); not yet on production-like hardware |
 
 The last two block general availability, not beta. A canary keeps the control
 route for 90% of tasks, stops by itself and never edits a route, prompt or
@@ -86,3 +86,75 @@ refused canary call.
   evaluations also need 80% of their cases scored before they start a canary,
   as ADR-20261217151500 decided for pilot accounts.
 - The catalog, the capability gate and the flags name the same four features.
+
+## Amendment 1 (2026-12-25): host loss and load
+
+`pkg/outbound/ai_gateway_hosts_test.go` runs real gateway processes on one
+Postgres. The runbook `docs/runbooks/FaasAIGateway.md` has the commands and the
+load numbers.
+
+**Losing a host mid-stream** (`TestAIGatewayHostLoss`, SIGKILL with four calls
+streaming):
+
+- Every caller saw a broken stream, never one that looked complete.
+- A second host continued at once, or after the lost calls' leases expired when
+  they filled the integration's in-flight limit. A lease lasts the request
+  timeout, at least 15 seconds.
+- A canary task kept its arm on the second host and finished there.
+- **Gap: the lost calls' spend is not counted.** Their expired leases are
+  deleted with their reservations, so what the provider bills for them never
+  reaches usage or the caps. A planned stop settles such calls at their
+  reservation (ADR-996).
+- **Gap: the canary cannot be promoted.** Its interrupted calls stay open,
+  nothing closes them, and an open call blocks promotion. The operator can only
+  stop that canary and launch another.
+- **Production has no second host.** outboundd runs on the control plane and
+  vmmd takes one relay target, so AI calls fail until outboundd is back.
+
+**Under load** (`TestAIGatewayLoad`, two hosts, 32 callers of one integration):
+no failed call, no lost or double settlement. The gateway added about 10 ms to
+the median first byte. A canary task added 35 to 78 ms, which includes its
+enrollment, and carried about 40% fewer calls per second than plain calls:
+calls of one canary share its row as well as the integration's.
+
+General availability still needs the two gaps closed, a decision on a second
+outboundd, and the load test on production-like hardware.
+
+## Amendment 2 (2026-12-26): calls of a lost host are settled
+
+This closes the two gaps of Amendment 1.
+
+1. **The lease says how to settle its call.** Admission of a billable AI call
+   stores the caller, model, estimated usage, and the canary call or task study
+   it belongs to in `outbound_admission_leases.ai_call`. It is part of the same
+   insert, so admission costs no extra round trip.
+2. **A lost call settles at its reservation, once.** Every 30 seconds outboundd
+   settles the leases that expired more than 60 seconds ago, as unknown usage,
+   like a planned stop (ADR-996). Usage, caps, budget alerts, supplied-model
+   credit and an agent run's spend cap all count it. The lease ID is the
+   settlement key (ADR-1120), so two sweeps, or a sweep and a slow host, never
+   count a call twice.
+3. **The reservation holds until then.** An expired AI lease frees its in-flight
+   slot as before, but its tokens and cost keep counting against the caps until
+   it is settled. A host that was only cut off from Postgres renews its lease
+   and keeps its call, and a realtime session renews its open responses with
+   it. A call that cannot be settled for an hour is dropped, with a warning and the `lost_dropped` event.
+4. **The canary call is closed as failed**, with status -1, once no attempt of
+   it is left to settle. Losing a host is not the candidate's fault, so these
+   calls do not count toward the automatic stop.
+
+A lost call's real cost is unknown: the reservation is an upper bound. So a
+canary that lost a call of a measured task still cannot be promoted. Its review
+says `incomplete_spend` instead of `unsettled_calls`, as after a planned stop or
+any other answer without usage. Whether such tasks may be left out of the
+comparison is a separate decision.
+
+A call that died before its request reached the provider is charged too, because
+the lease cannot tell. A call the gateway refuses releases its lease, and retries
+that for a minute, so it is not taken for a lost one. A call whose settlement
+failed keeps its lease, and the sweep settles it. A usage-priced agent run is
+billed only after its lost calls settle. Provider batches keep their own
+reservation (ADR-1431).
+
+General availability still needs a decision on a second outboundd and the load
+test on production-like hardware.

@@ -13,6 +13,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | A coding agent driven over the Agent Client Protocol (ACP) | `@gregale/acp-sandbox` (TypeScript) and `acp-gregale` (Python) | Available at launch |
 | Harbor evals (Terminal-Bench) | `harbor-gregale`, a Harbor environment | Available at launch |
+| `verifiers` RL environments | `verifiers-gregale`, a custom runtime | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -161,6 +162,41 @@ A task needs a prebuilt image, or a template built from its `Dockerfile`. A task
 `POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
 
 In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
+
+## Name a session
+
+Give a session a name and ask for it by that name instead of storing its ID:
+
+```sh
+gregale sandbox session create --name triage --get-or-create --kind persistent
+```
+
+```ts
+const sandbox = await Sandbox.getOrCreate('triage', { kind: 'persistent' });
+```
+
+```python
+sandbox = Sandbox.get_or_create("triage", kind="persistent")
+```
+
+The API takes `name` and `get_or_create` on `POST /v1/sandboxes`, and `GET /v1/sandboxes?name=triage` finds the session.
+
+- **One open session per name.** A name is unique among the account's open sessions. It is free again as soon as its session is closed or ends.
+- **An open session is returned as it is.** The other options shape only a new session. The answer is `200` with `reused: true`, or `201` for a new one. The SDKs resume a paused one first.
+- **The caller needs access to it.** A session with an identity needs a key with `sandboxes:identity`. If you ask for an identity and the open session has another one or none, the answer is 409 `sandbox_name_taken`.
+- **Two calls at once get the same session.** Both then use it, so take turns if that matters.
+- **Without `get_or_create`** a taken name is refused with 409 `sandbox_name_taken`.
+- A name is 1-63 lowercase letters, digits and inner hyphens. A batch, a fork and a start from a checkpoint take none.
+
+## Keep a session longer
+
+An ephemeral session publishes `sandbox.expiring` when its end is a minute away: its lifetime, or its idle timeout when that comes first. With an idle timeout under two minutes, the warning comes at half of it. Move the end within your plan's longest lifetime, which counts from the session's start:
+
+```sh
+gregale sandbox session update $SANDBOX_ID --lifetime 3h
+```
+
+The SDKs have `sandbox.setLifetime(ms)` and `sandbox.set_lifetime(seconds)`. Any call moves an idle end. A persistent session pauses instead of ending, so it is not warned about.
 
 ## Tell your app who opened a private port
 
@@ -397,6 +433,8 @@ await desktop.kill();
 
 Upload a tar.gz of an existing workspace with `POST /v1/sandboxes/{id}/workspace:hydrate`, or `hydrateWorkspace` in either client. To keep a workspace between sessions, persist it (`workspace:persist`, `createSnapshot()` or `persistSnapshot()`) and create the next session with its `snapshot_id`.
 
+To save one folder and place it in other sessions, see [Share a folder between sandbox sessions](sandbox-folders.md).
+
 ## Start from your own image
 
 Create a session with `image` in place of `preset` to boot any OCI image as the session's root filesystem:
@@ -480,7 +518,7 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 
 ## React to sandbox events
 
-A session that becomes ready, pauses, resumes or ends, and a sandbox job,
+A session that becomes ready, pauses, resumes, is about to end or ends, and a sandbox job,
 action or browser recording that finishes, publishes an event. Receive them
 on a signed account webhook, or subscribe an app to the `gregale.sandboxes`
 source:
@@ -530,6 +568,64 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Limits.** A session takes up to 20 credentials, each with up to 10 hosts and up to 8 header and 8 query names. A value is 8 to 4,096 bytes of printable ASCII, with no line breaks; a secret group value that is not is refused when the session is created. With `network.mode registries`, every credential host must be a registry or git host; use `web` for anything else.
 - **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
 - **Plain HTTP.** The proxy never sends a credential over plain HTTP.
+
+### Allow only some requests
+
+> Request rules and the npm, model and forward credentials below are off until the platform enables them. Until then they answer `sandbox_unsupported`.
+
+`allow` narrows a credential to the requests you name:
+
+```json
+{"env": "GITHUB_TOKEN", "hosts": ["api.github.com"],
+ "secret": {"group": "ci", "key": "GITHUB_TOKEN"},
+ "allow": [
+   {"methods": ["GET"], "paths": ["/repos/acme/**"]},
+   {"methods": ["POST"], "paths": ["/repos/acme/*/pulls"]}]}
+```
+
+- **What matches.** Every part a rule sets must match: `methods`, `paths`, `query` and `headers`. In a path, `*` is one whole segment and a final `**` is the rest.
+- **What does not.** Any other request to those hosts gets a 403 with code `sandbox_request_not_allowed`. It names the request and what the rules allow, and it never leaves Gregale.
+- **Hosts you list.** A redirect to a host you did not list is an ordinary request without the credential.
+- **Ambiguous requests are refused.** These are paths with `..` or doubly encoded parts, and headers such as `X-HTTP-Method-Override`. Plain HTTP to these hosts is closed.
+- **Bodies are not read.** A GraphQL API is one path, so a rule cannot tell its queries apart.
+
+The CLI reads credentials like this from a JSON array: `gregale sandbox session create --credentials-file credentials.json`.
+
+### Install private npm packages
+
+```sh
+gregale sandbox session create --npm-credential ci/NPM_TOKEN
+```
+
+npm, pnpm, yarn and bun then install your private packages. The sandbox needs no `.npmrc`, and the token never enters it. In the API: `{"use": "npm", "secret": {"group": "ci", "key": "NPM_TOKEN"}}`.
+
+The token goes only with package reads, so code in the sandbox cannot publish. For another registry, add its host (`ci/GH_PACKAGES@npm.pkg.github.com`) and keep the `@acme:registry=https://npm.pkg.github.com` line in the project's `.npmrc`.
+
+### Call a model without a key
+
+Give a session one of your [AI gateway](ai-gateway.md) integrations. Create an access token with `gregale ai tokens create`, store it in a secret group, then:
+
+```sh
+gregale sandbox session create --network web --model $INTEGRATION_ID=ci/AI_TOKEN
+```
+
+The sandbox gets `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`, with a placeholder as the key. The SDKs read them as usual. The token reaches that integration only, and the integration's budgets and logs apply.
+
+### Send chosen requests to your own service
+
+A forward sends the requests you name to your HTTPS service instead of their host, for example to approve or record them:
+
+```json
+{"use": "forward", "hosts": ["api.stripe.com"],
+ "url": "https://approvals.example.com/sandbox",
+ "secret": {"group": "ci", "key": "FORWARD_TOKEN"},
+ "allow": [{"methods": ["POST"], "paths": ["/v1/refunds"]}]}
+```
+
+- **What your service gets.** The method, path, query, headers and body the sandbox sent, with the path added to your URL. Credentials are still placeholders: your service never sees a value.
+- **How it knows the request is ours.** `Gregale-Forward-Authorization` is `Bearer` and the token you gave. `Gregale-Forward-Host` is the original host, and `Gregale-Forward-Sandbox-Id` the session.
+- **What the sandbox gets.** Your service's answer. If your service cannot be reached, the sandbox gets a 502; the request never goes to the original host.
+- **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded. A path that differs only in upper or lower case, a trailing slash or `;parameters` is forwarded too. If the host also answers other spellings of a path, such as `/v1/refunds.json`, list them or leave out `allow`.
 
 ## Use a cloud role without a key
 

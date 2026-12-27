@@ -23,6 +23,7 @@ func TestRollbackNeedsNotice(t *testing.T) {
 		{"nothing to undo", "failed", "alert_rollback_target_unavailable", "", 0, false},
 		{"already changed", "failed", "alert_rollback_deployment_changed", "d1", 0, false},
 		{"release healthy", "failed", "alert_rollback_deployment_healthy", "d1", 0, false},
+		{"already rolled back", "failed", "alert_rollback_chain_prevented", "d1", 0, false},
 		{"after the window", "failed", "alert_rollback_window_expired", "d1", 0, false},
 		{"just blocked", "blocked", "binding_verification_missing", "d1", time.Minute, false},
 		{"still blocked", "blocked", "binding_verification_missing", "d1", api.AlertRollbackBlockedNoticeAfter, true},

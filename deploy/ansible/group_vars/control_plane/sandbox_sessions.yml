@@ -62,6 +62,12 @@ faas_sandbox_browser_extract: true
 # type presets); metal PASS 2026-12-15. First shipped in rc.408, which every
 # compute node runs since 2026-12-16.
 faas_sandbox_browser_request_rules: true
+# ADR-20261226130000: signed_requests, a browser session whose requests carry
+# Gregale's signature (Web Bot Auth). Off until every compute node's vmmd and
+# agent-base image carry it, the signing key is installed on them and on the
+# control plane, and the key directory is registered with Cloudflare
+# (docs/runbooks/SandboxSessionsSwitchOn.md, "Signed browser requests").
+faas_sandbox_browser_signing: false
 # ADR-20261202083459 amendment 1: request_help, a browser agent asking the
 # account holder to help in the live view. Off until every compute node's
 # vmmd, agentd and meterd run a release that carries it (an older meterd
@@ -78,6 +84,16 @@ faas_sandbox_browser_help: false
 # (docs/runbooks/SandboxSessionsSwitchOn.md, "Browser runs").
 faas_sandbox_browser_run_workers: false
 faas_sandbox_browser_runs: false
+# ADR-20261226090000 §6: browser runs saved as recipes and repeated without
+# the model (FAAS_SANDBOX_BROWSER_RECIPES on apid). Renders on only with
+# faas_sandbox_browser_runs. Off until every outboundd runs a release that
+# plays recipes: an older one gives the whole run to the model.
+faas_sandbox_browser_recipes: false
+
+# ADR-20261226110000: browser runs from a list of inputs or by cron
+# (FAAS_SANDBOX_BROWSER_BATCHES on apid). Renders on only with
+# faas_sandbox_browser_runs.
+faas_sandbox_browser_batches: false
 # Amendment 2: type_secret, a browser agent typing a session credential it
 # knows only by name. Off until agentd, vmmd and the agent-base image on every
 # node run a release that carries it; renders on only with
@@ -94,6 +110,11 @@ faas_sandbox_browser_type_secret: false
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# ADR-20261224200000 §7: request rules on credentials, and the npm, model and
+# forward uses. An agentproxyd or vmmd from before them refuses such a session
+# (credential_broker_unsupported), so turn this on only once every node runs
+# the release that carries them and metal has passed.
+faas_sandbox_credential_rules: false
 # apid's sandbox-credentials leaf to secretd (54-faas-sandbox-credentials.conf):
 # secret-group values as session credentials, and the seals behind a Docker
 # session's registry credentials (ADR-20261207161113 §12). On by hand on

@@ -35,7 +35,7 @@ func TestSyncMetrics(t *testing.T) {
 	call("files:fetch?path=app", "a.txt\n")
 	call("files:chunks-put?path=full", "chunks")
 	want := `
-# HELP gateway_sandbox_sync_calls_total Workspace sync calls by op (manifest, push, fetch, chunks_missing, chunks_put, chunks_get) and result (ok, conflict, missing_chunks, unsupported, not_ready, refused, failed, aborted).
+# HELP gateway_sandbox_sync_calls_total Workspace sync calls by op (manifest, push, fetch, chunks_missing, chunks_put, chunks_get, transfer) and result (ok, conflict, missing_chunks, unsupported, not_ready, refused, failed, aborted).
 # TYPE gateway_sandbox_sync_calls_total counter
 gateway_sandbox_sync_calls_total{op="chunks_get",result="failed"} 0
 gateway_sandbox_sync_calls_total{op="chunks_get",result="ok"} 0
@@ -53,6 +53,8 @@ gateway_sandbox_sync_calls_total{op="manifest",result="unsupported"} 1
 gateway_sandbox_sync_calls_total{op="push",result="conflict"} 1
 gateway_sandbox_sync_calls_total{op="push",result="failed"} 0
 gateway_sandbox_sync_calls_total{op="push",result="ok"} 1
+gateway_sandbox_sync_calls_total{op="transfer",result="failed"} 0
+gateway_sandbox_sync_calls_total{op="transfer",result="ok"} 0
 # HELP gateway_sandbox_sync_changes_total Paths pushes changed in sandboxes, by change (written, deleted), and paths a push found changed on both sides (conflict).
 # TYPE gateway_sandbox_sync_changes_total counter
 gateway_sandbox_sync_changes_total{change="conflict"} 1
