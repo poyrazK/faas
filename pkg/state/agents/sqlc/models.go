@@ -1233,12 +1233,16 @@ type AgentRunFailureExplanation struct {
 }
 
 type AgentRunIssue struct {
-	RunID        pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
-	IssueID      pgtype.UUID
-	DeploymentID pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
+	RunID             pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	IssueID           pgtype.UUID
+	DeploymentID      pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	Kind              string
+	ExplanationRunID  pgtype.UUID
+	PullRequestNumber pgtype.Int8
+	PullRequestUrl    pgtype.Text
 }
 
 type AgentRunMemory struct {
