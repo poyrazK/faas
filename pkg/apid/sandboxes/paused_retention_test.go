@@ -1,4 +1,4 @@
-package sandboxes
+package sandboxes_test
 
 // adr: 20261227171500 — who may set a paused retention, and its range.
 

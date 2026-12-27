@@ -126,7 +126,7 @@ func TestPausedRetentionOfLostSessions(t *testing.T) {
 
 // An account that pays for no storage does not keep it for years.
 func TestUnpaidPausedRetentionIsCapped(t *testing.T) {
-	const limit = api.SandboxUnpaidPausedRetentionDays * day
+	limit := time.Duration(api.SandboxUnpaidPausedRetentionDays) * day
 	for name, tc := range map[string]struct {
 		update string
 		capped bool
