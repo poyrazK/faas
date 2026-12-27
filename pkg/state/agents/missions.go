@@ -96,6 +96,9 @@ type Mission struct {
 	BudgetCents, SpentMillicents int64
 	SpendCheckedAt               time.Time
 	BudgetReached                bool
+	// StartedBy names who started a mission without a hosted root thread
+	// (ADR-20261225073835). Empty for one a thread started.
+	StartedBy string
 }
 
 // MissionView is a mission as one member thread sees it. An outside
@@ -105,6 +108,10 @@ type MissionView struct {
 	Depth                       int
 	Root                        bool
 	LiveThreads, Handoffs, Jobs int
+	// ReportedMillicents is the part of the spend agents outside Gregale
+	// reported for their tasks; UnreportedClaims ended without a report.
+	ReportedMillicents int64
+	UnreportedClaims   int
 	// WaitingCalls are member calls parked for a budget decision (slice 1d).
 	WaitingCalls int
 	Outside      bool
@@ -131,7 +138,10 @@ func missionRow(r sqlc.AgentMission, now time.Time) Mission {
 			MaxJobs: int(r.MaxJobs), AllowRevisits: r.AllowRevisits},
 		CreatedAt: r.CreatedAt.Time.UTC(), DeadlineAt: r.DeadlineAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 		BudgetCents: r.BudgetCents, SpentMillicents: r.SpentMillicents, SpendCheckedAt: r.SpendCheckedAt.Time.UTC(),
-		BudgetReached: r.BudgetReachedAt.Valid}
+		BudgetReached: r.BudgetReachedAt.Valid, StartedBy: r.StartedName}
+	if !r.RootEndpoint.Valid {
+		m.RootThread = ""
+	}
 	if m.State == MissionOpen && !now.Before(m.DeadlineAt) {
 		m.State, m.FinishedAt = MissionExpired, m.DeadlineAt
 	}
@@ -244,6 +254,14 @@ func (s *Store) missionView(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMissi
 		return MissionView{}, err
 	}
 	v.SpentMillicents = saturatingAdd(v.SpentMillicents, priced)
+	reported, err := s.q.AgentMissionReportedCosts(ctx, db, m.ID)
+	if err != nil {
+		return MissionView{}, err
+	}
+	for _, r := range reported {
+		v.ReportedMillicents = saturatingAdd(v.ReportedMillicents, r.Millicents)
+		v.UnreportedClaims += int(r.Unreported)
+	}
 	if v.State != MissionOpen {
 		v.LiveThreads = 0
 	}
@@ -361,12 +379,16 @@ func (s *Store) closeMission(ctx context.Context, tx pgx.Tx, m sqlc.AgentMission
 			return m, err
 		}
 	}
+	if err := s.q.CancelOpenAgentMissionTasks(ctx, tx, sqlc.CancelOpenAgentMissionTasksParams{MissionID: m.ID, AsOf: eventTime(now),
+		Reason: "mission_" + final}); err != nil {
+		return m, err
+	}
 	closed, err := s.q.CloseAgentMission(ctx, tx, sqlc.CloseAgentMissionParams{FinalState: final, AsOf: eventTime(now), ID: m.ID})
 	if err != nil {
 		return m, err
 	}
 	return closed, s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: m.ID, At: eventTime(now),
-		Kind: final, App: m.RootApp, ThreadID: m.RootThread})
+		Kind: final, App: m.RootApp, ThreadID: missionRow(m, now).RootThread})
 }
 
 // MissionTimeline pages the root thread's mission events after a sequence.
@@ -388,6 +410,10 @@ func (s *Store) missionEvents(ctx context.Context, db sqlc.DBTX, mission pgtype.
 	if err != nil {
 		return nil, err
 	}
+	return missionEventRows(rows), nil
+}
+
+func missionEventRows(rows []sqlc.AgentMissionEvent) []MissionEvent {
 	out := make([]MissionEvent, 0, len(rows))
 	for _, r := range rows {
 		e := MissionEvent{Seq: r.ID, At: r.At.Time.UTC(), Kind: r.Kind, App: r.App, Thread: r.ThreadID, Depth: int(r.Depth),
@@ -397,7 +423,7 @@ func (s *Store) missionEvents(ctx context.Context, db sqlc.DBTX, mission pgtype.
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out
 }
 
 // SweepMissions closes missions past their deadline and deletes missions
@@ -421,6 +447,9 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 		return nil
 	})
 	if err != nil {
+		return err
+	}
+	if err := s.sweepMissionTasks(ctx, now); err != nil {
 		return err
 	}
 	if err := s.q.ReleaseStaleAgentMissionWork(ctx, s.pool, eventTime(now)); err != nil {

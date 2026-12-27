@@ -28,6 +28,8 @@
 //   GET  /outbound?integration=ID&route=echo|denied  calls a managed outbound
 //                     integration through GREGALE_OUTBOUND_URL on a fixed path
 //                     (never a caller-chosen target) and reports the answer
+//   *    /forwarded   a sandbox forward rule's endpoint: answers the method, the
+//                     body and the Gregale-* headers it received
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
 //   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
@@ -506,6 +508,16 @@ const server = http.createServer((req, res) => {
       path: url.pathname,
       authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
     });
+  }
+  if (url.pathname === "/forwarded") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => json(res, 200, {
+      forwarded: Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("gregale-"))),
+      method: req.method,
+      body: body.slice(0, 200),
+    }));
+    return;
   }
   switch (url.pathname) {
     case "/":

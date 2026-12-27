@@ -285,6 +285,7 @@ func (h *Handler) ListBrowserRunBatches(w http.ResponseWriter, r *http.Request, 
 	}
 	out := api.SandboxBrowserRunBatchList{Batches: make([]api.SandboxBrowserRunBatch, 0, len(list))}
 	for _, b := range list {
+		b.Request = nil // Up to 64 KB each; GET …/{id} has it.
 		out.Batches = append(out.Batches, browserBatchView(b))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)

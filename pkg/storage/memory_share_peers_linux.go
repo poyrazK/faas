@@ -172,15 +172,28 @@ func (p *peerIndex) addFile(ctx context.Context, path string) error {
 	})
 }
 
-// share makes memPath share every run of at least memoryShareMinRun bytes
-// that an indexed memory file holds at consecutive offsets, then indexes
-// memPath's anchors. Pages already in a shared extent, which the image pass
-// just shared, are left as they are.
+// share shares memPath's runs in place, leaving pages already in a shared
+// extent as they are, then indexes it. Nothing may be reading memPath.
 func (p *peerIndex) share(ctx context.Context, memPath string) (int64, error) {
 	if p == nil {
 		return 0, nil
 	}
-	mem, err := os.OpenFile(memPath, os.O_RDWR, 0) //nolint:forbidigo // cache-owned memory file; FIDEDUPERANGE never changes its bytes.
+	taken, err := sharedRanges(memPath)
+	if err != nil && !errors.Is(err, errExtentsUnsupported) {
+		return 0, err
+	}
+	shared, err := p.shareRuns(ctx, memPath, taken)
+	if err != nil {
+		return shared, err
+	}
+	return shared, p.addFile(ctx, memPath)
+}
+
+// shareRuns makes memPath share every run of at least memoryShareMinRun bytes
+// that an indexed memory file holds at consecutive offsets. Pages in the taken
+// ranges, which already share blocks with an image, are left as they are.
+func (p *peerIndex) shareRuns(ctx context.Context, memPath string, takenRanges []interval) (int64, error) {
+	mem, err := os.OpenFile(memPath, os.O_RDWR, 0) //nolint:forbidigo // the pass's own clone of a cached memory file.
 	if err != nil {
 		return 0, err
 	}
@@ -200,25 +213,13 @@ func (p *peerIndex) share(ctx context.Context, memPath string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	taken, err := sharedPages(memPath, pages)
-	if err != nil {
-		return 0, err
-	}
+	taken := pagesIn(takenRanges, pages)
 	s := pageSharer{ctx: ctx, mem: mem, open: map[*blockIndex]map[int32]*os.File{}}
 	defer s.closeAll()
 	src := newPeerPages(&s, p.idx)
 	for _, run := range p.plan(hashes, taken, p.slotOf(mem, memPath), src) {
 		if err := s.flushRun(run); err != nil {
 			return s.shared, err
-		}
-	}
-	file, isNew, err := p.register(mem, memPath)
-	if err != nil || !isNew {
-		return s.shared, err
-	}
-	for i := int64(0); i < pages; i += memoryShareMinRunPages {
-		if hashes[i] != 0 {
-			p.anchor(hashes[i], file, i*pageSize)
 		}
 	}
 	return s.shared, nil
@@ -268,22 +269,15 @@ func (p *peerIndex) plan(hashes []uint64, taken []bool, self int32, src *peerPag
 	return runs
 }
 
-// sharedPages marks the pages of path that lie in a shared extent.
-func sharedPages(path string, pages int64) ([]bool, error) {
+// pagesIn marks the pages that lie in one of the ranges.
+func pagesIn(ranges []interval, pages int64) []bool {
 	taken := make([]bool, pages)
-	ranges, err := sharedRanges(path)
-	if errors.Is(err, errExtentsUnsupported) {
-		return taken, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	for _, r := range ranges {
 		for i := r.start / pageSize; i < (r.end+pageSize-1)/pageSize && i < pages; i++ {
 			taken[i] = true
 		}
 	}
-	return taken, nil
+	return taken
 }
 
 type peerChunk struct {

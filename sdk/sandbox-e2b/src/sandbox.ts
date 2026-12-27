@@ -13,6 +13,7 @@ import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.j
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
 import { transfer, type TransferOpts, type TransferResult } from './transfer.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
+import { ensureTemplate, TemplateBuilder } from './template.js';
 import { controlCall, deleted } from './volume.js';
 
 /** The harness presets a template name may be. */
@@ -396,11 +397,14 @@ export class Sandbox {
     return transfer(this.#conn, target.#conn, opts);
   }
 
-  /** Creates a session and waits until it runs. */
+  /**
+   * Creates a session and waits until it runs. A Template() is built the
+   * first time its content is used and reused after that.
+   */
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    return (await Sandbox.#open(this, sandboxOpts(a, b), false)) as InstanceType<S>;
+  static async create<S extends typeof Sandbox>(this: S, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async create<S extends typeof Sandbox>(this: S, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+    return (await Sandbox.#open(this, await sandboxOpts(a, b), false)) as InstanceType<S>;
   }
 
   /**
@@ -410,10 +414,10 @@ export class Sandbox {
    * resumed first when it is paused.
    */
   static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
     if (!name) throw new InvalidArgumentError('getOrCreate needs a name');
-    return (await Sandbox.#open(this, { ...sandboxOpts(a, b), name }, true)) as InstanceType<S>;
+    return (await Sandbox.#open(this, { ...(await sandboxOpts(a, b)), name }, true)) as InstanceType<S>;
   }
 
   static async #open(cls: typeof Sandbox, opts: SandboxOpts, getOrCreate: boolean): Promise<Sandbox> {
@@ -453,10 +457,10 @@ export class Sandbox {
    * every session of the batch is closed and the error is thrown.
    */
   static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
     if (!Number.isInteger(count) || count < 1) throw new InvalidArgumentError('count must be a whole number of at least 1');
-    const opts = sandboxOpts(a, b);
+    const opts = await sandboxOpts(a, b);
     const api = new Api(opts);
     let views: SandboxView[];
     try {
@@ -1071,7 +1075,9 @@ export type CheckpointInfo = {
   ready_at?: string;
 };
 
-function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
+/** The options of one call; a template in code is built first, or found. */
+async function sandboxOpts(a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<SandboxOpts> {
+  if (a instanceof TemplateBuilder) return { ...b, template: await ensureTemplate(a, b) };
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
 
@@ -1092,9 +1098,10 @@ export type SandboxCredential = {
    * token with package reads; hosts defaults to registry.npmjs.org. model
    * gives the session one AI gateway integration, with an access token as
    * the value. forward sends the requests `allow` names to your own HTTPS
-   * `url`, with placeholders and never a value.
+   * `url`, signed with the value, which is never sent. rules holds no value:
+   * only the requests `allow` names reach `hosts`.
    */
-  use?: 'broker' | 'npm' | 'model' | 'forward';
+  use?: 'broker' | 'npm' | 'model' | 'forward' | 'rules';
   /** The guest variable that holds the placeholder (broker only). */
   env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
@@ -1105,7 +1112,7 @@ export type SandboxCredential = {
   integration?: string;
   /** Where forwarded requests go (forward only). */
   url?: string;
-  /** A secret group value; give this or value. */
+  /** A secret group value; give this or value, and neither with use rules. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
   value?: string;

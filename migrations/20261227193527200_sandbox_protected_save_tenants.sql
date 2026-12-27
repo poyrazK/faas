@@ -1,4 +1,4 @@
--- filename: 20261227132314200_sandbox_protected_save_tenants.sql
+-- filename: 20261227193527200_sandbox_protected_save_tenants.sql
 -- migration-compat: expand
 -- ADR-20261225075804 §2: the platform tenant whose sessions saved an
 -- app-protected snapshot or profile. Only that tenant's sessions, and the

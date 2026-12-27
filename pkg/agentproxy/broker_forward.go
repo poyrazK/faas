@@ -2,7 +2,7 @@ package agentproxy
 
 // adr: 20261224200000 §6 — requests a forward names go to the customer's own
 // HTTPS service. It gets the request as the sandbox sent it, placeholders
-// included, never a credential's value.
+// included, never a credential's value, signed with the forward's own.
 
 import (
 	"context"
@@ -13,8 +13,11 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -22,9 +25,15 @@ import (
 // Headers a forwarded request carries. A sandbox's own are dropped, spelled
 // with _ too.
 const (
-	// ForwardAuthorizationHeader is Bearer and the forward's token, which
-	// tells the service that Gregale sent the request.
-	ForwardAuthorizationHeader = "Gregale-Forward-Authorization"
+	// ForwardSignatureHeader is api.SandboxForwardSignature, which tells the
+	// service that Gregale sent the request. The key itself is never sent.
+	ForwardSignatureHeader = "Gregale-Forward-Signature"
+	// ForwardIDHeader is the request's ID, ForwardTimestampHeader when it
+	// was signed, in Unix seconds.
+	ForwardIDHeader        = "Gregale-Forward-Id"
+	ForwardTimestampHeader = "Gregale-Forward-Timestamp"
+	// ForwardURLHeader is the URL the sandbox asked for.
+	ForwardURLHeader = "Gregale-Forward-Url"
 	// ForwardHostHeader is the host the sandbox asked for.
 	ForwardHostHeader = "Gregale-Forward-Host"
 	// ForwardSandboxHeader is the session's id.
@@ -48,6 +57,9 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 	if err != nil {
 		return // NewBroker checked it.
 	}
+	// Out, not In: ReverseProxy has dropped query parameters it cannot
+	// parse, and the signed URL must be the one the service receives.
+	asked := "https://" + host + pr.Out.URL.RequestURI()
 	pr.SetURL(target)
 	pr.Out.Host = target.Host
 	for name := range pr.Out.Header {
@@ -55,7 +67,11 @@ func rewriteForward(pr *httputil.ProxyRequest, c *BrokerCredential, host, sandbo
 			delete(pr.Out.Header, name)
 		}
 	}
-	pr.Out.Header.Set(ForwardAuthorizationHeader, "Bearer "+c.Value)
+	id, at := uuid.NewString(), strconv.FormatInt(time.Now().Unix(), 10)
+	pr.Out.Header.Set(ForwardIDHeader, id)
+	pr.Out.Header.Set(ForwardTimestampHeader, at)
+	pr.Out.Header.Set(ForwardURLHeader, asked)
+	pr.Out.Header.Set(ForwardSignatureHeader, api.SandboxForwardSignature(c.Value, id, at, sandboxID, pr.In.Method, asked))
 	pr.Out.Header.Set(ForwardHostHeader, host)
 	pr.Out.Header.Set(ForwardSandboxHeader, sandboxID)
 }

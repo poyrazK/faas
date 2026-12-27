@@ -307,6 +307,14 @@ type JailerVMM struct {
 // duration without extending wake latency.
 const StartupCPUBoostTailDuration = 10 * time.Second
 
+// restoredCPUBoostTail is how long a restored VM keeps its boost once ready.
+func restoredCPUBoostTail(l Lease) time.Duration {
+	if l.executionCPUBoost {
+		return api.ExecutionStartupCPUBoost
+	}
+	return StartupCPUBoostTailDuration
+}
+
 type startupCPUBoostTail struct {
 	timer     *time.Timer
 	lease     Lease
@@ -1631,7 +1639,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	}
 	boundTunAt := time.Now()
 	var coldBootCPU startupCPUProfile
-	trackColdBootCPU := shouldApplyStartupCPUBoost(l, !skipReady)
+	trackColdBootCPU := shouldApplyStartupCPUBoost(l, !skipReady || l.executionCPUBoost)
 	if l.IsBuilder || l.Plan.Valid() {
 		fenceLease := l
 		if trackColdBootCPU {
@@ -1731,6 +1739,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 				})
 			}
 		}
+	}
+	if skipReady && trackColdBootCPU {
+		// No readiness wait ends a Run's boost, so it counts from the VM's
+		// start and covers the guest's boot.
+		v.scheduleStartupCPUBoostTail(ctx, l, workloads, coldBootCPU, configWrittenAt, api.ExecutionStartupCPUBoost)
 	}
 	if breakdown != nil {
 		breakdown.ChrootMs = chrootReadyAt.Sub(bootStartedAt).Milliseconds()
@@ -2152,7 +2165,7 @@ func (v *JailerVMM) finishStartupCPUBoostTail(ctx context.Context, tail *startup
 				"instance", tail.lease.Instance, "err", killErr)
 		}
 	}
-	if tail.wakeID != "" && v.events != nil {
+	if tail.wakeID != "" && v.events != nil && !tail.lease.executionCPUBoost {
 		v.events.EmitAsync(ctx, events.CPUBoostTail{
 			EmitAt:                        quotaRestoredAt.UTC(),
 			WakeID:                        tail.wakeID,
@@ -2568,7 +2581,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 	}
 	tTunReady := time.Now()
 	var restoreCPU startupCPUProfile
-	trackRestoreCPU := shouldApplyStartupCPUBoost(l, !spec.KeepPaused && !spec.SkipReady)
+	trackRestoreCPU := shouldApplyStartupCPUBoost(l, !spec.KeepPaused && (!spec.SkipReady || l.executionCPUBoost))
 	if l.IsBuilder || l.Plan.Valid() {
 		fenceLease := l
 		if trackRestoreCPU {
@@ -2635,7 +2648,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 	// Keep the same bounded one-core allowance used for cold boot until the
 	// guest is ready, then restore the configured quota before publishing it.
 	if trackRestoreCPU && restoreCPU.StartupMillicores > restoreCPU.ConfiguredMillicores {
-		v.scheduleStartupCPUBoostTail(ctx, l, spec.Workloads, restoreCPU, tReady, StartupCPUBoostTailDuration)
+		v.scheduleStartupCPUBoostTail(ctx, l, spec.Workloads, restoreCPU, tReady, restoredCPUBoostTail(l))
 	} else if trackRestoreCPU {
 		if err = v.restoreConfiguredCPUFence(l, spec.Workloads, restoreCPU.ConfiguredMillicores); err != nil {
 			return fmt.Errorf("vmm: restore configured CPU fence after snapshot restore: %w", err)
@@ -3379,7 +3392,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	started := time.Now()
 	attempts := 0
 	sock := v.vsockUDSSock(l.Instance)
-	deadline := time.Now().Add(resumeHookDialDeadline)
+	deadline := time.Now().Add(resumeHookBudget(ctx))
 	var conn net.Conn
 	var replies *bufio.Reader
 	var connectSent time.Time
@@ -3439,7 +3452,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	defer stop()
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		deadline = time.Now().Add(resumeHookDialDeadline)
+		deadline = time.Now().Add(resumeHookBudget(ctx))
 	}
 	_ = conn.SetDeadline(deadline)
 
@@ -6491,6 +6504,8 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 	if err != nil {
 		return "", err
 	}
+	// The mount below resolves src again and must find the file opened here.
+	defer storage.HoldSwaps()()
 	sourceFile, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err

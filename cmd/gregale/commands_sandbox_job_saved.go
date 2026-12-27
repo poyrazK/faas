@@ -19,7 +19,7 @@ import (
 // cmdSandboxJobSaved manages the account's saved job definitions. A
 // definition is the file `sandbox job run --file` reads, without a source.
 func cmdSandboxJobSaved(args []string) int {
-	const usage = "usage: gregale sandbox job definition <list|get|set|run|delete>"
+	const usage = "usage: gregale sandbox job definition <list|get|set|import|run|delete>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -31,6 +31,8 @@ func cmdSandboxJobSaved(args []string) int {
 		return cmdSandboxJobSavedGet(args[1:])
 	case "set":
 		return cmdSandboxJobSavedSet(args[1:])
+	case "import":
+		return cmdSandboxJobImport(args[1:])
 	case "run":
 		return cmdSandboxJobSavedRun(args[1:])
 	case "delete":
@@ -227,7 +229,7 @@ func cmdSandboxJobSavedDelete(args []string) int {
 // cmdSandboxJobTrigger manages what starts a saved definition on GitHub
 // events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--merge-result] [--paths PATTERN]... [--paths-ignore PATTERN]... [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--merge-result] [--no-failure-email] [--paths PATTERN]... [--paths-ignore PATTERN]... [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -248,6 +250,7 @@ func cmdSandboxJobTrigger(args []string) int {
 		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
 		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
 		fs.BoolVar(&trigger.MergeResult, "merge-result", false, "test pull requests as merged into their base branch")
+		fs.BoolVar(&trigger.SkipFailureEmail, "no-failure-email", false, "send no email when a push branch or the schedule starts to fail")
 		fs.Var(&paths, "paths", "run only when a pull request or push changes a file that matches, such as 'web/**' (repeatable)")
 		fs.Var(&ignored, "paths-ignore", "do not count changes to files that match, such as '**/*.md' (repeatable)")
 		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
@@ -326,6 +329,9 @@ func cmdSandboxJobTrigger(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Pull requests and pushes run it only when they change %s; otherwise the Check passes\n", files)
 	}
 	printJobSchedule(name, trigger)
+	if trigger.SkipFailureEmail {
+		_, _ = fmt.Fprintln(osStdout, "It sends no email when it starts to fail")
+	}
 	if trigger.Workflow != "" {
 		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
 	}

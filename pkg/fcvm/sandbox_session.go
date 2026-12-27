@@ -330,7 +330,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if !req.warmCapture {
 		layerBytes = sandboxLayerBytes(req.Plan, req.Volume)
 	}
-	inst, err := m.Wake(ctx, WakeRequest{
+	wakeCtx := ctx
+	if req.SessionCapture && req.Snapshot != nil {
+		wakeCtx = withSessionResumeHookBudget(ctx)
+	}
+	inst, err := m.Wake(wakeCtx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,

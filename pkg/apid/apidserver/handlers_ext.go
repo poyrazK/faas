@@ -1267,6 +1267,16 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			return
 		}
 	}
+	if req.FunctionImage != nil {
+		if app.Type != state.AppTypeFunction {
+			api.WriteProblem(w, api.ErrValidation("function_image applies to function apps"))
+			return
+		}
+		if err := req.FunctionImage.Validate(app.Runtime); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
 	if req.FunctionInputSchema != nil {
 		if app.Type != state.AppTypeFunction {
 			api.WriteProblem(w, api.ErrValidation("function_input_schema applies to function apps"))
@@ -1545,6 +1555,14 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 			lifecycleManifest = &copyOfManifest
 		}
 		lifecycleManifest.FunctionCallables = nonEmptyCallables(*req.FunctionCallables)
+		lifecycleChanged = true
+	}
+	if req.FunctionImage != nil {
+		if lifecycleManifest == nil {
+			copyOfManifest := app.Manifest
+			lifecycleManifest = &copyOfManifest
+		}
+		lifecycleManifest.FunctionImage = nonEmptyFunctionImage(req.FunctionImage)
 		lifecycleChanged = true
 	}
 	if req.FunctionInputSchema != nil {

@@ -27,7 +27,9 @@ from fake import FakeGregale
 IMAGE = "ghcr.io/acme/task:1"
 
 
-class Case(unittest.IsolatedAsyncioTestCase):
+class Trials(unittest.IsolatedAsyncioTestCase):
+    """A task and a fake Gregale to run it on."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -67,6 +69,8 @@ class Case(unittest.IsolatedAsyncioTestCase):
         finally:
             await env.stop(delete=True)
 
+
+class Case(Trials):
     async def test_a_session_boots_the_task_image_and_is_closed(self):
         (self.task / "data.txt").write_text("seed")
         mounts = [{"type": "bind", "source": str(self.tmp), "target": "/logs/agent"}]
