@@ -1290,7 +1290,7 @@ func cloneOpenedFile(file *os.File, path string) error {
 	if err != nil {
 		return fmt.Errorf("cache retain opened file: %w", err)
 	}
-	if err := errors.Join(cloneFile(dst, file), dst.Close()); err != nil {
+	if err := errors.Join(ficloneFile(dst, file), dst.Close()); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("cache retain opened file: cache path was replaced: %w", err)
 	}

@@ -111,7 +111,7 @@ func (c *shareClone) create() error {
 	if err != nil {
 		return err
 	}
-	if err := cloneFile(dst, src); err != nil {
+	if err := ficloneFile(dst, src); err != nil {
 		_ = dst.Close()
 		return err
 	}
