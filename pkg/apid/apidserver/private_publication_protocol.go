@@ -37,7 +37,7 @@ func (t privatePublicationReplicaTransport) RoundTrip(r *http.Request) (*http.Re
 	}
 	probe := api.MCPInstanceProtocolProbeRequest{Host: t.host, Endpoint: t.target.EndpointPath, ProtocolVersion: t.version, RPCRequest: body}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	result, problem := t.server.probeMCPInstanceProtocol(r.Context(), t.app, t.target.DeploymentID, t.instance, probe, token)
+	result, problem := t.server.probeMCPInstanceProtocol(r.Context(), t.app, t.target.DeploymentID, t.instance, probe, token, true)
 	if problem != nil || result.BodyTooLarge || result.AppID != t.app.ID || result.DeploymentID != t.target.DeploymentID || result.InstanceID != t.instance {
 		return nil, state.ErrConflict
 	}

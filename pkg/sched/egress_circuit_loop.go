@@ -21,8 +21,14 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
+
+// egressRefreshConcurrency bounds the apps reconciled at once in a pass.
+const egressRefreshConcurrency = 16
 
 // EgressCircuitCandidate is one opted-in upstream plus the recent probe
 // verdict for it. The reader is responsible for the join; this package stays
@@ -138,16 +144,29 @@ func (l *EgressCircuitLoop) Tick(ctx context.Context) error {
 	}
 	l.foldCandidates(candidates, live)
 	l.selectFreshUpstreams(live, freshest, apps)
-	var failures []error
+	var (
+		g        errgroup.Group
+		mu       sync.Mutex
+		failures []error
+	)
+	// Apps are independent: one with a slow name server or node must not
+	// delay releasing another's recovered dependency.
+	g.SetLimit(egressRefreshConcurrency)
 	for appID, upstreams := range apps {
-		if l.allowed != nil && !l.allowed(ctx, appID) {
-			upstreams = nil // capability off: clear the app's circuits
-		}
-		if err := l.breaker.RefreshApp(ctx, appID, upstreams); err != nil {
-			failures = append(failures, err)
-			l.log.Warn("sched: egress circuit reconcile failed", "app", appID)
-		}
+		g.Go(func() error {
+			if l.allowed != nil && !l.allowed(ctx, appID) {
+				upstreams = nil // capability off: clear the app's circuits
+			}
+			if err := l.breaker.RefreshApp(ctx, appID, upstreams); err != nil {
+				l.log.Warn("sched: egress circuit reconcile failed", "app", appID)
+				mu.Lock()
+				failures = append(failures, err)
+				mu.Unlock()
+			}
+			return nil
+		})
 	}
+	_ = g.Wait()
 	for key := range l.seen {
 		if _, ok := live[key]; !ok {
 			delete(l.seen, key)
@@ -167,7 +186,11 @@ func (l *EgressCircuitLoop) indexCandidates(ctx context.Context, candidates []Eg
 			continue
 		}
 		key := c.Upstream.key()
-		live[key], freshest[key] = c.Upstream, c.Sampled
+		up := c.Upstream
+		if other, ok := live[key]; ok {
+			up = mergeEgressPolicy(up, other)
+		}
+		live[key], freshest[key] = up, c.Sampled
 		apps[c.Upstream.AppID] = nil
 	}
 	for key, up := range l.tracked {
@@ -193,13 +216,14 @@ func (l *EgressCircuitLoop) foldCandidates(candidates []EgressCircuitCandidate, 
 	now := l.now()
 	for _, c := range candidates {
 		key := c.Upstream.key()
-		if _, ok := live[key]; !ok || c.Sampled.IsZero() || now.Sub(c.Sampled) > l.maxAge || c.Sampled.After(now) {
+		up, ok := live[key]
+		if !ok || c.Sampled.IsZero() || now.Sub(c.Sampled) > l.maxAge || c.Sampled.After(now) {
 			continue
 		}
 		if last, ok := l.seen[key]; ok && !c.Sampled.After(last) {
 			continue
 		}
-		l.breaker.observeProbe(c.Upstream, c.OK, c.Sampled)
+		l.breaker.observeProbe(up, c.OK, c.Sampled)
 		l.seen[key] = c.Sampled
 	}
 }

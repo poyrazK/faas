@@ -19,8 +19,11 @@ import (
 
 func loadPipelineAlertConfig(path string) (datapipeline.Config, error) {
 	current, err := LoadConfig(path)
-	if err != nil || os.Getenv("FAAS_ENVIRONMENT") != "staging" || current == nil || !current.DataPipelines.Enabled {
+	if err != nil || current == nil {
 		return datapipeline.Config{}, datapipeline.ErrUnavailable
+	}
+	if os.Getenv("FAAS_ENVIRONMENT") != "staging" || !current.DataPipelines.Enabled {
+		return datapipeline.Config{}, datapipeline.ErrAlertsDisabled
 	}
 	if err = role.Require("apid", current.Role, role.RoleControlPlane); err != nil {
 		return datapipeline.Config{}, datapipeline.ErrUnavailable
