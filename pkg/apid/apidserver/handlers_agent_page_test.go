@@ -227,7 +227,7 @@ func TestCustomerAgentPageRendersNoHTML(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
 	files := map[string]string{"": "text/html", ".js": "text/javascript", ".css": "text/css"}
 	for suffix, contentType := range files {
-		rec := e.Do(t, http.MethodGet, agentPage+suffix, nil, map[string]string{"Authorization": ""})
+		rec := e.Do(t, http.MethodGet, agentPageURL+suffix, nil, map[string]string{"Authorization": ""})
 		h := rec.Header()
 		if rec.Code != http.StatusOK || !strings.HasPrefix(h.Get("Content-Type"), contentType) || h.Get("X-Frame-Options") != "DENY" ||
 			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
