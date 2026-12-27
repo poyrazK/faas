@@ -13,8 +13,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
-	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
-	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -93,7 +91,7 @@ func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body
 	case a.Kind == api.SandboxKindPersistent && a.PersistentMax == 0:
 		return a, api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", 0, a.Count)
 	}
-	if prob := resourcelabels.Problem(labels.Change{Set: a.Labels}.Validate()); prob != nil {
+	if prob := sessionLabels(a.Labels); prob != nil {
 		return a, prob
 	}
 	lifetime := api.SandboxMaxLifetimeSec[idx]

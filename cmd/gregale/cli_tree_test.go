@@ -73,6 +73,8 @@ var cliTreeVerbs = []string{
 	"claim", "renew", "release", "block", "comment", "answer", "redact",
 	// `agent mission finish` is the tool gregale_finish_mission.
 	"finish",
+	// `market unpublish` and `market refund` (ADR-20261224104108).
+	"unpublish", "refund",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
@@ -80,6 +82,8 @@ var cliTreeReadNouns = []string{
 	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
 	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
 	"limits", "uptime",
+	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",

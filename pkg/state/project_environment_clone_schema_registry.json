@@ -21628,6 +21628,7 @@
       "branch",
       "claim",
       "event",
+      "forced",
       "generation",
       "head_sha",
       "id",
@@ -21658,9 +21659,11 @@
     "columns": [
       "account_id",
       "base_branches",
+      "changes",
       "created_at",
       "installation_id",
       "matrix",
+      "merge_result",
       "name",
       "push_branches",
       "repository",
@@ -31444,80 +31447,144 @@
     "kind": "operational"
   },
   {
-    "table": "agent_mission_participants",
+    "table": "market_publishers",
     "columns": [
       "account_id",
-      "added_by",
+      "created_at",
+      "display_name",
+      "handle"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listings",
+    "columns": [
+      "account_id",
       "app_id",
+      "created_at",
       "id",
-      "joined_at",
-      "key_principal",
       "kind",
-      "mission_id",
       "name",
-      "removed_at"
+      "price_revision",
+      "revision",
+      "state",
+      "state_reason",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_listing_revisions",
+    "columns": [
+      "content",
+      "created_at",
+      "created_by",
+      "listing_id",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_price_revisions",
+    "columns": [
+      "created_at",
+      "created_by",
+      "existing_from",
+      "fee_basis_points",
+      "listing_id",
+      "price",
+      "revision"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscriptions",
+    "columns": [
+      "allowance_id",
+      "buyer_account_id",
+      "buyer_org_id",
+      "created_at",
+      "created_by",
+      "ended_at",
+      "id",
+      "joined_price_revision",
+      "listing_id",
+      "monthly_limit_millicents"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "market_subscription_months",
+    "columns": [
+      "charged_millicents",
+      "month",
+      "reserved_millicents",
+      "subscription_id"
     ],
     "kind": "operational"
   },
   {
-    "table": "agent_mission_tasks",
+    "table": "market_balances",
     "columns": [
-      "assignee_id",
-      "attempts",
-      "brief",
-      "claim_hash",
-      "claim_number",
-      "claimed_by",
-      "created_at",
-      "created_by",
-      "created_by_name",
-      "finished_at",
-      "labels",
-      "lease_until",
-      "mission_id",
-      "needs",
-      "number",
-      "result",
-      "result_schema",
-      "state",
-      "title",
+      "account_id",
+      "balance_millicents",
+      "reserved_millicents",
       "updated_at"
     ],
     "kind": "operational"
   },
   {
-    "table": "agent_mission_task_claims",
+    "table": "market_call_jobs",
     "columns": [
-      "claim_number",
-      "claimed_at",
-      "ended_at",
-      "mission_id",
-      "number",
-      "outcome",
-      "participant",
-      "participant_id",
-      "reported_millicents",
-      "run_budget_millicents",
-      "run_id",
-      "run_open"
+      "call_id",
+      "created_at",
+      "invocation_id",
+      "meters"
     ],
     "kind": "operational"
   },
   {
-    "table": "agent_mission_task_messages",
+    "table": "market_calls",
     "columns": [
-      "author",
-      "author_id",
-      "author_kind",
-      "body",
+      "buyer_account_id",
+      "charged_millicents",
       "created_at",
+      "expires_at",
+      "fee_basis_points",
+      "id",
+      "listing_id",
+      "listing_revision",
+      "metered",
+      "month",
+      "outcome",
+      "price_revision",
+      "publisher_account_id",
+      "reserved_millicents",
+      "settled_at",
+      "state",
+      "subscription_id",
+      "tool",
+      "units"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "market_ledger_entries",
+    "columns": [
+      "buyer_account_id",
+      "buyer_millicents",
+      "call_id",
+      "created_at",
+      "created_by",
+      "credit_millicents",
+      "fee_millicents",
+      "id",
       "kind",
-      "mission_id",
-      "number",
-      "redacted_at",
-      "redacted_by",
-      "seq",
-      "state"
+      "listing_id",
+      "livemode",
+      "publisher_account_id",
+      "publisher_millicents",
+      "reason"
     ],
     "kind": "operational"
   },
@@ -31745,6 +31812,84 @@
       "provider_ref"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "agent_mission_participants",
+    "columns": [
+      "account_id",
+      "added_by",
+      "app_id",
+      "id",
+      "joined_at",
+      "key_principal",
+      "kind",
+      "mission_id",
+      "name",
+      "removed_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_tasks",
+    "columns": [
+      "assignee_id",
+      "attempts",
+      "brief",
+      "claim_hash",
+      "claim_number",
+      "claimed_by",
+      "created_at",
+      "created_by",
+      "created_by_name",
+      "finished_at",
+      "labels",
+      "lease_until",
+      "mission_id",
+      "needs",
+      "number",
+      "result",
+      "result_schema",
+      "state",
+      "title",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_claims",
+    "columns": [
+      "claim_number",
+      "claimed_at",
+      "ended_at",
+      "mission_id",
+      "number",
+      "outcome",
+      "participant",
+      "participant_id",
+      "reported_millicents",
+      "run_budget_millicents",
+      "run_id",
+      "run_open"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_task_messages",
+    "columns": [
+      "author",
+      "author_id",
+      "author_kind",
+      "body",
+      "created_at",
+      "kind",
+      "mission_id",
+      "number",
+      "redacted_at",
+      "redacted_by",
+      "seq",
+      "state"
+    ],
+    "kind": "operational"
   },
   {
     "table": "agent_mission_task_subscriptions",

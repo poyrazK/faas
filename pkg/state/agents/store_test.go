@@ -237,6 +237,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261225145148856_sandbox_job_schedules.sql",
 		"20261225155219680_sandbox_job_matrix.sql",
 		"20261225165643438_sandbox_job_pipelines.sql",
+		"20261227072625576_sandbox_job_trigger_changes.sql",
+		"20261227080357100_sandbox_job_trigger_merge_result.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -266,7 +268,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227074456200_agent_mission_task_records.sql",
+		"20261227095804200_agent_mission_task_records.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql",
