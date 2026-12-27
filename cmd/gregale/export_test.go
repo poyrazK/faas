@@ -547,6 +547,7 @@ var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
+var GithubAPIBase = &githubAPIBase
 var AuthKeyChangePoll = &authKeyChangePoll
 var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause

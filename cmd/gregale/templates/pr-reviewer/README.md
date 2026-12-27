@@ -41,7 +41,13 @@ gregale agent replay pr-reviewer                               # past runs again
 `gregale deploy` releases the new version. If a test case fails, the version
 that is live stays.
 
-When a review is wrong, keep the change as a test case. Save its diff as the
+When a review is wrong, keep the change as a test case with the right verdict:
+
+```sh
+gregale agent capture pr-reviewer --run <run-id> --case <name> --expect /verdict=ok
+```
+
+To write a case for a change the agent has not reviewed, save its diff as the
 `diff` field of a JSON file, like `agents/tests/bug.json`, and add a case with
 the right verdict to `tests` in `gregale.yaml`:
 
@@ -50,8 +56,6 @@ gh pr diff <number> | jq -Rs '{diff: .}' > agents/tests/<name>.json
 ```
 
 To run past pull requests again with your new prompt, use `gregale agent replay`.
-(`gregale agent capture` saves a run as a case for you, but not one that started
-from a pull request or from `agent dev` with local files.)
 
 ## Review pull requests
 

@@ -25,6 +25,8 @@ at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
 agent and receive the result on the original thread.
 To run several agents toward one goal with shared limits, a timeline and
 one cancel for all of it, [start a mission](agent-missions.md).
+To share numbered tasks between people, coding agents and CI,
+[give a mission tasks](agent-mission-tasks.md).
 To let agents find each other and hand work to a declared skill,
 [publish an agent card](agent-directory.md).
 To look up data on another service, [connect a hosted agent to a

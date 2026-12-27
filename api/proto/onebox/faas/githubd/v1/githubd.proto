@@ -818,6 +818,9 @@ message GetPullRequestDiffRequest {
   string head_sha = 5;
   // max_diff_bytes bounds diff; a longer one is cut at a line end.
   int64 max_diff_bytes = 6;
+  // exact_head uses head_sha even when it is not one of the pull request's
+  // commits, as after a force push. Without it, the current head is used then.
+  bool exact_head = 7;
 }
 
 message GetPullRequestDiffResponse {
