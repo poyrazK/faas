@@ -23,6 +23,7 @@
     "login",
     "logout",
     "mail",
+    "market",
     "ns",
     "operations",
     "origin",
