@@ -490,6 +490,9 @@ func TestMetalBrowserRecipes(t *testing.T) {
 	if base == "" || os.Getenv("FAAS_TEST_KERNEL") == "" {
 		t.Skip("set FAAS_E2E_AGENT_RUN_BASE (an agent-base ext4 with this checkout's guest-init and gregale-browser) and FAAS_TEST_KERNEL")
 	}
+	// The daemons inherit this process's environment, and no part of this
+	// test calls a real model.
+	_ = os.Unsetenv("FAAS_E2E_ANTHROPIC_API_KEY")
 	const agent = "https://api.e2e.example"
 	ctx := context.Background()
 	public, keyPath := signingKey(t)
