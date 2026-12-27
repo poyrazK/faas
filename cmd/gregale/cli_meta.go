@@ -6285,6 +6285,7 @@ var cliCommands = []cliCommand{
 					{Name: "timezone", Short: "IANA timezone of the schedule (default UTC)", Value: "ZONE"},
 					{Name: "no-pull-requests", Short: "do not run on pull requests", Bool: true},
 					{Name: "merge-result", Short: "test pull requests as merged into their base branch", Bool: true},
+					{Name: "no-failure-email", Short: "send no email when a push branch or the schedule starts to fail", Bool: true},
 					{Name: "paths", Short: "run only when a pull request or push changes a file that matches", Value: "PATTERN", Repeatable: true},
 					{Name: "paths-ignore", Short: "do not count changes to files that match", Value: "PATTERN", Repeatable: true},
 					{Name: "matrix", Short: "run one job per value of this environment variable, for every combination", Value: "NAME=VALUE,VALUE", Repeatable: true},
