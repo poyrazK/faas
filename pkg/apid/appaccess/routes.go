@@ -141,8 +141,11 @@ var routeActions = map[string]authz.OrgAction{
 	// A check after a release command with an unknown outcome (ADR-1448 amendment 1).
 	"POST /v1/deployments/{id}/release-outcome": authz.OrgActionDeployApp,
 	// Release diff (ADR-20261021101117).
-	"GET /v1/deployments/{id}/diff":             authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/diff/activations": authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/diff":                   authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/diff/activations":       authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
+	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,
 	// Release timeline (ADR-20261022120744).
 	"GET /v1/deployments/{id}/timeline":                        authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/rebuilds/{rebuild_id}":           authz.OrgActionReadApp,

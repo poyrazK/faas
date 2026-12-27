@@ -52,7 +52,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		-- ADR-20261027090013: claiming a run counts the account's live
 		-- sandbox sessions beside its runs.
-		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL, ram_mb integer NOT NULL DEFAULT 0);
+		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL, ram_mb integer NOT NULL DEFAULT 1024);
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
 		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL,
 			traffic_percent integer NOT NULL, rollout_state text NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz,
