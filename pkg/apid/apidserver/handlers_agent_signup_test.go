@@ -49,7 +49,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	}
 	do(nil, http.MethodPut, "/v1/account/platform-tenant-plans/"+free.ID+"/agents/triage", api.PlanAgentRequest{}, http.StatusOK)
 
-	do(nobody, http.MethodGet, agentPage+"/public?seller=acme", nil, http.StatusNotFound)
+	do(nobody, http.MethodGet, agentPageURL+"/public?seller=acme", nil, http.StatusNotFound)
 	open := func(planID string) api.AgentSellerPageRequest {
 		return api.AgentSellerPageRequest{SellerName: "Acme", Public: &api.AgentPublicPageSettings{Slug: "acme", SignupPlanID: planID}}
 	}
@@ -57,7 +57,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 		t.Fatalf("a plan with a monthly fee: %s", raw)
 	}
 	do(nil, http.MethodPut, "/v1/account/agent-page", open(free.ID), http.StatusOK)
-	if raw := string(do(nobody, http.MethodGet, agentPage+"/public?seller=acme", nil, http.StatusOK)); !strings.Contains(raw, `"title":"Triage"`) ||
+	if raw := string(do(nobody, http.MethodGet, agentPageURL+"/public?seller=acme", nil, http.StatusOK)); !strings.Contains(raw, `"title":"Triage"`) ||
 		strings.Contains(raw, "secret_field") || strings.Contains(raw, account) || strings.Contains(raw, free.ID) {
 		t.Fatalf("public page = %s", raw)
 	}
@@ -72,7 +72,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	}
 	signIn := func(secret string) (map[string]string, api.AgentPageSession) {
 		t.Helper()
-		rec := e.Do(t, http.MethodPost, agentPage+"/session", api.OpenAgentPageRequest{Signup: secret}, nobody)
+		rec := e.Do(t, http.MethodPost, agentPageURL+"/session", api.OpenAgentPageRequest{Signup: secret}, nobody)
 		var session api.AgentPageSession
 		if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || rec.Code != http.StatusCreated || len(rec.Result().Cookies()) != 1 {
 			t.Fatalf("sign in = %d %s, %v", rec.Code, rec.Body, err)
@@ -81,7 +81,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 		return map[string]string{"Authorization": "", "Cookie": c.Name + "=" + c.Value, "X-Gregale-CSRF": session.CSRFToken}, session
 	}
 	first := link(strings.Repeat("A", 43))
-	if raw := string(do(nobody, http.MethodPost, agentPage+"/signup/link", api.AgentSignupLinkRequest{Link: first}, http.StatusOK)); !strings.Contains(raw, `"new_customer":true`) {
+	if raw := string(do(nobody, http.MethodPost, agentPageURL+"/signup/link", api.AgentSignupLinkRequest{Link: first}, http.StatusOK)); !strings.Contains(raw, `"new_customer":true`) {
 		t.Fatalf("link = %s", raw)
 	}
 	if n, _ := agentStore.Signups(ctx, account, "", 10); len(n) != 0 {
@@ -91,15 +91,15 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	if session.Standing != api.AgentStandingTrial || session.CustomerName != "ada@example.com" || !strings.HasSuffix(session.Public, "?seller=acme") {
 		t.Fatalf("session = %+v", session)
 	}
-	do(nobody, http.MethodPost, agentPage+"/session", api.OpenAgentPageRequest{Signup: first}, http.StatusConflict)
+	do(nobody, http.MethodPost, agentPageURL+"/session", api.OpenAgentPageRequest{Signup: first}, http.StatusConflict)
 
 	// The agents are there at once, not when the plan's price card starts.
-	if raw := string(do(ada, http.MethodGet, agentPage+"/self/agents", nil, http.StatusOK)); !strings.Contains(raw, `"agent":"triage"`) || !strings.Contains(raw, `"trial_runs_left":1`) {
+	if raw := string(do(ada, http.MethodGet, agentPageURL+"/self/agents", nil, http.StatusOK)); !strings.Contains(raw, `"agent":"triage"`) || !strings.Contains(raw, `"trial_runs_left":1`) {
 		t.Fatalf("agents = %s", raw)
 	}
 	run := api.CreateCustomerAgentRunRequest{Inputs: json.RawMessage(`{}`)}
-	do(ada, http.MethodPost, agentPage+"/self/agents/triage/runs", run, http.StatusAccepted)
-	if raw := do(ada, http.MethodPost, agentPage+"/self/agents/triage/runs", run, http.StatusPaymentRequired); !strings.Contains(string(raw), api.CodeAgentPaymentRequired) {
+	do(ada, http.MethodPost, agentPageURL+"/self/agents/triage/runs", run, http.StatusAccepted)
+	if raw := do(ada, http.MethodPost, agentPageURL+"/self/agents/triage/runs", run, http.StatusPaymentRequired); !strings.Contains(string(raw), api.CodeAgentPaymentRequired) {
 		t.Fatalf("a paid run on trial: %s", raw)
 	}
 
@@ -111,12 +111,12 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	standing := "/v1/account/platform-tenants/" + signups.Items[0].TenantID + "/agent-standing"
 	do(nil, http.MethodPut, standing, api.AgentStandingRequest{Standing: "card"}, http.StatusBadRequest)
 	// Without a Stripe connection there is no card to save.
-	if raw := string(do(ada, http.MethodGet, agentPage+"/self/payment", nil, http.StatusOK)); !strings.Contains(raw, `"standing":"trial","can_save_card":false`) {
+	if raw := string(do(ada, http.MethodGet, agentPageURL+"/self/payment", nil, http.StatusOK)); !strings.Contains(raw, `"standing":"trial","can_save_card":false`) {
 		t.Fatalf("payment = %s", raw)
 	}
-	do(ada, http.MethodPost, agentPage+"/self/payment", nil, http.StatusConflict)
+	do(ada, http.MethodPost, agentPageURL+"/self/payment", nil, http.StatusConflict)
 	do(nil, http.MethodPut, standing, api.AgentStandingRequest{Standing: "approved"}, http.StatusNoContent)
-	do(ada, http.MethodPost, agentPage+"/self/agents/triage/runs", run, http.StatusAccepted)
+	do(ada, http.MethodPost, agentPageURL+"/self/agents/triage/runs", run, http.StatusAccepted)
 
 	// The next link leads to the same customer, also after sign-ups stop.
 	do(nil, http.MethodPut, "/v1/account/agent-page", api.AgentSellerPageRequest{SellerName: "Acme"}, http.StatusOK)
@@ -126,7 +126,7 @@ func TestStrangerSignsUpForAnAgent(t *testing.T) {
 	if tenants, err := store.ListPlatformTenants(ctx, account, 10, 0); err != nil || len(tenants) != 1 {
 		t.Fatalf("tenants = %+v, %v", tenants, err)
 	}
-	if raw := string(do(nobody, http.MethodGet, agentPage+"/public?seller=acme", nil, http.StatusOK)); !strings.Contains(raw, `"signups_open":false,"agents":[]`) {
+	if raw := string(do(nobody, http.MethodGet, agentPageURL+"/public?seller=acme", nil, http.StatusOK)); !strings.Contains(raw, `"signups_open":false,"agents":[]`) {
 		t.Fatalf("a closed page = %s", raw)
 	}
 }

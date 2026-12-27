@@ -22,6 +22,10 @@ import (
 
 const agentPage = "/v1/customer-agents"
 
+// agentPageURL is the page on Gregale's own host; it answers on no host that
+// is neither that nor a seller's page domain.
+const agentPageURL = "https://api.gregale.dev" + agentPage
+
 // browser is one signed-in page.
 type browser struct {
 	cookie, csrf string
@@ -80,7 +84,7 @@ func TestCustomerAgentPageJourney(t *testing.T) {
 		for k, v := range headers {
 			h[k] = v
 		}
-		return e.Do(t, method, agentPage+path, body, h)
+		return e.Do(t, method, agentPageURL+path, body, h)
 	}
 	as := func(b browser, method, path string, body any) *httptest.ResponseRecorder {
 		return anonymous(method, path, body, map[string]string{"Cookie": b.cookie, "X-Gregale-CSRF": b.csrf})
