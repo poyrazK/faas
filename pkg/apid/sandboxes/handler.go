@@ -56,8 +56,8 @@ type Store interface {
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
 	CancelSandboxSnapshot(ctx context.Context, accountID, id string) error
-	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
-	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int) (agentstore.SandboxPort, error)
+	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max int, releaseTCP bool, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, allowedIPs *[]string, max, tcpMax int, opts ...agentstore.PortOption) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -253,6 +253,9 @@ type Handler struct {
 	// non-empty allowed_ips on a port (ADR-20261224140700 §6), once every
 	// gateway enforces it. Off, it is sandbox_unsupported.
 	PreviewAllowlist bool
+	// PreviewDomains wires previews on customers' own domains
+	// (ADR-20261225220552).
+	PreviewDomains PreviewDomainOptions
 	// Persistent is FAAS_SANDBOX_PERSISTENT: it admits kind persistent and
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
