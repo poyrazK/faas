@@ -146,6 +146,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-dev` | `gregale sandbox dev` |
 | `gregale sandbox-egress-addresses` | `gregale sandbox egress address` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
+| `gregale sandbox-handoff` | `gregale sandbox handoff` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-preview-policy` | `gregale sandbox preview policy` |
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |

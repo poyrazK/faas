@@ -14227,6 +14227,9 @@ var (
 	// SandboxArchiveEntriesMax bounds the entries one workspace archive
 	// unpacks (workspace:hydrate, and a session started from a snapshot).
 	SandboxArchiveEntriesMax = 1_000_000
+	// SandboxHandoffConversationMaxBytes caps the Claude Code conversation
+	// `gregale sandbox handoff` sends (ADR-20261227143703).
+	SandboxHandoffConversationMaxBytes = 256 << 20
 	// SandboxSnapshotPendingSec is how long agentd waits for a reserved
 	// workspace archive before its sweep drops the reservation and deletes
 	// the archive; it outlasts SandboxPersistTimeoutSec.

@@ -259,6 +259,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox sdk", "sandbox-sdk"},
 	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
 	{"sandbox dev", "sandbox-dev"},
+	// ADR-20261227143703: go on with a local Claude Code task in a sandbox.
+	{"sandbox handoff", "sandbox-handoff"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},

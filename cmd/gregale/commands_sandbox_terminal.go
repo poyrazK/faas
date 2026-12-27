@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -31,13 +32,15 @@ const (
 
 // Login runs in the guest and uses Claude Code's own browser and terminal
 // flow. The user opens the sign-in link shown by Claude when prompted.
-const sandboxClaudeShell = `
+const (
+	sandboxClaudeReach = `
 set -e
 if ! node -e 'fetch("https://api.anthropic.com/v1/models", {signal: AbortSignal.timeout(8000)}).then(r => { if (!r.ok && r.status !== 401) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })'; then
   echo "Could not reach the Anthropic API from this sandbox. Check web egress and Anthropic availability." >&2
   exit 1
 fi
-if [ -n "$1" ]; then
+`
+	sandboxClaudeRepo = `if [ -n "$1" ]; then
   repo_url="https://github.com/$1.git"
   origin=""
   if [ -e .git ]; then
@@ -71,11 +74,13 @@ if [ -n "$1" ]; then
     git checkout -q --detach FETCH_HEAD
   fi
 fi
-if ! claude auth status >/dev/null 2>&1; then
+`
+	sandboxClaudeLogin = `if ! claude auth status >/dev/null 2>&1; then
   claude auth login
 fi
-exec claude
 `
+	sandboxClaudeShell = sandboxClaudeReach + sandboxClaudeRepo + sandboxClaudeLogin + "exec claude\n"
+)
 
 var (
 	sandboxGitHubRepo = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -233,13 +238,20 @@ func startSandboxTerminal(ctx context.Context, client *api.Client, session api.S
 	if !session.ExpiresAt.IsZero() {
 		seconds = min(seconds, max(1, remaining))
 	}
-	env := preset.Env
-	env["TERM"] = "xterm-256color"
-	env["GIT_TERMINAL_PROMPT"] = "0"
 	return startSandboxTTY(ctx, client, session, sandboxTTYRequest{
 		Argv: []string{"/bin/bash", "-c", sandboxClaudeShell, "claude", repo, ref}, Workdir: workdir,
-		Env: env, Timeout: seconds * 1000, sandboxTerminalInput: size,
+		Env: sandboxClaudeEnv(preset), Timeout: seconds * 1000, sandboxTerminalInput: size,
 	})
+}
+
+func sandboxClaudeEnv(preset agentpresets.Preset) map[string]string {
+	env := maps.Clone(preset.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["TERM"] = "xterm-256color"
+	env["GIT_TERMINAL_PROMPT"] = "0"
+	return env
 }
 
 type sandboxTTYRequest struct {
