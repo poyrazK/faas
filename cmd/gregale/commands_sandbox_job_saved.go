@@ -19,7 +19,7 @@ import (
 // cmdSandboxJobSaved manages the account's saved job definitions. A
 // definition is the file `sandbox job run --file` reads, without a source.
 func cmdSandboxJobSaved(args []string) int {
-	const usage = "usage: gregale sandbox job definition <list|get|set|run|delete>"
+	const usage = "usage: gregale sandbox job definition <list|get|set|import|run|delete>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -31,6 +31,8 @@ func cmdSandboxJobSaved(args []string) int {
 		return cmdSandboxJobSavedGet(args[1:])
 	case "set":
 		return cmdSandboxJobSavedSet(args[1:])
+	case "import":
+		return cmdSandboxJobImport(args[1:])
 	case "run":
 		return cmdSandboxJobSavedRun(args[1:])
 	case "delete":
