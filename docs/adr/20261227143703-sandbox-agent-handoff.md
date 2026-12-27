@@ -1,10 +1,10 @@
 # ADR-20261227143703 · Hand a Claude Code task to a sandbox and back
 
-- **Status:** proposed (owner decisions 2026-12-27, see the end; nothing built)
+- **Status:** proposed (owner decisions 2026-12-27, see the end); slice 1 merged, off; slice 3 in progress (amendment 1)
 - **Date:** 2026-12-27
 - **Builds on:** ADR-20261218140941 (workspace sync), ADR-20261122132055
   (persistent sessions), ADR-20261027090013 (sandbox sessions)
-- **Would amend:** ADR-20261027090013 §5 (what counts as activity), slice 3 only
+- **Amends:** ADR-20261027090013 §5 (what counts as activity), slice 3 only
 
 ## Context
 
@@ -212,3 +212,46 @@ The file format is not a public interface. Three guards:
    working with nobody connected (slice 3).
 2. **Time limit.** A `keep_awake` command may run up to the session's own limit,
    and a spend limit is required.
+
+## Amendment 1 (2026-12-28): how `keep_awake` works
+
+1. **Who decides.** The guest does. `exec` with `background` takes `keep_awake`,
+   and guest-init keeps the flag with the command. vmmd holds the session awake
+   and asks the guest with a new host-only operation, `awake_wait`, which
+   answers when no such command counts any more, or after 60 seconds. While the
+   hold lasts, vmmd reports it to agentd as a call in flight and fences the
+   quiet pause and the freeze.
+2. **No gap.** vmmd takes the hold before the call that started the command
+   ends. It asks again after every later call while such a command runs, after
+   a restore, and after a vmmd restart that adopted the session.
+3. **It does not refuse a pause.** A pause someone asked for, the run limit, an
+   evacuation and a blocked account's pause all go ahead. The capture keeps the
+   command, and it goes on, and counts again, after the resume. (A call does
+   refuse a pause, except a blocked account's.)
+4. **Quiet commands.** An interactive Claude Code never exits: it waits at its
+   prompt, and would be billed there until its limit. `keep_awake_quiet_ms`
+   stops counting a command that has neither printed nor been sent input for
+   that long. Claude Code prints all the time while it works. The session then
+   pauses as an idle one does, and the command counts again once it prints or
+   is sent input, which `attach` does. 0 counts it until it exits.
+5. **A fork's copy does not count.** Every fork is billed on its own, and nobody
+   agreed to keep it awake. The same holds for a session started from a
+   checkpoint.
+6. **Limits.** guest-init accepts a timeout of up to 7 days for such a command,
+   the longest run limit of any plan; the gateway applies the plan's own.
+   The timeout is on the guest's monotonic clock, which stands still while the
+   VM is paused, so it limits time that can be billed.
+7. **The spend limit is that timeout.** No existing limit fits: the account's
+   spend cap refuses new sessions but does not size one run. A session's
+   running time is billed for the memory its VM uses plus 8 MB, at one published
+   rate, and the VM's cgroup caps that memory (`api.AppVMMemoryMaxMB`). So a
+   limit in cents divided by the price at that cap is a running time, and it
+   needs no meter of its own. The caller must give one.
+   Included GB-hours are ignored, so the real charge is at most the limit for
+   the time the command ran.
+8. **Old parts.** A guest-init from before this refuses the unknown field, so
+   the call fails and nothing runs unattended by mistake. Nothing offers the
+   field to customers until gatewayd-internal does, behind its own switch.
+
+Built in two steps: guest-init and vmmd first, then the API, the limit, the CLI
+and `handoff`.

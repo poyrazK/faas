@@ -179,6 +179,10 @@ const (
 	// (ADR-20261214155209 §2), as FsUsageResult. Only vmmd sends it, for
 	// a session's live stats; a guest-init from before it answers an error.
 	OpFsUsage = "fs_usage"
+	// OpAwakeWait answers once no keep_awake command holds the session
+	// awake, or after wait_ms, as AwakeResult (ADR-20261227143703 amendment
+	// 1). Only vmmd sends it; a guest-init from before it answers an error.
+	OpAwakeWait = "awake_wait"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -187,7 +191,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
 	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart || op == OpPrivateStart ||
-		op == OpSessionState || op == OpSync || op == OpFsUsage
+		op == OpSessionState || op == OpSync || op == OpFsUsage || op == OpAwakeWait
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -205,15 +209,20 @@ const (
 	MaxEnvValueBytes = 32 << 10
 	// MaxEnvBytes bounds one env (names and values together), so a
 	// command's env under the session's stays well inside execve's limit.
-	MaxEnvBytes       = 256 << 10
-	MaxPathBytes      = api.SandboxFilePathMaxBytes
-	MaxTimeoutMillis  = 3600 * 1000
-	MaxOutputBytes    = 16 << 20
-	MaxListDepth      = 16
-	MaxListEntries    = 10_000
-	MaxWriteBytes     = 1 << 30
-	MaxArchiveEntries = 1_000_000
-	MaxArchiveBytes   = 64 << 30
+	MaxEnvBytes      = 256 << 10
+	MaxPathBytes     = api.SandboxFilePathMaxBytes
+	MaxTimeoutMillis = 3600 * 1000
+	// MaxKeepAwakeMillis bounds a keep_awake command's timeout: the longest
+	// run limit of a persistent session (SandboxPersistentRunMaxSec).
+	MaxKeepAwakeMillis = 7 * 24 * 3600 * 1000
+	// MaxAwakeWaitMillis bounds one awake_wait.
+	MaxAwakeWaitMillis = 60 * 1000
+	MaxOutputBytes     = 16 << 20
+	MaxListDepth       = 16
+	MaxListEntries     = 10_000
+	MaxWriteBytes      = 1 << 30
+	MaxArchiveEntries  = 1_000_000
+	MaxArchiveBytes    = 64 << 30
 	// MaxBackgroundCommands bounds a session's background commands, running
 	// or finished and not yet forgotten.
 	MaxBackgroundCommands = 32
@@ -286,6 +295,12 @@ type Request struct {
 	// is forked: the command runs on in each fork with the memory it had at
 	// the fork, PRNG state included (ADR-20261122132055 §3).
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
+	// KeepAwake counts a background command as activity while it runs
+	// (ADR-20261227143703 amendment 1). KeepAwakeQuietMillis stops counting
+	// one that has neither printed nor been sent input for that long, until
+	// it does again; 0 counts it until it exits.
+	KeepAwake            bool  `json:"keep_awake,omitempty"`
+	KeepAwakeQuietMillis int64 `json:"keep_awake_quiet_ms,omitempty"`
 	// Service starts use the background exec fields and optional Ready.
 	// Restarts carry only the current session's execution ceilings.
 	ServiceName   string                           `json:"service_name,omitempty"`
@@ -455,6 +470,13 @@ type FsUsageResult struct {
 	TotalBytes int64 `json:"total_bytes"`
 }
 
+// AwakeResult answers OpAwakeWait: whether a command holds the session awake
+// now, and how many keep_awake commands run, quiet ones included.
+type AwakeResult struct {
+	Awake    bool `json:"awake"`
+	Commands int  `json:"commands"`
+}
+
 // SyncResult answers OpSync.
 type SyncResult struct {
 	Synced bool `json:"synced"`
@@ -603,6 +625,8 @@ func (r Request) Validate() error {
 			err = errors.New("private_domains must be private names")
 		}
 	case OpSessionState, OpFsUsage:
+	case OpAwakeWait:
+		err = positive("wait_ms", r.WaitMillis, MaxAwakeWaitMillis)
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
@@ -630,6 +654,9 @@ func (r Request) Validate() error {
 	if err == nil && r.CommandKey != "" && (r.Op != OpExec || !r.Background || !commandKeyRE.MatchString(r.CommandKey)) {
 		err = errors.New("command_key must be a session-scoped digest for background exec")
 	}
+	if err == nil && (r.KeepAwake || r.KeepAwakeQuietMillis != 0) && r.Op != OpExec {
+		err = errors.New("keep_awake requires exec")
+	}
 	if err == nil && r.Limits != nil {
 		if r.Op != OpExec && r.Op != OpServiceStart {
 			err = errors.New("limits require exec or service_start")
@@ -637,7 +664,7 @@ func (r Request) Validate() error {
 			err = errors.New(prob.Detail)
 		}
 	}
-	if err == nil && (r.WaitFor != "" || (r.WaitMillis != 0 && r.Op != OpStackWait)) && r.Op != OpExecOutput {
+	if err == nil && (r.WaitFor != "" || (r.WaitMillis != 0 && r.Op != OpStackWait && r.Op != OpAwakeWait)) && r.Op != OpExecOutput {
 		err = errors.New("wait_for and wait_ms require exec_output")
 	}
 	if err == nil && r.ServiceName != "" && !isNamedServiceOp(r.Op) {
@@ -931,7 +958,17 @@ func (r Request) validateExec() error {
 	if r.ReseedOnFork && !r.Background {
 		return errors.New("reseed_on_fork needs background")
 	}
-	return firstError(positive("timeout_ms", r.TimeoutMillis, MaxTimeoutMillis), positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes))
+	maxTimeout := int64(MaxTimeoutMillis)
+	if r.KeepAwake {
+		if !r.Background {
+			return errors.New("keep_awake needs background")
+		}
+		maxTimeout = MaxKeepAwakeMillis
+	} else if r.KeepAwakeQuietMillis != 0 {
+		return errors.New("keep_awake_quiet_ms needs keep_awake")
+	}
+	return firstError(positive("timeout_ms", r.TimeoutMillis, maxTimeout), positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes),
+		bounded("keep_awake_quiet_ms", r.KeepAwakeQuietMillis, MaxKeepAwakeMillis))
 }
 
 // WorkspacePath returns p relative to the workspace root, or ok false when
@@ -1091,6 +1128,7 @@ type Command struct {
 	Signal        int                      `json:"signal,omitempty"`
 	StartedAtUnix int64                    `json:"started_at_unix_ms"`
 	TimedOut      bool                     `json:"timed_out,omitempty"`
+	KeepAwake     bool                     `json:"keep_awake,omitempty"`
 	Usage         *api.SandboxCommandUsage `json:"usage,omitempty"`
 }
 

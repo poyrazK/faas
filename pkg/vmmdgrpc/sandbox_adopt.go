@@ -196,6 +196,9 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 	}
 	act.handedOff.Store(true)
 	s.sandboxDetachMu.Unlock()
+	act.mu.Lock()
+	act.cutAwakeLocked() // The successor asks the guest again.
+	act.mu.Unlock()
 	act.detached.Store(true) // No longer evacuated or counted live.
 	close(act.handoff)
 	return true
@@ -257,6 +260,7 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		s.forgetSandboxActivity(wake.Instance, act.owner)
 		return errors.New("vmmd is stopping or the VM ended")
 	}
+	s.keepAwake(wake.Instance, act)
 	return nil
 }
 
