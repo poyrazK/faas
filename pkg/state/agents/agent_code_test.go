@@ -91,7 +91,7 @@ func TestCodeVersionIsDefinedOnce(t *testing.T) {
 	if got := f.waiting(); len(got) != 0 {
 		t.Fatalf("defined before the build: %+v", got)
 	}
-	if _, err := f.s.Admit(ctx, agents.Admission{AccountID: account, Agent: "triage", Version: version, Trigger: "api", Limits: roomy}); !errors.Is(err, agents.ErrNotFound) {
+	if _, _, err := f.s.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "triage", Version: version, Trigger: "api", Limits: roomy}); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("a pending version took a run: %v", err)
 	}
 	f.build(imageDigest, "bundle-1")
