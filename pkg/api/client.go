@@ -257,7 +257,7 @@ func newClientTransport() http.RoundTripper {
 		releaseStart := clone.Clone()
 		releaseStart.ResponseHeaderTimeout = ProjectReleaseStartTimeout
 		longAnswer := clone.Clone()
-		longAnswer.ResponseHeaderTimeout = MarketPublishTimeout
+		longAnswer.ResponseHeaderTimeout = max(MarketPublishTimeout, IssueFixClientTimeout)
 		return agentReasonTransport{next: clone, cacheRecheck: recheck, releaseStart: releaseStart, longAnswer: longAnswer}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}

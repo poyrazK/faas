@@ -55,6 +55,12 @@ var sandboxSyncWatchReady func()
 // resumeSandboxForSync resumes a paused (or pausing) session, so a local
 // change under --watch reaches it.
 func resumeSandboxForSync(ctx context.Context, client *Client, session api.Sandbox) (api.Sandbox, error) {
+	return resumePausedSandbox(ctx, client, session, " for a local change")
+}
+
+// resumePausedSandbox resumes a paused (or pausing) session and waits for
+// it; any other session is answered as it is.
+func resumePausedSandbox(ctx context.Context, client *Client, session api.Sandbox, why string) (api.Sandbox, error) {
 	switch session.State {
 	case "pausing":
 		s, err := waitSandboxSession(ctx, client, session.ID, "paused", time.Minute)
@@ -63,7 +69,7 @@ func resumeSandboxForSync(ctx context.Context, client *Client, session api.Sandb
 		}
 		fallthrough
 	case "paused":
-		_, _ = fmt.Fprintf(osStderr, "Resuming sandbox %s for a local change.\n", session.ID)
+		_, _ = fmt.Fprintf(osStderr, "Resuming sandbox %s%s.\n", session.ID, why)
 		if _, err := client.ResumeSandbox(ctx, session.ID); err != nil {
 			return session, err
 		}

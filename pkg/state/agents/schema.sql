@@ -237,7 +237,11 @@ CREATE TABLE agent_run_issues (
  app_id uuid,
  issue_id uuid,
  deployment_id uuid,
- created_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now(),
+ kind text NOT NULL DEFAULT 'explanation',
+ explanation_run_id uuid,
+ pull_request_number bigint,
+ pull_request_url text
 );
 CREATE TABLE agent_github_subscriptions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
