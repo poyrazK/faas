@@ -2293,6 +2293,9 @@ type SandboxSession struct {
 	NetworkIpv6                 bool
 	StaticEgress                pgtype.Text
 	LifetimeSec                 pgtype.Int4
+	Name                        pgtype.Text
+	ExpiringAt                  pgtype.Timestamptz
+	ExpiringReason              pgtype.Text
 }
 
 type SandboxSessionBilling struct {
