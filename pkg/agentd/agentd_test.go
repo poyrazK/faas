@@ -67,7 +67,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
@@ -188,7 +189,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
 		// ADR-20261227150000 §4: private volumes of forks.
-		"20261227153000100_sandbox_fork_volumes.sql", "20261227153000200_sandbox_fork_volumes_index.sql",
+		"20261227211958100_sandbox_fork_volumes.sql", "20261227211958200_sandbox_fork_volumes_index.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -257,6 +258,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261226195912100_sandbox_browser_signed_requests.sql",
 		// ADR-20261224200000: session names and the expiry warning.
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
+		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927300_agent_customer_webhooks.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

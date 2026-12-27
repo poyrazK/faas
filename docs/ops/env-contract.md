@@ -91,6 +91,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_AGENT_STORAGE_LINKS` | apid | `default` |  |  | `` | ADR-20261216183900. Set to 1 with FAAS_AGENT_STORAGE to allow short-lived signed download links in agent threads. |
 | `FAAS_AGENT_STORAGE_WRITES` | apid | `default` |  |  | `` | ADR-20261216183900. Set to 1 with FAAS_AGENT_STORAGE for owner-approved create-only uploads and exact version deletions. |
 | `FAAS_AGENT_STORED_WORKFLOWS` | apid | `default` |  |  | `` | ADR-20261217124800. Set to 1 with FAAS_AGENT_OBSERVABILITY to expose production stored workflow runs and diagnostics to the inbox app. |
+| `FAAS_AGENT_TELEMETRY` | apid | `default` |  |  | `` | ADR-20261222121500 amendment 4: 1 admits OpenTelemetry destinations for finished agent runs (`/v1/agent-telemetry`) and sends to them. Needs its migration, and apid's a2a-credentials leaf for destinations with a secret |
 | `FAAS_AGENT_WEB_SEARCH` | apid, outboundd | `default` |  |  | `` | Agent web search (ADR-20261027090018): 1 accepts search policies on apid and enables the web_search capability on outboundd. Disabled by default. |
 | `FAAS_AGENT_WORKFLOW_RESUME` | apid | `default` |  |  | `` | ADR-20261217124800. Set to 1 with FAAS_AGENT_STORED_WORKFLOWS to enable owner-approved single-run continuations. |
 | `FAAS_AI_ACCESS_TOKEN_HOST_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge serves the AI gateway public host (faas_ai_gateway_public_enabled); apid lists AI access tokens as available only then |
