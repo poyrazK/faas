@@ -4483,6 +4483,53 @@ func (q *Queries) AgentRunCustomer(ctx context.Context, db DBTX, runID string) (
 	return i, err
 }
 
+const agentRunEventContents = `-- name: AgentRunEventContents :many
+SELECT c.seq, c.input, c.output
+  FROM agent_run_event_contents c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.run_id=$1::text::uuid AND r.account_id=$2::text::uuid AND c.seq<=$3::bigint
+   AND c.created_at>now()-$4::integer*interval '1 day'
+ ORDER BY c.seq
+`
+
+type AgentRunEventContentsParams struct {
+	RunID         string
+	AccountID     string
+	MaxSeq        int64
+	RetentionDays int32
+}
+
+type AgentRunEventContentsRow struct {
+	Seq    int64
+	Input  pgtype.Text
+	Output pgtype.Text
+}
+
+// A run's recorded content, for an export of the whole run.
+func (q *Queries) AgentRunEventContents(ctx context.Context, db DBTX, arg AgentRunEventContentsParams) ([]AgentRunEventContentsRow, error) {
+	rows, err := db.Query(ctx, agentRunEventContents,
+		arg.RunID,
+		arg.AccountID,
+		arg.MaxSeq,
+		arg.RetentionDays,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRunEventContentsRow{}
+	for rows.Next() {
+		var i AgentRunEventContentsRow
+		if err := rows.Scan(&i.Seq, &i.Input, &i.Output); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentRunFailureCounts = `-- name: AgentRunFailureCounts :one
 SELECT count(*) AS finished, count(*) FILTER (WHERE state <> 'succeeded') AS failed FROM agent_runs
  WHERE account_id=$1::text::uuid AND agent_id=$2::text::uuid
@@ -4722,6 +4769,184 @@ func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg Agent
 		&i.CredentialUpdatedAt,
 	)
 	return i, err
+}
+
+const agentStatsByVersion = `-- name: AgentStatsByVersion :many
+SELECT r.agent_version, count(*)::integer AS runs,
+  (count(*) FILTER (WHERE r.state='succeeded'))::integer AS succeeded,
+  (count(*) FILTER (WHERE r.state IN ('timed_out','out_of_memory')
+     OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY($1::text[])))::integer AS failed,
+  coalesce(sum(s.spent_millicents),0)::bigint AS spent_millicents, coalesce(sum(s.calls),0)::bigint AS model_calls,
+  coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p50_ms,
+  coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM r.finished_at-r.started_at)*1000),0)::bigint AS p95_ms
+ FROM (SELECT id,agent_version,state,exit_code,outcome_code,started_at,finished_at FROM agent_runs
+  WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+  ORDER BY finished_at DESC LIMIT $5::integer) r
+ LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ GROUP BY r.agent_version ORDER BY r.agent_version DESC
+`
+
+type AgentStatsByVersionParams struct {
+	JudgingOutcomes []string
+	AccountID       string
+	AgentID         string
+	Since           pgtype.Timestamptz
+	MaxRuns         int32
+}
+
+type AgentStatsByVersionRow struct {
+	AgentVersion    int32
+	Runs            int32
+	Succeeded       int32
+	Failed          int32
+	SpentMillicents int64
+	ModelCalls      int64
+	P50Ms           int64
+	P95Ms           int64
+}
+
+// How an agent's latest finished runs went, by version (ADR-20261222121500
+// amendment 3). failed counts as AgentVersionRunStats does: only runs that say
+// something about the version. Runs that a person cancelled or that Gregale
+// ended are in runs alone.
+func (q *Queries) AgentStatsByVersion(ctx context.Context, db DBTX, arg AgentStatsByVersionParams) ([]AgentStatsByVersionRow, error) {
+	rows, err := db.Query(ctx, agentStatsByVersion,
+		arg.JudgingOutcomes,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Since,
+		arg.MaxRuns,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentStatsByVersionRow{}
+	for rows.Next() {
+		var i AgentStatsByVersionRow
+		if err := rows.Scan(
+			&i.AgentVersion,
+			&i.Runs,
+			&i.Succeeded,
+			&i.Failed,
+			&i.SpentMillicents,
+			&i.ModelCalls,
+			&i.P50Ms,
+			&i.P95Ms,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentStatsTools = `-- name: AgentStatsTools :many
+WITH picked AS (
+  SELECT id FROM agent_runs
+   WHERE account_id=$2::text::uuid AND agent_id=$3::text::uuid AND finished_at>=$4::timestamptz
+   ORDER BY finished_at DESC LIMIT $5::integer
+), ev AS (
+  SELECT e.run_id,e.type,e.data FROM picked p CROSS JOIN LATERAL (
+    SELECT v.run_id,v.type,v.data FROM agent_run_events v WHERE v.run_id=p.id AND v.type IN ('model_call','tool_finished')
+     ORDER BY v.seq LIMIT $6::integer) e
+), called AS (
+  SELECT ev.run_id,c.value->>'id' AS id,c.value->>'name' AS name FROM ev, jsonb_path_query(ev.data,'$.tool_calls[*]') AS c(value) WHERE ev.type='model_call'
+), failed AS (
+  SELECT DISTINCT ev.run_id,c.value->>'id' AS id FROM ev, jsonb_path_query(ev.data,'$.tool_results[*]') AS c(value)
+   WHERE ev.type='model_call' AND c.value->>'error'='true'
+)
+SELECT t.name::text AS name,t.harness::boolean AS harness,t.calls::integer AS calls,t.failed::integer AS failed FROM (
+  SELECT called.name,true AS harness,count(*) AS calls,count(failed.id) AS failed
+   FROM called LEFT JOIN failed ON failed.run_id=called.run_id AND failed.id=called.id GROUP BY called.name
+  UNION ALL
+  SELECT ev.data->>'tool',false,count(*),count(*) FILTER (WHERE ev.data->>'status'<>'ok')
+   FROM ev WHERE ev.type='tool_finished' GROUP BY 1
+) t WHERE t.name IS NOT NULL ORDER BY t.calls DESC,t.name,t.harness LIMIT $1::integer
+`
+
+type AgentStatsToolsParams struct {
+	MaxRows   int32
+	AccountID string
+	AgentID   string
+	Since     pgtype.Timestamptz
+	MaxRuns   int32
+	MaxEvents int32
+}
+
+type AgentStatsToolsRow struct {
+	Name    string
+	Harness bool
+	Calls   int32
+	Failed  int32
+}
+
+// The tools of an agent's latest finished runs, from their timelines. A
+// harness tool failed when a later model call sent back its result marked as
+// an error; a retried call repeats its results, so they count once.
+func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsToolsParams) ([]AgentStatsToolsRow, error) {
+	rows, err := db.Query(ctx, agentStatsTools,
+		arg.MaxRows,
+		arg.AccountID,
+		arg.AgentID,
+		arg.Since,
+		arg.MaxRuns,
+		arg.MaxEvents,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentStatsToolsRow{}
+	for rows.Next() {
+		var i AgentStatsToolsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Harness,
+			&i.Calls,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTraceExports = `-- name: AgentTraceExports :many
+SELECT run_id::text AS run_id FROM agent_trace_exports
+ WHERE destination_id=$1::text::uuid AND ready_at<=now() ORDER BY ready_at, run_id LIMIT $2::integer
+`
+
+type AgentTraceExportsParams struct {
+	DestinationID string
+	MaxRows       int32
+}
+
+func (q *Queries) AgentTraceExports(ctx context.Context, db DBTX, arg AgentTraceExportsParams) ([]string, error) {
+	rows, err := db.Query(ctx, agentTraceExports, arg.DestinationID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var run_id string
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const agentVersionByDigest = `-- name: AgentVersionByDigest :one
@@ -7078,6 +7303,78 @@ func (q *Queries) ClaimAgentRolloutNotices(ctx context.Context, db DBTX, arg Cla
 	return items, nil
 }
 
+const claimAgentTraceDestinations = `-- name: ClaimAgentTraceDestinations :many
+WITH due AS (
+    SELECT d.id FROM agent_trace_destinations d
+      JOIN accounts a ON a.id=d.account_id AND a.status NOT IN ('suspended','deleted_pending') AND a.abuse_hold_at IS NULL
+     WHERE d.enabled AND d.next_attempt_at<=now() AND (d.lease_until IS NULL OR d.lease_until<now())
+       AND EXISTS (SELECT 1 FROM agent_trace_exports e WHERE e.destination_id=d.id AND e.ready_at<=now())
+     ORDER BY d.next_attempt_at LIMIT $2::integer FOR NO KEY UPDATE OF d SKIP LOCKED
+)
+UPDATE agent_trace_destinations d SET lease_until=now()+$1::double precision*interval '1 second'
+  FROM due, accounts a
+ WHERE d.id=due.id AND a.id=d.account_id
+RETURNING d.id::text AS id, d.account_id::text AS account_id, a.plan, d.endpoint, d.auth, d.auth_header, d.secret_group, d.secret_key, d.headers,
+  d.include_content, d.lease_until, now()::timestamptz AS claimed_at, d.failing_since
+`
+
+type ClaimAgentTraceDestinationsParams struct {
+	LeaseSeconds float64
+	MaxRows      int32
+}
+
+type ClaimAgentTraceDestinationsRow struct {
+	ID             string
+	AccountID      string
+	Plan           string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	LeaseUntil     pgtype.Timestamptz
+	ClaimedAt      pgtype.Timestamptz
+	FailingSince   pgtype.Timestamptz
+}
+
+// Due destinations of accounts in good standing that have a run to send,
+// leased to the caller. NO KEY UPDATE lets a run that ends meanwhile queue.
+func (q *Queries) ClaimAgentTraceDestinations(ctx context.Context, db DBTX, arg ClaimAgentTraceDestinationsParams) ([]ClaimAgentTraceDestinationsRow, error) {
+	rows, err := db.Query(ctx, claimAgentTraceDestinations, arg.LeaseSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentTraceDestinationsRow{}
+	for rows.Next() {
+		var i ClaimAgentTraceDestinationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Plan,
+			&i.Endpoint,
+			&i.Auth,
+			&i.AuthHeader,
+			&i.SecretGroup,
+			&i.SecretKey,
+			&i.Headers,
+			&i.IncludeContent,
+			&i.LeaseUntil,
+			&i.ClaimedAt,
+			&i.FailingSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimBrowserRunBatch = `-- name: ClaimBrowserRunBatch :one
 WITH due AS (
  SELECT id FROM sandbox_browser_run_batches
@@ -8387,6 +8684,17 @@ func (q *Queries) ClearAgentMissionTaskAssignee(ctx context.Context, db DBTX, ar
 	return err
 }
 
+const clearDisabledAgentTraceExports = `-- name: ClearDisabledAgentTraceExports :exec
+DELETE FROM agent_trace_exports e USING agent_trace_destinations d
+ WHERE d.id=e.destination_id AND d.id=$1::text::uuid AND NOT d.enabled
+`
+
+// What waited for a destination its owner turned off is not sent later.
+func (q *Queries) ClearDisabledAgentTraceExports(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearDisabledAgentTraceExports, id)
+	return err
+}
+
 const clearFailureExplanationInputs = `-- name: ClearFailureExplanationInputs :execrows
 WITH done AS (
   UPDATE agent_run_failure_explanations SET inputs_cleared=true WHERE run_id IN (
@@ -9306,6 +9614,17 @@ func (q *Queries) CountAgentRunsToday(ctx context.Context, db DBTX, accountID st
 	return column_1, err
 }
 
+const countAgentTraceDestinations = `-- name: CountAgentTraceDestinations :one
+SELECT count(*)::integer AS n FROM agent_trace_destinations WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CountAgentTraceDestinations(ctx context.Context, db DBTX, accountID string) (int32, error) {
+	row := db.QueryRow(ctx, countAgentTraceDestinations, accountID)
+	var n int32
+	err := row.Scan(&n)
+	return n, err
+}
+
 const countAgentTrialRuns = `-- name: CountAgentTrialRuns :one
 SELECT ((SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=$2::text::uuid AND c.reason='trial')
   + (SELECT count(*) FROM agent_run_charge_queue q JOIN agent_runs r ON r.id=q.run_id
@@ -10044,6 +10363,85 @@ func (q *Queries) CountWaitingSandboxJobPullRequestRuns(ctx context.Context, db 
 	return waiting, err
 }
 
+const createAgentTraceDestination = `-- name: CreateAgentTraceDestination :one
+INSERT INTO agent_trace_destinations (id, account_id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::text, $5::text,
+        $6::text, $7::text, $8::text, $9::text,
+        $10::jsonb, $11::boolean)
+RETURNING id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at
+`
+
+type CreateAgentTraceDestinationParams struct {
+	ID             string
+	AccountID      string
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+}
+
+type CreateAgentTraceDestinationRow struct {
+	ID             string
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) CreateAgentTraceDestination(ctx context.Context, db DBTX, arg CreateAgentTraceDestinationParams) (CreateAgentTraceDestinationRow, error) {
+	row := db.QueryRow(ctx, createAgentTraceDestination,
+		arg.ID,
+		arg.AccountID,
+		arg.Name,
+		arg.Preset,
+		arg.Endpoint,
+		arg.Auth,
+		arg.AuthHeader,
+		arg.SecretGroup,
+		arg.SecretKey,
+		arg.Headers,
+		arg.IncludeContent,
+	)
+	var i CreateAgentTraceDestinationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Preset,
+		&i.Endpoint,
+		&i.Auth,
+		&i.AuthHeader,
+		&i.SecretGroup,
+		&i.SecretKey,
+		&i.Headers,
+		&i.IncludeContent,
+		&i.Enabled,
+		&i.SentTotal,
+		&i.DroppedTotal,
+		&i.LastSuccessAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createHumanInput = `-- name: CreateHumanInput :one
 INSERT INTO agent_human_inputs (account_id, app_id, org_id, app_slug, endpoint_id, thread_id, tool_call_id, issued_at,
  issuer_org, issuer_account, issuer_revision, definition, created_at, expires_at)
@@ -10429,6 +10827,23 @@ func (q *Queries) DecideAgentRunMemory(ctx context.Context, db DBTX, arg DecideA
 	return i, err
 }
 
+const deferAgentTraceExports = `-- name: DeferAgentTraceExports :exec
+UPDATE agent_trace_exports SET ready_at=now()+$1::double precision*interval '1 second'
+ WHERE destination_id=$2::text::uuid AND run_id=ANY($3::text[]::uuid[])
+`
+
+type DeferAgentTraceExportsParams struct {
+	RetrySeconds  float64
+	DestinationID string
+	RunIds        []string
+}
+
+// A run that could not be sent lets the ones behind it go first.
+func (q *Queries) DeferAgentTraceExports(ctx context.Context, db DBTX, arg DeferAgentTraceExportsParams) error {
+	_, err := db.Exec(ctx, deferAgentTraceExports, arg.RetrySeconds, arg.DestinationID, arg.RunIds)
+	return err
+}
+
 const delayBrowserRunSchedule = `-- name: DelayBrowserRunSchedule :exec
 UPDATE sandbox_browser_run_schedules
    SET try_at = now() + make_interval(secs => $1::integer), last_error = $2::text
@@ -10746,6 +11161,37 @@ DELETE FROM agent_run_workspaces WHERE run_id=$1::text::uuid
 
 func (q *Queries) DeleteAgentRunWorkspace(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, deleteAgentRunWorkspace, runID)
+	return err
+}
+
+const deleteAgentTraceDestination = `-- name: DeleteAgentTraceDestination :execrows
+DELETE FROM agent_trace_destinations WHERE account_id=$1::text::uuid AND name=$2::text
+`
+
+type DeleteAgentTraceDestinationParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteAgentTraceDestination(ctx context.Context, db DBTX, arg DeleteAgentTraceDestinationParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentTraceDestination, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAgentTraceExports = `-- name: DeleteAgentTraceExports :exec
+DELETE FROM agent_trace_exports WHERE destination_id=$1::text::uuid AND run_id=ANY($2::text[]::uuid[])
+`
+
+type DeleteAgentTraceExportsParams struct {
+	DestinationID string
+	RunIds        []string
+}
+
+func (q *Queries) DeleteAgentTraceExports(ctx context.Context, db DBTX, arg DeleteAgentTraceExportsParams) error {
+	_, err := db.Exec(ctx, deleteAgentTraceExports, arg.DestinationID, arg.RunIds)
 	return err
 }
 
@@ -12380,6 +12826,23 @@ UPDATE agent_run_checkpoints SET expires_at=now()
 func (q *Queries) ExpireAgentRunCheckpoints(ctx context.Context, db DBTX, runID string) error {
 	_, err := db.Exec(ctx, expireAgentRunCheckpoints, runID)
 	return err
+}
+
+const expireAgentTraceExports = `-- name: ExpireAgentTraceExports :execrows
+WITH gone AS (
+    DELETE FROM agent_trace_exports WHERE created_at < $1::timestamptz RETURNING destination_id
+), per AS (SELECT destination_id, count(*) AS n FROM gone GROUP BY destination_id)
+UPDATE agent_trace_destinations d SET dropped_total=d.dropped_total+per.n FROM per WHERE per.destination_id=d.id
+`
+
+// Runs past their retention are dropped and counted, whether or not their
+// destination is being tried.
+func (q *Queries) ExpireAgentTraceExports(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, expireAgentTraceExports, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const expireExtraAgentRunCheckpoints = `-- name: ExpireExtraAgentRunCheckpoints :exec
@@ -23073,6 +23536,69 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 			&i.WorkspaceSession,
 			&i.WorkspaceExpiresAt,
 			&i.NoResult,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentTraceDestinations = `-- name: ListAgentTraceDestinations :many
+SELECT id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at
+  FROM agent_trace_destinations WHERE account_id=$1::text::uuid ORDER BY name
+`
+
+type ListAgentTraceDestinationsRow struct {
+	ID             string
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentTraceDestinations(ctx context.Context, db DBTX, accountID string) ([]ListAgentTraceDestinationsRow, error) {
+	rows, err := db.Query(ctx, listAgentTraceDestinations, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentTraceDestinationsRow{}
+	for rows.Next() {
+		var i ListAgentTraceDestinationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Preset,
+			&i.Endpoint,
+			&i.Auth,
+			&i.AuthHeader,
+			&i.SecretGroup,
+			&i.SecretKey,
+			&i.Headers,
+			&i.IncludeContent,
+			&i.Enabled,
+			&i.SentTotal,
+			&i.DroppedTotal,
+			&i.LastSuccessAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -38677,6 +39203,46 @@ func (q *Queries) SetSandboxToolVersionProgress(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const settleAgentTraceDestination = `-- name: SettleAgentTraceDestination :execrows
+UPDATE agent_trace_destinations SET lease_until=NULL,
+    next_attempt_at=CASE WHEN updated_at>$1::timestamptz THEN next_attempt_at
+                         ELSE now()+$2::double precision*interval '1 second' END,
+    sent_total=sent_total+$3::bigint, dropped_total=dropped_total+$4::bigint,
+    last_success_at=CASE WHEN $3::bigint>0 THEN now() ELSE last_success_at END,
+    failing_since=CASE WHEN $5::text='' THEN NULL ELSE coalesce(failing_since, now()) END,
+    last_error=CASE WHEN updated_at>$1::timestamptz THEN last_error ELSE $5::text END
+ WHERE id=$6::text::uuid AND lease_until=$7::timestamptz
+`
+
+type SettleAgentTraceDestinationParams struct {
+	ClaimedAt    pgtype.Timestamptz
+	RetrySeconds float64
+	Sent         int64
+	Dropped      int64
+	LastError    string
+	ID           string
+	LeaseUntil   pgtype.Timestamptz
+}
+
+// Only the lease's holder settles; one that outlived it changes nothing, and
+// its runs are sent again. A destination edited meanwhile keeps its earlier
+// next_attempt_at, so the edit is tried at once.
+func (q *Queries) SettleAgentTraceDestination(ctx context.Context, db DBTX, arg SettleAgentTraceDestinationParams) (int64, error) {
+	result, err := db.Exec(ctx, settleAgentTraceDestination,
+		arg.ClaimedAt,
+		arg.RetrySeconds,
+		arg.Sent,
+		arg.Dropped,
+		arg.LastError,
+		arg.ID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const settleCapturedEmailDeliveries = `-- name: SettleCapturedEmailDeliveries :many
 UPDATE agent_deliveries d SET state=CASE WHEN o.disposition='queued' THEN 'delivered' ELSE 'failed' END,
   outcome_code=CASE WHEN o.disposition='queued' THEN NULL ELSE 'mail_'||o.disposition END,
@@ -39994,6 +40560,79 @@ func (q *Queries) UpdateAgentAllowance(ctx context.Context, db DBTX, arg UpdateA
 		&i.CreatedAt,
 		&i.RevokedAt,
 		&i.MonthlyLimitCents,
+	)
+	return i, err
+}
+
+const updateAgentTraceDestination = `-- name: UpdateAgentTraceDestination :one
+UPDATE agent_trace_destinations SET
+    enabled=coalesce($1::boolean, enabled),
+    include_content=coalesce($2::boolean, include_content),
+    secret_group=coalesce($3::text, secret_group),
+    secret_key=coalesce($4::text, secret_key),
+    next_attempt_at=now(), failing_since=NULL, last_error='', updated_at=now()
+ WHERE account_id=$5::text::uuid AND name=$6::text
+RETURNING id::text AS id, name, preset, endpoint, auth, auth_header, secret_group, secret_key, headers, include_content, enabled, sent_total, dropped_total, last_success_at, last_error, created_at, updated_at
+`
+
+type UpdateAgentTraceDestinationParams struct {
+	Enabled        pgtype.Bool
+	IncludeContent pgtype.Bool
+	SecretGroup    pgtype.Text
+	SecretKey      pgtype.Text
+	AccountID      string
+	Name           string
+}
+
+type UpdateAgentTraceDestinationRow struct {
+	ID             string
+	Name           string
+	Preset         string
+	Endpoint       string
+	Auth           string
+	AuthHeader     string
+	SecretGroup    string
+	SecretKey      string
+	Headers        []byte
+	IncludeContent bool
+	Enabled        bool
+	SentTotal      int64
+	DroppedTotal   int64
+	LastSuccessAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+// A changed destination is tried at once and starts with a clean error.
+func (q *Queries) UpdateAgentTraceDestination(ctx context.Context, db DBTX, arg UpdateAgentTraceDestinationParams) (UpdateAgentTraceDestinationRow, error) {
+	row := db.QueryRow(ctx, updateAgentTraceDestination,
+		arg.Enabled,
+		arg.IncludeContent,
+		arg.SecretGroup,
+		arg.SecretKey,
+		arg.AccountID,
+		arg.Name,
+	)
+	var i UpdateAgentTraceDestinationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Preset,
+		&i.Endpoint,
+		&i.Auth,
+		&i.AuthHeader,
+		&i.SecretGroup,
+		&i.SecretKey,
+		&i.Headers,
+		&i.IncludeContent,
+		&i.Enabled,
+		&i.SentTotal,
+		&i.DroppedTotal,
+		&i.LastSuccessAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
