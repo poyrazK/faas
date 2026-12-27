@@ -304,7 +304,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
+| `gregale agents runs get` | `gregale agent run get` |
 | `gregale agents runs rewind` | `gregale agent run rewind` |
+| `gregale agents runs start` | `gregale agent run start` |
 | `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
