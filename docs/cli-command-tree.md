@@ -193,6 +193,8 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts build` | `gregale agent context refresh` |
 | `gregale agent-contexts builds` | `gregale agent context build list` |
 | `gregale agent-contexts needs answer` | `gregale agent context needs respond` |
+| `gregale agent-contexts package git checks off` | `gregale agent package checks disable` |
+| `gregale agent-contexts package git checks` | `gregale agent package checks` |
 | `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
 | `gregale agent-contexts package propose` | `gregale agent package proposals create` |
 | `gregale agent-contexts package` | `gregale agent package` |
