@@ -6491,6 +6491,8 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 	if err != nil {
 		return "", err
 	}
+	// The mount below resolves src again and must find the file opened here.
+	defer storage.HoldSwaps()()
 	sourceFile, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
