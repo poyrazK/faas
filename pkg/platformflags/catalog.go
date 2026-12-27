@@ -733,7 +733,7 @@ var catalog = []Spec{
 		Label:       "Agent missions",
 		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
 		ADR:         "ADR-20261218143724",
-		Consumers:   []string{"apid", "outboundd"},
+		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
@@ -761,7 +761,7 @@ var catalog = []Spec{
 	{
 		Key:         AgentMissionModelStop,
 		Label:       "Missions stop model calls",
-		Description: "Let the AI gateway refuse a mission's model calls once the mission reached its budget (mission_budget_reached) or ended (mission_closed): calls tagged mission=<id>, and calls of hosted runs that work for the mission. A stopped run's task goes back to the queue without using an attempt. The gateway lets calls through when it cannot read the mission. Needs agent_missions too. Off, model calls are counted toward the budget but not stopped.",
+		Description: "Let the AI gateway refuse a mission's model calls once the mission reached its budget (mission_budget_reached) or ended (mission_closed): calls tagged mission=<id>, and calls of hosted runs that work for the mission. A stopped run's task goes back to the queue without using an attempt. The gateway lets calls through when it cannot read the mission. It applies to every mission the account has, whatever agent_missions says for it now. Off, model calls are counted toward the budget but not stopped.",
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"outboundd"},
 		Attributes:  []Attribute{AttributePlan},

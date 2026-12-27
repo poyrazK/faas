@@ -27496,6 +27496,7 @@
     "columns": [
       "account_id",
       "calls",
+      "mission_refusal",
       "refused_at",
       "run_id",
       "spent_millicents",

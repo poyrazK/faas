@@ -221,8 +221,8 @@ recorded spend reaches the budget:
   its threads answer `mission_budget_reached`, with the budget and spend.
 - Paid AI gateway calls that carry the mission's `ai_tag`, and those of Runs
   the mission started, answer `403` with `mission_budget_reached`. A Run
-  stopped this way ends as `budget_exhausted`. This model stop is switched on
-  per account.
+  stopped this way ends as `budget_exhausted`, or `mission_closed` once the
+  mission has ended. This model stop is switched on per account.
 - Other work already running continues, so a mission can overrun by what was
   in flight and what ran since the last record.
 - A handoff or work call that a member thread of your account makes then

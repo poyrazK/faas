@@ -394,8 +394,15 @@ tables. Limits live in `pkg/api/limits.go`. apid is the only writer.
   budget by what is spent in that time and by calls already in flight.
 - **Unreadable state.** The gateway waits at most 250 ms, lets the call
   through and logs a warning. The account's own caps still apply.
-- **A stopped run** ends as `budget_exhausted`, and its message names the
-  mission's budget. Its task goes back to ready without using an attempt.
-  Workers take it again once a person raises the budget.
-- **Flag.** `agent_mission_model_stop`, which needs `agent_missions`. Off, no
-  call is refused for its mission.
+- **Why a run was stopped** is stored with its refusal
+  (`agent_run_ai_spend.mission_refusal`), because the budget may be raised or
+  another cap may be reached before the run ends. A run that then fails ends as
+  `budget_exhausted`, or `mission_closed` when the mission had ended, and its
+  message names the mission.
+- **Its task** goes back to ready without using an attempt, also when the
+  harness exits 0 without a usable result. Workers take it again once a person
+  raises the budget. A run stopped by its own cap, or only by the mission its
+  call's tag names, uses an attempt as before.
+- **Flag.** `agent_mission_model_stop`. Off, no call is refused for its
+  mission. The gateway doesn't also ask for `agent_missions`: that flag may be
+  released by organization, and the gateway only knows the account.

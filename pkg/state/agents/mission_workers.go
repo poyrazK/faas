@@ -308,8 +308,19 @@ type OpenTaskRun struct {
 	MissionID, WorkerID, RunID, AccountID string
 	Task, Claim                           int
 	State, OutcomeCode, OutcomeMessage    string
+	// MissionRefusal is why the gateway refused the run's latest model call,
+	// when a mission refused it.
+	MissionRefusal string
 	// ClaimEnded is whether the task was taken back while the run was going.
 	ClaimEnded bool
+}
+
+// stoppedByMission reports a run that ended after its own mission refused its
+// latest model call. A harness may exit 0 after that. A run that ran out of
+// memory or that Gregale lost ended for its own reason.
+func (r OpenTaskRun) stoppedByMission() bool {
+	return (r.MissionRefusal == api.CodeAgentMissionBudgetReached || r.MissionRefusal == api.CodeAgentMissionClosed) &&
+		(r.State == StateSucceeded || r.OutcomeCode == api.AgentOutcomeBudgetExhausted || r.OutcomeCode == api.AgentOutcomeMissionClosed)
 }
 
 // Finished reports whether the run ended.
@@ -325,7 +336,7 @@ func (s *Store) OpenTaskRuns(ctx context.Context, now time.Time) ([]OpenTaskRun,
 	out := make([]OpenTaskRun, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, OpenTaskRun{MissionID: r.MissionID.String(), WorkerID: r.ParticipantID.String(), RunID: r.RunID.String(), AccountID: r.AccountID.String(),
-			Task: int(r.Number), Claim: int(r.ClaimNumber), State: r.State, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, ClaimEnded: r.Ended})
+			Task: int(r.Number), Claim: int(r.ClaimNumber), State: r.State, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage, MissionRefusal: r.MissionRefusal, ClaimEnded: r.Ended})
 	}
 	return out, nil
 }
@@ -350,7 +361,8 @@ func (s *Store) RenewTaskRun(ctx context.Context, r OpenTaskRun, now time.Time) 
 
 // SettleTaskRun settles the task of a finished run. A result that asks for
 // input blocks the task; a failed run or a result that breaks the task's
-// schema uses an attempt.
+// schema uses an attempt, unless the mission stopped the run's model calls:
+// then the task goes back to ready.
 func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.RawMessage, now time.Time) error {
 	return s.workerTx(ctx, r.MissionID, r.WorkerID, now, func(t *missionTx) error {
 		if err := s.q.CloseAgentMissionTaskRun(ctx, t.tx, eventID(r.RunID)); err != nil {
@@ -361,15 +373,15 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 			return err
 		}
 		lost := func(why string) error {
+			if r.stoppedByMission() {
+				// The mission's money ran out, not the task's tries. No worker
+				// claims it again until a person raises the budget.
+				return t.endClaim(ctx, task, "released", taskChange{state: TaskReady, by: t.acc.self,
+					body: "released. The mission stopped the model calls of run " + r.RunID})
+			}
 			c := t.lostAttempt(task, clipMessage(why))
 			c.by = t.acc.self
 			return t.endClaim(ctx, task, "failed", c)
-		}
-		if r.OutcomeCode == api.AgentOutcomeBudgetExhausted && t.m.BudgetReachedAt.Valid {
-			// The mission's money ran out, not the task's tries. No worker
-			// claims it again until a person raises the budget.
-			return t.endClaim(ctx, task, "released", taskChange{state: TaskReady, by: t.acc.self,
-				body: "released. The mission reached its budget, so run " + r.RunID + " was stopped"})
 		}
 		if r.State != StateSucceeded {
 			return lost("run " + r.RunID + " ended " + strings.TrimSpace(r.State+". "+r.OutcomeMessage))
@@ -379,6 +391,9 @@ func (s *Store) SettleTaskRun(ctx context.Context, r OpenTaskRun, result json.Ra
 		}
 		in := TaskChangeRequest{Number: r.Task, Action: TaskDoComplete, Result: result}
 		if len(result) == 0 {
+			if r.stoppedByMission() {
+				return lost("")
+			}
 			in.Text = "run " + r.RunID + " succeeded without a result.json"
 		}
 		if err := in.check(); err != nil {

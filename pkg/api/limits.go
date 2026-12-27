@@ -15396,6 +15396,8 @@ const (
 	AgentMissionStopCacheSeconds      = 5
 	AgentMissionStopCacheEntries      = 10_000
 	AgentMissionStopReadTimeoutMillis = 250
+	// Recording that a run's call was refused has its own time.
+	AgentMissionStopNoteTimeoutMillis = 2_000
 
 	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
 	// after RAP text escaping, so one post always fits a 4 KiB tool result.

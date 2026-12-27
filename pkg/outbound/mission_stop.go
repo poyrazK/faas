@@ -28,15 +28,17 @@ type MissionStops interface {
 	TaggedMissionStop(ctx context.Context, accountID, missionID string) (code string, err error)
 	// RunMissionStop answers for the mission a hosted run works for, if any.
 	RunMissionStop(ctx context.Context, accountID, runID string) (code string, err error)
-	// NoteRunStopped records that the run's latest model call was refused.
-	NoteRunStopped(ctx context.Context, accountID, runID string) error
+	// NoteRunStopped records what refused the run's latest model call. byTag
+	// is set when only the call's tag named the mission, so the run doesn't
+	// work for it.
+	NoteRunStopped(ctx context.Context, accountID, runID, code string, byTag bool) error
 }
 
-// MissionModelStopEnabled decides the agent_mission_model_stop flag, which
-// needs agent_missions too.
+// MissionModelStopEnabled decides the agent_mission_model_stop flag. It does
+// not ask for agent_missions, which may be released by organization, because
+// the gateway only knows the account. Without missions there is nothing to stop.
 func MissionModelStopEnabled(flags *platformflags.Snapshot, accountID string, plan api.Plan) bool {
-	subject := platformflags.Subject{AccountID: accountID, Plan: string(plan)}
-	return flags.Enabled(platformflags.AgentMissions, subject) && flags.Enabled(platformflags.AgentMissionModelStop, subject)
+	return flags.Enabled(platformflags.AgentMissionModelStop, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 }
 
 // taggedMission is the mission a call's usage tags name, or empty.
@@ -65,12 +67,15 @@ func (h *Handler) admitMissionCall(w http.ResponseWriter, r *http.Request, integ
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.AgentMissionStopReadTimeoutMillis*time.Millisecond)
 	defer cancel()
-	code, err := h.missionStop(ctx, integration.AccountID, mission, run)
+	code, byTag, err := h.missionStop(ctx, integration.AccountID, mission, run)
 	if err != nil && h.Log != nil {
-		h.Log.Warn("outbound: mission state unread; the call goes on", "integration_id", metricID, "err", err)
+		h.Log.Warn("outbound: mission state unread", "integration_id", metricID, "refused", code != "", "err", err)
 	}
 	if code == "" {
 		return true
+	}
+	if run != nil {
+		h.noteRunStopped(r.Context(), integration.AccountID, run.RunID, code, byTag, metricID)
 	}
 	h.Metrics.ObserveRejection(metricID, code)
 	w.Header().Set("X-Gregale-Outbound-Rejection", code)
@@ -83,22 +88,30 @@ func (h *Handler) admitMissionCall(w http.ResponseWriter, r *http.Request, integ
 	return false
 }
 
-// missionStop checks the tagged mission and the run's own. One failed read
-// does not hide the other's answer.
-func (h *Handler) missionStop(ctx context.Context, accountID, mission string, run *AgentRunIdentity) (string, error) {
-	var code string
-	var tagErr, runErr error
+// noteRunStopped keeps why the run was stopped, which decides how its end is
+// explained and whether its task loses an attempt (ADR-20261224190100). The
+// client may already have gone, so it doesn't share the request's time.
+func (h *Handler) noteRunStopped(ctx context.Context, accountID, runID, code string, byTag bool, metricID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.AgentMissionStopNoteTimeoutMillis*time.Millisecond)
+	defer cancel()
+	if err := h.MissionStops.NoteRunStopped(ctx, accountID, runID, code, byTag); err != nil && h.Log != nil {
+		h.Log.Error("outbound: a run's stopped call was not recorded", "integration_id", metricID, "run_id", runID, "err", err)
+	}
+}
+
+// missionStop checks the run's own mission, then the tagged one. One failed
+// read does not hide the other's answer.
+func (h *Handler) missionStop(ctx context.Context, accountID, mission string, run *AgentRunIdentity) (code string, byTag bool, err error) {
+	var runErr, tagErr error
+	if run != nil {
+		if code, runErr = h.MissionStops.RunMissionStop(ctx, accountID, run.RunID); code != "" {
+			return code, false, runErr
+		}
+	}
 	if mission != "" {
 		code, tagErr = h.MissionStops.TaggedMissionStop(ctx, accountID, mission)
 	}
-	if code == "" && run != nil {
-		code, runErr = h.MissionStops.RunMissionStop(ctx, accountID, run.RunID)
-	}
-	if code != "" && run != nil {
-		// It explains the run if it then fails (ADR-20261224190100).
-		runErr = h.MissionStops.NoteRunStopped(ctx, accountID, run.RunID)
-	}
-	return code, errors.Join(tagErr, runErr)
+	return code, code != "", errors.Join(runErr, tagErr)
 }
 
 // PostgresMissionStops reads mission state, at most
@@ -171,10 +184,13 @@ func (p *PostgresMissionStops) cached(ctx context.Context, kind, accountID, id, 
 	return code, nil
 }
 
-func (p *PostgresMissionStops) NoteRunStopped(ctx context.Context, accountID, runID string) error {
+func (p *PostgresMissionStops) NoteRunStopped(ctx context.Context, accountID, runID, code string, byTag bool) error {
+	if byTag {
+		code = api.AgentRunTaggedRefusalPrefix + code
+	}
 	if _, err := p.pool.Exec(ctx, `
-		INSERT INTO agent_run_ai_spend (run_id, account_id, refused_at) VALUES ($1::uuid, $2::uuid, now())
-		ON CONFLICT (run_id) DO UPDATE SET refused_at = now()`, runID, accountID); err != nil {
+		INSERT INTO agent_run_ai_spend (run_id, account_id, refused_at, mission_refusal) VALUES ($1::uuid, $2::uuid, now(), $3)
+		ON CONFLICT (run_id) DO UPDATE SET refused_at = now(), mission_refusal = excluded.mission_refusal`, runID, accountID, code); err != nil {
 		return fmt.Errorf("record the run's stopped call: %w", err)
 	}
 	return nil

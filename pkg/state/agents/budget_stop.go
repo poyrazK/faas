@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
-// explainBudgetStop names the spend cap as the reason a run did not succeed,
+// explainBudgetStop names the spend cap or the mission as the reason a run did not succeed,
 // when the gateway refused its latest model call (ADR-20261224190100). A
 // harness reports that only as a failed request, a missing result or a
 // timeout. The state does not change, and neither does an outcome the
@@ -33,13 +33,8 @@ func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, 
 		return fmt.Errorf("read the run's budget: %w", err)
 	}
 	f.OutcomeCode = api.AgentOutcomeBudgetExhausted
-	missionStopped, err := s.q.AgentRunMissionStopped(ctx, tx, sqlc.AgentRunMissionStoppedParams{RunID: runID, AccountID: stop.AccountID})
-	if err != nil {
-		return fmt.Errorf("read the run's mission: %w", err)
-	}
-	if missionStopped {
-		f.OutcomeMessage = fmt.Sprintf("the mission this run works for reached its budget, so the run's last model call was refused ($%s spent by this run). "+
-			"Raise the mission's budget to go on.", agentharness.FormatUSD(stop.SpentMillicents))
+	if stop.MissionRefusal != "" {
+		f.OutcomeCode, f.OutcomeMessage = missionStopOutcome(stop.MissionRefusal, stop.SpentMillicents)
 		return nil
 	}
 	f.OutcomeMessage = fmt.Sprintf("the run's last model call did not fit its $%s spend cap ($%s spent). ",
@@ -50,4 +45,18 @@ func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, 
 		f.OutcomeMessage += "Run it again with a larger ai_budget_millicents, or raise the agent's budget."
 	}
 	return nil
+}
+
+// missionStopOutcome explains a run whose latest model call a mission refused.
+func missionStopOutcome(refusal string, spentMillicents int64) (code, message string) {
+	refusal, byTag := strings.CutPrefix(refusal, api.AgentRunTaggedRefusalPrefix)
+	mission := "the mission this run works for"
+	if byTag {
+		mission = "the mission named in the call's tag"
+	}
+	spent := "$" + agentharness.FormatUSD(spentMillicents) + " spent by this run"
+	if refusal == api.CodeAgentMissionClosed {
+		return api.AgentOutcomeMissionClosed, fmt.Sprintf("%s has ended, so the run's last model call was refused (%s).", mission, spent)
+	}
+	return api.AgentOutcomeBudgetExhausted, fmt.Sprintf("%s reached its budget, so the run's last model call was refused (%s). Raise the mission's budget to go on.", mission, spent)
 }

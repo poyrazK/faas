@@ -425,7 +425,7 @@ func TestMissionModelCallsStopAtTheBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 { // every refused call notes it
-		if err := stops.NoteRunStopped(t.Context(), callbackAccount, run); err != nil {
+		if err := stops.NoteRunStopped(t.Context(), callbackAccount, run, api.CodeAgentMissionBudgetReached, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -439,6 +439,10 @@ func TestMissionModelCallsStopAtTheBudget(t *testing.T) {
 	if code != api.AgentOutcomeBudgetExhausted || !strings.Contains(message, "the mission this run works for reached its budget") {
 		t.Fatalf("outcome %q %q", code, message)
 	}
+	// Raised before the run is settled: it still costs no attempt.
+	f.do(t, owner, "POST", "./budget", api.RaiseAgentMissionBudgetRequest{BudgetCents: 1000}, 200, nil)
+	want("raised", "")
+	f.sql(t, `UPDATE agent_missions SET budget_reached_at=now() WHERE id=$1`, f.mission) // so nothing new starts yet
 	f.work(t)
 	f.work(t)
 	var d api.AgentMissionTaskDetail
@@ -447,13 +451,50 @@ func TestMissionModelCallsStopAtTheBudget(t *testing.T) {
 		t.Fatalf("task %+v, runs %v", d, ids)
 	}
 
-	// A person raises the budget: the task starts again.
-	f.do(t, owner, "POST", "./budget", api.RaiseAgentMissionBudgetRequest{BudgetCents: 1000}, 200, nil)
-	want("raised", "")
+	// The task starts again.
+	f.sql(t, `UPDATE agent_missions SET budget_reached_at=NULL WHERE id=$1`, f.mission)
 	f.work(t)
 	if ids, _ = f.runs(t); len(ids) != 2 {
 		t.Fatalf("runs after the raise: %v", ids)
 	}
 	f.do(t, owner, "POST", "./cancel", nil, 200, nil)
 	want("cancelled", api.CodeAgentMissionClosed)
+}
+
+// What the gateway recorded decides whether a stopped run costs an attempt,
+// not the mission's state now.
+func TestMissionStopSettlesByWhatWasRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refusal, state, code, result string
+		want                         string
+		attempts                     int
+	}{
+		"exits 0 without a result":     {api.CodeAgentMissionBudgetReached, "succeeded", "", "", "ready", 0},
+		"exits 0 with a result":        {api.CodeAgentMissionBudgetReached, "succeeded", "", `{"ok":true}`, "done", 0},
+		"exits 0 with a bad result":    {api.CodeAgentMissionBudgetReached, "succeeded", "", `{"no":1}`, "ready", 0},
+		"its own cap":                  {"", "failed", api.AgentOutcomeBudgetExhausted, "", "ready", 1},
+		"only the tag's mission":       {"tagged_" + api.CodeAgentMissionBudgetReached, "failed", api.AgentOutcomeBudgetExhausted, "", "ready", 1},
+		"out of memory after the stop": {api.CodeAgentMissionBudgetReached, "out_of_memory", "", "", "ready", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorkerFixture(t)
+			f.create(t, owner, api.AgentMissionTaskInput{Title: "Review", ResultSchema: json.RawMessage(`{"type":"object","required":["ok"]}`)})
+			f.addWorker(t, api.AddAgentMissionParticipantRequest{})
+			f.work(t)
+			ids, _ := f.runs(t)
+			if len(ids) != 1 {
+				t.Fatalf("runs: %v", ids)
+			}
+			f.sql(t, `UPDATE agent_missions SET budget_reached_at=now() WHERE id=$1`, f.mission)
+			f.sql(t, `INSERT INTO agent_run_ai_spend(run_id, account_id, refused_at, mission_refusal) VALUES ($1,$2,now(),nullif($3,''))`, ids[0], callbackAccount, tc.refusal)
+			f.finish(t, ids[0], tc.state, tc.result)
+			f.sql(t, `UPDATE agent_runs SET outcome_code=nullif($2,'') WHERE id=$1`, ids[0], tc.code)
+			f.work(t)
+			var d api.AgentMissionTaskDetail
+			f.do(t, owner, "GET", "./tasks/1", nil, 200, &d)
+			if d.State != tc.want || d.Attempts != tc.attempts {
+				t.Fatalf("task is %s after %d attempts, want %s after %d", d.State, d.Attempts, tc.want, tc.attempts)
+			}
+		})
+	}
 }

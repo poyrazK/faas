@@ -38,9 +38,12 @@ func (s *missionStopsStub) RunMissionStop(_ context.Context, account, _ string) 
 	return s.runCode, s.err
 }
 
-func (s *missionStopsStub) NoteRunStopped(_ context.Context, _, run string) error {
-	s.noted = append(s.noted, run)
-	return nil
+func (s *missionStopsStub) NoteRunStopped(ctx context.Context, _, run, code string, byTag bool) error {
+	if byTag {
+		code = "tagged " + code
+	}
+	s.noted = append(s.noted, run+" "+code)
+	return ctx.Err()
 }
 
 func stopMissions(h *Handler, s *missionStopsStub, on bool) {
@@ -99,12 +102,35 @@ func TestRunCallsStopWithTheirMission(t *testing.T) {
 	if resp.Code != http.StatusForbidden || resp.Header().Get("X-Gregale-Outbound-Rejection") != api.CodeAgentMissionBudgetReached {
 		t.Fatalf("call = %d %s", resp.Code, resp.Body)
 	}
-	if len(ledger.reserves) != 0 || !slices.Equal(stub.noted, []string{"run-1"}) {
+	if len(ledger.reserves) != 0 || !slices.Equal(stub.noted, []string{"run-1 " + api.CodeAgentMissionBudgetReached}) {
 		t.Fatalf("reserves %v, noted %v", ledger.reserves, stub.noted)
 	}
 	stub.runCode = ""
 	if resp = agentRunCall(handler, ""); resp.Code != http.StatusOK || len(stub.noted) != 1 {
 		t.Fatalf("after a raise = %d %s, noted %v", resp.Code, resp.Body, stub.noted)
+	}
+}
+
+// A run stopped only by the mission its call names doesn't work for it, and a
+// client that already left doesn't lose the record.
+func TestRunStopKeepsWhoseMissionItWas(t *testing.T) {
+	run := &AgentRunIdentity{RunID: "run-1"}
+	for name, tc := range map[string]struct {
+		stub missionStopsStub
+		want string
+	}{
+		"its own":      {missionStopsStub{runCode: api.CodeAgentMissionClosed, code: api.CodeAgentMissionBudgetReached}, "run-1 mission_closed"},
+		"only the tag": {missionStopsStub{code: api.CodeAgentMissionBudgetReached}, "run-1 tagged mission_budget_reached"},
+	} {
+		h := &Handler{}
+		stopMissions(h, &tc.stub, true)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+		if h.admitMissionCall(httptest.NewRecorder(), r, Integration{}, run, []string{"mission=" + stoppedMission}, "llm") ||
+			!slices.Equal(tc.stub.noted, []string{tc.want}) {
+			t.Errorf("%s: noted %v, want %s", name, tc.stub.noted, tc.want)
+		}
 	}
 }
 
@@ -122,17 +148,16 @@ func TestFreeCallsOutliveTheirMission(t *testing.T) {
 	}
 }
 
-func TestMissionModelStopNeedsBothFlags(t *testing.T) {
-	account := uuid.NewString()
-	for name, tc := range map[string]struct{ missions, stop, want bool }{
-		"both": {true, true, true}, "stop alone": {false, true, false}, "missions alone": {true, false, false},
-	} {
+// agent_missions may be released by organization, which the gateway doesn't
+// know, so the stop doesn't wait for it.
+func TestMissionModelStopNeedsOnlyItsFlag(t *testing.T) {
+	for _, on := range []bool{true, false} {
 		flags := platformflags.NewSet(map[string]platformflags.Definition{
-			platformflags.AgentMissions:         {Enabled: tc.missions, Default: tc.missions},
-			platformflags.AgentMissionModelStop: {Enabled: tc.stop, Default: tc.stop},
+			platformflags.AgentMissions:         {Enabled: true, Default: false},
+			platformflags.AgentMissionModelStop: {Enabled: on, Default: on},
 		}).Snapshot()
-		if got := MissionModelStopEnabled(flags, account, api.PlanPro); got != tc.want {
-			t.Errorf("%s: %t", name, got)
+		if got := MissionModelStopEnabled(flags, uuid.NewString(), api.PlanPro); got != on {
+			t.Errorf("flag %t: %t", on, got)
 		}
 	}
 }
