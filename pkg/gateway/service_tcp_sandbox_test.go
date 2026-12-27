@@ -90,7 +90,7 @@ func TestServiceTCPProxySandboxesCountTowardTheCallersAccount(t *testing.T) {
 		Forward: func(context.Context, net.Conn, Target) error {
 			if inner == "" {
 				inner = "open"
-				_, inner = h.serve(t, "caller", "198.19.128.1:80")
+				_, inner = h.serve(t, "caller", "198.19.128.1:80") //nolint:contextcheck // the harness dials with the test's own context.
 			}
 			return nil
 		},
