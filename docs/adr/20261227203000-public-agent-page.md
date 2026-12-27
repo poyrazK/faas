@@ -37,7 +37,7 @@ Everything else below is this ADR's proposal.
 | `slug` | The page's public name, unique on the platform: `/v1/customer-agents?seller={slug}`. On the seller's own page domain it is not needed. |
 | `signup_plan_id` | The tenant plan a new customer starts on. |
 | `signups_per_day` | At most this many new customers per UTC day. |
-| `auth_app` | Optional Auth app for the second way to sign in (slice 3). |
+| `auth_app` | Optional: a Gregale Auth app people may sign in with too (§5). |
 
 Leaving `public` out keeps the page private, as today. The sign-up plan decides
 what strangers see: the page lists the plan's agents whose offer is active and
@@ -68,8 +68,8 @@ An address identifies a customer only if that customer signed up here. A tenant
 the seller created itself is never joined to an address: the seller, not the
 mailbox, decides who may act for it. The seller keeps using its own links.
 
-`agent_customer_logins` maps (account, kind, SHA-256 of the subject) to a
-tenant. For email, the subject is the address in lower case. The address itself
+`agent_customer_logins` maps (account, SHA-256 of the subject) to a tenant. The
+subject is the address in lower case, without a `+tag`. The address itself
 is only the new tenant's name, where the seller sees it, and in the link's row,
 which is deleted after a day. The new tenant's `external_ref` is
 `agent-signup:` and the start of that hash, so an address can only ever get one.
@@ -143,14 +143,21 @@ without limit.
   ask for a sign-in link, or turning it off would lock them out.
 - A suspended customer gets no link.
 
-### 5. Signing in with the seller's Auth app (slice 3)
+### 5. Signing in with the seller's Auth app
 
-The page sends the browser to the Auth app's sign-in page and takes the result
-back with a one-time code. apid asks the Auth app who the user is; no claim
-from the browser chooses an account. The login's kind is `auth` and its subject
-is the Auth user's ID. If the Auth app reports the address as verified and that
-address already signed up by email with this seller, both sign in to the same
-customer. An unverified address never joins anything.
+`auth_app` names one of the seller's Gregale Auth apps. The page then links to
+that app's hosted sign-in page, which sends the browser back with an access
+token in the fragment. `POST /v1/customer-agents/signup/auth` asks the Auth app
+whose token it is. No claim from the browser is trusted.
+
+The Auth app is a second way to prove an address, not a second identity. If it
+says the address is verified, the browser gets the same one-time link an email
+would have carried, and the page goes on as in §2, including the button that
+names the address. So both ways lead to the same customer, and a link that
+carries someone else's token cannot sign a person in unseen. A user without a
+verified address cannot sign in this way.
+
+The seller adds the page's `public_url` to the Auth app's `--redirect-urls`.
 
 ### 6. Who writes what
 

@@ -3192,6 +3192,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/customer-agents/public", s.agentOffers.PublicListing)
 	mux.HandleFunc("GET /v1/customer-agents/public/logo", s.agentOffers.PublicLogo)
 	mux.HandleFunc("POST /v1/customer-agents/signup", s.agentOffers.Signup)
+	mux.HandleFunc("POST /v1/customer-agents/signup/auth", s.agentOffers.SignupAuth)
 	mux.HandleFunc("POST /v1/customer-agents/signup/link", s.agentOffers.SignupLink)
 	mux.HandleFunc("DELETE /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteSellerLogo))))
 	// Amendment 9: files, conversations and a webhook of the customer's own.

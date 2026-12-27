@@ -13,18 +13,21 @@ CREATE TABLE IF NOT EXISTS agent_public_pages (
     slug             text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'),
     signup_plan_id   uuid REFERENCES platform_tenant_plans(id) ON DELETE SET NULL,
     signups_per_day  integer NOT NULL CHECK (signups_per_day BETWEEN 1 AND 1000),
+    auth_app         text CHECK (octet_length(auth_app) BETWEEN 1 AND 63),
     updated_at       timestamptz NOT NULL DEFAULT now()
 );
 
--- A link emailed to someone who wants to sign up or in. The row outlives its
--- use for a day, because the limits on emails count rows. new_customer: the
--- address had no login when the link was made.
+-- A link that signs an address up or in. It is emailed to the address, or given
+-- to a browser whose address the seller's Auth app vouched for (emailed is
+-- false). The row outlives its use for a day, because the limits on emails count
+-- rows. new_customer: the address had no login when the link was made.
 CREATE TABLE IF NOT EXISTS agent_signup_links (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     email           text NOT NULL CHECK (octet_length(email) BETWEEN 3 AND 254),
     subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
     new_customer    boolean NOT NULL,
+    emailed         boolean NOT NULL,
     link_sha256     text NOT NULL UNIQUE CHECK (link_sha256 ~ '^[0-9a-f]{64}$'),
     expires_at      timestamptz NOT NULL,
     used_at         timestamptz,
@@ -33,14 +36,13 @@ CREATE TABLE IF NOT EXISTS agent_signup_links (
 CREATE INDEX IF NOT EXISTS agent_signup_links_account_idx ON agent_signup_links (account_id, created_at);
 CREATE INDEX IF NOT EXISTS agent_signup_links_created_idx ON agent_signup_links (created_at);
 
--- Who may sign in as a tenant. Only a hash of the address or user ID is kept.
+-- The address that may sign in as a tenant. Only its hash is kept.
 CREATE TABLE IF NOT EXISTS agent_customer_logins (
     account_id      uuid NOT NULL,
-    kind            text NOT NULL CHECK (kind IN ('email', 'auth')),
     subject_sha256  text NOT NULL CHECK (subject_sha256 ~ '^[0-9a-f]{64}$'),
     tenant_id       uuid NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (account_id, kind, subject_sha256),
+    PRIMARY KEY (account_id, subject_sha256),
     CONSTRAINT agent_customer_logins_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES platform_tenants(account_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS agent_customer_logins_tenant_idx ON agent_customer_logins (account_id, tenant_id);

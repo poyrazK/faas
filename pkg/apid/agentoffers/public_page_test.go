@@ -37,6 +37,8 @@ type publicExtras struct {
 	useErr    error
 	stands    string
 	cards     fakeCards
+
+	authOrigin string
 }
 
 func (s fakeStore) PublicPage(context.Context, string) (agentstore.PublicPage, error) {
@@ -96,6 +98,13 @@ func (f *fake) CheckSignupPlan(context.Context, state.Account, string) *api.Prob
 func (f *fake) SignupTenant(_ context.Context, _ state.Account, _, name, _ string) (string, error) {
 	f.created = name
 	return "new-tenant", f.createErr
+}
+
+func (f *fake) AuthOrigin(_ context.Context, _ state.Account, slug string) (string, error) {
+	if f.authOrigin == "" || slug != "shop-auth" {
+		return "", state.ErrNotFound
+	}
+	return f.authOrigin, nil
 }
 
 func (f *fake) Cards() agentoffers.Cards { return &f.cards }
@@ -330,8 +339,12 @@ func TestSignupLinkSignsIn(t *testing.T) {
 type serve = func(*agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account)
 
 func TestCustomerSavesACard(t *testing.T) {
-	get := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) { return s.GetSelfPayment }
-	begin := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) { return s.StartSelfCard }
+	get := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) {
+		return s.GetSelfPayment
+	}
+	begin := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) {
+		return s.StartSelfCard
+	}
 	complete := func(s *agentoffers.Service) func(http.ResponseWriter, *http.Request, state.Account) {
 		return s.CompleteSelfCard
 	}
@@ -381,6 +394,59 @@ func TestCustomerSavesACard(t *testing.T) {
 			if rec := asCustomer(f, h, "/", body); rec.Code != tc.want || strings.Contains(rec.Body.String(), "sk_secret") || f.stands != before {
 				t.Errorf("%s, %s = %d %s, standing %s", name, which, rec.Code, rec.Body, f.stands)
 			}
+		}
+	}
+}
+
+func TestSignupWithTheSellersAuthApp(t *testing.T) {
+	const token = "eyJh.bGciOi.JIUzI1"
+	user := `{"id":"u1","email":"Ada@Example.com","email_confirmed_at":"2026-12-01T00:00:00Z"}`
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auth/v1/user" || r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(user))
+	}))
+	defer auth.Close()
+	setup := func() *fake {
+		f := publicFake()
+		f.public.AuthApp, f.authOrigin = "shop-auth", auth.URL
+		return f
+	}
+	ask := func(f *fake, token string) *httptest.ResponseRecorder {
+		return stranger(publicService(f).SignupAuth, http.MethodPost, "/", `{"seller":"acme","access_token":"`+token+`"}`)
+	}
+	f := setup()
+	rec := ask(f, token)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), f.signup.Secret) || !f.signup.Vouched || f.signup.Subject != "ada@example.com" || len(f.mail) != 0 {
+		t.Fatalf("ticket = %d %s, link %+v", rec.Code, rec.Body, f.signup)
+	}
+	if rec := stranger(publicService(f).PublicListing, http.MethodGet, "/?seller=acme", ""); !strings.Contains(rec.Body.String(),
+		`"auth_url":"`+auth.URL+`/ui/sign-in?redirect_to=https%3A%2F%2Fapi.example%2Fv1%2Fcustomer-agents%3Fseller%3Dacme"`) {
+		t.Fatalf("listing = %s", rec.Body)
+	}
+
+	for name, body := range map[string]string{"an address nobody verified": `{"id":"u1","email":"ada@example.com"}`, "no address": `{"id":"u1","email":"","email_confirmed_at":"2026-12-01T00:00:00Z"}`, "no user": `[]`} {
+		user = body
+		f := setup()
+		if rec := ask(f, token); rec.Code != http.StatusConflict || f.signup.Secret != "" {
+			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	for name, tc := range map[string]struct {
+		token string
+		set   func(*fake)
+	}{
+		"another token":      {"eyJh.other.x", func(*fake) {}},
+		"a header injection": {`x\r\nHost: y`, func(*fake) {}},
+		"no Auth app":        {token, func(f *fake) { f.public.AuthApp = "" }},
+		"a deleted Auth app": {token, func(f *fake) { f.authOrigin = "" }},
+	} {
+		f := setup()
+		tc.set(f)
+		if rec := ask(f, tc.token); rec.Code < 400 || rec.Code >= 500 || f.signup.Secret != "" {
+			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
 		}
 	}
 }

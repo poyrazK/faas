@@ -44,8 +44,6 @@ const (
 	StandingHeld = "held"
 )
 
-const loginEmail = "email"
-
 // PublicPage is how strangers reach a seller's agents.
 type PublicPage struct {
 	AccountID, Slug string
@@ -53,7 +51,9 @@ type PublicPage struct {
 	// page lists. Empty: the page takes no new customers and lists nothing.
 	SignupPlanID  string
 	SignupsPerDay int
-	UpdatedAt     time.Time
+	// AuthApp is the Gregale Auth app that may also say who somebody is.
+	AuthApp   string
+	UpdatedAt time.Time
 }
 
 // PublicPage reads an account's page; ErrPublicPageNotFound when it never had one.
@@ -75,13 +75,13 @@ func (s *Store) publicPage(ctx context.Context, db sqlc.DBTX, by sqlc.GetAgentPu
 		return PublicPage{}, fmt.Errorf("read the public page: %w", err)
 	}
 	return PublicPage{AccountID: row.AccountID, Slug: row.Slug, SignupPlanID: row.SignupPlanID, SignupsPerDay: int(row.SignupsPerDay),
-		UpdatedAt: row.UpdatedAt.Time}, nil
+		AuthApp: row.AuthApp, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 // PutPublicPage opens the account's page to strangers.
 func (s *Store) PutPublicPage(ctx context.Context, page PublicPage) error {
 	n, err := s.q.PutAgentPublicPage(ctx, s.pool, sqlc.PutAgentPublicPageParams{Slug: page.Slug, SignupsPerDay: int32(page.SignupsPerDay),
-		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID})
+		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID, AuthApp: optText(page.AuthApp)})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "agent_public_pages_slug_key" {
 		return ErrPublicPageSlugTaken
@@ -103,11 +103,14 @@ func (s *Store) ClosePublicPage(ctx context.Context, accountID string) error {
 	return nil
 }
 
-// SignupLink is an emailed link to mint. Subject is what identifies the
-// address: the caller has dropped its case and its tag.
+// SignupLink is a link to mint. Subject is what identifies the address: the
+// caller has dropped its case and its tag.
 type SignupLink struct {
 	Secret, Email, Subject string
 	TTL                    time.Duration
+	// Vouched: the seller's Auth app verified the address, so the link goes to
+	// the browser that asked, and no email limit applies.
+	Vouched bool
 }
 
 // CreateSignupLink stores a link for an address that wants to sign up or in.
@@ -127,15 +130,13 @@ func (s *Store) CreateSignupLink(ctx context.Context, accountID string, link Sig
 				return err
 			}
 		}
-		sent, err := s.q.CountAgentSignupLinks(ctx, tx, sqlc.CountAgentSignupLinksParams{SubjectSha256: subject, AccountID: accountID})
-		if err != nil {
-			return fmt.Errorf("count sign-up links: %w", err)
-		}
-		if sent.Address >= api.AgentSignupMailsPerAddressPerDay || (tenantID == "" && sent.NewCustomers >= api.AgentSignupMailsPerSellerPerDay) {
-			return ErrSignupMailLimit
+		if !link.Vouched {
+			if err := s.checkSignupMails(ctx, tx, accountID, subject, tenantID == ""); err != nil {
+				return err
+			}
 		}
 		at, err := s.q.InsertAgentSignupLink(ctx, tx, sqlc.InsertAgentSignupLinkParams{AccountID: accountID, Email: link.Email, SubjectSha256: subject,
-			NewCustomer: tenantID == "", LinkSha256: pageSecretHash(link.Secret), TtlSec: int32(link.TTL / time.Second)})
+			NewCustomer: tenantID == "", Emailed: !link.Vouched, LinkSha256: pageSecretHash(link.Secret), TtlSec: int32(link.TTL / time.Second)})
 		if err != nil {
 			return fmt.Errorf("insert sign-up link: %w", err)
 		}
@@ -143,6 +144,17 @@ func (s *Store) CreateSignupLink(ctx context.Context, accountID string, link Sig
 		return nil
 	})
 	return expiresAt, err
+}
+
+func (s *Store) checkSignupMails(ctx context.Context, tx pgx.Tx, accountID, subject string, newCustomer bool) error {
+	sent, err := s.q.CountAgentSignupLinks(ctx, tx, sqlc.CountAgentSignupLinksParams{SubjectSha256: subject, AccountID: accountID})
+	if err != nil {
+		return fmt.Errorf("count sign-up links: %w", err)
+	}
+	if sent.Address >= api.AgentSignupMailsPerAddressPerDay || (newCustomer && sent.NewCustomers >= api.AgentSignupMailsPerSellerPerDay) {
+		return ErrSignupMailLimit
+	}
+	return nil
 }
 
 // PendingSignup is what an unused link leads to.
@@ -230,7 +242,7 @@ func (s *Store) addSignup(ctx context.Context, tx pgx.Tx, accountID, tenantID, s
 	if err := s.checkTenant(ctx, tx, accountID, tenantID); err != nil {
 		return err
 	}
-	if err := s.q.InsertAgentCustomerLogin(ctx, tx, sqlc.InsertAgentCustomerLoginParams{AccountID: accountID, Kind: loginEmail, SubjectSha256: subject, TenantID: tenantID}); err != nil {
+	if err := s.q.InsertAgentCustomerLogin(ctx, tx, sqlc.InsertAgentCustomerLoginParams{AccountID: accountID, SubjectSha256: subject, TenantID: tenantID}); err != nil {
 		return fmt.Errorf("insert customer login: %w", err)
 	}
 	if err := s.q.StartAgentCustomerTrial(ctx, tx, sqlc.StartAgentCustomerTrialParams{TenantID: tenantID, AccountID: accountID}); err != nil {
@@ -253,7 +265,7 @@ func (s *Store) signupLink(ctx context.Context, db sqlc.DBTX, link string) (sqlc
 // signupTenant is the address's customer, empty when it has none.
 // ErrTenantInactive: the seller suspended it.
 func (s *Store) signupTenant(ctx context.Context, db sqlc.DBTX, accountID, subject string) (string, error) {
-	row, err := s.q.GetAgentCustomerLogin(ctx, db, sqlc.GetAgentCustomerLoginParams{AccountID: accountID, Kind: loginEmail, SubjectSha256: subject})
+	row, err := s.q.GetAgentCustomerLogin(ctx, db, sqlc.GetAgentCustomerLoginParams{AccountID: accountID, SubjectSha256: subject})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

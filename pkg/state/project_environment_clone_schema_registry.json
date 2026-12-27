@@ -26565,6 +26565,7 @@
     "table": "agent_public_pages",
     "columns": [
       "account_id",
+      "auth_app",
       "signup_plan_id",
       "signups_per_day",
       "slug",
@@ -26578,6 +26579,7 @@
       "account_id",
       "created_at",
       "email",
+      "emailed",
       "expires_at",
       "id",
       "link_sha256",
@@ -26592,7 +26594,6 @@
     "columns": [
       "account_id",
       "created_at",
-      "kind",
       "subject_sha256",
       "tenant_id"
     ],

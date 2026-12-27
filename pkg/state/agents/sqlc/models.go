@@ -268,7 +268,6 @@ type AgentCustomerLimitEvent struct {
 
 type AgentCustomerLogin struct {
 	AccountID     pgtype.UUID
-	Kind          string
 	SubjectSha256 string
 	TenantID      pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
@@ -982,6 +981,7 @@ type AgentPublicPage struct {
 	Slug          string
 	SignupPlanID  pgtype.UUID
 	SignupsPerDay int32
+	AuthApp       pgtype.Text
 	UpdatedAt     pgtype.Timestamptz
 }
 
@@ -1391,6 +1391,7 @@ type AgentSignupLink struct {
 	Email         string
 	SubjectSha256 string
 	NewCustomer   bool
+	Emailed       bool
 	LinkSha256    string
 	ExpiresAt     pgtype.Timestamptz
 	UsedAt        pgtype.Timestamptz

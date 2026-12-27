@@ -7723,6 +7723,7 @@ var cliCommands = []cliCommand{
 						{Name: "logo", Short: "PNG or JPEG file of at most 256 KB", Value: "FILE"},
 						{Name: "public-name", Short: "name of the public page where strangers sign up", Value: "NAME"},
 						{Name: "signup-plan", Short: "tenant plan new customers start on; the page lists its agents", Value: "PLAN"},
+						{Name: "auth-app", Short: "Gregale Auth app people may sign in with too; its --redirect-urls must allow the public page", Value: "NAME"},
 						{Name: "signups-per-day", Short: "new customers the page takes in one UTC day (default 50)", Value: "N"},
 						{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent offer page set --seller-name Acme --accent-color '#1a73e8' --logo logo.png", "gregale agent offer page set --domain agents.example.com",

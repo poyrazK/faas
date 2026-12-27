@@ -1160,6 +1160,9 @@
     $("sign-out").hidden = true;
     $("signup-text").textContent = page.signups_open ? "We email you a link. There is no password and no card to start."
       : "New customers cannot sign up now. If you already are one, sign in with your email.";
+    const account = page.auth_url ? outside(page.auth_url, page.seller_name ? "Sign in with your " + page.seller_name + " account" : "Sign in with your account") : null;
+    $("signup-auth").replaceChildren(...(account ? ["Or: ", account] : []));
+    $("signup-auth").hidden = !account;
     $("public-list").hidden = !page.signups_open;
     $("public-agents").replaceChildren(...(page.agents.length ? page.agents.map(publicCard)
       : [el("p", { className: "card muted", textContent: "There are no agents here yet." })]));
@@ -1211,6 +1214,16 @@
     if (to.protocol === "https:") location.assign(to.href);
   }
 
+  // signupAuth trades what the seller's sign-in page sent back for a link.
+  async function signupAuth(token) {
+    gate("Signing you in", "One moment.");
+    const body = { access_token: token };
+    if (seller) body.seller = seller;
+    const res = await call("POST", "/signup/auth", body);
+    if (res.ok) await signupLink(res.data.link);
+    else gate("You are not signed in", res.error, "Try again", () => publicPage());
+  }
+
   // signupLink names who the link signs in before anything is used up.
   async function signupLink(secret) {
     gate("Opening your link", "One moment.");
@@ -1246,9 +1259,15 @@
     const confirm = found.get("confirm");
     const stop = found.get("stop");
     const signup = found.get("signup");
-    if (!link && !confirm && !stop && !signup) return false;
-    history.replaceState(null, "", location.pathname);
+    const token = found.get("access_token");
+    if (!link && !confirm && !stop && !signup && !token) return false;
+    history.replaceState(null, "", location.pathname + (token ? location.search : ""));
     fail("");
+    if (token) {
+      session = null;
+      signupAuth(token);
+      return true;
+    }
     if (signup) {
       session = null;
       signupLink(signup);

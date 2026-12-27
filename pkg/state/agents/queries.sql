@@ -10714,17 +10714,17 @@ UPDATE agent_offers SET managed_version=sqlc.narg(managed_version)::integer, upd
 SELECT pg_advisory_xact_lock(hashtextextended('agent-signups:' || sqlc.arg(account_id)::text, 0));
 
 -- name: GetAgentPublicPage :one
-SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, updated_at
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
  FROM agent_public_pages
  WHERE (sqlc.narg(account_id)::text IS NOT NULL AND account_id=sqlc.narg(account_id)::text::uuid)
  OR (sqlc.narg(slug)::text IS NOT NULL AND slug=sqlc.narg(slug)::text);
 
 -- name: PutAgentPublicPage :execrows
-INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day)
- SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer FROM platform_tenant_plans p
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
+ SELECT p.account_id,sqlc.arg(slug)::text,p.id,sqlc.arg(signups_per_day)::integer,sqlc.narg(auth_app)::text FROM platform_tenant_plans p
  WHERE p.id=sqlc.arg(signup_plan_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
  ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
-  signups_per_day=EXCLUDED.signups_per_day,updated_at=now();
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now();
 
 -- name: CloseAgentPublicPage :exec
 -- The slug stays: customers who signed up still sign in there.
@@ -10734,7 +10734,7 @@ UPDATE agent_public_pages SET signup_plan_id=NULL,updated_at=now()
 -- name: GetAgentCustomerLogin :one
 SELECT l.tenant_id::text AS tenant_id,(t.status='active')::boolean AS active
  FROM agent_customer_logins l JOIN platform_tenants t ON t.id=l.tenant_id AND t.account_id=l.account_id
- WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.kind=sqlc.arg(kind)::text AND l.subject_sha256=sqlc.arg(subject_sha256)::text;
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid AND l.subject_sha256=sqlc.arg(subject_sha256)::text;
 
 -- name: CountAgentSignupsToday :one
 SELECT count(DISTINCT tenant_id)::integer FROM agent_customer_logins
@@ -10743,11 +10743,11 @@ SELECT count(DISTINCT tenant_id)::integer FROM agent_customer_logins
 -- name: CountAgentSignupLinks :one
 SELECT count(*) FILTER (WHERE subject_sha256=sqlc.arg(subject_sha256)::text)::integer AS address,
   count(*) FILTER (WHERE new_customer)::integer AS new_customers
- FROM agent_signup_links WHERE account_id=sqlc.arg(account_id)::text::uuid AND created_at>now()-interval '1 day';
+ FROM agent_signup_links WHERE account_id=sqlc.arg(account_id)::text::uuid AND emailed AND created_at>now()-interval '1 day';
 
 -- name: InsertAgentSignupLink :one
-INSERT INTO agent_signup_links (account_id,email,subject_sha256,new_customer,link_sha256,expires_at)
- VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(email)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(new_customer)::boolean,
+INSERT INTO agent_signup_links (account_id,email,subject_sha256,new_customer,emailed,link_sha256,expires_at)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(email)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(new_customer)::boolean,sqlc.arg(emailed)::boolean,
   sqlc.arg(link_sha256)::text,now()+make_interval(secs=>sqlc.arg(ttl_sec)::integer))
  RETURNING expires_at;
 
@@ -10763,8 +10763,8 @@ SELECT account_id::text AS account_id,email,subject_sha256 FROM agent_signup_lin
 UPDATE agent_signup_links SET used_at=now() WHERE link_sha256=sqlc.arg(link_sha256)::text AND used_at IS NULL AND expires_at>now();
 
 -- name: InsertAgentCustomerLogin :exec
-INSERT INTO agent_customer_logins (account_id,kind,subject_sha256,tenant_id)
- VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(subject_sha256)::text,sqlc.arg(tenant_id)::text::uuid);
+INSERT INTO agent_customer_logins (account_id,subject_sha256,tenant_id)
+ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(subject_sha256)::text,sqlc.arg(tenant_id)::text::uuid);
 
 -- name: StartAgentCustomerTrial :exec
 INSERT INTO agent_customer_standing (tenant_id,account_id) VALUES (sqlc.arg(tenant_id)::text::uuid,sqlc.arg(account_id)::text::uuid)

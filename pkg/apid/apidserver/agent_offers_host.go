@@ -113,6 +113,11 @@ func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, e
 	return tenant.ID, nil
 }
 
+func (h agentOffersHost) AuthOrigin(ctx context.Context, acct state.Account, slug string) (string, error) {
+	_, origin, err := h.s.productAuthOrigin(ctx, acct, slug)
+	return origin, err
+}
+
 func (h agentOffersHost) Cards() agentoffers.Cards { return agentCards(h) }
 
 // agentCards keeps customers' cards in the seller's own Stripe

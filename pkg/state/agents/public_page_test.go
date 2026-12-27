@@ -206,13 +206,17 @@ func TestSignupLimits(t *testing.T) {
 	// Strangers can use up the seller's emails, but not its customers'.
 	if _, err := pool.Exec(ctx, `UPDATE agent_customer_logins SET created_at = now() - interval '1 day';
 		DELETE FROM agent_signup_links;
-		INSERT INTO agent_signup_links (account_id, email, subject_sha256, new_customer, link_sha256, expires_at)
-		SELECT '`+account+`', 'x@example.com', encode(sha256(('s'||n)::bytea), 'hex'), true, encode(sha256(('l'||n)::bytea), 'hex'), now()
+		INSERT INTO agent_signup_links (account_id, email, subject_sha256, new_customer, emailed, link_sha256, expires_at)
+		SELECT '`+account+`', 'x@example.com', encode(sha256(('s'||n)::bytea), 'hex'), true, true, encode(sha256(('l'||n)::bytea), 'hex'), now()
 		FROM generate_series(1, `+fmt.Sprint(api.AgentSignupMailsPerSellerPerDay)+`) n`); err != nil {
 		t.Fatal(err)
 	}
 	if err := mail(s, "carol", "carol@example.com"); !errors.Is(err, agents.ErrSignupMailLimit) {
 		t.Fatalf("the seller's emails: %v", err)
+	}
+	// An address the seller's Auth app vouches for needs no email.
+	if _, err := s.CreateSignupLink(ctx, account, agents.SignupLink{Secret: "vouched", Email: "carol@example.com", Subject: "carol@example.com", TTL: time.Minute, Vouched: true}); err != nil {
+		t.Fatalf("a vouched address: %v", err)
 	}
 	if err := mail(s, "ada-again", "ada@example.com"); err != nil {
 		t.Fatalf("a customer after strangers used the emails: %v", err)

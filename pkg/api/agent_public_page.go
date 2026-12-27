@@ -13,6 +13,8 @@ const (
 	CodeAgentSignupLink         = "agent_signup_link_invalid"
 	// CodeAgentSignupsClosed: the page takes no new customers now.
 	CodeAgentSignupsClosed = "agent_signups_closed"
+	// CodeAgentSignupAuth: the seller's Auth app did not say who this is.
+	CodeAgentSignupAuth = "agent_signup_auth_failed"
 	// CodeAgentCardNotSaved: the seller's Stripe did not save the card.
 	CodeAgentCardNotSaved = "agent_card_not_saved"
 	// AgentWarningPublicPageEmpty: strangers see no agent on the page.
@@ -43,6 +45,9 @@ type AgentPublicPageSettings struct {
 	SignupPlanID string `json:"signup_plan_id"`
 	// SignupsPerDay bounds new customers per UTC day; 0 means the default.
 	SignupsPerDay int `json:"signups_per_day,omitempty"`
+	// AuthApp is a Gregale Auth app of the account that people may sign in
+	// with too. Its redirect URLs must allow the page's public_url.
+	AuthApp string `json:"auth_app,omitempty"`
 }
 
 // PublicAgentPage is the body of GET /v1/customer-agents/public.
@@ -51,8 +56,10 @@ type PublicAgentPage struct {
 	AccentColor string `json:"accent_color,omitempty"`
 	HasLogo     bool   `json:"has_logo,omitempty"`
 	// SignupsOpen is false while the page takes no new customers.
-	SignupsOpen bool          `json:"signups_open"`
-	Agents      []PublicAgent `json:"agents"`
+	SignupsOpen bool `json:"signups_open"`
+	// AuthURL is the seller's own sign-in page, which sends people back here.
+	AuthURL string        `json:"auth_url,omitempty"`
+	Agents  []PublicAgent `json:"agents"`
 }
 
 // PublicAgent is what a stranger sees of an agent.
@@ -81,6 +88,19 @@ type AgentSignupRequest struct {
 // AgentSignupAccepted is the same whatever happened to the email.
 type AgentSignupAccepted struct {
 	Message string `json:"message"`
+}
+
+// AgentSignupAuthRequest is the body of POST /v1/customer-agents/signup/auth:
+// the access token the seller's Auth app gave the browser.
+type AgentSignupAuthRequest struct {
+	Seller      string `json:"seller,omitempty"`
+	AccessToken string `json:"access_token"`
+}
+
+// AgentSignupTicket holds a link's secret for the address the Auth app
+// verified. It is used like an emailed one.
+type AgentSignupTicket struct {
+	Link string `json:"link"`
 }
 
 // AgentSignupLinkRequest is the body of POST /v1/customer-agents/signup/link.

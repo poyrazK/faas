@@ -2942,6 +2942,7 @@ CREATE TABLE agent_public_pages (
  slug text NOT NULL UNIQUE,
  signup_plan_id uuid,
  signups_per_day integer NOT NULL,
+ auth_app text,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_signup_links (
@@ -2950,6 +2951,7 @@ CREATE TABLE agent_signup_links (
  email text NOT NULL,
  subject_sha256 text NOT NULL,
  new_customer boolean NOT NULL,
+ emailed boolean NOT NULL,
  link_sha256 text NOT NULL UNIQUE,
  expires_at timestamptz NOT NULL,
  used_at timestamptz,
@@ -2957,11 +2959,10 @@ CREATE TABLE agent_signup_links (
 );
 CREATE TABLE agent_customer_logins (
  account_id uuid NOT NULL,
- kind text NOT NULL,
  subject_sha256 text NOT NULL,
  tenant_id uuid NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (account_id, kind, subject_sha256)
+ PRIMARY KEY (account_id, subject_sha256)
 );
 CREATE TABLE agent_customer_standing (
  tenant_id uuid PRIMARY KEY,

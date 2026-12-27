@@ -102,6 +102,8 @@ type Host interface {
 	// SignupTenant creates the tenant of a new customer on the plan, or
 	// returns the one it already created for the reference.
 	SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error)
+	// AuthOrigin is the origin of one of the account's Auth apps.
+	AuthOrigin(ctx context.Context, acct state.Account, slug string) (string, error)
 	// Cards saves customers' cards in the sellers' own Stripe.
 	Cards() Cards
 	// ChatOn reports whether the account's agents can hold conversations.

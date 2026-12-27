@@ -9316,7 +9316,7 @@ func (q *Queries) CountAgentRunsToday(ctx context.Context, db DBTX, accountID st
 const countAgentSignupLinks = `-- name: CountAgentSignupLinks :one
 SELECT count(*) FILTER (WHERE subject_sha256=$1::text)::integer AS address,
   count(*) FILTER (WHERE new_customer)::integer AS new_customers
- FROM agent_signup_links WHERE account_id=$2::text::uuid AND created_at>now()-interval '1 day'
+ FROM agent_signup_links WHERE account_id=$2::text::uuid AND emailed AND created_at>now()-interval '1 day'
 `
 
 type CountAgentSignupLinksParams struct {
@@ -14626,12 +14626,11 @@ func (q *Queries) GetAgentCustomerCard(ctx context.Context, db DBTX, arg GetAgen
 const getAgentCustomerLogin = `-- name: GetAgentCustomerLogin :one
 SELECT l.tenant_id::text AS tenant_id,(t.status='active')::boolean AS active
  FROM agent_customer_logins l JOIN platform_tenants t ON t.id=l.tenant_id AND t.account_id=l.account_id
- WHERE l.account_id=$1::text::uuid AND l.kind=$2::text AND l.subject_sha256=$3::text
+ WHERE l.account_id=$1::text::uuid AND l.subject_sha256=$2::text
 `
 
 type GetAgentCustomerLoginParams struct {
 	AccountID     string
-	Kind          string
 	SubjectSha256 string
 }
 
@@ -14641,7 +14640,7 @@ type GetAgentCustomerLoginRow struct {
 }
 
 func (q *Queries) GetAgentCustomerLogin(ctx context.Context, db DBTX, arg GetAgentCustomerLoginParams) (GetAgentCustomerLoginRow, error) {
-	row := db.QueryRow(ctx, getAgentCustomerLogin, arg.AccountID, arg.Kind, arg.SubjectSha256)
+	row := db.QueryRow(ctx, getAgentCustomerLogin, arg.AccountID, arg.SubjectSha256)
 	var i GetAgentCustomerLoginRow
 	err := row.Scan(&i.TenantID, &i.Active)
 	return i, err
@@ -14762,7 +14761,7 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 }
 
 const getAgentPublicPage = `-- name: GetAgentPublicPage :one
-SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, updated_at
+SELECT account_id::text AS account_id, slug, COALESCE(signup_plan_id::text,'')::text AS signup_plan_id, signups_per_day, COALESCE(auth_app,'')::text AS auth_app, updated_at
  FROM agent_public_pages
  WHERE ($1::text IS NOT NULL AND account_id=$1::text::uuid)
  OR ($2::text IS NOT NULL AND slug=$2::text)
@@ -14778,6 +14777,7 @@ type GetAgentPublicPageRow struct {
 	Slug          string
 	SignupPlanID  string
 	SignupsPerDay int32
+	AuthApp       string
 	UpdatedAt     pgtype.Timestamptz
 }
 
@@ -14789,6 +14789,7 @@ func (q *Queries) GetAgentPublicPage(ctx context.Context, db DBTX, arg GetAgentP
 		&i.Slug,
 		&i.SignupPlanID,
 		&i.SignupsPerDay,
+		&i.AuthApp,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -18251,24 +18252,18 @@ func (q *Queries) InsertAgentConversationToken(ctx context.Context, db DBTX, arg
 }
 
 const insertAgentCustomerLogin = `-- name: InsertAgentCustomerLogin :exec
-INSERT INTO agent_customer_logins (account_id,kind,subject_sha256,tenant_id)
- VALUES ($1::text::uuid,$2::text,$3::text,$4::text::uuid)
+INSERT INTO agent_customer_logins (account_id,subject_sha256,tenant_id)
+ VALUES ($1::text::uuid,$2::text,$3::text::uuid)
 `
 
 type InsertAgentCustomerLoginParams struct {
 	AccountID     string
-	Kind          string
 	SubjectSha256 string
 	TenantID      string
 }
 
 func (q *Queries) InsertAgentCustomerLogin(ctx context.Context, db DBTX, arg InsertAgentCustomerLoginParams) error {
-	_, err := db.Exec(ctx, insertAgentCustomerLogin,
-		arg.AccountID,
-		arg.Kind,
-		arg.SubjectSha256,
-		arg.TenantID,
-	)
+	_, err := db.Exec(ctx, insertAgentCustomerLogin, arg.AccountID, arg.SubjectSha256, arg.TenantID)
 	return err
 }
 
@@ -19643,9 +19638,9 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 }
 
 const insertAgentSignupLink = `-- name: InsertAgentSignupLink :one
-INSERT INTO agent_signup_links (account_id,email,subject_sha256,new_customer,link_sha256,expires_at)
- VALUES ($1::text::uuid,$2::text,$3::text,$4::boolean,
-  $5::text,now()+make_interval(secs=>$6::integer))
+INSERT INTO agent_signup_links (account_id,email,subject_sha256,new_customer,emailed,link_sha256,expires_at)
+ VALUES ($1::text::uuid,$2::text,$3::text,$4::boolean,$5::boolean,
+  $6::text,now()+make_interval(secs=>$7::integer))
  RETURNING expires_at
 `
 
@@ -19654,6 +19649,7 @@ type InsertAgentSignupLinkParams struct {
 	Email         string
 	SubjectSha256 string
 	NewCustomer   bool
+	Emailed       bool
 	LinkSha256    string
 	TtlSec        int32
 }
@@ -19664,6 +19660,7 @@ func (q *Queries) InsertAgentSignupLink(ctx context.Context, db DBTX, arg Insert
 		arg.Email,
 		arg.SubjectSha256,
 		arg.NewCustomer,
+		arg.Emailed,
 		arg.LinkSha256,
 		arg.TtlSec,
 	)
@@ -31121,16 +31118,17 @@ func (q *Queries) PutAgentCustomerSettings(ctx context.Context, db DBTX, arg Put
 }
 
 const putAgentPublicPage = `-- name: PutAgentPublicPage :execrows
-INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day)
- SELECT p.account_id,$1::text,p.id,$2::integer FROM platform_tenant_plans p
- WHERE p.id=$3::text::uuid AND p.account_id=$4::text::uuid
+INSERT INTO agent_public_pages (account_id,slug,signup_plan_id,signups_per_day,auth_app)
+ SELECT p.account_id,$1::text,p.id,$2::integer,$3::text FROM platform_tenant_plans p
+ WHERE p.id=$4::text::uuid AND p.account_id=$5::text::uuid
  ON CONFLICT (account_id) DO UPDATE SET slug=EXCLUDED.slug,signup_plan_id=EXCLUDED.signup_plan_id,
-  signups_per_day=EXCLUDED.signups_per_day,updated_at=now()
+  signups_per_day=EXCLUDED.signups_per_day,auth_app=EXCLUDED.auth_app,updated_at=now()
 `
 
 type PutAgentPublicPageParams struct {
 	Slug          string
 	SignupsPerDay int32
+	AuthApp       pgtype.Text
 	SignupPlanID  string
 	AccountID     string
 }
@@ -31139,6 +31137,7 @@ func (q *Queries) PutAgentPublicPage(ctx context.Context, db DBTX, arg PutAgentP
 	result, err := db.Exec(ctx, putAgentPublicPage,
 		arg.Slug,
 		arg.SignupsPerDay,
+		arg.AuthApp,
 		arg.SignupPlanID,
 		arg.AccountID,
 	)

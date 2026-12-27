@@ -69,7 +69,8 @@ func (s *Service) checkPublicPage(ctx context.Context, acct state.Account, in *a
 	if in == nil {
 		return nil, nil
 	}
-	page := &agentstore.PublicPage{AccountID: acct.ID, Slug: in.Slug, SignupPlanID: in.SignupPlanID, SignupsPerDay: cmp.Or(in.SignupsPerDay, api.AgentSignupsPerDayDefault)}
+	page := &agentstore.PublicPage{AccountID: acct.ID, Slug: in.Slug, SignupPlanID: in.SignupPlanID, SignupsPerDay: cmp.Or(in.SignupsPerDay, api.AgentSignupsPerDayDefault),
+		AuthApp: in.AuthApp}
 	if !publicSlug.MatchString(page.Slug) {
 		return nil, api.ErrValidation("public.slug must be 3 to 40 lowercase letters, digits and hyphens, and start and end with a letter or digit")
 	}
@@ -79,6 +80,11 @@ func (s *Service) checkPublicPage(ctx context.Context, acct state.Account, in *a
 	}
 	if uuid.Validate(page.SignupPlanID) != nil {
 		return nil, api.ErrValidation("public.signup_plan_id must be the ID of a tenant plan")
+	}
+	if page.AuthApp != "" {
+		if _, err := s.Host.AuthOrigin(ctx, acct, page.AuthApp); err != nil {
+			return nil, api.ErrValidation("public.auth_app must be one of your Gregale Auth apps")
+		}
 	}
 	return page, s.Host.CheckSignupPlan(ctx, acct, page.SignupPlanID)
 }
@@ -128,7 +134,7 @@ func (s *Service) writeSellerPage(w http.ResponseWriter, r *http.Request, acct s
 	}
 	out.PublicURL = s.publicURL(look, page)
 	if page.SignupPlanID != "" {
-		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay}
+		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay, AuthApp: page.AuthApp}
 		offers, err := store.PublicAgents(r.Context(), acct.ID, page.SignupPlanID)
 		if err != nil {
 			s.fail(w, acct, "agent_public_page.agents", err)
@@ -259,7 +265,7 @@ func (s *Service) PublicListing(w http.ResponseWriter, r *http.Request) {
 	}
 	look := s.look(r.Context(), acct.ID)
 	out := api.PublicAgentPage{SellerName: look.SellerName, AccentColor: look.AccentColor, HasLogo: look.HasLogo, SignupsOpen: page.SignupPlanID != "",
-		Agents: []api.PublicAgent{}}
+		Agents: []api.PublicAgent{}, AuthURL: s.authURL(r.Context(), acct, page, look)}
 	if out.SignupsOpen {
 		offers, err := store.PublicAgents(r.Context(), acct.ID, page.SignupPlanID)
 		if err != nil {

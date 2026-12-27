@@ -418,6 +418,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/customer-agents/public":                                         true,
 	"GET /v1/customer-agents/public/logo":                                    true,
 	"POST /v1/customer-agents/signup":                                        true,
+	"POST /v1/customer-agents/signup/auth":                                   true,
 	"POST /v1/customer-agents/signup/link":                                   true,
 	"GET /v1/customer-agents":                                                true,
 	"GET /v1/customer-agents.js":                                             true,
