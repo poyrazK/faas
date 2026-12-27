@@ -99,6 +99,12 @@ const (
 	TraceMaxConcurrentUploads  = 4
 	TraceMaxConcurrentForwards = 16
 	TraceTransportTimeout      = 2 * time.Second
+	// TraceFlushDelayMillis is how long a managed app's OTel SDK batches
+	// spans and log records. An idle VM's vCPUs stop
+	// IdleLadderQuietPauseAfterMillis after its last request, so the SDKs'
+	// 5 s default left the newest requests without spans until another
+	// request arrived. It must stay well below that pause.
+	TraceFlushDelayMillis = IdleLadderQuietPauseAfterMillis / 2
 	// TraceLocalGRPCListen is the guest-local OTLP/gRPC receiver (traces and
 	// logs), served beside the OTLP/HTTP one (ADR-20261108100000).
 	TraceLocalGRPCListen = "127.0.0.1:4317"

@@ -119,7 +119,9 @@ type agentOutputs struct {
 // file. Symlinks and special files are skipped, never followed; os.Root keeps
 // every read inside dir. partial is for a run that did not succeed: it takes
 // what is valid and fits and leaves the rest, so it never has a failure code.
-func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (agentOutputs, error) {
+// restored is what a kept workspace had put in dir; what the run left as it
+// was belongs to the earlier run, so it is neither returned nor counted.
+func collectAgentOutputs(dir string, req agentrunproto.Request, restored map[string]fs.FileInfo, partial bool) (agentOutputs, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return agentOutputs{}, nil
@@ -158,6 +160,9 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (a
 			out.result = data
 			return nil
 		}
+		if unchangedOutput(entry, restored[name]) {
+			return nil
+		}
 		if agentrunproto.ValidRelativePath(name) != nil || len(out.files) == req.MaxOutputFiles {
 			if partial {
 				return nil
@@ -190,6 +195,32 @@ func collectAgentOutputs(dir string, req agentrunproto.Request, partial bool) (a
 		return agentOutputs{failureCode: out.failureCode}, nil
 	}
 	return out, nil
+}
+
+// restoredOutputs lists the regular files a restored workspace put in dir, by
+// their paths in it, before the harness starts.
+func restoredOutputs(dir string) (map[string]fs.FileInfo, error) {
+	files := map[string]fs.FileInfo{}
+	err := fs.WalkDir(os.DirFS(dir), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		files[name], err = entry.Info()
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list restored outputs: %w", err)
+	}
+	return files, nil
+}
+
+// unchangedOutput reports whether entry is still the restored file before.
+func unchangedOutput(entry fs.DirEntry, before fs.FileInfo) bool {
+	if before == nil {
+		return false
+	}
+	now, err := entry.Info()
+	return err == nil && os.SameFile(now, before) && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
 }
 
 // readBounded reads at most limit bytes of name, reporting whether the file

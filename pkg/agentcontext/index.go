@@ -62,6 +62,9 @@ type Hit struct {
 	Matched int    `json:"matched_terms"`
 	// AllTerms reports that the hit's file holds every query term.
 	AllTerms bool `json:"-"`
+	// EndLine and Similarity are set on a hit found by meaning.
+	EndLine    int     `json:"end_line,omitempty"`
+	Similarity float64 `json:"similarity,omitempty"`
 }
 
 // Doc is a file's path and text, as search reads it.

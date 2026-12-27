@@ -32,6 +32,9 @@ var cliTreeVerbs = []string{
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "extract", "void", "draft", "handoff", "end",
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
+	// `agent package proposals open-pr` opens a pull request (ADR-20261218233807);
+	// `sandbox session folder` saves and mounts folders (ADR-20261225190000).
+	"open-pr", "save", "mount",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
 	// `ai dev` issues expiring AI credentials for development (ADR-20261217191000).
@@ -95,7 +98,7 @@ var cliTreeReadNouns = []string{
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
 	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
-	"port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
+	"open-pr", "port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
@@ -831,10 +834,12 @@ func TestCliTreeFollowsCapabilityVisibility(t *testing.T) {
 	t.Setenv("FAAS_COMPLETION_CACHE_PATH", filepath.Join(t.TempDir(), "cache.json"))
 
 	code, help, _ := runCLI(t, "alert")
-	if code != 0 || !listsCommand(help, "channel") {
-		t.Fatalf("alert help = %d, want the beta channel verb:\n%s", code, help)
+	for _, beta := range []string{"channel", "slo", "check"} {
+		if code != 0 || !listsCommand(help, beta) {
+			t.Fatalf("alert help = %d, want the beta verb %q:\n%s", code, beta, help)
+		}
 	}
-	for _, hidden := range []string{"incident", "slo", "check", "maintenance list"} {
+	for _, hidden := range []string{"incident", "maintenance list"} {
 		if listsCommand(help, hidden) {
 			t.Errorf("logged-out alert help lists %q, whose capability is preview or internal:\n%s", hidden, help)
 		}

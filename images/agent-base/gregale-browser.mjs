@@ -131,7 +131,7 @@
 // request rules from its first page (ADR-20261214102716 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
@@ -783,7 +783,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
       recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
     } });
-  const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
+  const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(), signer: requestSignerFromEnv(),
     warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
   const shots = deviceShots();
   captureServer(capture, captureSocket(), undefined, dialogs, rules, undefined, shots, secrets);
@@ -6744,7 +6744,7 @@ export function requestRulesFromEnv(env = process.env) {
 // requestRuleStore holds the session's rules, their hits and the CDP
 // sessions Fetch is turned on for.
 export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = mockGate(), warn = () => {},
-  compile = compileRules } = {}) {
+  compile = compileRules, signer = null } = {}) {
   let list = rules;
   let rev = revision;
   let compiled = compile(list, { warn });
@@ -6762,7 +6762,8 @@ export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = 
       // No rules kept yet.
     }
   }
-  const fetchCommand = () => (compiled.length > 0 ? ['Fetch.enable', { patterns: FETCH_PATTERNS }] : ['Fetch.disable', {}]);
+  const fetching = () => compiled.length > 0 || signer !== null;
+  const fetchCommand = () => (fetching() ? ['Fetch.enable', { patterns: FETCH_PATTERNS }] : ['Fetch.disable', {}]);
   const store = {
     get active() {
       return compiled.length > 0;
@@ -6772,7 +6773,7 @@ export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = 
     },
     // pageCommands are what a newly attached page, iframe or worker runs.
     pageCommands() {
-      return compiled.length > 0 ? [fetchCommand()] : [];
+      return fetching() ? [fetchCommand()] : [];
     },
     attach(sessionId, send) {
       sessions.set(sessionId, send);
@@ -6809,6 +6810,10 @@ export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = 
     // rule id, handled], handled being blocked, modified, mocked,
     // mock_refused or '' when no rule matched.
     async decide(p) {
+      const answer = await store.byRules(p);
+      return signer && answer[0] === 'Fetch.continueRequest' ? [answer[0], await signer.sign(p, answer[1]), answer[2], answer[3]] : answer;
+    },
+    async byRules(p) {
       const req = p.request || {};
       const url = `${req.url || ''}${req.urlFragment || ''}`;
       const rule = matchRule(compiled, { url, resourceType: p.resourceType, method: req.method || 'GET' });
@@ -6836,6 +6841,104 @@ export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = 
     },
   };
   return store;
+}
+
+// SIGNATURE_HEADERS are what a signed request carries (RFC 9421, Web Bot
+// Auth).
+const SIGNATURE_HEADERS = ['signature-agent', 'signature-input', 'signature'];
+// REQUEST_SIGNATURE_REUSE_MS is how long one signature serves its site: well
+// inside its life, so the request arrives with it still good.
+export const REQUEST_SIGNATURE_REUSE_MS = 60_000;
+const REQUEST_SIGNATURE_WAIT_MS = 2_000;
+const REQUEST_SIGNATURE_CLI = '/run/faas/cli-bin/gregale';
+
+// hostSignature asks the host for a site's signature. The key never enters
+// the sandbox.
+function hostSignature(authority) {
+  return new Promise((resolve, reject) => {
+    execFile(REQUEST_SIGNATURE_CLI, ['--json', 'sign-request', '--authority', authority],
+      { timeout: REQUEST_SIGNATURE_WAIT_MS, encoding: 'utf8' }, (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(String(stderr || err.message).trim()));
+          return;
+        }
+        try {
+          const s = JSON.parse(stdout).signed_request;
+          resolve({ 'Signature-Agent': s.signature_agent, 'Signature-Input': s.signature_input, Signature: s.signature });
+        } catch (e) {
+          reject(e);
+        }
+      });
+  });
+}
+
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
+// requestSigner puts Gregale's signature on a session's requests
+// (ADR-20261226130000): https pages, and what they load from their own
+// origin. A header on a request to another origin would make the browser ask
+// that site first (CORS), so those go unsigned. So does everything while the
+// host has no signature to give: a page never waits for one longer than
+// REQUEST_SIGNATURE_WAIT_MS, and a site that failed is asked again after
+// REQUEST_SIGNATURE_RETRY_MS.
+const REQUEST_SIGNATURE_RETRY_MS = 10_000;
+export function requestSigner({ ask = hostSignature, now = Date.now, warn = (m) => console.error(m) } = {}) {
+  const held = new Map(); // authority -> { until, headers: Promise }
+  let warned = false;
+  const signature = (authority) => {
+    const hit = held.get(authority);
+    if (hit && now() < hit.until) {
+      return hit.headers;
+    }
+    const entry = { until: now() + REQUEST_SIGNATURE_REUSE_MS };
+    entry.headers = ask(authority).catch((err) => {
+      entry.until = now() + REQUEST_SIGNATURE_RETRY_MS;
+      if (!warned) {
+        warned = true;
+        warn(`gregale-browser: requests go unsigned: ${err.message}`);
+      }
+      return null;
+    });
+    held.delete(authority);
+    held.set(authority, entry);
+    if (held.size > 200) {
+      held.delete(held.keys().next().value);
+    }
+    return entry.headers;
+  };
+  return {
+    // sign is a Fetch.continueRequest's params with the signature added.
+    async sign(paused, params) {
+      const req = paused.request || {};
+      let to;
+      try {
+        to = new URL(params.url || req.url);
+      } catch {
+        return params;
+      }
+      const headers = params.headers || Object.entries(req.headers || {}).map(([name, value]) => ({ name, value: String(value) }));
+      const named = (name) => headers.find((h) => h.name.toLowerCase() === name)?.value;
+      if (to.protocol !== 'https:' || SIGNATURE_HEADERS.some((name) => named(name) !== undefined) ||
+        (paused.resourceType !== 'Document' && originOf(named('referer')) !== to.origin)) {
+        return params;
+      }
+      const signed = await signature(to.host);
+      return signed ? { ...params, headers: [...headers, ...Object.entries(signed).map(([name, value]) => ({ name, value }))] } : params;
+    },
+  };
+}
+
+// requestSignerFromEnv is start's signer when vmmd put
+// GREGALE_BROWSER_SIGNED_REQUESTS=1 in its command, for a session created
+// with signed_requests.
+export function requestSignerFromEnv(env = process.env) {
+  return env.GREGALE_BROWSER_SIGNED_REQUESTS === '1' ? requestSigner() : null;
 }
 
 // watchRequestRules answers every paused request on a browser connection
