@@ -280,3 +280,84 @@ func metalSandboxMemMiB(t *testing.T) int {
 	}
 	return n
 }
+
+// TestMetalSandboxPausedDriveColdBoots boots a pause capture's drive without
+// its memory, as a resume does when the memory cannot restore (ADR-005,
+// ADR-20261209094558 §1.4). The guest grew drive1's filesystem when it
+// booted, so the drive must hold the grown geometry itself: ext4 checks the
+// group descriptors before it replays its journal.
+func TestMetalSandboxPausedDriveColdBoots(t *testing.T) {
+	kernel := os.Getenv("FAAS_TEST_KERNEL")
+	base := os.Getenv("FAAS_TEST_AGENT_RUN_BASE")
+	if kernel == "" || base == "" {
+		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_AGENT_RUN_BASE")
+	}
+	withCgroupRootAt(t, "/sys/fs/cgroup")
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "snap"), 0o2770); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewLocalStorageBackend(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	clean := []byte(`{"image":"metal-sandbox-pause","findings":{"CRITICAL":0}}`)
+	if err := store.Put(ctx, wire.ScanKeyForBaseKey(base), bytes.NewReader(clean)); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second).WithStorage(store), Paths{Kernel: kernel},
+		os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	m.WithStorage(store)
+	for _, tc := range []struct {
+		name string
+		sync bool
+	}{
+		{"synced", true},
+		// The guest answers no sync: vmmd pauses it anyway.
+		{"unsynced", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := SandboxWakeRequest{Instance: "sbx-drive-" + tc.name, SandboxID: "sbx-drive-session-" + tc.name, AccountID: "acct-drive",
+				Plan: api.PlanPro, BaseKey: base, LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: metalSandboxMemMiB(t),
+				CPUMillicores: 1000, Network: api.SandboxNetworkNone}
+			if _, err := m.WakeSandbox(ctx, req); err != nil {
+				t.Fatalf("boot: %v", err)
+			}
+			t.Cleanup(func() { _ = m.Destroy(context.Background(), req.Instance) })
+			if out, code := userExec(t, m, req.Instance, req.SandboxID, `echo kept-on-drive > /workspace/disk.txt`); code != 0 {
+				t.Fatalf("prepare: %q exit %d", out, code)
+			}
+			if tc.sync {
+				if err := m.SyncSandbox(ctx, req.Instance); err != nil {
+					t.Fatal(err)
+				}
+			}
+			paused, kept, err := m.PauseSandbox(ctx, SandboxPause{Instance: req.Instance, SandboxID: req.SandboxID,
+				AccountID: req.AccountID, CaptureID: uuid.NewString()})
+			if err != nil || kept {
+				t.Fatalf("pause: %v (vm kept %v)", err, kept)
+			}
+			cold := req
+			cold.Snapshot, cold.SessionCapture, cold.DiskOnly = paused.Snapshot, true, true
+			inst, err := m.WakeSandbox(ctx, cold)
+			if err != nil {
+				t.Fatalf("cold boot of the paused drive: %v", err)
+			}
+			if inst.Method != WakeColdBoot {
+				t.Fatalf("booted by %s, want a cold boot", inst.Method)
+			}
+			out, code := userExec(t, m, req.Instance, req.SandboxID, `df -k /workspace | awk 'NR==2{print "kb="$2}'; cat /workspace/disk.txt`)
+			if tc.sync && (code != 0 || !strings.Contains(out, "kept-on-drive\n")) {
+				t.Fatalf("the paused drive lost a synced file (exit %d):\n%s", code, out)
+			}
+			var kb int64
+			if _, err := fmt.Sscanf(out, "kb=%d", &kb); err != nil || kb < 1<<20 {
+				t.Fatalf("the paused drive lost its grown workspace:\n%s", out)
+			}
+			if err := m.Destroy(ctx, req.Instance); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

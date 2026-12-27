@@ -3379,7 +3379,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	started := time.Now()
 	attempts := 0
 	sock := v.vsockUDSSock(l.Instance)
-	deadline := time.Now().Add(resumeHookDialDeadline)
+	deadline := time.Now().Add(resumeHookBudget(ctx))
 	var conn net.Conn
 	var replies *bufio.Reader
 	var connectSent time.Time
@@ -3439,7 +3439,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	defer stop()
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		deadline = time.Now().Add(resumeHookDialDeadline)
+		deadline = time.Now().Add(resumeHookBudget(ctx))
 	}
 	_ = conn.SetDeadline(deadline)
 
