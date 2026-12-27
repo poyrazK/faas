@@ -8,7 +8,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE sandbox_telemetry_destinations (
+CREATE TABLE IF NOT EXISTS sandbox_telemetry_destinations (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name text NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE sandbox_telemetry_destinations (
         AND (cardinality(header_names) > 0) = (headers_sealed IS NOT NULL)
         AND started_total >= 0 AND dropped_total >= 0 AND char_length(last_error) <= 512)
 );
-CREATE TABLE sandbox_telemetry_outbox (
+CREATE TABLE IF NOT EXISTS sandbox_telemetry_outbox (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     destination_id uuid NOT NULL REFERENCES sandbox_telemetry_destinations(id) ON DELETE CASCADE,
     kind text NOT NULL,
@@ -43,9 +43,9 @@ CREATE TABLE sandbox_telemetry_outbox (
     created_at timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT sandbox_telemetry_outbox_chk CHECK (kind IN ('metric', 'event') AND jsonb_typeof(payload) = 'object')
 );
-CREATE INDEX sandbox_telemetry_destinations_due_idx ON sandbox_telemetry_destinations (next_attempt_at) WHERE enabled;
-CREATE INDEX sandbox_telemetry_outbox_destination_idx ON sandbox_telemetry_outbox (destination_id, id);
-CREATE INDEX sandbox_telemetry_outbox_created_idx ON sandbox_telemetry_outbox (created_at);
+CREATE INDEX IF NOT EXISTS sandbox_telemetry_destinations_due_idx ON sandbox_telemetry_destinations (next_attempt_at) WHERE enabled;
+CREATE INDEX IF NOT EXISTS sandbox_telemetry_outbox_destination_idx ON sandbox_telemetry_outbox (destination_id, id);
+CREATE INDEX IF NOT EXISTS sandbox_telemetry_outbox_created_idx ON sandbox_telemetry_outbox (created_at);
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
