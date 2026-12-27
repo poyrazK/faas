@@ -1,0 +1,186 @@
+# ADR-20261227143703 · Hand a Claude Code task to a sandbox and back
+
+- **Status:** proposed (owner decisions 2026-12-27, see the end; nothing built)
+- **Date:** 2026-12-27
+- **Builds on:** ADR-20261218140941 (workspace sync), ADR-20261122132055
+  (persistent sessions), ADR-20261027090013 (sandbox sessions)
+- **Would amend:** ADR-20261027090013 §5 (what counts as activity), slice 3 only
+
+## Context
+
+Workspace sync moves a project's files, and its Git history up to the local
+HEAD, into a sandbox. The agent's conversation stays behind, so an agent in the
+sandbox starts without knowing what was asked, tried or decided. Commits made
+in the sandbox do not come back either; only their files do.
+
+People ask agent vendors for this: anthropics/claude-code#31992 (28 votes),
+#11455 (29), #66373 (15) and openai/codex#19657 (6), read 2026-12-27. That is
+modest demand.
+
+## What was tested (2026-12-27)
+
+Claude Code 2.1.358 on macOS, and 2.1.302 in a production `claude-code` sandbox
+with no network. "Fake API" is a local server that records what Claude Code
+sends, so those tests used no login and no model.
+
+| Case | Result |
+|---|---|
+| Copy the conversation file to the sandbox, resume there (fake API) | Works. The whole history is sent, and a file written locally is read at its new path |
+| Bring the file back, resume on the Mac (fake API) | Works, with the turns added in the sandbox |
+| Newer version to older and back | Works for this one pair |
+| Changed directory | Claude Code tells the model itself: `Primary working directory: NEW (was OLD)`. No path rewriting is needed |
+| File after a turn in the sandbox | Only appended to: the bytes sent are an exact prefix of the bytes returned |
+| File cut after a tool call, or in the middle of a line | Resumes |
+| Same file under a new session ID | Resumes |
+| No file | `No conversation found`, exit 1 |
+| Real model, moved between two local directories | Works, also with a signed thinking block. Same account and version only |
+| Command left running with nobody connected | **Stops.** 4 one-second ticks in 94 s, session `frozen` |
+| Same, with `logs --follow` connected | 45 ticks in 44 s |
+
+Not tested: resuming under a different Anthropic account, the interactive
+screens (sign-in, folder trust) before a resume, subagent files, Codex.
+
+A conversation is `~/.claude/projects/<dir>/<session>.jsonl`, where `<dir>` is
+the absolute path with every character outside `A-Za-z0-9` replaced by `-`.
+Beside it, `<session>/` may hold `subagents/` and `tool-results/`. On one heavy
+user's machine, 424 conversations had a median of 6 MB, p90 72 MB, p99 227 MB
+and a maximum of 399 MB.
+
+## Decision
+
+### Commands
+
+```sh
+gregale sandbox handoff .              # send files, Git and conversation; open Claude Code there
+gregale sandbox handoff attach ID      # reconnect
+gregale sandbox handoff back ID .      # bring files, commits and conversation home
+```
+
+`handoff` does, in order: pick the conversation, ask for consent, create the
+session, sync, place the conversation, run `claude --resume ID` in a terminal.
+It composes `session sync` and `session open`. Slices 1 and 2 need no guest,
+vmmd or API change.
+
+- **Which conversation.** `--conversation ID`, else `CLAUDE_CODE_SESSION_ID`
+  when run from inside Claude Code, else the directory's newest. The CLI shows
+  its last prompt and age before it asks.
+- **Which session.** Persistent where the plan has them, so a pause keeps the
+  conversation. Free has none and gets an ephemeral session, which ends after
+  10 minutes without calls. The CLI says so first.
+
+### Moving the conversation
+
+- The CLI copies the file up to its last complete line. A local Claude Code
+  that is still running keeps writing its own file; the CLI warns that turns
+  made after the handoff will diverge.
+- The copy travels through `/workspace` under a root-level `.gregale-sync-*`
+  name, which sync always skips. A command moves it to the sandbox user's
+  `~/.claude/projects/` with mode `0600` and removes the staging file.
+- It is sent byte for byte. Rewriting paths is unnecessary and would break the
+  prefix check below.
+- `subagents/` and `tool-results/` are not sent. The conversation refers to
+  saved tool results by local path, so the agent may have to run a tool again.
+- At most 256 MB, a new limit in `pkg/api/limits.go`. A larger one is refused
+  with its size and the advice to compact or start fresh; files can still sync.
+
+### Bringing it back
+
+The CLI records the session, conversation ID, byte length and SHA-256 of what
+it sent.
+
+- **The local file is unchanged:** the returned file must start with exactly
+  those bytes. It replaces the local one by rename, and the old one goes to the
+  sync trash for 7 days.
+- **Both sides continued:** nothing is merged. The sandbox's conversation is
+  saved beside the local one under a new ID, and both IDs are printed.
+- **The sandbox's file lacks the prefix:** saved under a new ID, with a warning.
+
+**Commits** come back as a Git bundle of what the sandbox added since the last
+HEAD sync, at most 32 MiB like the upward one. It is fetched into a new branch,
+`gregale/<session>`. The checked-out branch, index and remotes are not touched.
+Files follow the existing sync and conflict rules. Opening a pull request stays
+the user's step.
+
+### Secrets and trust
+
+- **Consent.** A conversation holds more than the chat: command output, file
+  contents, and the user's global `CLAUDE.md` and memory index. (Checked on a
+  real conversation file: the global instructions appear on 37 lines.)
+  `handoff` lists this and asks. Without a terminal it needs
+  `--send-conversation`. `gregale.yaml` cannot grant consent, so a cloned
+  repository cannot either.
+- **Logins never move.** The CLI copies the one named file, never
+  `~/.claude`, `.credentials.json`, `~/.claude.json`, settings or the keychain.
+  The user signs in inside the sandbox, as `session open` does today. A brokered
+  model key (ADR-20261224200000 §5) can replace that once it is on.
+- **What comes back is untrusted.** Web pages and packages in the sandbox can
+  have shaped it. The CLI checks that it is JSON Lines within the size limit
+  with the expected session ID, and writes only to a path it computed itself.
+  The file also carries permission-mode records, so the printed resume command
+  sets `--permission-mode default`. Slice 2 must test that this wins over a
+  sandbox that ran with permissions bypassed.
+- Gregale keeps no copy outside the session and its own pause captures and
+  checkpoints. Conversation content is never logged.
+
+### Working while the laptop is closed
+
+This does not work today. vmmd quiet-pauses a session about 2 s after its last
+call, agentd freezes it at 30 s, and an ephemeral one ends at 10 minutes. A
+running command is not a call. Without a connection the agent stops mid-turn.
+
+Slice 3 adds `keep_awake` to a background command: while it runs, vmmd counts
+it as a call in flight, and the session neither pauses nor freezes.
+
+- It is off by default, because awake seconds are billed. The CLI shows the
+  hourly price before it starts one.
+- It ends with the command, at the session's own limit, or at its spend limit.
+  The per-command limit (`SandboxExecTimeoutMaxSec`: 5 minutes on Free and
+  Hobby, 30 on Pro, 60 on Scale) does not apply to it. The session's limit is 1
+  day on Hobby, 3 on Pro and 7 on Scale (`SandboxPersistentRunMaxSec`), and 30
+  minutes on Free (`SandboxMaxLifetimeSec`, an ephemeral session).
+- A spend limit is required: a `keep_awake` command without one is refused.
+  Slice 3 decides whether an existing limit can carry it or a new one is needed.
+- It must survive a vmmd restart, so the flag belongs to the command in the
+  guest and vmmd reads it back on reattach.
+- Every other command keeps the per-command limit, and so does the handoff
+  terminal of slices 1 and 2.
+
+Holding a call open from agentd, instead of a flag in vmmd, would avoid a guest
+change but tie every unattended agent to agentd restarts.
+
+### When Claude Code changes its format
+
+The file format is not a public interface. Three guards:
+
+- Gregale reads only line boundaries, the session ID and the last prompt.
+- A CI test runs the fake-API round trip between the version pinned in
+  `images/agent-base` and the newest release, in both directions.
+- If the resume fails, `handoff` says so and leaves the synced session open. A
+  failed handoff never changes local files.
+
+## Slices
+
+1. **Send.** `handoff` and `attach`, consent, size limit, the CI round trip.
+   Off behind a flag until tried on production.
+2. **Bring back.** Conversation, commits to a branch, the permission-mode test,
+   a journey.
+3. **Unattended.** `keep_awake`, in vmmd, guest-init and the API. Needs
+   `test-metal` and `leakcheck`.
+4. **Codex**, after the same tests on its files.
+
+## Consequences
+
+- Until slice 3 the terminal must stay connected. The docs must say so, because
+  "hand off" suggests the opposite.
+- Workspace sync keeps its rule that paths outside `/workspace` do not sync;
+  the conversation is one explicit exception made by the CLI.
+- Rejected: syncing all of `~/.claude` (it holds logins and other projects'
+  conversations), and sending a summary instead of the conversation (it loses
+  detail, though it remains the fallback above the size limit).
+
+## Owner decisions (2026-12-27)
+
+1. **Announcement.** Build in slice order; announce only when the agent keeps
+   working with nobody connected (slice 3).
+2. **Time limit.** A `keep_awake` command may run up to the session's own limit,
+   and a spend limit is required.
