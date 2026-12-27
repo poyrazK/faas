@@ -18,8 +18,6 @@ from typing import Any, Dict, List, Tuple
 
 PREFIX = "harbor-"
 POLL_S = 5.0
-#: Harbor's own build timeout ends a trial's wait before this.
-BUILD_WAIT = "60m"
 _ENDED = {"live", "failed", "cancelled", "superseded", "built"}
 
 #: One build per template, however many trials of this process need it.
@@ -52,26 +50,46 @@ async def ensure(environment_dir: Path, logger: Any) -> str:
     name = template_name(environment_dir)
     lock = _locks.setdefault((id(asyncio.get_running_loop()), name), asyncio.Lock())
     async with lock:
+        published = False
+        # Harbor's build timeout ends this. It waits for the template and not
+        # for a build: another process may publish the same one, and Gregale
+        # then shows only the newer build.
         while True:
             template = await _get(name)
             if template.get("ready"):
                 return name
             build = template.get("build") or {}
-            if not build or build.get("status") in _ENDED:
-                break
-            await asyncio.sleep(POLL_S)  # another process builds it
-        logger.info("Building the Gregale template %s from %s; later trials reuse it", name, environment_dir)
-        code, out = await _gregale("sandbox", "template", "publish", str(environment_dir), "--name", name,
-                                   "--dockerfile", "Dockerfile", "--wait-timeout", BUILD_WAIT)
-        if code != 0:
-            raise TemplateError(f"Gregale could not build {environment_dir}:\n{out[-2000:].strip()}")
-    return name
+            status = build.get("status")
+            if build and status not in _ENDED or published and status == "live":
+                await asyncio.sleep(POLL_S)
+            elif published:
+                raise TemplateError(f"Gregale could not build {environment_dir}: the build ended as {status or 'unknown'}. "
+                                    f"{build.get('error') or ''}\nSee: gregale deployment get {build.get('id')}")
+            else:
+                await _publish(environment_dir, name, logger)
+                published = True
+
+
+async def _publish(environment_dir: Path, name: str, logger: Any) -> None:
+    logger.info("Building the Gregale template %s from %s; later trials reuse it", name, environment_dir)
+    code, _, err = await _gregale("sandbox", "template", "publish", str(environment_dir), "--name", name,
+                                  "--dockerfile", "Dockerfile", "--no-wait", "--json")
+    if code != 0:
+        template = await _get(name)
+        status = (template.get("build") or {}).get("status")
+        if template.get("ready") or status and status not in _ENDED:
+            return  # another process was first
+        raise TemplateError(f"Gregale could not build {environment_dir}:\n{err[-2000:].strip()}")
+    if err.strip():
+        # With --json, stderr holds only warnings: folders the CLI leaves out
+        # and secrets it masks, which Docker would have sent.
+        logger.warning("The template %s may differ from a Docker build of %s:\n%s", name, environment_dir, err[-2000:].strip())
 
 
 async def _get(name: str) -> Dict[str, Any]:
-    code, out = await _gregale("sandbox", "template", "get", name, "--json")
+    code, out, err = await _gregale("sandbox", "template", "get", name, "--json")
     try:
-        answer = json.loads(out)
+        answer = json.loads(out if code == 0 else err)
     except ValueError:
         answer = None
     if isinstance(answer, dict):
@@ -79,22 +97,23 @@ async def _get(name: str) -> Dict[str, Any]:
             return answer
         if answer.get("code") == "sandbox_template_not_found":
             return {}
-    raise TemplateError(f"Could not look up the Gregale template {name}:\n{out[-2000:].strip()}")
+    raise TemplateError(f"Could not look up the Gregale template {name}:\n{(err or out)[-2000:].strip()}")
 
 
-async def _gregale(*args: str) -> Tuple[int, str]:
+async def _gregale(*args: str) -> Tuple[int, str, str]:
+    """The command's exit code, output and error output."""
     program = shutil.which("gregale")
     if program is None:
         raise TemplateError("--ek build=true builds templates with the gregale CLI: install it, and run gregale login with the account of GREGALE_API_KEY.")
     command: List[str] = [program, *args]
     process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.DEVNULL,
-                                                   stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                                                   stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        out, _ = await process.communicate()
+        out, err = await process.communicate()
     except BaseException:
         # A build that has started goes on; the next trial waits for it.
         if process.returncode is None:
             process.kill()
             await asyncio.shield(process.wait())
         raise
-    return process.returncode or 0, out.decode(errors="replace")
+    return process.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")

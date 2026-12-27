@@ -18,13 +18,17 @@ name=$4
 [ "$3" = publish ] && name=$6
 case $3 in
 get)
-  if [ ! -e "$STATE/$name" ]; then echo '{"code":"sandbox_template_not_found"}'; exit 4; fi
+  if [ ! -e "$STATE/$name" ]; then echo '{"code":"sandbox_template_not_found"}' >&2; exit 4; fi
   cat "$STATE/$name"
-  echo '{"ready":true,"build":{"status":"live"}}' > "$STATE/$name";;
+  [ -e "$STATE/next" ] || echo '{"ready":true,"build":{"status":"live"}}' > "$STATE/next"
+  cp "$STATE/next" "$STATE/$name";;
 publish)
-  if [ -e "$STATE/broken" ]; then echo "no such base image"; exit 1; fi
+  [ -e "$STATE/other" ] && cp "$STATE/other" "$STATE/$name"
+  if [ -e "$STATE/refused" ]; then echo "no credit left" >&2; exit 1; fi
+  if [ -e "$STATE/warns" ]; then echo "! Left out of the build: vendor" >&2; fi
   sleep 0.2
-  echo '{"ready":true,"build":{"status":"live"}}' > "$STATE/$name";;
+  echo '{"ready":false,"build":{"id":"dep-1","status":"building"}}' > "$STATE/$name"
+  cat "$STATE/$name";;
 esac
 """
 
@@ -58,7 +62,7 @@ class Templates(Trials):
         await asyncio.gather(*(self.trial() for _ in range(3)))
         await self.trial()
         name = templates.template_name(self.task)
-        self.assertEqual(self.calls("publish"), [f"sandbox template publish {self.task} --name {name} --dockerfile Dockerfile --wait-timeout 60m"])
+        self.assertEqual(self.calls("publish"), [f"sandbox template publish {self.task} --name {name} --dockerfile Dockerfile --no-wait --json"])
         self.assertEqual([body["template"] for body in self.fake.created], [name] * 4)
 
     async def test_a_build_of_another_process_is_waited_for(self):
@@ -70,10 +74,27 @@ class Templates(Trials):
     async def test_a_failed_build_is_tried_again_and_says_why(self):
         name = templates.template_name(self.task)
         (self.state / name).write_text(json.dumps({"ready": False, "build": {"status": "failed"}}))
-        (self.state / "broken").touch()
-        with self.assertRaisesRegex(templates.TemplateError, "no such base image"):
+        (self.state / "next").write_text(json.dumps({"ready": False, "build": {"id": "dep-2", "status": "failed", "error": "no such base image"}}))
+        with self.assertRaisesRegex(templates.TemplateError, "failed. no such base image\n.*dep-2"):
             await self.trial()
-        self.assertEqual(self.fake.created, [])
+        self.assertEqual((self.fake.created, len(self.calls("publish"))), ([], 1))
+
+    async def test_a_refused_build_says_why(self):
+        (self.state / "refused").touch()
+        with self.assertRaisesRegex(templates.TemplateError, "no credit left"):
+            await self.trial()
+
+    async def test_another_process_publishes_first(self):
+        (self.state / "refused").touch()
+        (self.state / "other").write_text(json.dumps({"ready": False, "build": {"status": "building"}}))
+        await self.trial()
+        self.assertEqual(len(self.fake.created), 1)
+
+    async def test_what_the_build_leaves_out_is_logged(self):
+        log = mock.Mock()
+        (self.state / "warns").touch()
+        await templates.ensure(self.task, log)
+        self.assertIn("Left out of the build: vendor", log.warning.call_args.args[-1])
 
     async def test_a_failed_lookup_builds_nothing(self):
         (self.state / templates.template_name(self.task)).write_text("not logged in")
