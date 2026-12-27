@@ -1,7 +1,7 @@
 # ADR-20261222164500 · A seller offers hosted agents to its own customers
 
 - **Status:** accepted (owner, 2026-12-22); slices 1 to 6 built, slice 7
-  written and not yet run, see Amendments 1 to 7
+  written and not yet run, see Amendments 1 to 9
 - **Date:** 2026-12-22
 - **Builds:** ADR-20261027090010 §11 and rollout step 14 (tenant attribution,
   meters, seller API), which are not built
@@ -673,3 +673,96 @@ is a PNG or JPEG that must decode; SVG is refused because it can hold scripts.
   that time.
 
 **Not built.** Chat with a sold agent; it waits for hosted chat.
+
+## Amendment 9 (2026-12-26): files, conversations, webhooks, offers in gregale.yaml
+
+The owner chose these four. They belong to `agent-offers`; conversations also
+need the conversations switch (ADR-20261224213000).
+
+**Files.** An offer has `files`: `none`, `optional` or `required`. A customer
+uploads at most `AgentCustomerFilesMax` files as multipart/form-data and names
+the upload in `files_id` when it starts a run.
+
+- apid makes one tar.gz from the upload and stores it as a run's input drive,
+  the way a dev run's working files travel. The customer never sends an
+  archive, so no archive of its own is unpacked.
+- The files land in `/input/repo/files`, below the folder a harness starts in:
+  a customer's `AGENTS.md` or `opencode.json` must not become the agent's
+  settings. Names have no folders and do not start with a dot. agentd adds the
+  names to the prompt, quoted as JSON.
+- Each archive carries a random ID, so two uploads never share a stored object
+  and deleting one never deletes another's.
+- The row is written before the archive, so the sweep finds every archive. An
+  upload is deleted `AgentCustomerFileTTLSec` after its last use, never while
+  an unfinished run or an open conversation needs it. Offboarding a customer
+  expires its uploads at once.
+- A VM has one input drive, and a run that continues a workspace gets none. So
+  a conversation takes files with its first message only, and keeps them. A
+  schedule takes none: an offer that requires files cannot be scheduled.
+
+**Conversations.** An offer has `chat`. The customer opens a conversation with
+inputs, files and a message. It uses the store of ADR-20261224213000.
+
+- **Each message is one run the customer starts.** It is priced, counted,
+  limited and refused as one, and takes an included or a free run as one.
+- **The seller can charge a conversation once instead** (owner decision,
+  2026-12-26): `chat_pricing: conversation` with a fixed price and
+  `chat_messages_max`. The first message that succeeds pays, or uses the
+  included or free run; the later ones are charged 0 with the reason
+  `conversation`. A unique index lets one message pay. Usage pricing cannot do
+  this: it already charges what each message uses.
+  - A conversation keeps the offer revision it was opened under, so neither a
+    dearer offer nor one that charges each message changes what an open one
+    costs. A withdrawn offer, or one without `chat`, still ends it.
+  - The offer's `files` rule holds when a conversation opens. Later messages
+    keep the files it has, or has not, when the seller changes the rule.
+  - Every message counts against the limits on starts. A message reserves the
+    price until one has succeeded, and nothing after that.
+  - The rule is the same for a conversation the seller opens for a customer.
+  - An older meterd would charge every message, so every meterd needs this
+    release before `agent-offers` is on.
+- Every turn starts tainted. Only the customer sends messages, because it pays
+  for each; the seller can read, stop and delete the conversation.
+- The page asks for changes every two seconds. A run in a conversation sends no
+  email.
+- One customer has at most `AgentCustomerConversationsMax` open conversations,
+  and all customers at most half of the account's.
+- A message that got no answer has a reason in the customer's words. The
+  seller's own problems read `unavailable`.
+
+**Webhooks.** The seller's account receivers get `agent_schedule.paused` and
+`agent_customer_limit.reached` besides `agent_run.finished`. A tenant's
+receivers get `platform_tenant.agent_run.finished`,
+`platform_tenant.agent_schedule.paused` and
+`platform_tenant.agent_limit.reached`.
+
+- The customer can set one receiver itself (`app_webhooks.customer_owned`). It
+  is an ordinary platform-tenant webhook: the same egress check, signature,
+  retries and delivery log. It is outside the seller's quota, and the seller
+  can see and delete it. The server makes its secret and shows it once; saving
+  again makes a new one.
+- A customer's event says what its own API says of a run: no model, cost, log
+  or delivery of the seller's. A run whose only failure was the seller's
+  delivery reads `succeeded`.
+- Like `agent_run.finished`, the events stay out of the public API spec and the
+  SDKs while `agent-offers` is internal. Before it opens, both `event_filter`
+  enums of the platform-tenant webhooks need them: an SDK that checks enums
+  cannot list a tenant's webhooks once the customer has set its own.
+- A limit is announced once per UTC day, or month for the monthly limit. A
+  limit on concurrent runs is not announced: it passes by itself.
+
+**Offers in `gregale.yaml`.** An agent of ADR-20261223120000 can have an `offer`
+block. It is part of the agent version's content, so a changed price makes a
+new version, and the released version's block is the agent's offer.
+
+- A deploy makes every check `PUT /v1/agent-offers/{agent}` makes and fails
+  with the same answers. It checks the file's offers together: their number
+  against the plan, and the access they ask for at each provider. It changes
+  no offer. A worker applies the block within
+  a minute of the release, so a deployment that never goes live changes
+  nothing a customer sees, and a rollback restores the old offer.
+- While the app sets the offer, the API and the CLI refuse to change it
+  (`agent_managed`). An agent whose release has no block keeps an offer made
+  through the API; an offer the file set is withdrawn when the block is gone.
+- Plans, limits, page settings and tenants are not in the file: they belong to
+  the account, not to an agent's code.

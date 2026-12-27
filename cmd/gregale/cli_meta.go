@@ -6262,6 +6262,12 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Save a job file as a definition's next revision", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "file", Short: "version 1 JSON job definition without a source", Value: "PATH", Req: true},
 				}, Examples: []string{"gregale sandbox job definition set ci --file sandbox-job.json"}},
+				{Name: "import", Short: "Turn a GitHub Actions job into a job file, and list what does not carry over", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
+					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
+					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "repo", Short: "connected GitHub repository", Value: "OWNER/REPO"},
 					{Name: "ref", Short: "branch, tag or commit", Value: "REF"},
@@ -7060,6 +7066,32 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261226103000.
+		Name:    "sandbox-telemetry",
+		DocSlug: "sandbox-telemetry",
+		Short:   "Send sandbox metrics and events to your OpenTelemetry endpoint",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List destinations, their last delivery and error"},
+			{Name: "add", Short: "Add an OTLP/HTTP endpoint", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the https base URL of an OTLP/HTTP receiver; /v1/metrics and /v1/logs are appended", Value: "URL"},
+				{Name: "headers-file", Short: "a file of request headers, one \"Name: value\" per line, or - for stdin", Value: "FILE"},
+				{Name: "signal", Short: "what to send: metrics or logs (repeatable; default both)", Value: "SIGNAL"},
+			}, Notes: []string{"Paid plans only. Headers can carry credentials, so they are never arguments; they are sealed at rest and never shown again.",
+				"Gregale sends OTLP over HTTP with protobuf, once a minute. Records an endpoint does not take within an hour are dropped and counted."},
+				Examples: []string{"gregale sandbox telemetry create grafana --endpoint https://otlp-gateway.example.com/otlp --headers-file headers.txt",
+					"gregale sandbox telemetry create collector --endpoint https://otel.example.com --signal metrics"}},
+			{Name: "update", Short: "Change, pause or resume a destination", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "endpoint", Short: "the new https base URL; give the headers again with it", Value: "URL"},
+				{Name: "headers-file", Short: "replace every header from a file of \"Name: value\" lines, or - for stdin", Value: "FILE"},
+				{Name: "no-headers", Short: "remove every header", Bool: true},
+				{Name: "signal", Short: "replace what is sent: metrics or logs (repeatable)", Value: "SIGNAL"},
+				{Name: "enable", Short: "send again", Bool: true},
+				{Name: "disable", Short: "stop sending and drop what is waiting", Bool: true},
+			}, Examples: []string{"gregale sandbox telemetry update grafana --headers-file - < headers.txt", "gregale sandbox telemetry update grafana --disable"}},
+			{Name: subRm, Short: "Delete a destination and what is waiting for it", Positionals: []string{"<name>"}},
+		},
+	},
+	{
 		// ADR-20261224140700 §2.
 		Name:    "sandbox-preview-policy",
 		DocSlug: "sandbox-preview-policy",
@@ -7636,6 +7668,10 @@ var cliCommands = []cliCommand{
 						{Name: "input-schema", Short: "JSON Schema file of the inputs a customer sends", Value: "FILE"},
 						{Name: "customer-start", Short: "let customers whose plan lists the agent start runs", Bool: true},
 						{Name: "trial-runs", Short: "runs each customer gets free, once; 0 for none", Value: "N"},
+						{Name: "files", Short: "whether customers send files with a run", Value: "WHEN", ClosedSet: []string{"none", "optional", "required"}},
+						{Name: "chat", Short: "let customers hold conversations; each message is one run", Bool: true},
+						{Name: "chat-pricing", Short: "what --price buys in a conversation: each answer, or all of it once", Value: "WHAT", ClosedSet: []string{"message", "conversation"}},
+						{Name: "chat-messages-max", Short: "messages a customer may send in a conversation that is charged once", Value: "N"},
 						{Name: "connect", Short: "account a customer connects first, as provider:scope,scope; repeatable, or none", Value: "ACCOUNT"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},

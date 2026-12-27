@@ -1163,6 +1163,9 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 	return &cacheFileReader{File: f, cache: c}, nil
 }
 
+// cacheEntryMode lets every daemon in the cache's group replace an entry.
+const cacheEntryMode = 0o664
+
 // installLocked renames a durable fill into place as the entry for key and
 // enforces the budget. Caller holds c.mu.
 func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
@@ -1170,7 +1173,7 @@ func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("cache install %q: %w", path, err)
 	}
-	_ = os.Chmod(path, 0o664)
+	_ = os.Chmod(path, cacheEntryMode)
 	_ = os.Remove(path + ".generation")
 	// The sidecar names the file's own key: a routed entry's parent name,
 	// which resolves to this file in every daemon, routed or not.
@@ -1318,6 +1321,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 		_ = err
 	}
 	_ = os.Remove(path + localOnlySuffix)
+	_ = os.Remove(shareClonePath(path))
 }
 
 // enforceBudgetLocked walks the cache directory, sums allocated filesystem
@@ -1438,6 +1442,7 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		if !c.parentLocalArtifactExists(e.key) {
 			_ = os.Remove(e.path + ".generation")
 		}
+		_ = os.Remove(shareClonePath(e.path))
 	}
 	return nil
 }

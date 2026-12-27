@@ -447,6 +447,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-upgrade.css":                                          true,
 	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
+	"GET /v1/customer-outreach/stop":                                               true, // hosted HTML stop page (ADR-20261224150000)
+	"POST /v1/customer-outreach/stop":                                              true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
@@ -559,6 +561,17 @@ var routeExclude = map[string]bool{
 	"POST /v1/platform-tenant-self/agents/{agent}/schedules":                 true,
 	"PUT /v1/platform-tenant-self/agent-schedules/{id}":                      true,
 	"DELETE /v1/platform-tenant-self/agent-schedules/{id}":                   true,
+	"GET /v1/platform-tenant-self/agent-webhook":                             true,
+	"PUT /v1/platform-tenant-self/agent-webhook":                             true,
+	"DELETE /v1/platform-tenant-self/agent-webhook":                          true,
+	"POST /v1/platform-tenant-self/agents/{agent}/files":                     true,
+	"POST /v1/platform-tenant-self/agents/{agent}/conversations":             true,
+	"GET /v1/platform-tenant-self/agent-conversations":                       true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}":                  true,
+	"DELETE /v1/platform-tenant-self/agent-conversations/{id}":               true,
+	"GET /v1/platform-tenant-self/agent-conversations/{id}/messages":         true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/messages":        true,
+	"POST /v1/platform-tenant-self/agent-conversations/{id}/stop":            true,
 	"GET /v1/account/platform-tenants/{id}/agent-schedules":                  true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-schedules/{schedule_id}": true,
 	"GET /v1/account/agent-page":                                             true,
@@ -719,6 +732,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
+	"GET /v1/sandbox-telemetry":                                           true,
+	"POST /v1/sandbox-telemetry":                                          true,
+	"PATCH /v1/sandbox-telemetry/{name}":                                  true,
+	"DELETE /v1/sandbox-telemetry/{name}":                                 true,
 	"GET /v1/sandbox-egress-addresses":                                    true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":                          true,
 	"PUT /v1/sandbox-browser-challenge-channels":                          true,

@@ -82,7 +82,11 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `waived_run_leaves_the_bill`,
 `margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
-`schedule_starts_a_run` and `page_carries_the_seller`. Not covered: model cost
+`schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
+other customer's run can), `customer_webhook_gets_its_run` and
+`conversation_answers_twice` (skips while hosted conversations are hidden).
+Not covered: an offer in `gregale.yaml`, the paused-schedule and limit events,
+what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a
 waiver after a finalized statement, a suspended customer, a customer's account
 at a provider, run emails, the page's logo and own domain.
@@ -524,6 +528,19 @@ the session has IPv6 (`GREGALE_E2E_IP6_ECHO_URL`). It also has the API refuse st
 session without a network. It skips where the pool is empty or static egress is
 off. Not covered: a session on every address of the pool (placement picks the
 node) and dedicated addresses, which are not offered.
+
+`TestSandboxNames` (ADR-20261224200000 §1, full tier) creates a session by name
+with `gregale sandbox session create --name --get-or-create` twice and gets the
+same one, has a plain create refuse the taken name, extends it with `session
+update --lifetime`, closes it, and gets a new session under the name.
+
+`TestSandboxRequestRules` (ADR-20261224200000 §3) lets a session only GET one
+host it holds no credential for, sees another method refused with 403 and plain
+HTTP closed, then changes and clears the rules while it runs.
+`TestSandboxForwardRule` (§6) sends a session's requests to the shared probe and
+checks the signature as the docs say; a service that does not exist gives a
+502. Both skip while credential rules are off. Not covered: npm tokens and
+model credentials.
 
 `TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
 a session, limits its port to every address and gets the page, limits it to an
