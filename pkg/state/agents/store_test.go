@@ -275,7 +275,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223230500 §6: a browser run in one call.
 		"20261225223134100_sandbox_browser_run_one_call.sql",
 		// ADR-20261226103000: OpenTelemetry destinations and their queue.
-		"20261227095648100_sandbox_telemetry_export.sql",
+		"20261227130331100_sandbox_telemetry_export.sql",
 		// ADR-20261226090000: browser recipes and the runs that repeat them.
 		"20261226161953100_sandbox_browser_recipes.sql",
 		// ADR-20261226110000: batches and schedules of browser runs.
@@ -335,7 +335,8 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
-	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql"}
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+	"20261227122333100_agent_run_checkpoints.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
