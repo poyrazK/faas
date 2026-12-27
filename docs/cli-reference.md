@@ -24725,7 +24725,7 @@ What the agent knows about your site
 
 #### agent knowledge import
 
-Read a website&#39;s public pages into the agent, or refresh the ones it has
+Read a website&#39;s public pages into the agent, or refresh them
 
 `gregale agent knowledge import [--path <DIR>] [--max-pages <N>] [<url>]`
 

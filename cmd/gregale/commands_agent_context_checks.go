@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	agentContextChecksUsage    = "usage: gregale agent package git checks <set|show|off> <name> [args]"
-	agentContextChecksSetUsage = "usage: gregale agent package git checks set <name> --file suite.yaml [--max-cost USD]"
+	agentContextChecksUsage    = "usage: gregale agent package checks <set|get|disable> <name> [args]"
+	agentContextChecksSetUsage = "usage: gregale agent package checks set <name> --file suite.yaml [--max-cost USD]"
 )
 
 func cmdAgentContextGitChecks(args []string) int {

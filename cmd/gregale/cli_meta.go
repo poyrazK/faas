@@ -6623,7 +6623,7 @@ var cliCommands = []cliCommand{
 							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
 						}, Notes: []string{
 							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
-						}, Examples: []string{"gregale agent package git checks set shop --file suite.yaml --max-cost 5"}},
+						}, Examples: []string{"gregale agent package checks set shop --file suite.yaml --max-cost 5"}},
 						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
 						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
 					}},
@@ -7272,7 +7272,7 @@ var cliCommands = []cliCommand{
 				},
 				Examples: []string{"gregale agent update --dry-run", "gregale agent update --path ./support"}},
 			{Name: "knowledge", Short: "What the agent knows about your site", Subcommands: []cliSub{
-				{Name: "import", Short: "Read a website's public pages into the agent, or refresh the ones it has", Positionals: []string{"[<url>]"},
+				{Name: "import", Short: "Read a website's public pages into the agent, or refresh them", Positionals: []string{"[<url>]"},
 					Notes: []string{
 						"Pages are read from this machine and saved as text in knowledge/site/. The agent searches them when a visitor asks. No model is used.",
 						"Without a URL it reads the same sites again. Pages you edited or deleted stay that way; pages gone from the site are removed.",
