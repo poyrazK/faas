@@ -64,9 +64,23 @@ vmmd or API change.
 - **Which conversation.** `--conversation ID`, else `CLAUDE_CODE_SESSION_ID`
   when run from inside Claude Code, else the directory's newest. The CLI shows
   its last prompt and age before it asks.
-- **Which session.** Persistent where the plan has them, so a pause keeps the
-  conversation. Free has none and gets an ephemeral session, which ends after
-  10 minutes without calls. The CLI says so first.
+- **Which session.** Persistent where the plan has them. Free has none and gets
+  an ephemeral session, which ends after 10 minutes without calls and after 30
+  minutes in any case. The CLI says so first.
+- **What a persistent session keeps.** A normal pause and resume keeps the
+  conversation and the Claude login. Both are in the sandbox user's home
+  directory, though, and only `/workspace` is backed up. When the VM or its node
+  is lost, the session boots cold from that backup without them. `attach` looks
+  for the conversation before it starts Claude Code, and when it is gone offers
+  to send this computer's copy again, if that still begins with the bytes sent.
+  Turns made in the sandbox are lost then. Keeping a second copy in
+  `/workspace` would save them, but the agent could commit it with the project.
+- **How long a terminal lives.** The per-command limit stops it, even in the
+  middle of a turn: 5 minutes on Free and Hobby, 30 on Pro, 60 on Scale, with
+  signing in included. The CLI prints the limit when it starts the terminal and
+  says when that was why it ended; `attach` resumes the conversation. This is
+  too short for real work on Free and Hobby, so on those plans slices 1 and 2
+  are for trials only. Slice 3 runs Claude Code without that limit.
 
 ### Moving the conversation
 
@@ -78,6 +92,8 @@ vmmd or API change.
   `~/.claude/projects/` with mode `0600` and removes the staging file.
 - It is sent byte for byte. Rewriting paths is unnecessary and would break the
   prefix check below.
+- The size, the last complete line and the target path are checked before the
+  CLI asks for consent or starts a session.
 - `subagents/` and `tool-results/` are not sent. The conversation refers to
   saved tool results by local path, so the agent may have to run a tool again.
 - At most 256 MB, a new limit in `pkg/api/limits.go`. A larger one is refused
@@ -88,10 +104,20 @@ vmmd or API change.
 The CLI records the session, conversation ID, byte length and SHA-256 of what
 it sent.
 
-- **The local file is unchanged:** the returned file must start with exactly
+- **No new prompt on this computer:** the returned file must start with exactly
   those bytes. It replaces the local one by rename, and the old one goes to the
   sync trash for 7 days.
-- **Both sides continued:** nothing is merged. The sandbox's conversation is
+  - The local file is often longer than what was sent. Claude Code adds records
+    when it exits, and a handoff run from inside Claude Code is itself a command
+    whose result, and the rest of that turn, are written after the copy.
+  - So a longer local file counts as unchanged if it still starts with the sent
+    bytes and every last-prompt record after them repeats the last prompt sent.
+    What the local agent wrote to finish that turn is then only in the trash,
+    and the CLI says so.
+  - Typing the same prompt again on both sides would be missed by this rule. The
+    7 days in the trash cover it. Slice 2 must test the rule on real files from
+    both ways of starting a handoff.
+- **Both sides continued:** the local file has a new prompt. Nothing is merged. The sandbox's conversation is
   saved beside the local one under a new ID, and both IDs are printed.
 - **The sandbox's file lacks the prefix:** saved under a new ID, with a warning.
 
@@ -172,6 +198,8 @@ The file format is not a public interface. Three guards:
 
 - Until slice 3 the terminal must stay connected. The docs must say so, because
   "hand off" suggests the opposite.
+- A lost VM costs the turns made in the sandbox since the handoff. Their file
+  changes survive up to the last backup of `/workspace`, at most 10 minutes old.
 - Workspace sync keeps its rule that paths outside `/workspace` do not sync;
   the conversation is one explicit exception made by the CLI.
 - Rejected: syncing all of `~/.claude` (it holds logins and other projects'
