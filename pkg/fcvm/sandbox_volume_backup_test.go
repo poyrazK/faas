@@ -228,6 +228,12 @@ func TestSandboxVolumeBackupChanged(t *testing.T) {
 	if _, err := storage.ChangedRanges(path+volumeBackupBaseInfix+"b1", path); err != nil {
 		t.Skip("this filesystem cannot tell what changed:", err)
 	}
+	// Without shared blocks (ext4) a clone is a copy and every backup looks
+	// changed: safe, and nothing to check of an idle volume.
+	shares, err := storage.CloneFile(filepath.Join(filepath.Dir(path), "probe"), path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	changed := func(id string) bool {
 		t.Helper()
 		b, err := v.BackupChanged(ctx, store, backupAccount, backupSandbox, id)
@@ -236,7 +242,7 @@ func TestSandboxVolumeBackupChanged(t *testing.T) {
 		}
 		return !b.Unchanged
 	}
-	if changed("b2") {
+	if changed("b2") && shares {
 		t.Fatal("an idle volume was backed up again")
 	}
 	write(0, "second")
@@ -251,7 +257,7 @@ func TestSandboxVolumeBackupChanged(t *testing.T) {
 	if !changed("b3") {
 		t.Fatal("a fork's version was taken for the volume's own")
 	}
-	if changed("b4") {
+	if changed("b4") && shares {
 		t.Fatal("an idle volume was backed up again")
 	}
 	past := time.Now().Add(-unchangedMax - time.Second)

@@ -93,7 +93,7 @@ func (g *fanotifyGate) serve() {
 			continue
 		}
 		for rest := buf[:n]; len(rest) >= int(unsafe.Sizeof(unix.FanotifyEventMetadata{})); {
-			ev := (*unix.FanotifyEventMetadata)(unsafe.Pointer(&rest[0]))
+			ev := (*unix.FanotifyEventMetadata)(unsafe.Pointer(&rest[0])) //nolint:gosec // G103: the kernel filled this buffer, and the loop checked its length; x/sys has no reader.
 			if int(ev.Event_len) > len(rest) || ev.Event_len < uint32(ev.Metadata_len) {
 				break
 			}
@@ -130,11 +130,13 @@ func (g *fanotifyGate) answer(fd int32, off, count int64) {
 	if err == nil {
 		err = g.ensure(id, off, count)
 	}
-	r := unix.FanotifyResponse{Fd: fd, Response: unix.FAN_ALLOW}
+	response := uint32(unix.FAN_ALLOW)
 	if err != nil {
-		r.Response = fanDenyEIO
+		response = fanDenyEIO
 	}
-	raw := (*[unsafe.Sizeof(r)]byte)(unsafe.Pointer(&r))[:]
+	// A unix.FanotifyResponse.
+	raw := binary.NativeEndian.AppendUint32(nil, uint32(fd)) //nolint:gosec // G115: serve passes no negative descriptor.
+	raw = binary.NativeEndian.AppendUint32(raw, response)
 	g.wmu.Lock()
 	defer g.wmu.Unlock()
 	_, _ = g.group.Write(raw)
