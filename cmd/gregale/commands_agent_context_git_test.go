@@ -69,11 +69,6 @@ func TestAgentPackageGitChecks(t *testing.T) {
 		!strings.Contains(out, "acme/shop#12@abcdef0") || !strings.Contains(out, "after   failed    dialog") {
 		t.Fatalf("show: %d %q", code, out)
 	}
-	for _, args := range [][]string{{"get", "frontend", "c-1"}, {"delete", "frontend"}} {
-		if code, out := runAgentContextCLI(t, srv, append([]string{"agent", "package", "check"}, args...)...); code != 0 {
-			t.Errorf("agent package check %v: %d %q", args, code, out)
-		}
-	}
 	if code, out := runAgentContextCLI(t, srv, "agent", "package", "git", "checks", "off", "frontend"); code != 0 || !strings.Contains(out, "no longer get a check") {
 		t.Fatalf("off: %d %q", code, out)
 	}

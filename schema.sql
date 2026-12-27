@@ -1467,7 +1467,7 @@ CREATE FUNCTION public.app_runtime_config_change_lock_app() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
-    perform 1 from apps where id = new.app_id for update;
+    perform 1 from apps where id = new.app_id FOR NO KEY UPDATE;
     return new;
 end;
 $$;
@@ -19786,7 +19786,7 @@ BEGIN
   JOIN apps a ON a.project_id=s.project_id AND a.account_id=s.account_id
   WHERE (a.id=old_app AND e.slug=old_scope) OR (a.id=new_app AND e.slug=new_scope)
   ORDER BY s.id FOR UPDATE OF s LOOP
-  PERFORM 1 FROM apps a WHERE (a.id=old_app OR a.id=new_app) AND a.project_id=src.project_id ORDER BY a.id FOR UPDATE;
+  PERFORM 1 FROM apps a WHERE (a.id=old_app OR a.id=new_app) AND a.project_id=src.project_id ORDER BY a.id FOR NO KEY UPDATE;
   UPDATE environment_git_sources SET intent_version=intent_version+1,updated_at=now() WHERE id=src.id;
   IF src.generation>0 THEN
    INSERT INTO environment_gitops_jobs(source_id,desired_generation,next_attempt_at) VALUES(src.id,src.generation,now())
@@ -22366,7 +22366,7 @@ DECLARE gate canary_route_gates%ROWTYPE; fence jsonb;
 BEGIN
  IF NEW.status<>'live' OR NEW.traffic_percent<=0 OR coalesce(nullif(NEW.scope,''),'default') NOT IN ('default','prod','production') OR
  (TG_OP='UPDATE' AND OLD.status='live' AND NEW.traffic_percent<=OLD.traffic_percent AND NEW.app_id=OLD.app_id AND NEW.scope IS NOT DISTINCT FROM OLD.scope) THEN RETURN NEW; END IF;
- PERFORM 1 FROM apps WHERE id=NEW.app_id FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR NO KEY UPDATE;
  SELECT * INTO gate FROM canary_route_gates WHERE app_id=NEW.app_id;
 
  SELECT value INTO fence FROM jsonb_array_elements(coalesce(nullif(current_setting('faas.lifecycle_fences',true),''),'[]')::jsonb)
@@ -23161,7 +23161,7 @@ BEGIN
  (TG_OP='UPDATE' AND OLD.status='live' AND NEW.traffic_percent<=OLD.traffic_percent AND NEW.scope IS NOT DISTINCT FROM OLD.scope AND NEW.app_id=OLD.app_id) THEN RETURN NEW; END IF;
  -- Policy setters and deployment activation already take the app lock. This
  -- additionally fences direct SQL/worker/canary transitions with the policy.
- PERFORM 1 FROM apps WHERE id=NEW.app_id FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR NO KEY UPDATE;
  SELECT * INTO p FROM app_route_removal_policies WHERE app_id=NEW.app_id;
  SELECT value INTO fence FROM jsonb_array_elements(coalesce(nullif(current_setting('faas.route_removal_fences',true),''),'[]')::jsonb)
  WHERE value->>'deployment_id'=NEW.id::text LIMIT 1;
@@ -23921,7 +23921,7 @@ BEGIN
     END IF;
     IF NEW.kind = 'github' AND NEW.scope = 'default' THEN
         -- Policy edits and ordinary promotions take this same app lock.
-        PERFORM 1 FROM apps WHERE id = NEW.app_id FOR UPDATE;
+        PERFORM 1 FROM apps WHERE id = NEW.app_id FOR NO KEY UPDATE;
         SELECT * INTO policy FROM deployment_check_policies WHERE app_id = NEW.app_id;
         revision := coalesce(requirement #> '{policy,revision}', NEW.stage_state->'staged_check_policy_revision', '0'::jsonb);
         IF (requirement ? 'policy' OR cardinality(policy.required_checks) > 0
@@ -33989,7 +33989,7 @@ CREATE FUNCTION public.reject_pinned_release_secret_mutation() RETURNS trigger
 DECLARE selected_app uuid; selected_scope text;
 BEGIN
  selected_app:=coalesce(NEW.app_id,OLD.app_id); selected_scope:=coalesce(NEW.scope,OLD.scope);
- PERFORM 1 FROM apps WHERE id=selected_app AND status<>'deleted' FOR UPDATE;
+ PERFORM 1 FROM apps WHERE id=selected_app AND status<>'deleted' FOR NO KEY UPDATE;
  IF EXISTS(SELECT 1 FROM project_release_sets r JOIN project_release_members m ON m.release_id=r.id
   JOIN deployment_release_secret_snapshots s ON s.deployment_id=m.deployment_id JOIN apps a ON a.id=m.app_id AND a.status<>'deleted'
   WHERE r.active AND r.environment_slug=selected_scope AND m.app_id=selected_app) THEN
@@ -43725,6 +43725,30 @@ COMMENT ON TABLE public.agent_run_events IS 'ADR-20261222121500: append-only met
 
 
 --
+-- Name: agent_run_failure_explanations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_failure_explanations (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    group_id text NOT NULL,
+    version integer NOT NULL,
+    untrusted boolean NOT NULL,
+    had_content boolean NOT NULL,
+    inputs_cleared boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE agent_run_failure_explanations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_failure_explanations IS 'ADR-20261224201600: the group of failed runs an agent run explains.';
+
+
+--
 -- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43743,6 +43767,58 @@ CREATE TABLE public.agent_run_issues (
 --
 
 COMMENT ON TABLE public.agent_run_issues IS 'ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.';
+
+
+--
+-- Name: agent_run_memories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_memories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    tenant_id uuid,
+    body text NOT NULL,
+    state text NOT NULL,
+    source_run_id uuid NOT NULL,
+    replaces uuid,
+    decided_by text,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    confirmed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    search tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, body)) STORED,
+    CONSTRAINT agent_run_memories_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 500))),
+    CONSTRAINT agent_run_memories_decided_by_check CHECK (((char_length(decided_by) >= 1) AND (char_length(decided_by) <= 128))),
+    CONSTRAINT agent_run_memories_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending'::text])))
+);
+
+
+--
+-- Name: TABLE agent_run_memories; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_memories IS 'ADR-20261224201500: what an agent''s runs remember, per tenant. outboundd inserts; apid decides, edits and deletes. A pending fact reaches no run.';
+
+
+--
+-- Name: agent_run_memory_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_memory_jobs (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_memory_jobs_attempts_check CHECK ((attempts >= 0))
+);
+
+
+--
+-- Name: TABLE agent_run_memory_jobs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_memory_jobs IS 'ADR-20261224201500: succeeded runs whose content outboundd has yet to read for facts. Written with the run''s end; deleted once read.';
 
 
 --
@@ -44212,6 +44288,7 @@ CREATE TABLE public.agent_versions (
     tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     result_schema jsonb,
     rollout jsonb,
+    memory jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_harness_check CHECK (((harness_preset IS NULL) <> (harness_image IS NULL))),
@@ -58544,10 +58621,11 @@ CREATE TABLE public.function_migration_sources (
 CREATE TABLE public.funnel_release_comparison_reviews (
     id uuid NOT NULL,
     environment_id uuid NOT NULL,
-    release_id uuid NOT NULL,
+    release_id uuid,
     report_name text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     snapshot jsonb NOT NULL,
+    change_id uuid,
     CONSTRAINT funnel_release_comparison_reviews_report_name_check CHECK (((octet_length(report_name) >= 1) AND (octet_length(report_name) <= 128))),
     CONSTRAINT funnel_release_comparison_reviews_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
 );
@@ -77461,6 +77539,35 @@ CREATE TABLE public.release_gate_probe_results (
 
 
 --
+-- Name: release_note_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_note_summaries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    baseline_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    facts text NOT NULL,
+    status text DEFAULT 'writing'::text NOT NULL,
+    summary text DEFAULT ''::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT release_note_summaries_check CHECK (((status = 'writing'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_note_summaries_check1 CHECK (((status = 'ready'::text) = (summary <> ''::text))),
+    CONSTRAINT release_note_summaries_check2 CHECK (((status = 'failed'::text) = (error_code <> ''::text))),
+    CONSTRAINT release_note_summaries_error_code_check CHECK ((octet_length(error_code) <= 100)),
+    CONSTRAINT release_note_summaries_facts_check CHECK ((octet_length(facts) <= 65536)),
+    CONSTRAINT release_note_summaries_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 200))),
+    CONSTRAINT release_note_summaries_status_check CHECK ((status = ANY (ARRAY['writing'::text, 'ready'::text, 'failed'::text]))),
+    CONSTRAINT release_note_summaries_summary_check CHECK ((octet_length(summary) <= 8192))
+);
+
+
+--
 -- Name: release_outcome_checks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -87849,11 +87956,35 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_failure_explanations agent_run_failure_explanations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_failure_explanations
+    ADD CONSTRAINT agent_run_failure_explanations_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_run_issues
     ADD CONSTRAINT agent_run_issues_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_memories agent_run_memories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_run_memory_jobs agent_run_memory_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memory_jobs
+    ADD CONSTRAINT agent_run_memory_jobs_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -94614,6 +94745,14 @@ ALTER TABLE ONLY public.function_migration_sources
 
 ALTER TABLE ONLY public.funnel_release_comparison_reviews
     ADD CONSTRAINT funnel_release_comparison_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: funnel_release_comparison_reviews funnel_release_comparison_reviews_subject_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.funnel_release_comparison_reviews
+    ADD CONSTRAINT funnel_release_comparison_reviews_subject_check CHECK ((num_nonnulls(release_id, change_id) = 1)) NOT VALID;
 
 
 --
@@ -103193,6 +103332,14 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 
 --
+-- Name: release_note_summaries release_note_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: release_outcome_checks release_outcome_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -108246,6 +108393,27 @@ CREATE INDEX agent_run_event_contents_created_idx ON public.agent_run_event_cont
 
 
 --
+-- Name: agent_run_failure_explanations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_account_idx ON public.agent_run_failure_explanations USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_run_failure_explanations_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_group_idx ON public.agent_run_failure_explanations USING btree (agent_id, group_id, created_at DESC);
+
+
+--
+-- Name: agent_run_failure_explanations_uncleared_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_failure_explanations_uncleared_idx ON public.agent_run_failure_explanations USING btree (created_at) WHERE (NOT inputs_cleared);
+
+
+--
 -- Name: agent_run_issues_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -108271,6 +108439,62 @@ CREATE INDEX agent_run_issues_issue_idx ON public.agent_run_issues USING btree (
 --
 
 CREATE INDEX agent_run_issues_retention_idx ON public.agent_run_issues USING btree (created_at) WHERE (issue_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_memories_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_account_idx ON public.agent_run_memories USING btree (account_id);
+
+
+--
+-- Name: agent_run_memories_body_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_run_memories_body_idx ON public.agent_run_memories USING btree (agent_id, tenant_id, body) NULLS NOT DISTINCT;
+
+
+--
+-- Name: agent_run_memories_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_expires_idx ON public.agent_run_memories USING btree (expires_at);
+
+
+--
+-- Name: agent_run_memories_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_recent_idx ON public.agent_run_memories USING btree (agent_id, tenant_id, state, confirmed_at DESC);
+
+
+--
+-- Name: agent_run_memories_replaces_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_replaces_idx ON public.agent_run_memories USING btree (replaces) WHERE (replaces IS NOT NULL);
+
+
+--
+-- Name: agent_run_memories_search_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_search_idx ON public.agent_run_memories USING gin (search);
+
+
+--
+-- Name: agent_run_memories_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memories_tenant_idx ON public.agent_run_memories USING btree (tenant_id) WHERE (tenant_id IS NOT NULL);
+
+
+--
+-- Name: agent_run_memory_jobs_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_memory_jobs_created_idx ON public.agent_run_memory_jobs USING btree (created_at);
 
 
 --
@@ -120742,6 +120966,41 @@ CREATE INDEX release_freezes_unlifted ON public.release_freezes USING btree (acc
 --
 
 CREATE INDEX release_gate_probe_results_window ON public.release_gate_probe_results USING btree (window_start);
+
+
+--
+-- Name: release_note_summaries_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_account_idx ON public.release_note_summaries USING btree (account_id, created_at);
+
+
+--
+-- Name: release_note_summaries_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_baseline_idx ON public.release_note_summaries USING btree (baseline_id);
+
+
+--
+-- Name: release_note_summaries_pair_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_pair_idx ON public.release_note_summaries USING btree (deployment_id, baseline_id, created_at DESC);
+
+
+--
+-- Name: release_note_summaries_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_note_summaries_queue_idx ON public.release_note_summaries USING btree (created_at) WHERE (status = 'writing'::text);
+
+
+--
+-- Name: release_note_summaries_writing_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_note_summaries_writing_idx ON public.release_note_summaries USING btree (deployment_id, baseline_id) WHERE (status = 'writing'::text);
 
 
 --
@@ -135170,6 +135429,14 @@ ALTER TABLE ONLY public.agent_run_events
 
 
 --
+-- Name: agent_run_failure_explanations agent_run_failure_explanations_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_failure_explanations
+    ADD CONSTRAINT agent_run_failure_explanations_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -135191,6 +135458,38 @@ ALTER TABLE ONLY public.agent_run_issues
 
 ALTER TABLE ONLY public.agent_run_issues
     ADD CONSTRAINT agent_run_issues_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_agent_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_agent_fkey FOREIGN KEY (account_id, agent_id) REFERENCES public.agents(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_replaces_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_replaces_fkey FOREIGN KEY (replaces) REFERENCES public.agent_run_memories(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_run_memories agent_run_memories_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memories
+    ADD CONSTRAINT agent_run_memories_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_memory_jobs agent_run_memory_jobs_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_memory_jobs
+    ADD CONSTRAINT agent_run_memory_jobs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -153383,6 +153682,30 @@ ALTER TABLE ONLY public.release_gate_probe_results
 
 ALTER TABLE ONLY public.release_gate_probe_results
     ADD CONSTRAINT release_gate_probe_results_gate_id_fkey FOREIGN KEY (gate_id) REFERENCES public.app_release_gates(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_note_summaries release_note_summaries_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_note_summaries
+    ADD CONSTRAINT release_note_summaries_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

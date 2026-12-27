@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/hostidentity"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -256,12 +257,14 @@ func TestSandboxJobCheckSummary(t *testing.T) {
 	job.Request.Steps = []api.SandboxJobStep{{Name: "build"}, {Name: "test"}, {Name: "deploy"}}
 	check := agentstore.SandboxJobPullRequestCheck{Definition: "ci", Revision: 4, JobID: sandboxCheckJob, State: agentstore.SandboxJobPullRequestDone,
 		Result: agentstore.SandboxJobPullRequestFailure, Reason: api.SandboxJobFailureCommandExit}
+	t.Setenv(hostidentity.EnvPlatformDomain, "gregale.example")
+	page := "https://gregale.example/dashboard/sandbox-jobs/" + sandboxCheckJob
 	payload, ok := sandboxJobCheckPayload(check, job, nil)
-	if !ok || payload.Name != "Gregale / ci" || payload.Status != "completed" || payload.Conclusion != "failure" || payload.Output.Title != "Step test failed" {
+	if !ok || payload.DetailsURL != page || payload.Name != "Gregale / ci" || payload.Status != "completed" || payload.Conclusion != "failure" || payload.Output.Title != "Step test failed" {
 		t.Fatalf("payload %+v %+v", payload, payload.Output)
 	}
 	for _, want := range []string{"revision 4", sandboxCheckJob, "| `build` | succeeded | 0 | 1m1.2s |", "| `test` | failed | 1 | 2s |", "| `deploy` | skipped | – | – |",
-		"Tests: 12 run, 2 failed, 0 errors, 1 skipped.", "Test gate: failed.", "Output checks: 1 of 2 passed.", "gregale sandbox job logs " + sandboxCheckJob} {
+		"Tests: 12 run, 2 failed, 0 errors, 1 skipped.", "Test gate: failed.", "Output checks: 1 of 2 passed.", "[Read the logs on Gregale](" + page + ")", "gregale sandbox job logs " + sandboxCheckJob} {
 		if !strings.Contains(payload.Output.Summary, want) {
 			t.Errorf("summary lacks %q:\n%s", want, payload.Output.Summary)
 		}
@@ -277,12 +280,13 @@ func TestSandboxJobCheckSummary(t *testing.T) {
 		t.Fatalf("infrastructure failure reads %+v", payload.Output)
 	}
 	check.JobID, check.Reason = "", "bad reason\n<img>"
-	if payload, _ = sandboxJobCheckPayload(check, nil, nil); strings.Contains(payload.Output.Summary, "img") || payload.Output.Title != "Did not start" {
+	if payload, _ = sandboxJobCheckPayload(check, nil, nil); strings.Contains(payload.Output.Summary, "img") || payload.Output.Title != "Did not start" || payload.DetailsURL != "" {
 		t.Fatalf("unknown reason reads %+v", payload.Output)
 	}
 }
 
 func TestSandboxPipelineCheck(t *testing.T) {
+	t.Setenv(hostidentity.EnvPlatformDomain, "gregale.example")
 	store, github, deliver := newSandboxCheck(t, agentstore.SandboxJobPullRequestRunning)
 	store.check.Workflow, store.check.WorkflowRunID = "release", "workflow-run"
 	passed := agentstore.SandboxPipelineProgressStage{Name: "unit", Status: "succeeded", Duration: 2 * time.Second, Result: &api.WorkflowSandboxResult{
@@ -292,10 +296,10 @@ func TestSandboxPipelineCheck(t *testing.T) {
 	deliver()
 	run := github.runs[0]
 	summary := run["output"].(map[string]any)["summary"].(string)
-	if github.last() != "in_progress/" || run["name"] != "Gregale / ci (pipeline release)" {
+	if github.last() != "in_progress/" || run["details_url"] != "https://gregale.example/dashboard/sandbox-jobs/job-1" || run["name"] != "Gregale / ci (pipeline release)" {
 		t.Fatalf("running pipeline shows %v", run)
 	}
-	for _, want := range []string{"| `unit` | `unit-tests`, revision 3 | succeeded | 2s | `job-1` |", "| `build` | – | running | – | – |", "| `smoke` | – | pending |"} {
+	for _, want := range []string{"| `unit` | `unit-tests`, revision 3 | succeeded | 2s | [`job-1`](https://gregale.example/dashboard/sandbox-jobs/job-1) |", "| `build` | – | running | – | – |", "| `smoke` | – | pending |"} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("summary lacks %q:\n%s", want, summary)
 		}
@@ -306,7 +310,7 @@ func TestSandboxPipelineCheck(t *testing.T) {
 	store.pipeline.Stages[1] = agentstore.SandboxPipelineProgressStage{Name: "build", Status: "failed", Result: &api.WorkflowSandboxResult{JobID: "job-2", State: api.SandboxJobFailed, ErrorCode: api.SandboxJobFailureCommandExit}}
 	deliver()
 	output := github.runs[0]["output"].(map[string]any)
-	if github.last() != "completed/failure" || github.creates != 1 || output["title"] != "Stage build failed" || !strings.Contains(output["summary"].(string), "gregale sandbox job logs job-2") {
+	if github.last() != "completed/failure" || github.creates != 1 || output["title"] != "Stage build failed" || github.runs[0]["details_url"] != "https://gregale.example/dashboard/sandbox-jobs/job-2" || !strings.Contains(output["summary"].(string), "gregale sandbox job logs job-2") {
 		t.Fatalf("failed pipeline shows %v", github.runs)
 	}
 	if strings.Contains(output["summary"].(string), "SECRET") {

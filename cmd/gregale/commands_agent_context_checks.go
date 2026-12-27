@@ -1,6 +1,6 @@
 package main
 
-// `gregale agent package check` (ADR-20261218233807 amendment 11): a
+// `gregale agent package git checks` (ADR-20261218233807 amendment 11): a
 // suite that runs on every pull request that changes the package.
 
 import (
@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	agentContextChecksUsage    = "usage: gregale agent package check <set|get|delete> <name> [args]"
-	agentContextChecksSetUsage = "usage: gregale agent package check set <name> --file suite.yaml [--max-cost USD]"
+	agentContextChecksUsage    = "usage: gregale agent package checks <set|show|off> <name> [args]"
+	agentContextChecksSetUsage = "usage: gregale agent package checks set <name> --file suite.yaml [--max-cost USD]"
 )
 
 func cmdAgentContextGitChecks(args []string) int {
@@ -57,7 +57,7 @@ func cmdAgentContextGitChecks(args []string) int {
 
 func cmdAgentContextGitChecksSet(args []string) int {
 	flags, positional := splitArgsForFlags(args)
-	fs := newFlagSet("agent package check set", flag.ContinueOnError)
+	fs := newFlagSet("agent package git checks set", flag.ContinueOnError)
 	file := fs.String("file", "", "the suite file: checkpoint and run, or agent, and tasks")
 	fs.StringVar(file, "f", "", "the suite file")
 	maxCost := fs.String("max-cost", "", "model cost in USD that all checks of one pull request may use (default 2)")

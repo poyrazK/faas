@@ -347,6 +347,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight saved create", "insights saved save"},
 	{"insight saved get", "insights saved get"},
 	{"insight saved run", "insights saved run"},
+	{"insight saved compare", "insights saved compare"},
 	{"insight saved delete", "insights saved delete"},
 	{"insight key list", "insights keys list"},
 	{"insight key create", "insights keys create"},
@@ -539,9 +540,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
-	// ADR-20261218233807 am. 11: checks on pull requests that change a package.
-	{"agent package check delete", "agent-contexts package git checks off"},
-	{"agent package check", "agent-contexts package git checks"},
+	{"agent package checks disable", "agent-contexts package git checks off"},
+	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
 	{"agent context version list", "agent-contexts versions"},
 	{"agent context outcome set", "agent-contexts runs outcome"},
@@ -612,6 +612,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
 	{"agent adopt", "agents adopt"},
+	{"agent failure list", "agents failures"}, // ADR-20261224201600
+	{"agent failure explain", "agents failures-explain"},
+	{"agent failure explanation list", "agents failures-explanations"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},
