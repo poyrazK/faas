@@ -275,9 +275,9 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	m.checkpoints = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_checkpoints_total",
-		Help: "Sandbox checkpoints by outcome: captured (vmmd captured the source), refused (vmmd refused for good, e.g. session_env_set) or orphaned (the source ended or the checkpoint timed out) (ADR-20261209094558).",
+		Help: "Sandbox checkpoints by outcome: captured (vmmd captured the source), refused (vmmd refused for good, e.g. session_env_set) or orphaned (the source ended or the checkpoint timed out) (ADR-20261209094558); and exit snapshots by exit_saved or exit_failed (ADR-20261227155200).",
 	}, []string{"outcome"})
-	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
+	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned, exitSnapshotSaved, exitSnapshotFailed} {
 		m.checkpoints.WithLabelValues(o)
 	}
 	m.checkpointStarts = prometheus.NewCounterVec(prometheus.CounterOpts{

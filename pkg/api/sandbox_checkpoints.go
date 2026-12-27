@@ -43,6 +43,8 @@ type StartSandboxCheckpointRequest struct {
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+	// SnapshotOnExit is CreateSandboxRequest's, for each session.
+	SnapshotOnExit bool `json:"snapshot_on_exit,omitempty"`
 }
 
 // StartSandboxCheckpointResponse lists the sessions a start queued, each
@@ -67,6 +69,11 @@ type SandboxCheckpoint struct {
 	Shape       SandboxCheckpointShape `json:"shape"`
 	CreatedAt   time.Time              `json:"created_at"`
 	ReadyAt     *time.Time             `json:"ready_at,omitempty"`
+	// DiskOnly: it holds the disk without the memory, so sessions started
+	// from it boot fresh, and ExpiresAt is when it is deleted. Both are set
+	// on an exit snapshot (ADR-20261227155200).
+	DiskOnly  bool       `json:"disk_only,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // SandboxCheckpointShape is the source's shape: every session started from

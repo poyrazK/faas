@@ -191,13 +191,13 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	// Every other field is refused, not dropped: the session is the
 	// checkpoint's.
 	rest := in
-	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
+	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS, rest.SnapshotOnExit = "", "", nil, 0, 0, false
 	if !unsetFields(&rest) || len(body.Manifest) > 0 || len(body.Env) > 0 {
-		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
+		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s, lifetime_s and snapshot_on_exit"))
 		return
 	}
 	sessions, prob := h.startCheckpoint(r, acct, store, in.Checkpoint,
-		api.StartSandboxCheckpointRequest{Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
+		api.StartSandboxCheckpointRequest{Count: 1, Kind: in.Kind, Labels: in.Labels, SnapshotOnExit: in.SnapshotOnExit}, in.IdleTimeoutS, in.LifetimeS)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -302,6 +302,9 @@ func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.Sand
 	if prob := sessionLabels(a.Labels); prob != nil {
 		return a, prob
 	}
+	if prob := h.checkpointExitSnapshot(acct, k, body, &a); prob != nil {
+		return a, prob
+	}
 	persistent := a.Kind == api.SandboxKindPersistent
 	switch {
 	case k.Docker && !h.Docker:
@@ -345,7 +348,7 @@ func (h *Handler) checkpointProblem(acct state.Account, operation, ref string, e
 
 func checkpointView(k agentstore.SandboxCheckpoint) api.SandboxCheckpoint {
 	out := api.SandboxCheckpoint{ID: k.ID, Name: k.Name, State: k.State, SourceSandboxID: k.SourceID, Labels: k.Labels,
-		StoredBytes: k.StoredBytes, CreatedAt: k.CreatedAt, ReadyAt: k.ReadyAt,
+		StoredBytes: k.StoredBytes, CreatedAt: k.CreatedAt, ReadyAt: k.ReadyAt, DiskOnly: k.DiskOnly, ExpiresAt: k.ExpiresAt,
 		Shape: api.SandboxCheckpointShape{Kind: k.Kind, Preset: k.Preset, Image: k.ImageRef, RAMMB: k.RAMMB, VCPU: k.VCPU,
 			NetworkMode: k.NetworkMode, VolumeGB: k.VolumeGB, Browser: k.Browser, Docker: k.Docker}}
 	if k.OutcomeCode != "" {

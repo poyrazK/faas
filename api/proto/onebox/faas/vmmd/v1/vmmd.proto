@@ -4187,7 +4187,13 @@ message CaptureSandboxSnapshotRequest {
 // returning its reclaimable memory to the host.
 message RunSandboxFreeze {}
 
-message RunSandboxClose {}
+message RunSandboxClose {
+  // exit_capture_id captures the session's private drive before the VM is
+  // destroyed (ADR-20261227155200 §3), under this UUID: vmmd then ends the
+  // stream with paused, or sends pause_refused and closes as it would have.
+  // Empty: just close.
+  string exit_capture_id = 1;
+}
 
 // RunSandboxEvent is a server frame on the RunSandbox stream: booted once,
 // then activity, frozen, freeze_refused and thawed as they happen.

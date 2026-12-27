@@ -96,6 +96,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261224185300: filesystem pauses, once agentd, schedd and every
 		// vmmd capture and boot the disk alone.
 		FilesystemPause: strings.TrimSpace(getenv("FAAS_SANDBOX_FILESYSTEM_PAUSE")) == "1",
+		// ADR-20261227155200: exit snapshots, once agentd, schedd and every
+		// vmmd capture a closing session's disk.
+		ExitSnapshots: strings.TrimSpace(getenv("FAAS_SANDBOX_EXIT_SNAPSHOTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
 		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd

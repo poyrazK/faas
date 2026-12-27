@@ -371,6 +371,9 @@ CREATE TABLE sandbox_sessions (
  idle_timeout_sec integer NOT NULL,
  expires_at timestamptz NOT NULL,
  labels jsonb NOT NULL DEFAULT '{}',
+ exit_snapshot boolean NOT NULL DEFAULT false,
+ exit_checkpoint_id uuid,
+ exit_snapshot_error text,
  outcome_code text,
  outcome_message text,
  lease_owner text,
@@ -533,7 +536,8 @@ CREATE TABLE sandbox_checkpoints (
  updated_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
  deleted_at timestamptz,
- tool_version_id uuid
+ tool_version_id uuid,
+ expires_at timestamptz
 );
 CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
 CREATE TABLE sandbox_tools (

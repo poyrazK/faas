@@ -1844,7 +1844,13 @@ message SandboxRunTaskDone {
 
 message SandboxRunFreeze {}
 
-message SandboxRunClose {}
+message SandboxRunClose {
+  // exit_capture_id asks vmmd to capture the session's disk before the VM is
+  // destroyed (ADR-20261227155200 §3), under this UUID. The answer is paused
+  // as the stream's last frame, or pause_refused and an ordinary close. A
+  // schedd or vmmd from before it closes without a capture. Empty: just close.
+  string exit_capture_id = 1;
+}
 
 message SandboxRunEvent {
   oneof frame {

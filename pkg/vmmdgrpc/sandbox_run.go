@@ -790,6 +790,15 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	// the loop keeps serving meanwhile, since the save's reservation and
 	// record travel on this stream.
 	var closeSaved chan struct{}
+	// exitCapture is the disk capture the close asked for
+	// (ADR-20261227155200), taken once those saves are done.
+	var exitCapture string
+	endClosed := func() error {
+		if exitCapture == "" {
+			return finishClose(true)
+		}
+		return s.closeWithCapture(ctx, stream, instance, act, exitCapture, finishClose)
+	}
 	for {
 		var ev *vmmdpb.RunSandboxEvent
 		select {
@@ -808,7 +817,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 			return errSandboxVMEnded
 		case <-closeSaved:
-			return finishClose(true)
+			return endClosed()
 		case <-act.handoff:
 			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
@@ -818,8 +827,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					break
 				}
 				act.closing.Store(true)
+				exitCapture = msg.GetClose().GetExitCaptureId()
 				if act.saveProfile == nil && act.uploadRecording == nil {
-					return finishClose(true)
+					return endClosed()
 				}
 				closeSaved = make(chan struct{})
 				go s.saveOnClose(ctx, instance, act, closeSaved)
@@ -834,7 +844,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 					act.compressPassesLeft.Store(sandboxDeferredCompressPasses)
 				}
 			case msg.GetPause() != nil:
-				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
+				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause(), false)
 				if err != nil {
 					return err
 				}
@@ -1198,8 +1208,9 @@ func (s *Server) PublishPendingSandboxCaptures(ctx context.Context) {
 // pauseSandbox captures the session VM. It answers paused, or refused when
 // the VM keeps running: a call in flight, a thaw or capture that failed
 // before the guest was touched. An error is a VM lost to a failed capture,
-// which ends the stream as a lost VM does.
-func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandboxActivity, p *vmmdpb.RunSandboxPause) (paused, refused *vmmdpb.RunSandboxEvent, err error) {
+// which ends the stream as a lost VM does. With diskAlone a guest that cannot
+// sync refuses a disk-only pause instead of adding its memory.
+func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandboxActivity, p *vmmdpb.RunSandboxPause, diskAlone bool) (paused, refused *vmmdpb.RunSandboxEvent, err error) {
 	refuse := func(reason string) (*vmmdpb.RunSandboxEvent, *vmmdpb.RunSandboxEvent, error) {
 		return nil, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PauseRefused{PauseRefused: &vmmdpb.RunSandboxPauseRefused{Reason: reason}}}, nil
 	}
@@ -1230,6 +1241,9 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	// its memory instead (ADR-20261224185300).
 	started := time.Now()
 	synced, diskOnly := s.syncSandboxGuest(ctx, instance, act), p.GetDiskOnly()
+	if diskOnly && !synced && diskAlone {
+		return refuse(api.SandboxExitSnapshotGuestNotSynced)
+	}
 	if diskOnly && !synced {
 		s.log.Warn("sandbox: the guest did not sync before a filesystem pause; capturing its memory too", "instance", instance)
 		diskOnly = false

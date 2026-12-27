@@ -10795,6 +10795,20 @@ func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, ar
 	return err
 }
 
+const expireSandboxCheckpoints = `-- name: ExpireSandboxCheckpoints :execrows
+UPDATE sandbox_checkpoints SET deleted_at=now(), updated_at=now()
+ WHERE expires_at <= now() AND deleted_at IS NULL
+`
+
+// An exit snapshot past its expiry is deleted as a customer would delete it.
+func (q *Queries) ExpireSandboxCheckpoints(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, expireSandboxCheckpoints)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
 SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -14244,6 +14258,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
+  exit_snapshot, coalesce(exit_checkpoint_id::text, '')::text AS exit_checkpoint_id, coalesce(exit_snapshot_error, '')::text AS exit_snapshot_error,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -14326,6 +14341,9 @@ type GetSandboxSessionRow struct {
 	Record                      bool
 	MaxActions                  int32
 	IdentityName                string
+	ExitSnapshot                bool
+	ExitCheckpointID            string
+	ExitSnapshotError           string
 	EgressProxy                 string
 	StoredBytes                 int64
 	PauseMode                   string
@@ -14398,6 +14416,9 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.Record,
 		&i.MaxActions,
 		&i.IdentityName,
+		&i.ExitSnapshot,
+		&i.ExitCheckpointID,
+		&i.ExitSnapshotError,
 		&i.EgressProxy,
 		&i.StoredBytes,
 		&i.PauseMode,
@@ -14410,7 +14431,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
-  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id, sb.checkpoint_disk_only,
+  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id, sb.checkpoint_disk_only, sb.exit_snapshot,
   coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
     CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
@@ -14483,6 +14504,7 @@ type GetSandboxSessionClaimRow struct {
 	WorkspaceMissing            bool
 	CheckpointID                string
 	CheckpointDiskOnly          bool
+	ExitSnapshot                bool
 	ImageKey                    string
 	FromImage                   bool
 	TemplateBuildID             string
@@ -14565,6 +14587,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.WorkspaceMissing,
 		&i.CheckpointID,
 		&i.CheckpointDiskOnly,
+		&i.ExitSnapshot,
 		&i.ImageKey,
 		&i.FromImage,
 		&i.TemplateBuildID,
@@ -18290,6 +18313,74 @@ func (q *Queries) InsertSandboxDesktopRunStep(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
+const insertSandboxExitCapture = `-- name: InsertSandboxExitCapture :execrows
+INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
+  mem_bytes, vmstate_bytes, purpose, disk_only)
+SELECT $1::text::uuid, sb.id, sb.account_id, $2::text, $3::text,
+  $4::text, $5::text, 0, 0, 'checkpoint', true
+  FROM sandbox_sessions sb
+ WHERE sb.id=$6::text::uuid AND sb.lease_token=$7::text AND sb.exit_snapshot
+   AND sb.exit_checkpoint_id IS NULL
+`
+
+type InsertSandboxExitCaptureParams struct {
+	CaptureID         string
+	NodeID            string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	SessionID         string
+	LeaseToken        string
+}
+
+// ADR-20261227155200 §4: the disk vmmd captured as a held session closed.
+func (q *Queries) InsertSandboxExitCapture(ctx context.Context, db DBTX, arg InsertSandboxExitCaptureParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxExitCapture,
+		arg.CaptureID,
+		arg.NodeID,
+		arg.StorageKey,
+		arg.VmstateStorageKey,
+		arg.FcVersion,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxExitCheckpoint = `-- name: InsertSandboxExitCheckpoint :one
+INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, capture_id, labels, kind, preset, ram_mb, vcpu, network_mode,
+  volume_gb, browser, docker, image_ref, expires_at)
+SELECT src.account_id, $1::text, src.id, $2::text::uuid, src.labels, src.kind, src.preset, src.ram_mb,
+  src.vcpu, src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref, $3::timestamptz
+ FROM sandbox_sessions src WHERE src.id=$4::text::uuid
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSandboxExitCheckpointParams struct {
+	Name      string
+	CaptureID string
+	ExpiresAt pgtype.Timestamptz
+	SessionID string
+}
+
+// The checkpoint that keeps an exit capture until expires_at, with its
+// session's shape, as InsertSandboxCheckpoint takes it, and its labels.
+func (q *Queries) InsertSandboxExitCheckpoint(ctx context.Context, db DBTX, arg InsertSandboxExitCheckpointParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxExitCheckpoint,
+		arg.Name,
+		arg.CaptureID,
+		arg.ExpiresAt,
+		arg.SessionID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSandboxExtraction = `-- name: InsertSandboxExtraction :execrows
 
 INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
@@ -18400,7 +18491,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,exit_snapshot)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -18415,9 +18506,9 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
-  $9::text::uuid, $10::boolean
+  $9::text::uuid, $10::boolean, $11::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
- WHERE src.id=$11::text::uuid AND src.account_id=$12::text::uuid
+ WHERE src.id=$12::text::uuid AND src.account_id=$13::text::uuid
 RETURNING id::text AS id
 `
 
@@ -18432,6 +18523,7 @@ type InsertSandboxFromCheckpointParams struct {
 	CreatedByKeyID      pgtype.Text
 	CreatedByRunTokenID pgtype.Text
 	DiskOnly            bool
+	ExitSnapshot        bool
 	SourceID            string
 	AccountID           string
 }
@@ -18458,6 +18550,7 @@ func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg 
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.DiskOnly,
+		arg.ExitSnapshot,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -18634,7 +18727,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,exit_snapshot)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -18654,7 +18747,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $49::text::uuid,$50::text,
   $51::text,$52::integer,
   $53::bytea,$54::text::uuid,$55::jsonb,
-  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text)
+  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text,$61::boolean)
 RETURNING id::text AS id
 `
 
@@ -18719,6 +18812,7 @@ type InsertSandboxSessionParams struct {
 	LifetimeSec                 pgtype.Int4
 	Name                        pgtype.Text
 	IdentityName                pgtype.Text
+	ExitSnapshot                bool
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -18783,6 +18877,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.LifetimeSec,
 		arg.Name,
 		arg.IdentityName,
+		arg.ExitSnapshot,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -22684,7 +22779,8 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   coalesce(k.outcome_code, '')::text AS outcome_code, coalesce(k.outcome_message, '')::text AS outcome_message,
   k.source_session_id::text AS source_session_id, coalesce(k.capture_id::text, '')::text AS capture_id, k.labels,
   k.kind, k.preset, k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.network_mode, coalesce(k.volume_gb, 0)::integer AS volume_gb,
-  k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
+  k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at, k.expires_at,
+  coalesce(c.disk_only, false)::boolean AS disk_only,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
   coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
   coalesce(src.requires_app_read, false)::boolean AS requires_app_read,
@@ -22728,6 +22824,8 @@ type ListSandboxCheckpointsRow struct {
 	ImageRef        string
 	CreatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	DiskOnly        bool
 	CaptureBytes    int64
 	VolumeBytes     int64
 	RequiresAppRead bool
@@ -22774,6 +22872,8 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.ImageRef,
 			&i.CreatedAt,
 			&i.ReadyAt,
+			&i.ExpiresAt,
+			&i.DiskOnly,
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.RequiresAppRead,
@@ -23427,6 +23527,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
+  exit_snapshot, coalesce(exit_checkpoint_id::text, '')::text AS exit_checkpoint_id, coalesce(exit_snapshot_error, '')::text AS exit_snapshot_error,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -23518,6 +23619,9 @@ type ListSandboxSessionsRow struct {
 	Record                      bool
 	MaxActions                  int32
 	IdentityName                string
+	ExitSnapshot                bool
+	ExitCheckpointID            string
+	ExitSnapshotError           string
 	EgressProxy                 string
 	StoredBytes                 int64
 	PauseMode                   string
@@ -23604,6 +23708,9 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.Record,
 			&i.MaxActions,
 			&i.IdentityName,
+			&i.ExitSnapshot,
+			&i.ExitCheckpointID,
+			&i.ExitSnapshotError,
 			&i.EgressProxy,
 			&i.StoredBytes,
 			&i.PauseMode,
@@ -35365,6 +35472,35 @@ func (q *Queries) SetSandboxBrowserProfileGeneration(ctx context.Context, db DBT
 		arg.Sha256,
 		arg.RequiresAppRead,
 		arg.ProfileID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxExitSnapshot = `-- name: SetSandboxExitSnapshot :execrows
+UPDATE sandbox_sessions SET exit_checkpoint_id=NULLIF($1::text, '')::uuid,
+  exit_snapshot_error=NULLIF($2::text, ''), updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text AND exit_snapshot
+   AND exit_checkpoint_id IS NULL AND exit_snapshot_error IS NULL
+`
+
+type SetSandboxExitSnapshotParams struct {
+	CheckpointID string
+	Error        string
+	SessionID    string
+	LeaseToken   string
+}
+
+// How a held session's exit snapshot went: the checkpoint, or why there is
+// none. The first answer stays.
+func (q *Queries) SetSandboxExitSnapshot(ctx context.Context, db DBTX, arg SetSandboxExitSnapshotParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxExitSnapshot,
+		arg.CheckpointID,
+		arg.Error,
+		arg.SessionID,
+		arg.LeaseToken,
 	)
 	if err != nil {
 		return 0, err

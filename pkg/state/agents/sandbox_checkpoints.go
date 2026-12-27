@@ -70,6 +70,11 @@ type SandboxCheckpoint struct {
 	// Startable: ready, or captured and still uploading, when a tool
 	// version's session may already start on the capture's node.
 	Startable bool
+	// DiskOnly: it holds the disk alone, so its sessions boot cold, and
+	// ExpiresAt is when it is deleted; both of an exit snapshot
+	// (ADR-20261227155200).
+	DiskOnly  bool
+	ExpiresAt *time.Time
 	CreatedAt time.Time
 	ReadyAt   *time.Time
 }
@@ -206,6 +211,7 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, toolVersionID
 			OutcomeMessage: r.OutcomeMessage, SourceID: r.SourceSessionID, CaptureID: r.CaptureID, Kind: r.Kind, Preset: r.Preset,
 			RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, VolumeGB: int(r.VolumeGb), Browser: r.Browser,
 			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, Startable: r.Startable,
+			DiskOnly: r.DiskOnly, ExpiresAt: optTime(r.ExpiresAt),
 			CreatedAt: r.CreatedAt.Time.UTC(), ReadyAt: optTime(r.ReadyAt)}
 		if err := json.Unmarshal(r.Labels, &k.Labels); err != nil {
 			return nil, fmt.Errorf("decode checkpoint labels: %w", err)
@@ -261,6 +267,9 @@ type SandboxCheckpointStart struct {
 	// memory (ADR-20261218142233 §5).
 	ToolVersionID string
 	DiskOnly      bool
+	// ExitSnapshot saves each session's disk when it ends
+	// (ADR-20261227155200).
+	ExitSnapshot bool
 	// SessionID is the id reserved for the one session (Count 1), so a
 	// caller that stopped midway finds it: starting it again returns the
 	// session already started, never a second one.
@@ -337,7 +346,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{SessionID: a.SessionID, Kind: a.Kind,
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
-			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly})
+			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly, ExitSnapshot: a.ExitSnapshot})
 		if err != nil {
 			return nil, fmt.Errorf("insert session from checkpoint: %w", err)
 		}
@@ -397,11 +406,14 @@ func (s *Store) MarkSandboxCheckpointsReady(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-// SweepSandboxCheckpoints readies saving checkpoints whose capture the
+// SweepSandboxCheckpoints deletes expired exit snapshots, readies saving checkpoints whose capture the
 // shared store holds, fails those past their deadlines or whose source
 // ended, and consumes checkpoint captures no live checkpoint holds (the
 // capture sweep deletes their objects).
 func (s *Store) SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error) {
+	if _, err := s.q.ExpireSandboxCheckpoints(ctx, s.pool); err != nil {
+		return 0, 0, 0, fmt.Errorf("expire exit snapshots: %w", err)
+	}
 	r, err := s.q.MarkSandboxCheckpointsReady(ctx, s.pool)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("mark checkpoints ready: %w", err)

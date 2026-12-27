@@ -183,5 +183,5 @@ func (s *Sandboxes) failNetwork(ss *session, message string, send func(*scheddpb
 		closeVM()
 		return
 	}
-	_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+	s.sendClose(ss, send)
 }

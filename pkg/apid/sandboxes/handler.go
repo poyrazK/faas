@@ -261,6 +261,10 @@ type Handler struct {
 	// disk alone (ADR-20261224185300). Off, mode filesystem is
 	// sandbox_unsupported.
 	FilesystemPause bool
+	// ExitSnapshots is FAAS_SANDBOX_EXIT_SNAPSHOTS: a create may take
+	// snapshot_on_exit (ADR-20261227155200), once every vmmd captures a
+	// closing session's disk. It needs Checkpoints.
+	ExitSnapshots bool
 	// StorageBilling reports whether paused storage is billed now; nil is
 	// not billed (ADR-20261122132055 §8 amendment 2).
 	StorageBilling interface{ Billable() bool }
@@ -1005,6 +1009,9 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Docker = sb.Docker
 	out.Private = privateView(sb.Private)
 	out.Record, out.MaxActions = sb.Record, sb.MaxActions
+	if sb.ExitSnapshot {
+		out.ExitSnapshot = api.NewSandboxExitSnapshot(sb.ExitCheckpointID, sb.ExitSnapshotError, agentstore.SandboxTerminal(sb.State))
+	}
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {

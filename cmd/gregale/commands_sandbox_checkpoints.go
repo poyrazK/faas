@@ -162,6 +162,12 @@ func printSandboxCheckpoint(k api.SandboxCheckpoint) int {
 	_, _ = fmt.Fprintf(osStdout, "name:    %s\nid:      %s\nstate:   %s\nsource:  %s\nshape:   %s %s, %d MB, network %s\nstored:  %s\nready:   %s\n",
 		k.Name, k.ID, k.State, k.SourceSandboxID, k.Shape.Kind, k.Shape.Preset, k.Shape.RAMMB, k.Shape.NetworkMode,
 		sandboxSessionBytes(k.StoredBytes), sandboxSessionTime(k.ReadyAt))
+	if k.DiskOnly {
+		_, _ = fmt.Fprintln(osStdout, "holds:   the disk only; sessions from it boot fresh")
+	}
+	if k.ExpiresAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "expires: %s\n", sandboxSessionTime(k.ExpiresAt))
+	}
 	if k.Error != nil {
 		_, _ = fmt.Fprintf(osStdout, "error:   %s %s\n", k.Error.Code, k.Error.Message)
 	}

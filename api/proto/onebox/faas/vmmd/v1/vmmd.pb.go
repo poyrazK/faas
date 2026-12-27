@@ -18019,7 +18019,12 @@ func (*RunSandboxFreeze) Descriptor() ([]byte, []int) {
 }
 
 type RunSandboxClose struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// exit_capture_id captures the session's private drive before the VM is
+	// destroyed (ADR-20261227155200 §3), under this UUID: vmmd then ends the
+	// stream with paused, or sends pause_refused and closes as it would have.
+	// Empty: just close.
+	ExitCaptureId string `protobuf:"bytes,1,opt,name=exit_capture_id,json=exitCaptureId,proto3" json:"exit_capture_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18052,6 +18057,13 @@ func (x *RunSandboxClose) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RunSandboxClose.ProtoReflect.Descriptor instead.
 func (*RunSandboxClose) Descriptor() ([]byte, []int) {
 	return file_onebox_faas_vmmd_v1_vmmd_proto_rawDescGZIP(), []int{204}
+}
+
+func (x *RunSandboxClose) GetExitCaptureId() string {
+	if x != nil {
+		return x.ExitCaptureId
+	}
+	return ""
 }
 
 // RunSandboxEvent is a server frame on the RunSandbox stream: booted once,
@@ -30137,8 +30149,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"capture_id\x18\f \x01(\tR\tcaptureId\x12\x18\n" +
 	"\abrowser\x18\r \x01(\bR\abrowser\x12\x16\n" +
 	"\x06docker\x18\x0e \x01(\bR\x06docker\"\x12\n" +
-	"\x10RunSandboxFreeze\"\x11\n" +
-	"\x0fRunSandboxClose\"\xe8\n" +
+	"\x10RunSandboxFreeze\"9\n" +
+	"\x0fRunSandboxClose\x12&\n" +
+	"\x0fexit_capture_id\x18\x01 \x01(\tR\rexitCaptureId\"\xe8\n" +
 	"\n" +
 	"\x0fRunSandboxEvent\x12?\n" +
 	"\x06booted\x18\x01 \x01(\v2%.onebox.faas.vmmd.v1.RunSandboxBootedH\x00R\x06booted\x12E\n" +

@@ -77,6 +77,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   checkpoint?: string;
   /**
+   * Save an ephemeral session's whole disk as a checkpoint named
+   * `exit-<session id>` when it ends; start from it with `checkpoint` once it
+   * is ready (ADR-20261227155200).
+   */
+  snapshotOnExit?: boolean;
+  /**
    * Named volumes to attach (ADR-20261209094558 §2): one read-write (the
    * session takes the writer lease), or a stored version read-only.
    */
@@ -691,6 +697,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
       : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
+    snapshot_on_exit: options.snapshotOnExit || undefined,
     labels: options.labels,
     name: options.name,
     tenant: options.tenant,
@@ -723,7 +730,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
 }
 
 /** Options a session started from a checkpoint may still take; the rest is the checkpoint's. */
-const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
+const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'snapshotOnExit', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
 
 /**
  * The create request of a session from a checkpoint: it takes the
@@ -743,6 +750,7 @@ function checkpointCreateBody(options: GregaleSandboxClientOptions): Record<stri
     labels: options.labels,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
+    snapshot_on_exit: options.snapshotOnExit || undefined,
   };
 }
 

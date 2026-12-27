@@ -21,7 +21,7 @@ func (s *Sandboxes) evacuate(ss *session, reason string, send func(*scheddpb.San
 	}
 	if ss.claim.Kind != agentstore.SandboxPersistent {
 		if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEvacuated, "the session's node stopped serving sessions ("+reason+")") {
-			_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+			s.sendClose(ss, send)
 		}
 		return
 	}

@@ -1770,6 +1770,7 @@ type SandboxCheckpoint struct {
 	ReadyAt         pgtype.Timestamptz
 	DeletedAt       pgtype.Timestamptz
 	ToolVersionID   pgtype.UUID
+	ExpiresAt       pgtype.Timestamptz
 }
 
 type SandboxCheckpointVolume struct {
@@ -2218,6 +2219,9 @@ type SandboxSession struct {
 	IdleTimeoutSec              int32
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
+	ExitSnapshot                bool
+	ExitCheckpointID            pgtype.UUID
+	ExitSnapshotError           pgtype.Text
 	OutcomeCode                 pgtype.Text
 	OutcomeMessage              pgtype.Text
 	LeaseOwner                  pgtype.Text

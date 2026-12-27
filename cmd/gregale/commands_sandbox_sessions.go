@@ -22,7 +22,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|preview-token|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--snapshot-on-exit] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
@@ -110,7 +110,7 @@ func cmdSandboxSessions(args []string) int {
 // cmdSandboxSessionCreate queues sessions alike: one create, or with
 // --count above 1 one batch that is admitted whole or not at all.
 func cmdSandboxSessionCreate(args []string) int {
-	flags, positional := splitArgsForFlags(args, "browser", "record", "mobile", "capture-bodies", "allow-payment-frames", "get-or-create")
+	flags, positional := splitArgsForFlags(args, "browser", "record", "mobile", "capture-bodies", "allow-payment-frames", "get-or-create", "snapshot-on-exit")
 	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
 	preset := fs.String("preset", "", "the harness preset (default codex)")
@@ -163,6 +163,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
 	name := fs.String("name", "", "name the session among the account's open ones")
 	getOrCreate := fs.Bool("get-or-create", false, "with --name: use the open session of that name when there is one")
+	snapshotOnExit := fs.Bool("snapshot-on-exit", false, "save the session's disk as checkpoint exit-<id> when it ends")
 	idempotencyKey := fs.String("idempotency-key", "", "reuse this key when retrying; a repeat returns the first call's sessions (24 h)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -249,7 +250,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
 		CaptureBodies: *captureBodies, AllowPaymentFrames: *paymentFrames, Dialogs: *dialogs, Credentials: creds, Docker: *docker, RegistryCredentials: registryCreds,
-		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
+		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes, SnapshotOnExit: *snapshotOnExit}
 	if req.Private, err = sandboxPrivateFlags(privateApps, *privateGroup, *privateName, *count); err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
@@ -609,6 +610,7 @@ func printSandboxSession(s api.Sandbox) {
 	if s.StoredBytes > 0 {
 		row("stored", sandboxSessionBytes(s.StoredBytes))
 	}
+	row("exit_snapshot", sandboxExitSnapshotText(s.ExitSnapshot))
 	if s.ResumedCold {
 		row("resumed", "cold (memory from before the last pause was lost)")
 	}
@@ -818,4 +820,18 @@ func sandboxSessionBytes(n int64) string {
 	default:
 		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 	}
+}
+
+// sandboxExitSnapshotText is one line for what a session with
+// --snapshot-on-exit saved, "" for any other.
+func sandboxExitSnapshotText(e *api.SandboxExitSnapshot) string {
+	switch {
+	case e == nil:
+		return ""
+	case e.State == api.SandboxExitSnapshotSaved:
+		return "saved as checkpoint " + e.CheckpointID
+	case e.Error != nil:
+		return e.State + ": " + e.Error.Message
+	}
+	return "when the session ends"
 }

@@ -1168,7 +1168,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 				if stream.Send(msg) != nil {
 					return
 				}
-				if req == SandboxClose {
+				if req.Op == SandboxOpClose {
 					closing = true
 					close(closed)
 				}
@@ -1330,7 +1330,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 	case SandboxOpFreeze:
 		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Freeze{Freeze: &vmmdpb.RunSandboxFreeze{}}}
 	case SandboxOpClose:
-		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Close{Close: &vmmdpb.RunSandboxClose{}}}
+		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Close{Close: &vmmdpb.RunSandboxClose{ExitCaptureId: req.CaptureID}}}
 	case SandboxOpPersistGrant:
 		if g := req.PersistGrant; g != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_PersistGrant{PersistGrant: &vmmdpb.RunSandboxPersistGrant{

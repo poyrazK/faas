@@ -541,6 +541,10 @@ type CreateSandboxRequest struct {
 	// docker pull authenticates with placeholders the egress proxy swaps.
 	// Needs Docker.
 	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
+	// SnapshotOnExit saves an ephemeral session's whole disk as a checkpoint
+	// when the session ends (ADR-20261227155200): Sandbox.ExitSnapshot names
+	// it. Memory, processes and session environment variables are not saved.
+	SnapshotOnExit bool `json:"snapshot_on_exit,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -1310,6 +1314,9 @@ type Sandbox struct {
 	// for the plan's.
 	Record     bool `json:"record,omitempty"`
 	MaxActions int  `json:"max_actions,omitempty"`
+	// ExitSnapshot is how a session created with snapshot_on_exit is saved
+	// (ADR-20261227155200); absent for any other.
+	ExitSnapshot *SandboxExitSnapshot `json:"exit_snapshot,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

@@ -32,6 +32,10 @@ faas_sandbox_static_egress: true
 # sandbox_checkpoints / sandbox_named_volumes flag (amendment 2).
 faas_sandbox_checkpoints: true
 faas_sandbox_named_volumes: true
+# ADR-20261227155200: snapshot_on_exit keeps an ephemeral session's disk as a
+# checkpoint when it ends. Off until every compute node's vmmd captures it: an
+# older one closes without, and the session reports a failed save.
+faas_sandbox_exit_snapshots: false
 # ADR-20261218142233: sessions published as versioned tools other agents
 # call. apid renders the switch only with checkpoints on, which tools are
 # made of. Owner OK 2026-12-23 (docs/runbooks/SandboxToolsSwitchOn.md); on by

@@ -225,7 +225,7 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 			case frame.GetFreeze() != nil:
 				req = sched.SandboxFreeze
 			case frame.GetClose() != nil:
-				req = sched.SandboxClose
+				req = sched.SandboxControl{Op: sched.SandboxOpClose, CaptureID: frame.GetClose().GetExitCaptureId()}
 			case frame.GetPersistGrant() != nil:
 				g := frame.GetPersistGrant()
 				req = sched.SandboxControl{Op: sched.SandboxOpPersistGrant, PersistGrant: &sched.SandboxPersistGrant{

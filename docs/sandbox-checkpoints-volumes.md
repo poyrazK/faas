@@ -67,6 +67,49 @@ named volumes, so a start takes only `kind`, `labels`, `idle_timeout_s` and
 - A process that keeps its own random generator must reseed it in each
   session, as after a fork.
 
+## Save a sandbox's files when it ends
+
+An ephemeral session's disk is deleted when the session ends. Ask for it to be
+saved when you create the session:
+
+```sh
+gregale sandbox session create --snapshot-on-exit
+```
+
+When the session ends, its whole writable disk is kept as a checkpoint named
+`exit-<session id>`: `/workspace` and everything you installed. Start from it
+once it is `ready`:
+
+```sh
+gregale sandbox session create --checkpoint exit-<session-id>
+```
+
+Add `--snapshot-on-exit` to that one too, and the work goes on from session to
+session.
+
+- **What is not saved:** memory, running processes, session environment
+  variables, `/tmp` and `/dev/shm`. A session from an exit snapshot boots
+  fresh with the files in place.
+- **Which ends count:** a close, the idle timeout, the lifetime, a revoked key,
+  a spent budget, and a node that stops serving sessions. Calls still running
+  are ended first. Nothing is saved when Gregale ends the session (a suspended
+  account, for example) or when its VM is lost.
+- **See how it went:** `exit_snapshot` on `GET /v1/sandboxes/{id}` is `pending`
+  while the session runs, then `saved` with a `checkpoint_id`, or `failed` with
+  the reason in `error`. The session always ends on time, saved or not.
+- **At the checkpoint limit** the save fails with `checkpoint_limit`, and none
+  of your other checkpoints is removed.
+- **It expires.** An exit snapshot is deleted after your plan's snapshot
+  retention: 7 days on Hobby, 30 on Pro, 90 on Scale. `expires_at` says when. A
+  checkpoint you make yourself never expires.
+- **Files on disk are kept as they are,** including any secret a program wrote
+  there.
+- **Not with** `kind: persistent`, named volumes or an identity.
+- **From the API:** `"snapshot_on_exit": true` on `POST /v1/sandboxes` or on a
+  checkpoint's `/start`.
+- **From the SDKs:** `snapshotOnExit: true` (Agents SDK and E2B-compatible
+  TypeScript) or `snapshot_on_exit=True` (Python).
+
 ## Manage checkpoints
 
 ```sh

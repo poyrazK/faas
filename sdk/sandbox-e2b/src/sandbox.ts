@@ -110,6 +110,13 @@ export type SandboxOpts = ConnectionOpts & {
    */
   checkpoint?: string;
   /**
+   * Gregale only: save the sandbox's whole disk as a checkpoint named
+   * `exit-<sandboxId>` when it ends (killed, idle or at its lifetime). Start
+   * from it with `checkpoint` once it is ready; it expires after your plan's
+   * snapshot retention.
+   */
+  snapshotOnExit?: boolean;
+  /**
    * Gregale only: named volumes to attach (ADR-20261209094558 §2). One
    * session writes a volume at a time; any number read a stored version.
    */
@@ -1073,6 +1080,10 @@ export type CheckpointInfo = {
   shape?: { kind: string; preset: string; image?: string; ram_mb: number; vcpu?: number; network_mode: string; volume_gb?: number; browser?: boolean; docker?: boolean };
   created_at?: string;
   ready_at?: string;
+  /** The disk without the memory: sandboxes from it boot fresh. */
+  disk_only?: boolean;
+  /** When an exit snapshot is deleted. */
+  expires_at?: string;
 };
 
 /** The options of one call; a template in code is built first, or found. */
@@ -1188,6 +1199,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined, allow: opts.allow?.length ? opts.allow : undefined, deny: opts.deny?.length ? opts.deny : undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
+    snapshot_on_exit: opts.snapshotOnExit || undefined,
     labels: opts.metadata,
     snapshot_id: opts.snapshotId,
     kind: opts.kind,

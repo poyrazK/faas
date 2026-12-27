@@ -14,6 +14,10 @@ export type GregaleCheckpoint = {
   labels: Record<string, string>;
   /** Bytes kept stored, metered as sandbox storage until the checkpoint is deleted. */
   storedBytes: number;
+  /** The disk without the memory: sessions from it boot fresh. */
+  diskOnly?: boolean;
+  /** When an exit snapshot is deleted. */
+  expiresAt?: string;
   /** The shape every session started from it takes. */
   shape: {
     kind: string;
@@ -79,6 +83,8 @@ export type CheckpointView = {
   source_sandbox_id: string;
   labels?: Record<string, string>;
   stored_bytes: number;
+  disk_only?: boolean;
+  expires_at?: string;
   shape: {
     kind: string;
     preset: string;
@@ -127,6 +133,8 @@ export function checkpoint(v: CheckpointView): GregaleCheckpoint {
     sourceSandboxId: v.source_sandbox_id,
     labels: v.labels ?? {},
     storedBytes: v.stored_bytes,
+    ...(v.disk_only ? { diskOnly: true } : {}),
+    ...(v.expires_at ? { expiresAt: v.expires_at } : {}),
     shape: {
       kind: s.kind,
       preset: s.preset,

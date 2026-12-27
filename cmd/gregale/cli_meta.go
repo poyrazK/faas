@@ -6330,6 +6330,7 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
 				{Name: "checkpoint", Short: "start from this checkpoint's memory and disk; it fixes the session's shape", Value: "NAME"},
+				{Name: "snapshot-on-exit", Short: "save an ephemeral session's disk as checkpoint exit-<id> when it ends", Bool: true},
 				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},

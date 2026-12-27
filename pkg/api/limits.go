@@ -14285,6 +14285,11 @@ var (
 	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
 	SandboxCheckpointCaptureSec = 600
 	SandboxCheckpointUploadSec  = 3600
+	// SandboxExitSnapshotSec bounds the disk capture a closing session waits
+	// for (ADR-20261227155200); past it the session ends without one. Exit
+	// snapshots count toward SandboxCheckpointsMax and are kept for
+	// SandboxSnapshotRetentionDays.
+	SandboxExitSnapshotSec = 120
 	// SandboxToolsMax bounds an account's sandbox tools and
 	// SandboxToolVersionsMax the live (publishing or ready) versions of one
 	// (ADR-20261218142233 §10). A version's checkpoints are not the

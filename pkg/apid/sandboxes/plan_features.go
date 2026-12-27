@@ -25,6 +25,7 @@ func planFeatureLimit(plan api.Plan, in api.CreateSandboxRequest) *api.Problem {
 		{in.Template != "", "SandboxTemplatesMax", api.SandboxTemplatesMax[idx] > 0},
 		{in.Image != "", "AgentImageLayerMaxMB", api.AgentImageLayerMaxMB[idx] > 0},
 		{in.SnapshotID != "", "SandboxSnapshotBytesPerAccount", api.SandboxSnapshotBytesPerAccount[idx] > 0},
+		{in.SnapshotOnExit, "SandboxCheckpointsMax", api.SandboxCheckpointsMax[idx] > 0},
 	} {
 		if f.asked && !f.has {
 			return api.ErrAgentLimit(plan, f.limit, 0, 1)

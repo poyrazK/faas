@@ -113,6 +113,11 @@ type SandboxStore interface {
 	RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture, asked time.Time) (int, error)
 	FailSandboxCheckpoints(ctx context.Context, id, token, code, message string, asked time.Time) (int, error)
 	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
+	// RecordSandboxExitSnapshot keeps the disk captured as a session closed as
+	// a checkpoint, and FailSandboxExitSnapshot says why there is none
+	// (ADR-20261227155200).
+	RecordSandboxExitSnapshot(ctx context.Context, e agentstore.SandboxExitSnapshot) (string, error)
+	FailSandboxExitSnapshot(ctx context.Context, sessionID, token, code string) error
 	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
 	RecordSandboxStorageHour(ctx context.Context, hour time.Time, dedupVolumeBytes map[string]int64) (int, error)
@@ -510,6 +515,12 @@ type session struct {
 	// forkCheckpoint: the capture being taken is a checkpoint's
 	// (ADR-20261209094558).
 	forkCheckpoint bool
+	// exitCaptureID is the disk capture the close asked for
+	// (ADR-20261227155200): exitSaved once a checkpoint holds it, exitError
+	// why none does.
+	exitCaptureID string
+	exitSaved     bool
+	exitError     string
 }
 
 type sessionEnd struct{ state, code, message string }
@@ -733,9 +744,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
-	closeVM := func() {
-		_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
-	}
+	closeVM := func() { s.sendClose(ss, send) }
 	if claim.Task != nil {
 		// A vmmd that never reports the task (one from before tasks) must
 		// not keep the session to its lifetime.
@@ -767,6 +776,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	if end := ss.decided(); end != nil {
+		s.settleExitSnapshot(ctx, ss, end)
 		s.finish(ctx, claim, end)
 		return
 	}
@@ -1055,10 +1065,16 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 		case ev.GetWebDomains() != nil:
 			s.recordDomains(ctx, ss, ev.GetWebDomains())
 		case ev.GetPaused() != nil:
+			if s.exitCaptured(ctx, ss, ev.GetPaused()) {
+				continue
+			}
 			if err := s.markPaused(ctx, ss, ev.GetPaused()); err != nil {
 				return err
 			}
 		case ev.GetPauseRefused() != nil:
+			if s.exitRefused(ss, ev.GetPauseRefused().GetReason()) {
+				continue
+			}
 			s.pauseRefused(ctx, ss, ev.GetPauseRefused().GetReason())
 		case ev.GetForked() != nil:
 			if err := s.markForked(ctx, ss, ev.GetForked()); err != nil {
@@ -1442,6 +1458,9 @@ func (s *Sandboxes) recordAbandoned(ctx context.Context, ss *session) {
 		if ss.lateCaptureID != "" {
 			ids = append(ids, ss.lateCaptureID)
 		}
+	}
+	if ss.exitCaptureID != "" && !ss.exitSaved {
+		ids = append(ids, ss.exitCaptureID)
 	}
 	node := ss.placedNode
 	ss.mu.Unlock()

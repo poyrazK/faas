@@ -121,6 +121,7 @@ Required before any account other than the owner's gets the flags.
   - `TestMetalSandboxPauseAndResume`
   - `TestMetalSandboxPauseColdBootsOnItsDrive`
   - `TestMetalSandboxFilesystemPause`
+  - `TestMetalSandboxExitSnapshot`
   - `TestMetalSandboxVolume`
   - `TestMetalSandboxWorkspaceDisk`
   - `TestMetalSandboxCaptureDeltaChain` (also needs the desktop base)

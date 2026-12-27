@@ -5969,7 +5969,12 @@ func (*SandboxRunFreeze) Descriptor() ([]byte, []int) {
 }
 
 type SandboxRunClose struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// exit_capture_id asks vmmd to capture the session's disk before the VM is
+	// destroyed (ADR-20261227155200 §3), under this UUID. The answer is paused
+	// as the stream's last frame, or pause_refused and an ordinary close. A
+	// schedd or vmmd from before it closes without a capture. Empty: just close.
+	ExitCaptureId string `protobuf:"bytes,1,opt,name=exit_capture_id,json=exitCaptureId,proto3" json:"exit_capture_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6002,6 +6007,13 @@ func (x *SandboxRunClose) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SandboxRunClose.ProtoReflect.Descriptor instead.
 func (*SandboxRunClose) Descriptor() ([]byte, []int) {
 	return file_onebox_faas_schedd_v1_schedd_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *SandboxRunClose) GetExitCaptureId() string {
+	if x != nil {
+		return x.ExitCaptureId
+	}
+	return ""
 }
 
 type SandboxRunEvent struct {
@@ -13982,8 +13994,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\"\x12\n" +
-	"\x10SandboxRunFreeze\"\x11\n" +
-	"\x0fSandboxRunClose\"\xcb\v\n" +
+	"\x10SandboxRunFreeze\"9\n" +
+	"\x0fSandboxRunClose\x12&\n" +
+	"\x0fexit_capture_id\x18\x01 \x01(\tR\rexitCaptureId\"\xcb\v\n" +
 	"\x0fSandboxRunEvent\x12?\n" +
 	"\x06placed\x18\x01 \x01(\v2%.onebox.faas.schedd.v1.AgentRunPlacedH\x00R\x06placed\x12?\n" +
 	"\x06booted\x18\x02 \x01(\v2%.onebox.faas.schedd.v1.AgentRunBootedH\x00R\x06booted\x12G\n" +

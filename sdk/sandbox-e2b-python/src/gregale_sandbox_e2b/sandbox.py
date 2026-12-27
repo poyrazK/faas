@@ -278,6 +278,7 @@ class Sandbox:
         block_resource_types: Optional[List[str]] = None,
         storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
         name: Optional[str] = None,
+        snapshot_on_exit: bool = False,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -366,6 +367,9 @@ class Sandbox:
         # ADR-20261224200000 §1: a name is unique among the open sessions.
         body["name"] = name or None
         body["get_or_create"] = True if _get_or_create else None
+        # ADR-20261227155200: the disk is kept as checkpoint exit-<id> when the
+        # sandbox ends.
+        body["snapshot_on_exit"] = True if snapshot_on_exit else None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
@@ -1345,6 +1349,10 @@ class CheckpointInfo:
     shape: Optional[Dict[str, Any]] = None
     created_at: Optional[str] = None
     ready_at: Optional[str] = None
+    # The disk without the memory: sandboxes from it boot fresh.
+    disk_only: bool = False
+    # When an exit snapshot is deleted.
+    expires_at: Optional[str] = None
 
 
 def _checkpoint(k: Dict[str, Any]) -> CheckpointInfo:
@@ -1352,6 +1360,7 @@ def _checkpoint(k: Dict[str, Any]) -> CheckpointInfo:
         id=k["id"], name=k["name"], state=k["state"], source_sandbox_id=k.get("source_sandbox_id"),
         stored_bytes=k.get("stored_bytes"), labels=k.get("labels"), shape=k.get("shape"),
         created_at=k.get("created_at"), ready_at=k.get("ready_at"),
+        disk_only=bool(k.get("disk_only")), expires_at=k.get("expires_at"),
     )
 
 

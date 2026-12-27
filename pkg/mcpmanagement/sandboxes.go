@@ -208,6 +208,7 @@ type createSandboxArgs struct {
 	Labels              map[string]string               `json:"labels,omitempty" jsonschema:"Labels to find the session by later"`
 	SnapshotID          string                          `json:"snapshot_id,omitempty" jsonschema:"Start from a persisted workspace snapshot"`
 	Checkpoint          string                          `json:"checkpoint,omitempty" jsonschema:"Name of a ready sandbox checkpoint to start from, with its memory and disk, instead of a preset; it fixes the session's shape"`
+	SnapshotOnExit      bool                            `json:"snapshot_on_exit,omitempty" jsonschema:"Save an ephemeral session's whole disk as checkpoint exit-<session id> when it ends, for a later session to start from; exit_snapshot on the session says how it went"`
 	Volumes             []sandboxVolumeAttachArg        `json:"volumes,omitempty" jsonschema:"Named volumes to attach to an ephemeral session (gregale_create_sandbox_volume)"`
 	Resolution          string                          `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
 	Browser             bool                            `json:"browser,omitempty" jsonschema:"Run a browser in the session (a codex, opencode or claude-code preset with ram_mb 1024 or more) and drive it with the gregale_sandbox_browser_ tools"`
@@ -748,7 +749,7 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	}
 	req := api.CreateSandboxRequest{Name: a.Name, GetOrCreate: a.GetOrCreate, Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
-		Browser: a.Browser, Dialogs: a.Dialogs, Docker: a.Docker, RegistryCredentials: a.RegistryCredentials.request(), Checkpoint: a.Checkpoint,
+		Browser: a.Browser, Dialogs: a.Dialogs, Docker: a.Docker, RegistryCredentials: a.RegistryCredentials.request(), Checkpoint: a.Checkpoint, SnapshotOnExit: a.SnapshotOnExit,
 		RequestRules: a.RequestRules, BlockResourceTypes: a.BlockResourceTypes}
 	volumes, err := sandboxVolumeAttaches(a.Volumes)
 	if err != nil {
