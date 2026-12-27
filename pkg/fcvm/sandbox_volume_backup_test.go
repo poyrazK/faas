@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -211,5 +212,53 @@ func TestSandboxVolumeForkClonesTheLocalBackup(t *testing.T) {
 	// A backup the node does not hold and the store lacks fails.
 	if _, err := other.RestoreBackupFrom(ctx, store, backupAccount, backupSandbox, later, "missing"); err == nil {
 		t.Fatal("a missing backup restored")
+	}
+}
+
+// adr: 20261227150000 §2 — an idle volume is not backed up each minute, but a
+// fork's version is not its newest, and one that may have gone unrecorded is
+// stored again after a while.
+func TestSandboxVolumeBackupChanged(t *testing.T) {
+	ctx := context.Background()
+	v, store, path, write := volumeFixture(t)
+	write(0, "first")
+	if _, err := v.Backup(ctx, store, backupAccount, backupSandbox, "b1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.ChangedRanges(path+volumeBackupBaseInfix+"b1", path); err != nil {
+		t.Skip("this filesystem cannot tell what changed:", err)
+	}
+	changed := func(id string) bool {
+		t.Helper()
+		b, err := v.BackupChanged(ctx, store, backupAccount, backupSandbox, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !b.Unchanged
+	}
+	if changed("b2") {
+		t.Fatal("an idle volume was backed up again")
+	}
+	write(0, "second")
+	p, err := v.PrepareBackup(backupAccount, backupSandbox, "fork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Aside = true
+	if _, err := p.Upload(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	if !changed("b3") {
+		t.Fatal("a fork's version was taken for the volume's own")
+	}
+	if changed("b4") {
+		t.Fatal("an idle volume was backed up again")
+	}
+	past := time.Now().Add(-unchangedMax - time.Second)
+	if err := os.Chtimes(path+volumeBackupManifestSuffix, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if !changed("b5") {
+		t.Fatal("nothing was stored for unchangedMax")
 	}
 }

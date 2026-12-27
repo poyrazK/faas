@@ -92,7 +92,9 @@ with the next docs build.
 ## Faster volumes
 
 Four more switches (ADR-20261227150000), all off. Turn them on one at a time,
-in this order, and watch each for a day:
+in this order, and watch each for a day. **Every compute node's vmmd must run
+the release before the first one:** an older vmmd's backups do not check for a
+running collection and could lose a chunk to it.
 
 1. **Delete unused chunks:** `faas_agentd_sandbox_volume_chunk_gc: true`, then
    converge agentd. The first chunks go a day later. Watch
@@ -115,7 +117,9 @@ in this order, and watch each for a day:
    keep it: publish a version of it and create a volume from that version.
 
 **Back off:** set the switch back and converge. Turning 3 off drops the node
-copies of volumes still loading; they come from their newest backup again. Put
+copies of volumes still loading; they come from their newest backup again.
+Before a compute node goes back to a release without these switches, turn 1
+off. Put
 the interval back to 600 before turning the collection off.
 
 ## Native KVM run

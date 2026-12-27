@@ -282,6 +282,25 @@ func (s *Store) SandboxVolumeAccounts(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// CollectSandboxVolumeChunks runs collect unless another replica collects the
+// account's chunks now, which it reports as false. The lock is a transaction's,
+// so a replica that dies lets it go.
+func (s *Store) CollectSandboxVolumeChunks(ctx context.Context, accountID string, collect func(context.Context) error) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("lock sandbox volume chunks: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	lock, err := s.q.TryLockSandboxVolumeChunks(ctx, tx, accountID)
+	if err != nil {
+		return false, fmt.Errorf("lock sandbox volume chunks: %w", err)
+	}
+	if !lock.Locked {
+		return false, nil
+	}
+	return true, collect(ctx)
+}
+
 // StoredSandboxVolumeManifests lists the backups and versions of an account
 // the shared store must hold.
 func (s *Store) StoredSandboxVolumeManifests(ctx context.Context, accountID string) ([]SandboxNamedVolumeVersionRef, error) {

@@ -64,6 +64,7 @@ func (f SandboxFork) cloneVolumes() (volume *PendingVolumeBackup, named []*Pendi
 			discardClones(volume, named)
 			return nil, nil, err
 		}
+		p.Aside = true
 		named = append(named, p)
 	}
 	return volume, named, nil

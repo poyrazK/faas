@@ -14,6 +14,10 @@ package fcvm
 //     <volume>.loaded logs those since written, so a restarted vmmd goes on
 //     where the last one stopped. A chunk is logged before its access is let
 //     through, so an unlogged one holds nothing the guest wrote;
+//   - every file that only makes sense with that list has a name of its own
+//     (.loading…): a vmmd from before on-demand loading, after a rollback,
+//     then finds a volume without a backup and restores it whole, and
+//     uploads no clone that lacks chunks;
 //   - after a host restart the log may be ahead of the file, so the volume
 //     is dropped and comes from its newest backup again.
 
@@ -41,9 +45,14 @@ import (
 const (
 	volumeLoadingSuffix = ".loading"
 	volumeLoadedSuffix  = ".loaded"
-	// volumeBackupPartialInfix names, beside a backup clone taken while the
-	// volume loaded, the chunks the clone lacks.
-	volumeBackupPartialInfix = ".backup-partial-"
+	// These stand for the .backup… files (sandbox_volume_backup.go) while
+	// the volume loads, or for a clone taken then, whose missing chunks
+	// volumeLoadingPartialInfix lists.
+	volumeLoadingManifestSuffix = ".loading.json"
+	volumeLoadingTakenSuffix    = ".loading-taken"
+	volumeLoadingPendingInfix   = ".loading-pending-"
+	volumeLoadingBaseInfix      = ".loading-base-"
+	volumeLoadingPartialInfix   = ".loading-partial-"
 	// volumeLoadWorkers is how many chunks a load downloads in the
 	// background; one the guest waits for is downloaded beside them.
 	volumeLoadWorkers = 4
@@ -55,6 +64,10 @@ const (
 	// a store may answer so for one that is there.
 	volumeLoadAbsentWait = 10 * time.Second
 )
+
+// errVolumeReplaced is a load record left beside another file: an older vmmd
+// restored the volume whole after a rollback.
+var errVolumeReplaced = errors.New("fcvm: the volume was replaced since its load began")
 
 // errVolumeLoadStopped answers a wait on a load whose volume was removed.
 var errVolumeLoadStopped = errors.New("fcvm: the volume's load was stopped")
@@ -106,6 +119,8 @@ type volumeLoadRecord struct {
 	// SizeBytes is the volume's size as the load began.
 	SizeBytes int64  `json:"size_bytes"`
 	AccountID string `json:"account_id"`
+	// Inode is the volume file's.
+	Inode uint64 `json:"inode"`
 	// Missing are the chunks the file lacked, by index.
 	Missing map[int]string `json:"missing"`
 }
@@ -359,6 +374,11 @@ func (ld *volumeLoad) finish() error {
 	if ld.ctx.Err() != nil {
 		return nil
 	}
+	for from, to := range map[string]string{volumeLoadingManifestSuffix: volumeBackupManifestSuffix, volumeLoadingTakenSuffix: volumeBackupTakenSuffix} {
+		if err := os.Rename(ld.path+from, ld.path+to); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	if err := os.Remove(ld.path + volumeLoadingSuffix); err != nil {
 		return err
 	}
@@ -399,7 +419,15 @@ func (l *volumeLoader) loadLazily(accountID, path, base string, size int64, miss
 			return fmt.Errorf("fcvm: size volume: %w", err)
 		}
 	}
-	rec := volumeLoadRecord{BootID: l.bootID, SizeBytes: size, AccountID: accountID, Missing: missing}
+	info, err := os.Stat(tmp)
+	if err != nil {
+		return err
+	}
+	id, err := volumeFileIDOfInfo(info)
+	if err != nil {
+		return err
+	}
+	rec := volumeLoadRecord{BootID: l.bootID, SizeBytes: size, AccountID: accountID, Inode: id.ino, Missing: missing}
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -527,8 +555,24 @@ func (l *volumeLoader) clone(dst, path string) (missing map[int]string, ok bool,
 	if len(missing) == 0 {
 		return nil, false, nil
 	}
-	_, err = storage.CloneOpenFile(dst, ld.file)
-	return missing, true, err
+	if _, err := storage.CloneOpenFile(dst, ld.file); err != nil {
+		return nil, true, err
+	}
+	// The clone outlives a host restart, which its volume does not: what the
+	// list does not name must be on disk.
+	return missing, true, syncFile(dst)
+}
+
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Loading reports whether the session's volume on this node still lacks
@@ -538,8 +582,17 @@ func (v *SandboxVolumes) Loading(accountID, sandboxID string) bool {
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(path + volumeLoadingSuffix)
+	return volumeLoading(path)
+}
+
+func volumeLoading(path string) bool {
+	_, err := os.Stat(path + volumeLoadingSuffix)
 	return err == nil
+}
+
+// AnyLoading reports whether one of a VM's named volumes still lacks data.
+func (v *SandboxVolumes) AnyLoading(drives []SandboxNamedVolumeDrive) bool {
+	return slices.ContainsFunc(drives, func(d SandboxNamedVolumeDrive) bool { return volumeLoading(d.Path) })
 }
 
 // EndLoadingVolumeUsers kills every process that has a volume open which a
@@ -559,6 +612,9 @@ func (v *SandboxVolumes) EndLoadingVolumeUsers() (killed int, err error) {
 		id, err := volumeFileIDOfInfo(info)
 		if err != nil {
 			return 0, err
+		}
+		if rec, err := readLoadRecord(record); err == nil && rec.Inode != id.ino {
+			continue // replaced by a whole one
 		}
 		loading[id] = true
 	}
@@ -621,7 +677,8 @@ func volumeFileIDOfInfo(info os.FileInfo) (volumeFileID, error) {
 
 // RecoverLoads goes on with the loads a previous vmmd left. Call it once no
 // VM of that vmmd's loading volumes runs. A load it cannot go on with drops
-// the volume, whose newest backup is restored when it is next used.
+// the volume, whose newest backup is restored when it is next used; clones of
+// it still to upload stay, as they may be that backup.
 func (v *SandboxVolumes) RecoverLoads() (resumed, dropped int) {
 	if v == nil || v.Root == "" {
 		return 0, 0
@@ -633,7 +690,11 @@ func (v *SandboxVolumes) RecoverLoads() (resumed, dropped int) {
 			if v.loader != nil {
 				v.loader.logger().Warn("sandbox: a volume load cannot go on; its newest backup is used next", "volume", path, "err", err)
 			}
-			_ = v.removeVolumeFiles(path)
+			if errors.Is(err, errVolumeReplaced) {
+				v.dropLoadRecord(path)
+				continue
+			}
+			v.dropLoadingVolume(path)
 			dropped++
 			continue
 		}
@@ -642,17 +703,52 @@ func (v *SandboxVolumes) RecoverLoads() (resumed, dropped int) {
 	return resumed, dropped
 }
 
-func (v *SandboxVolumes) recoverLoad(path, record string) error {
-	if v.loader == nil {
-		return errors.New("loading on demand is off")
-	}
+func readLoadRecord(record string) (rec volumeLoadRecord, err error) {
 	raw, err := os.ReadFile(record) //nolint:forbidigo // a node-owned file beside the volume.
+	if err == nil {
+		err = json.Unmarshal(raw, &rec)
+	}
+	return rec, err
+}
+
+// dropLoadingVolume deletes a volume that lacks data, and what the node keeps
+// of it, except clones still to upload.
+func (v *SandboxVolumes) dropLoadingVolume(path string) {
+	v.loader.stop(path)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return // the record stays: it must not read as whole
+	}
+	for _, f := range volumeSideFiles(path) {
+		rest := strings.TrimPrefix(f, path)
+		if strings.HasPrefix(rest, volumeBackupPendingInfix) || strings.HasPrefix(rest, volumeLoadingPendingInfix) {
+			continue
+		}
+		if id, ok := strings.CutPrefix(rest, volumeLoadingPartialInfix); ok {
+			if _, err := os.Stat(path + volumeLoadingPendingInfix + id); err == nil {
+				continue
+			}
+		}
+		_ = os.Remove(f)
+	}
+	v.dropLoadRecord(path)
+}
+
+func (v *SandboxVolumes) recoverLoad(path, record string) error {
+	rec, err := readLoadRecord(record)
 	if err != nil {
 		return err
 	}
-	var rec volumeLoadRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		return err
+	}
+	if id, err := volumeFileIDOfInfo(info); err != nil {
+		return err
+	} else if id.ino != rec.Inode {
+		return errVolumeReplaced
+	}
+	if v.loader == nil {
+		return errors.New("loading on demand is off")
 	}
 	if rec.BootID != v.loader.bootID {
 		return errors.New("the host restarted")
@@ -686,7 +782,7 @@ func missingChunks(m volbackup.Manifest) map[int]string {
 }
 
 func readPartial(path, id string) (map[int]string, error) {
-	raw, err := os.ReadFile(path + volumeBackupPartialInfix + id) //nolint:forbidigo // a node-owned file beside the volume.
+	raw, err := os.ReadFile(path + volumeLoadingPartialInfix + id) //nolint:forbidigo // a node-owned file beside the volume.
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -705,7 +801,7 @@ func writePartial(path, id string, missing map[int]string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileSync(path+volumeBackupPartialInfix+id, raw)
+	return writeFileSync(path+volumeLoadingPartialInfix+id, raw)
 }
 
 // writeFileSync places a file whole: what it says is on disk before its

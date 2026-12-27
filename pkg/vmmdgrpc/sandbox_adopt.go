@@ -52,6 +52,11 @@ type sandboxAdoptState struct {
 	Usage *fcvm.AgentRunUsage `json:"usage,omitempty"`
 }
 
+// volumeLoading reports whether a volume of the session still lacks data.
+func (st *sandboxAdoptState) volumeLoading(v *fcvm.SandboxVolumes) bool {
+	return st.Volume && v.Loading(st.Wake.AccountID, st.Wake.SandboxID) || v.AnyLoading(st.Wake.NamedVolumes)
+}
+
 // WithSandboxAdoption records adoptable sessions for the successor and
 // hands them over at stop (vmmd FAAS_VMMD_ADOPT_SANDBOX_SESSIONS). The fcvm
 // Manager must have the same switch.
@@ -171,7 +176,7 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 	}
 	// A volume still loading needs this process: its VM would wait on the
 	// successor, which ends it (ADR-20261227150000).
-	if st.Volume && s.sandboxVolumes.Loading(act.accountID, act.sandboxID) {
+	if st.volumeLoading(s.sandboxVolumes) {
 		unfence()
 		return false
 	}
@@ -240,8 +245,8 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		return err
 	}
 	wake := st.Wake
-	if st.Volume && s.sandboxVolumes.Loading(wake.AccountID, wake.SandboxID) {
-		return errors.New("its volume was still loading")
+	if st.volumeLoading(s.sandboxVolumes) {
+		return errors.New("a volume of its was still loading")
 	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID

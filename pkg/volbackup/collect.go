@@ -9,9 +9,9 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -26,18 +26,30 @@ import (
 // two exclude each other through a fence object: a collection puts its fence,
 // lists the manifests once more, deletes and removes the fence; a backup puts
 // its manifest, waits until no fence is left and then checks that the chunks
-// it did not upload are still there (confirmReused). Either the collection
-// lists the manifest, or the backup sees the fence or its effects.
+// it names are still there (confirmChunks). Either the collection lists the
+// manifest, or the backup sees the fence or its effects.
+//
+// A node may be unable to list the store or to delete from it (storage
+// grants), so a fence's key is the minute it was put in and a backup probes
+// the keys of the last few. A collection that dies leaves its fence, which
+// counts for fenceLife. One collection of an account runs at a time: two in
+// one minute would share a fence.
 
 const (
 	// collectGrace is how long a chunk stays unreferenced before it goes.
 	collectGrace = 24 * time.Hour
-	// collectDeleteLimit bounds a collection's fenced part, and
-	// fenceStale is when a backup takes a fence for a crashed one's.
+	// A collection deletes in fenced rounds of at most fencedLimit, with
+	// fenceGap between them for the backups that wait. fenceLife is longer
+	// than a round and shorter than fenceWait, so the fence of a collection
+	// that died delays a backup and never fails it.
 	collectDeleteLimit = 20 * time.Minute
-	fenceStale         = time.Hour
+	fencedLimit        = 90 * time.Second
+	fenceDeletes       = 1000
+	fenceGap           = 3 * time.Second
+	fenceSlot          = time.Minute
+	fenceLife          = 3 * time.Minute
 	fencePoll          = 500 * time.Millisecond
-	fenceWait          = 2 * time.Minute
+	fenceWait          = 5 * time.Minute
 	collectWorkers     = 8
 )
 
@@ -55,6 +67,11 @@ type collectState struct {
 
 func accountPrefix(accountID string) string { return "sandbox-volumes/" + accountID + "/" }
 func fencePrefix(accountID string) string   { return accountPrefix(accountID) + "gc/fence-" }
+func fenceKey(accountID string, slot int64) string {
+	return fencePrefix(accountID) + strconv.FormatInt(slot, 10)
+}
+func fenceSlotOf(at time.Time) int64 { return at.Unix() / int64(fenceSlot/time.Second) }
+
 func collectStateKey(accountID string) string {
 	return accountPrefix(accountID) + "gc/state.json"
 }
@@ -62,7 +79,8 @@ func collectStateKey(accountID string) string {
 // Collect deletes accountID's chunks that no manifest has named for
 // collectGrace. expect lists the keys of manifests the caller knows to be
 // stored: when one is missing from the store's listing, the listing is not
-// whole and nothing is deleted.
+// whole and nothing is deleted. The caller runs one Collect of an account at
+// a time.
 func Collect(ctx context.Context, store storage.StorageBackend, accountID string, expect []string, now time.Time) (Collected, error) {
 	if !safeID(accountID) {
 		return Collected{}, fmt.Errorf("volbackup: invalid account %q", accountID)
@@ -70,6 +88,12 @@ func Collect(ctx context.Context, store storage.StorageBackend, accountID string
 	lister, ok := store.(storage.LocalArtifactLister)
 	if !ok {
 		return Collected{}, errors.New("volbackup: collecting chunks needs a store that lists")
+	}
+	// Backups look for the fence and for their chunks with this probe.
+	if _, probes, err := storage.Exists(ctx, store, fenceKey(accountID, 0)); err != nil {
+		return Collected{}, fmt.Errorf("volbackup: probe the store: %w", err)
+	} else if !probes {
+		return Collected{}, fmt.Errorf("volbackup: collecting chunks: %w", storage.ErrExistenceUnsupported)
 	}
 	keys, err := lister.List(ctx, accountPrefix(accountID))
 	if err != nil {
@@ -116,7 +140,7 @@ func Collect(ctx context.Context, store storage.StorageBackend, accountID string
 	}
 	out.Unreferenced = len(next.Unreferenced)
 	if len(due) > 0 {
-		gone, err := deleteFenced(ctx, store, lister, accountID, due, manifests, used, now)
+		gone, err := deleteDue(ctx, store, lister, accountID, due, manifests, used)
 		for _, h := range gone {
 			delete(next.Unreferenced, h)
 		}
@@ -188,16 +212,41 @@ func markChunks(ctx context.Context, store storage.StorageBackend, manifests map
 	return err
 }
 
-// deleteFenced deletes the due chunks no manifest put meanwhile names.
-func deleteFenced(ctx context.Context, store storage.StorageBackend, lister storage.LocalArtifactLister, accountID string, due []string, seen, used map[string]bool, now time.Time) (gone []string, err error) {
+// deleteDue deletes the due chunks no manifest put meanwhile names, in
+// rounds.
+func deleteDue(ctx context.Context, store storage.StorageBackend, lister storage.LocalArtifactLister, accountID string, due []string, seen, used map[string]bool) (gone []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, collectDeleteLimit)
 	defer cancel()
-	fence := fencePrefix(accountID) + strconv.FormatInt(now.Unix(), 10) + "-" + uuid.NewString()
+	for len(due) > 0 {
+		n := min(len(due), fenceDeletes)
+		deleted, err := deleteFenced(ctx, store, lister, accountID, due[:n], seen, used)
+		gone = append(gone, deleted...)
+		if err != nil {
+			return gone, err
+		}
+		if due = due[n:]; len(due) == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return gone, ctx.Err()
+		case <-time.After(fenceGap):
+		}
+	}
+	return gone, nil
+}
+
+func deleteFenced(ctx context.Context, store storage.StorageBackend, lister storage.LocalArtifactLister, accountID string, due []string, seen, used map[string]bool) (gone []string, err error) {
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, fencedLimit)
+	defer cancel()
+	slot := fenceSlotOf(time.Now())
+	fence := fenceKey(accountID, slot)
 	if err := store.Put(ctx, fence, strings.NewReader("{}")); err != nil {
 		return nil, fmt.Errorf("volbackup: put collection fence: %w", err)
 	}
 	defer func() {
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 		defer cancel()
 		if derr := store.Delete(dctx, fence); derr != nil && !errors.Is(derr, storage.ErrNotFound) {
 			err = errors.Join(err, fmt.Errorf("volbackup: delete collection fence: %w", derr))
@@ -212,52 +261,55 @@ func deleteFenced(ctx context.Context, store storage.StorageBackend, lister stor
 		if isManifestKey(k) && !seen[k] {
 			added[k] = true
 		}
-		if at, ok := fenceTime(accountID, k); ok && now.Sub(at) > fenceStale {
-			_ = store.Delete(ctx, k)
+		if rest, ok := strings.CutPrefix(k, fencePrefix(accountID)); ok {
+			if at, err := strconv.ParseInt(rest, 10, 64); err != nil || at < slot-int64(fenceLife/fenceSlot) {
+				_ = store.Delete(ctx, k) // of a collection that died
+			}
 		}
 	}
 	if err := markChunks(ctx, store, added, used); err != nil {
 		return nil, err
 	}
+	for k := range added {
+		seen[k] = true
+	}
+	var mu sync.Mutex
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(collectWorkers)
 	for _, h := range due {
 		if used[h] {
 			continue
 		}
-		if err := store.Delete(ctx, ChunkKey(accountID, h)); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			return gone, fmt.Errorf("volbackup: delete chunk: %w", err)
-		}
-		gone = append(gone, h)
+		g.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			if err := store.Delete(gctx, ChunkKey(accountID, h)); err != nil && !errors.Is(err, storage.ErrNotFound) {
+				return fmt.Errorf("volbackup: delete chunk: %w", err)
+			}
+			mu.Lock()
+			gone = append(gone, h)
+			mu.Unlock()
+			return nil
+		})
 	}
-	return gone, nil
-}
-
-func fenceTime(accountID, key string) (time.Time, bool) {
-	rest, ok := strings.CutPrefix(key, fencePrefix(accountID))
-	if !ok {
-		return time.Time{}, false
-	}
-	sec, _, _ := strings.Cut(rest, "-")
-	n, err := strconv.ParseInt(sec, 10, 64)
-	return time.Unix(n, 0), err == nil
+	return gone, g.Wait()
 }
 
 // awaitFences waits until no collection of accountID deletes chunks.
 func awaitFences(ctx context.Context, store storage.StorageBackend, accountID string) error {
-	lister, ok := store.(storage.LocalArtifactLister)
-	if !ok {
-		return nil // nothing collects from a store that cannot list
-	}
 	ctx, cancel := context.WithTimeout(ctx, fenceWait)
 	defer cancel()
 	for {
-		keys, err := lister.List(ctx, fencePrefix(accountID))
-		if err != nil {
-			return fmt.Errorf("volbackup: list collection fences: %w", err)
-		}
 		held := false
-		for _, k := range keys {
-			at, ok := fenceTime(accountID, k)
-			held = held || ok && time.Since(at) <= fenceStale
+		// One slot ahead, for a clock that is.
+		now := fenceSlotOf(time.Now())
+		for slot := now - int64(fenceLife/fenceSlot); slot <= now+1 && !held; slot++ {
+			exists, _, err := storage.Exists(ctx, store, fenceKey(accountID, slot))
+			if err != nil {
+				return fmt.Errorf("volbackup: look for a collection's fence: %w", err)
+			}
+			held = exists
 		}
 		if !held {
 			return nil

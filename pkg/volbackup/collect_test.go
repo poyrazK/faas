@@ -3,6 +3,7 @@ package volbackup_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,6 +51,16 @@ func (s *hookStore) Exists(ctx context.Context, key string) (bool, error) {
 func (s *hookStore) List(ctx context.Context, prefix string) ([]string, error) {
 	return s.StorageBackend.(storage.LocalArtifactLister).List(ctx, prefix)
 }
+
+// nodeStore is a compute node's store: it can neither list nor delete.
+type nodeStore struct{ storage.StorageBackend }
+
+func (s nodeStore) Exists(ctx context.Context, key string) (bool, error) {
+	exists, _, err := storage.Exists(ctx, s.StorageBackend, key)
+	return exists, err
+}
+
+func (s nodeStore) Delete(context.Context, string) error { return storage.ErrGrantedStoreCannotDelete }
 
 func chunkExists(t *testing.T, store storage.StorageBackend, hash string) bool {
 	t.Helper()
@@ -167,7 +178,7 @@ func TestCollectAndBackupOfTheSameChunk(t *testing.T) {
 					}
 					store.mu.Unlock()
 					go func() {
-						m, _, err := volbackup.Backup(ctx, store, account, sandbox, "b3", restored, nil, nil, time.Now())
+						m, _, err := volbackup.Backup(ctx, nodeStore{store}, account, sandbox, "b3", restored, nil, nil, time.Now())
 						backedUp <- result{m, err}
 					}()
 					<-started // it found the chunk stored and is about to name it
@@ -188,4 +199,79 @@ func TestCollectAndBackupOfTheSameChunk(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A collection's fence outlives the process that died holding it, for a
+// little while only.
+func TestBackupPassesADeadCollectionsFence(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(t)
+	slot := time.Now().Add(-10*time.Minute).Unix() / 60
+	if err := store.Put(ctx, fmt.Sprintf("sandbox-volumes/%s/gc/fence-%d", account, slot), strings.NewReader("{}")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, _, err := volbackup.Backup(ctx, store, account, sandbox, "b1", volumeOf(t, 1), nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever way a backup came to name a chunk, it checks it is there once its
+// manifest is, unless the previous backup still vouches for it.
+func TestBackupConfirmsEveryChunkItNames(t *testing.T) {
+	ctx := context.Background()
+	restores := func(t *testing.T, store storage.StorageBackend, m volbackup.Manifest, path string) {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "v")
+		if err := volbackup.Restore(ctx, store, account, m, out); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := os.ReadFile(path)
+		if got, _ := os.ReadFile(out); !bytes.Equal(want, got) {
+			t.Fatal("the backup restores something else")
+		}
+	}
+	t.Run("one it uploaded", func(t *testing.T) {
+		store := &hookStore{StorageBackend: newStore(t)}
+		path := volumeOf(t, 2)
+		store.before = func(op, key string) {
+			if op != "put" || !strings.HasSuffix(key, "/backups/b1.json") {
+				return
+			}
+			keys, _ := store.List(ctx, "sandbox-volumes/"+account+"/chunks/")
+			for _, k := range keys {
+				_ = store.StorageBackend.Delete(ctx, k)
+			}
+		}
+		m, _, err := volbackup.Backup(ctx, store, account, sandbox, "b1", path, nil, nil, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		restores(t, store, m, path)
+	})
+	t.Run("one of a deleted base", func(t *testing.T) {
+		store := newStore(t)
+		path := volumeOf(t, 2)
+		b1, _, err := volbackup.Backup(ctx, store, account, sandbox, "b1", path, nil, nil, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{volbackup.ManifestKey(account, sandbox, "b1"), volbackup.ChunkKey(account, b1.Chunks[0])} {
+			if err := store.Delete(ctx, k); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m, _, err := volbackup.Backup(ctx, store, account, sandbox, "b2", path, &b1, []storage.Range{}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		restores(t, store, m, path)
+	})
+	t.Run("one the volume lacks", func(t *testing.T) {
+		if _, _, err := volbackup.BackupPartial(ctx, newStore(t), account, sandbox, "b1", volumeOf(t, 2), nil, nil,
+			map[int]string{0: strings.Repeat("a", 64)}, time.Now()); err == nil {
+			t.Fatal("stored a backup that names a chunk nobody has")
+		}
+	})
 }

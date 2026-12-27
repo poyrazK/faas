@@ -6,9 +6,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -24,6 +26,9 @@ type fanotifyGate struct {
 	group  *os.File
 	wmu    sync.Mutex
 }
+
+// gateRetryWait is how long serve waits after a failed read.
+const gateRetryWait = 20 * time.Millisecond
 
 // fanDenyEIO fails the held access with EIO (FAN_DENY_ERRNO).
 const fanDenyEIO = unix.FAN_DENY | uint32(unix.EIO)<<24
@@ -75,10 +80,17 @@ func (g *fanotifyGate) serve() {
 	for {
 		n, err := g.group.Read(buf)
 		if err != nil {
-			if errors.Is(err, syscall.EINTR) {
-				continue
+			if errors.Is(err, os.ErrClosed) {
+				return
 			}
-			return // closed
+			// The kernel could not open an event's file (EMFILE, ENOMEM): it
+			// refused that access itself. Later ones still need answers, or
+			// every VM on a loading volume waits for ever.
+			if !errors.Is(err, syscall.EINTR) {
+				slog.Warn("sandbox: read volume accesses", "err", err)
+				time.Sleep(gateRetryWait)
+			}
+			continue
 		}
 		for rest := buf[:n]; len(rest) >= int(unsafe.Sizeof(unix.FanotifyEventMetadata{})); {
 			ev := (*unix.FanotifyEventMetadata)(unsafe.Pointer(&rest[0]))

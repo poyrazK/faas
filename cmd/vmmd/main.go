@@ -2327,9 +2327,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
-	// ADR-20261209094558 §2.4: named volume read copies the last process
-	// left are removed before any session can take one.
-	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2388,6 +2385,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// After the adoption, which keeps no VM whose volume still loads, and
 	// before the first session is served (ADR-20261227150000).
 	startSandboxVolumeLoads(sandboxVolumes, storageBackend, fdStore, cfg.SandboxVolumeLazyLoad, ops, log)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one, and after the VMs of
+	// those still loading ended: their load records go with them.
+	impl.RemoveStaleNamedVolumeReads()
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

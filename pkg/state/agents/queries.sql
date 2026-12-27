@@ -1452,6 +1452,12 @@ SELECT DISTINCT sb.created_by_key_id::text AS key_id
 -- ADR-20261209153953 §3: one apid charges at a time, for the transaction.
 SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_budget_charges'))::boolean AS locked;
 
+-- name: TryLockSandboxVolumeChunks :one
+-- ADR-20261227150000 §3: one agentd collects an account's volume chunks at a
+-- time, for the transaction, which idles meanwhile.
+SELECT pg_try_advisory_xact_lock(hashtextextended('sandbox-volume-chunks:' || sqlc.arg(account_id)::text, 0))::boolean AS locked,
+ set_config('idle_in_transaction_session_timeout', '0', true)::text AS idle_timeout;
+
 -- name: ChargeSandboxSessionBudgets :many
 -- ADR-20261209153953 §3: adds each agent-key session's measured use not yet
 -- charged to its key's spend for the current UTC month, and returns the keys

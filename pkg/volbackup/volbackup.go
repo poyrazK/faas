@@ -116,7 +116,6 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 	var st Stats
 	var mu sync.Mutex
 	inFlight := map[string]struct{}{}
-	reused := map[string]int{} // chunks the store had, by one index each
 	// Each chunk the backup reads costs the store an existence check and,
 	// for a new chunk, a put. One after another, those round trips were the
 	// whole of a small backup's time, so backupWorkers chunks go at once.
@@ -174,9 +173,6 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 			}
 			key := ChunkKey(accountID, hash)
 			if exists, supported, err := storage.Exists(gctx, store, key); err == nil && supported && exists {
-				mu.Lock()
-				reused[hash] = i
-				mu.Unlock()
 				return nil
 			}
 			packed := enc.EncodeAll(chunk, nil)
@@ -204,25 +200,50 @@ func BackupPartial(ctx context.Context, store storage.StorageBackend, accountID,
 		return Manifest{}, st, fmt.Errorf("volbackup: put manifest: %w", err)
 	}
 	st.BytesUploaded += int64(len(raw))
-	if err := confirmReused(ctx, store, accountID, f, info.Size(), reused, enc); err != nil {
+	if err := confirmChunks(ctx, store, accountID, sandboxID, f, m, prev, missing, enc); err != nil {
 		return Manifest{}, st, err
 	}
 	return m, st, nil
 }
 
-// confirmReused checks, now that the manifest names them, that the chunks
-// the backup found in the store are still there, and uploads one that a
-// collection deleted meanwhile.
-func confirmReused(ctx context.Context, store storage.StorageBackend, accountID string, f io.ReaderAt, size int64, reused map[string]int, enc *zstd.Encoder) error {
-	if len(reused) == 0 {
+// confirmChunks checks, now that m names them, that m's chunks are stored,
+// and uploads one a collection deleted meanwhile. The chunks prev names are
+// safe while prev's manifest is stored; a base may have outlived it.
+func confirmChunks(ctx context.Context, store storage.StorageBackend, accountID, sandboxID string, f io.ReaderAt, m Manifest, prev *Manifest, missing map[int]string, enc *zstd.Encoder) error {
+	named := map[string]int{} // each chunk, by an index the volume holds it at if any does
+	for i, h := range m.Chunks {
+		if h == "" {
+			continue
+		}
+		if at, ok := named[h]; !ok || missing[at] != "" {
+			named[h] = i
+		}
+	}
+	if len(named) == 0 {
 		return nil
+	}
+	if _, supported, err := storage.Exists(ctx, store, ManifestKey(accountID, sandboxID, m.ID)); err != nil {
+		return fmt.Errorf("volbackup: confirm backup: %w", err)
+	} else if !supported {
+		return nil // nothing is collected from such a store
 	}
 	if err := awaitFences(ctx, store, accountID); err != nil {
 		return err
 	}
+	if prev != nil {
+		stored, _, err := storage.Exists(ctx, store, ManifestKey(accountID, sandboxID, prev.ID))
+		if err != nil {
+			return fmt.Errorf("volbackup: confirm the previous backup: %w", err)
+		}
+		if stored {
+			for _, h := range prev.Chunks {
+				delete(named, h)
+			}
+		}
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(backupWorkers)
-	for hash, i := range reused {
+	for hash, i := range named {
 		g.Go(func() error {
 			key := ChunkKey(accountID, hash)
 			exists, _, err := storage.Exists(gctx, store, key)
@@ -232,8 +253,11 @@ func confirmReused(ctx context.Context, store storage.StorageBackend, accountID 
 			if exists {
 				return nil
 			}
+			if missing[i] != "" {
+				return fmt.Errorf("volbackup: chunk %d is neither stored nor loaded: %w", i, storage.ErrNotFound)
+			}
 			start := int64(i) * ChunkBytes
-			chunk := make([]byte, min(int64(ChunkBytes), size-start))
+			chunk := make([]byte, min(int64(ChunkBytes), m.SizeBytes-start))
 			if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 				return fmt.Errorf("volbackup: read chunk %d: %w", i, err)
 			}

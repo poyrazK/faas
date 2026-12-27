@@ -112,6 +112,7 @@ type SandboxStore interface {
 	SweepSandboxForkVolumes(ctx context.Context) (failed, deleted int, err error)
 	// Chunk collection (ADR-20261227150000 §3).
 	SandboxVolumeAccounts(ctx context.Context) ([]string, error)
+	CollectSandboxVolumeChunks(ctx context.Context, accountID string, collect func(context.Context) error) (bool, error)
 	StoredSandboxVolumeManifests(ctx context.Context, accountID string) ([]agentstore.SandboxNamedVolumeVersionRef, error)
 	// Forks (ADR-20261122132055 §3).
 	RecordSandboxFork(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
@@ -336,10 +337,11 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 	go s.pumpActions(ctx)
 	go s.ListenRequests(ctx)
 	go s.copyVolumes(ctx)
-	go s.collectVolumeChunks(ctx)
 	slots := make(chan struct{}, s.scfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// Waited for: a collection removes its fence as it stops.
+	wg.Go(func() { s.collectVolumeChunks(ctx) })
 	for {
 		select {
 		case <-ctx.Done():

@@ -262,3 +262,26 @@ func TestPeriodicVersionsThinOut(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261227150000 §3 — two replicas never collect one account at once.
+func TestSandboxVolumeChunksHaveOneCollector(t *testing.T) {
+	s := agents.New(open(t))
+	ctx := context.Background()
+	other, ran := "99999999-9999-4999-8999-999999999999", 0
+	run := func(context.Context) error { ran++; return nil }
+	mine, err := s.CollectSandboxVolumeChunks(ctx, account, func(ctx context.Context) error {
+		if ok, err := s.CollectSandboxVolumeChunks(ctx, account, run); err != nil || ok || ran != 0 {
+			t.Errorf("a second collector: %v, %v, ran %d", ok, err, ran)
+		}
+		if ok, err := s.CollectSandboxVolumeChunks(ctx, other, run); err != nil || !ok {
+			t.Errorf("another account: %v, %v", ok, err)
+		}
+		return nil
+	})
+	if err != nil || !mine {
+		t.Fatalf("collect = %v, %v", mine, err)
+	}
+	if ok, err := s.CollectSandboxVolumeChunks(ctx, account, run); err != nil || !ok || ran != 2 {
+		t.Fatalf("after the first ended: %v, %v, ran %d", ok, err, ran)
+	}
+}

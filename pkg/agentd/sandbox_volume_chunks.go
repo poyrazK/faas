@@ -13,8 +13,8 @@ import (
 
 const (
 	// volumeChunksTick is how often the loop looks for the next account and
-	// volumeChunksEvery how long it leaves one alone. Replicas may collect
-	// one account at once: each fences its deletes.
+	// volumeChunksEvery how long it leaves one alone. Replicas take turns on
+	// an account (CollectSandboxVolumeChunks' lock).
 	volumeChunksTick  = time.Minute
 	volumeChunksEvery = 6 * time.Hour
 	// volumeChunksTimeout bounds one account.
@@ -64,15 +64,22 @@ func (s *Sandboxes) CollectVolumeChunksOnce(ctx context.Context) {
 func (s *Sandboxes) collectAccountChunks(ctx context.Context, account string, now time.Time) {
 	ctx, cancel := context.WithTimeout(ctx, volumeChunksTimeout)
 	defer cancel()
-	// Read before the store is listed: every one of these must be listed.
-	refs, err := s.store.StoredSandboxVolumeManifests(ctx, account)
 	var got volbackup.Collected
-	if err == nil {
+	mine, err := s.store.CollectSandboxVolumeChunks(ctx, account, func(ctx context.Context) error {
+		// Read before the store is listed: every one of these must be listed.
+		refs, err := s.store.StoredSandboxVolumeManifests(ctx, account)
+		if err != nil {
+			return err
+		}
 		expect := make([]string, 0, len(refs))
 		for _, r := range refs {
 			expect = append(expect, volbackup.ManifestKey(account, r.VolumeID, r.VersionID))
 		}
 		got, err = volbackup.Collect(ctx, s.scfg.Workspaces, account, expect, now)
+		return err
+	})
+	if err == nil && !mine {
+		return // another replica collects it
 	}
 	s.metrics.volumeChunksCollected(got.Deleted, err)
 	if err != nil {

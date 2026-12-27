@@ -222,6 +222,8 @@ func (v *SandboxVolumes) removeVolumeFiles(path string) error {
 }
 
 func (v *SandboxVolumes) dropLoadRecord(path string) {
+	_ = os.Remove(path + volumeLoadingManifestSuffix)
+	_ = os.Remove(path + volumeLoadingTakenSuffix)
 	_ = os.Remove(path + volumeLoadingSuffix)
 	_ = os.Remove(path + volumeLoadedSuffix)
 }

@@ -39649,6 +39649,25 @@ func (q *Queries) TryLockSandboxRunningBilling(ctx context.Context, db DBTX) (bo
 	return locked, err
 }
 
+const tryLockSandboxVolumeChunks = `-- name: TryLockSandboxVolumeChunks :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('sandbox-volume-chunks:' || $1::text, 0))::boolean AS locked,
+ set_config('idle_in_transaction_session_timeout', '0', true)::text AS idle_timeout
+`
+
+type TryLockSandboxVolumeChunksRow struct {
+	Locked      bool
+	IdleTimeout string
+}
+
+// ADR-20261227150000 §3: one agentd collects an account's volume chunks at a
+// time, for the transaction, which idles meanwhile.
+func (q *Queries) TryLockSandboxVolumeChunks(ctx context.Context, db DBTX, accountID string) (TryLockSandboxVolumeChunksRow, error) {
+	row := db.QueryRow(ctx, tryLockSandboxVolumeChunks, accountID)
+	var i TryLockSandboxVolumeChunksRow
+	err := row.Scan(&i.Locked, &i.IdleTimeout)
+	return i, err
+}
+
 const updateAgentA2ARemote = `-- name: UpdateAgentA2ARemote :one
 UPDATE agent_a2a_remotes SET
  approval = coalesce($1, approval),

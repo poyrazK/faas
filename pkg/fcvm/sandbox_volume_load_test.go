@@ -259,7 +259,7 @@ func TestVolumeLoadBackupNamesUnloadedChunks(t *testing.T) {
 			t.Fatalf("chunk %d differs between b2 and b3 of an unchanged volume", i)
 		}
 	}
-	if left := backupFiles(t, path, volumeBackupPartialInfix+"*"); len(left) != 0 {
+	if left := backupFiles(t, path, volumeLoadingPartialInfix+"*"); len(left) != 0 {
 		t.Fatalf("partial records left: %v", left)
 	}
 	fresh := NewSandboxVolumes(t.TempDir())
@@ -370,4 +370,133 @@ func TestVolumeLoadFailsAnAccessItCannotServe(t *testing.T) {
 	if left := backupFiles(t, path, "*"); len(left) != 0 {
 		t.Fatalf("files left: %v", left)
 	}
+}
+
+// A vmmd from before on-demand loading knows the .backup… files only: beside
+// a volume that lacks data it must find none.
+func TestVolumeLoadIsInvisibleToAnOlderVmmd(t *testing.T) {
+	ctx := context.Background()
+	node, held, _, path := loadingFixture(t)
+	check := func(when string) {
+		t.Helper()
+		if files := backupFiles(t, path, ".backup*"); len(files) != 0 {
+			t.Fatalf("%s: %v", when, files)
+		}
+	}
+	check("placed")
+	if m, ok := node.LastBackup(backupAccount, backupSandbox); !ok || m.ID != "b1" {
+		t.Fatalf("last backup = %v, %v", m.ID, ok)
+	}
+	p, err := node.PrepareBackup(backupAccount, backupSandbox, "b2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("cloned")
+	// The backup confirms the chunks it names by probing them, not reading.
+	if _, err := p.Upload(ctx, held.StorageBackend); err != nil {
+		t.Fatal(err)
+	}
+	check("backed up")
+	held.let()
+	waitLoaded(t, node, backupSandbox)
+	if m, ok := node.LastBackup(backupAccount, backupSandbox); !ok || m.ID != "b2" || !node.TookBackup(backupAccount, backupSandbox, "b2") {
+		t.Fatalf("once whole, last backup = %v, %v", m.ID, ok)
+	}
+	if len(backupFiles(t, path, volumeBackupManifestSuffix)) != 1 || len(backupFiles(t, path, volumeLoadingManifestSuffix)) != 0 {
+		t.Fatal("a whole volume keeps its backup under the loading name")
+	}
+}
+
+// After a rollback the older vmmd restored the volume whole; the load record
+// left beside it says nothing about that file.
+func TestVolumeLoadRecordOfAReplacedVolume(t *testing.T) {
+	node, held, _, path := loadingFixture(t)
+	ld := node.loader.at(path)
+	ld.cancel()
+	<-ld.done
+	if err := os.WriteFile(path+".restore", []byte("whole"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".restore", path); err != nil {
+		t.Fatal(err)
+	}
+	next := NewSandboxVolumes(node.Root)
+	withLoader(next, held, "boot-1")
+	if resumed, dropped := next.RecoverLoads(); resumed != 0 || dropped != 0 {
+		t.Fatalf("resumed %d, dropped %d", resumed, dropped)
+	}
+	if got := readString(t, path, 0, 5); got != "whole" || next.Loading(backupAccount, backupSandbox) {
+		t.Fatalf("the volume is %q, loading %v", got, next.Loading(backupAccount, backupSandbox))
+	}
+}
+
+// A host restart drops a loading volume, but not the pause's backup of it
+// that was still uploading.
+func TestVolumeLoadDropKeepsPendingBackups(t *testing.T) {
+	ctx := context.Background()
+	node, held, m, path := loadingFixture(t)
+	held.let(m.Chunks[1])
+	ld := node.loader.at(path)
+	if err := node.loader.ensure(ld.id, loadChunk, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ld.file.WriteAt([]byte("ONE"), loadChunk+100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.PrepareBackup(backupAccount, backupSandbox, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	ld.cancel()
+	<-ld.done
+	next := NewSandboxVolumes(node.Root)
+	next.run = node.run
+	if _, dropped := next.RecoverLoads(); dropped != 1 || next.Exists(backupAccount, backupSandbox) {
+		t.Fatalf("dropped %d", dropped)
+	}
+	pending := next.PendingBackups()
+	if len(pending) != 1 || pending[0].ID != "pause" {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if _, err := pending[0].Upload(ctx, held.StorageBackend); err != nil {
+		t.Fatal(err)
+	}
+	out, err := NewSandboxVolumes(t.TempDir()).RestoreBackup(ctx, held.StorageBackend, backupAccount, backupSandbox, "pause")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readString(t, out, loadChunk+100, 3) != "ONE" || readString(t, out, 3*loadChunk, 5) != "three" {
+		t.Fatal("the pause's backup lost data")
+	}
+}
+
+// placedGate records whether the volume's old file was still there when the
+// new one was about to take its place.
+type placedGate struct {
+	openGate
+	path string
+	old  bool
+}
+
+func (g *placedGate) Watch(p string) error {
+	_, err := os.Stat(g.path)
+	g.old = g.old || err == nil
+	return g.openGate.Watch(p)
+}
+
+func TestVolumeLoadRemovesTheOldFileFirst(t *testing.T) {
+	v, store, path, write := volumeFixture(t)
+	write(0, "old")
+	if _, err := v.Backup(context.Background(), store, backupAccount, backupSandbox, "b1"); err != nil {
+		t.Fatal(err)
+	}
+	gate := &placedGate{path: path}
+	withLoader(v, store, "boot-1").gate = gate
+	if _, err := v.RestoreBackup(context.Background(), store, backupAccount, backupSandbox, "b1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.loader.stop(path) })
+	if len(gate.watched) == 0 || gate.old {
+		t.Fatalf("watched %v, old file present %v", gate.watched, gate.old)
+	}
+	waitLoaded(t, v, backupSandbox)
 }
