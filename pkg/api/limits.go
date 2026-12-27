@@ -4889,6 +4889,20 @@ const (
 	// RevisionPinMaxTTLSeconds bounds how long a superseded deployment can
 	// remain addressable by clients after a stable cutover.
 	RevisionPinMaxTTLSeconds = 7 * 24 * 60 * 60
+	// OldTabProtectionTTLSeconds is the pin window old tab protection sets on
+	// an app that has none (ADR-20261225160000).
+	OldTabProtectionTTLSeconds = 24 * 60 * 60
+	// OldTabMaxReleases bounds how many other releases one missing file is
+	// looked up in, newest first; OldTabLookupTimeout bounds the whole lookup.
+	OldTabMaxReleases   = 3
+	OldTabLookupTimeout = 10 * time.Second
+	// OldTabMaxReleaseList bounds the releases a Next.js deployment ID can name.
+	OldTabMaxReleaseList = 100
+	// OldTabMaxHeldBytes bounds the "not found" answer kept while other
+	// releases are tried; a larger one is sent as it is.
+	OldTabMaxHeldBytes = 256 << 10
+	// OldTabMinConcurrency: the old release runs beside the new one.
+	OldTabMinConcurrency = 2
 	// RevisionPinCleanupPageMax bounds one expiry transaction and excludes active operation references.
 	RevisionPinCleanupPageMax    = 500
 	ProjectReleaseSetMaxMembers  = 100
@@ -8445,6 +8459,9 @@ func (l Limits) LayerExtractionBudgetBytes() int64 {
 // goroutine budget under burst. Lives as a top-level constant (not
 // on the Limits struct) per ADR-098 §263.
 const UpstreamProbeMaxConcurrent = 64
+
+// UpstreamProbeRetention is how long meterd keeps upstream probe samples.
+const UpstreamProbeRetention = 30 * 24 * time.Hour
 
 // ADR-570: bounds for resolved TCP circuit sets. Reject an oversized DNS
 // response rather than claiming protection for only a subset of its answers.
@@ -13608,9 +13625,13 @@ var (
 	AgentVersionsPerAgent = [4]int{0, 50, 200, 1000}
 
 	// AgentRunConcurrentPerAccount caps an account's runs and sandbox
-	// sessions in starting or running (ADR-20261027090014 §3). Matches the plans'
-	// concurrent-instance ceilings.
-	AgentRunConcurrentPerAccount = [4]int{1, 2, 5, 20}
+	// sessions in starting or running (ADR-20261226180000).
+	AgentRunConcurrentPerAccount = [4]int{1, 5, 20, 50}
+
+	// AgentRunMemoryMBPerAccount caps the plan RAM of those runs and sessions
+	// together (ADR-20261226180000). Work past it waits in the queue. An
+	// account with nothing live may always start one, whatever its size.
+	AgentRunMemoryMBPerAccount = [4]int{1024, 5120, 20_480, 81_920}
 
 	// AgentRunQueuedPerAccount bounds an account's queued runs; admission
 	// beyond it is refused with a limit error (ADR-20261027090010 §5).
@@ -13620,9 +13641,19 @@ var (
 	// UTC day.
 	AgentRunsPerDay = [4]int{0, 500, 10_000, 100_000}
 
+	// ReleaseNotesSummariesPerDay bounds the AI release summaries an account
+	// asks for per UTC day (ADR-20261225190000). The model calls are paid from
+	// the account's AI allowance or by its own provider key.
+	ReleaseNotesSummariesPerDay = [4]int{5, 20, 100, 500}
+
 	// IssueExplanationsPerDay bounds the issue explanations an account starts
 	// per UTC day (ADR-20261223090000). Each also counts as an agent run.
 	IssueExplanationsPerDay = [4]int{0, 20, 100, 500}
+
+	// AgentInsightExplanationsPerDay bounds the failure explanations an
+	// account starts per UTC day (ADR-20261224201600). Each also counts as an
+	// agent run.
+	AgentInsightExplanationsPerDay = [4]int{0, 5, 25, 100}
 
 	// AgentRunTimeoutMaxSec caps a run's wall clock. Matches
 	// JobTaskTimeoutSec.
@@ -13642,7 +13673,7 @@ var (
 	// connection created (§1); its ceiling is the account's own capacity,
 	// AgentConnectionSandboxesMax.
 	AgentConnectionSandboxesDefault = [4]int{1, 4, 15, 60}
-	AgentConnectionSandboxesMax     = [4]int{3, 22, 105, 1020}
+	AgentConnectionSandboxesMax     = [4]int{3, 25, 120, 1050}
 
 	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
 	// created across its attempts and tokens (§2); its ceiling is the
@@ -14252,7 +14283,7 @@ var (
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
-	SandboxBatchCreateMax = [4]int{1, 2, 5, 20}
+	SandboxBatchCreateMax = [4]int{1, 5, 20, 50}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count
@@ -14468,6 +14499,12 @@ var (
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 
+	// AgentMemoryFactsMax is how many facts an agent keeps for one tenant,
+	// and for the account's own runs (ADR-20261224201500); past it the fact
+	// confirmed longest ago goes. AgentMemoryAccountFactsMax bounds the
+	// account; past it nothing new is kept.
+	AgentMemoryFactsMax        = [4]int{0, 100, 500, 1_000}
+	AgentMemoryAccountFactsMax = [4]int{0, 1_000, 25_000, 250_000}
 	// AgentConversationsPerAccount is how many conversations with hosted
 	// agents an account may have open (ADR-20261224213000), and
 	// AgentConversationWorkspacesKept how many of them keep their files: past
@@ -14556,6 +14593,30 @@ var (
 	// out and the result says so.
 	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
 
+	// Large tool results (ADR-20261027090016 amendment 6). A capability
+	// gateway result over AgentToolResultInlineMaxBytes is kept, and the run
+	// is shown its first AgentToolResultHeadBytes and last
+	// AgentToolResultTailBytes. gregale_read_result returns at most
+	// AgentToolResultReadMaxBytes, or AgentToolResultMatchesMax matches of a
+	// query with AgentToolResultMatchContextBytes on each side, and reads one
+	// result at most AgentToolResultReadsMax times.
+	AgentToolResultInlineMaxBytes    = 16 << 10
+	AgentToolResultHeadBytes         = 4 << 10
+	AgentToolResultTailBytes         = 1 << 10
+	AgentToolResultReadMaxBytes      = 16 << 10
+	AgentToolResultQueryMaxBytes     = 256
+	AgentToolResultMatchesMax        = 20
+	AgentToolResultMatchContextBytes = 200
+	AgentToolResultReadsMax          = 128
+	// outboundd holds kept results in memory: at most AgentToolResultsMaxBytes
+	// of its 512 MB unit, AgentToolResultsAccountMaxBytes for one account, and
+	// for AgentToolResultKeepSec, the longest run
+	// (AgentRunTimeoutMaxSec) plus its longest approval credit
+	// (AgentRunApprovalCreditMaxSec).
+	AgentToolResultsMaxBytes        = 64 << 20
+	AgentToolResultsAccountMaxBytes = 16 << 20
+	AgentToolResultKeepSec          = 3600 + 3600
+
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}
@@ -14573,7 +14634,10 @@ const (
 	SandboxPipelineDailyComputeMaxMBSeconds = (1<<63 - 1) / 1000
 	SandboxPipelineCapacityBaseSeconds      = 3
 	SandboxPipelineCapacityMaxSeconds       = 30
-	SandboxPipelineCapacitySampleSize       = 20
+	// SandboxPipelineCapacitySampleSize bounds the recent sessions, queued and
+	// live ones included, a wait estimate looks through for finished ones. It
+	// stays well above AgentRunConcurrentPerAccount, or a backlog hides them.
+	SandboxPipelineCapacitySampleSize       = 200
 	SandboxPipelineCapacityMinSamples       = 3
 	SandboxPipelineGrowthPercentMax         = 10000
 	SandboxPipelineDebounceMaxSeconds       = 300
@@ -14779,6 +14843,55 @@ const (
 	AgentRunWorkspaceRestoreSec    = 60
 	AgentRunWorkspaceRetentionDays = 7
 	AgentRunWorkspacePruneBatch    = 100
+	// Failure insights (ADR-20261224201600): the days a view covers, the
+	// latest failed runs it groups, and the groups and sample runs of each
+	// it returns. A group is resolved after AgentInsightResolveRuns finished
+	// runs of newer versions without it.
+	AgentInsightDaysDefault = 7
+	AgentInsightDaysMax     = 30
+	AgentInsightRunsMax     = 2_000
+	AgentInsightGroupsMax   = 100
+	AgentInsightSamplesMax  = 5
+	AgentInsightResolveRuns = 20
+	// An explanation of a group is one capped agent run. Each sample gives it
+	// its last AgentInsightSampleEventsMax events and at most
+	// AgentInsightSampleMaxBytes of recorded content, one side of an event at
+	// most AgentInsightPartMaxBytes. The model spend is billed by the
+	// customer's own provider. A suggested prompt has to fit every paid
+	// plan's AgentResultMaxBytes with the rest of the answer.
+	AgentInsightSampleEventsMax     = 40
+	AgentInsightSampleMaxBytes      = 24 << 10
+	AgentInsightPartMaxBytes        = 6 << 10
+	AgentInsightPromptMaxBytes      = 32 << 10
+	AgentInsightAIBudgetMillicents  = 50_000
+	AgentInsightTimeoutSec          = 300
+	AgentInsightExplanationsListMax = 10
+	// Agent memory (ADR-20261224201500). A fact is at most
+	// AgentMemoryFactMaxBytes, and one run adds at most
+	// AgentMemoryFactsPerRunMax, read from its newest
+	// AgentMemoryInputMaxBytes of recorded content. A starting run is told
+	// up to AgentMemorySummaryMaxFacts facts in AgentMemorySummaryMaxBytes.
+	// An undecided fact is deleted after AgentMemoryPendingDays, an active
+	// one that nothing confirms again after AgentMemoryUnconfirmedDays.
+	AgentMemoryFactMaxBytes    = 500
+	AgentMemoryFactsPerRunMax  = 5
+	AgentMemoryInputMaxBytes   = 64 << 10
+	AgentMemorySummaryMaxBytes = 2 << 10
+	AgentMemorySummaryMaxFacts = 40
+	AgentMemoryPendingDays     = 30
+	AgentMemoryUnconfirmedDays = 180
+	AgentMemoryModelMaxBytes   = 128
+	// The extraction call: its lease and attempts, the prompt text and known
+	// facts it is shown, and its bounds. The search tool's bounds.
+	AgentMemoryLeaseSeconds       = 180
+	AgentMemoryAttemptsMax        = 3
+	AgentMemoryPromptMaxChars     = 8_000
+	AgentMemoryKnownFactsMax      = 100
+	AgentMemoryOutputMaxTokens    = 1_500
+	AgentMemoryReasoningMaxTokens = 8_000 // a reasoning model's thinking counts as output
+	AgentMemoryCallTimeoutSeconds = 90
+	AgentMemoryQueryMaxBytes      = 256
+	AgentMemoryMatchesMax         = 20
 	// A conversation (ADR-20261224213000) ends AgentConversationRetentionDays
 	// after its last message and holds AgentConversationMessagesMax messages,
 	// replies included; AgentConversationQueuedMax may wait behind a running
@@ -15329,6 +15442,24 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+	// Release notes (ADR-20261225190000): the commits listed (GitHub answers at
+	// most 250), the size of one subject, of GitHub's answer and how long apid
+	// waits for it.
+	ReleaseNotesMaxCommits           = 250
+	ReleaseNotesSubjectMaxBytes      = 300
+	ReleaseNotesCompareMaxBytes      = 16 << 20
+	ReleaseNotesCompareTimeoutSecs   = 10
+	ReleaseNotesSummaryInputMaxBytes = 24 << 10
+	// The AI summary: its size, the model's output cap, the call's timeout,
+	// the workers and their lease, how long after its request a summary may be
+	// tried again, and how long one may wait for its first try.
+	ReleaseNotesSummaryMaxBytes        = 4 << 10
+	ReleaseNotesSummaryOutputMaxTokens = 2048
+	ReleaseNotesSummaryCallTimeoutSecs = 60
+	ReleaseNotesSummaryLeaseSecs       = 120
+	ReleaseNotesSummaryExpiryMinutes   = 15
+	ReleaseNotesSummaryQueueMinutes    = 60
+	ReleaseNotesSummaryWorkers         = 4
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30
@@ -15399,6 +15530,20 @@ const (
 	// repository to the control plane's disk.
 	AgentContextPullRequestsMax      = 4
 	AgentContextGitSyncRetentionDays = 30
+	// Checks on pull requests that change a package (amendment 11): the
+	// suites they may start per account and day, the model cost allowed for
+	// one pull request, how many checks a list shows and how long finished
+	// ones are kept, how many a worker reads at once, and how often a
+	// result GitHub refused is sent again.
+	AgentContextChecksPerDay                  = 20
+	AgentContextCheckMaxCostMinMillicents     = 1_000
+	AgentContextCheckMaxCostDefaultMillicents = 200_000
+	AgentContextCheckMaxCostMaxMillicents     = 10_000_000
+	AgentContextChecksListMax                 = 20
+	AgentContextCheckRetentionDays            = 30
+	AgentContextCheckBatch                    = 100
+	AgentContextCheckDeliveryLeaseSeconds     = 60
+	AgentContextCheckDeliveryAttemptsMax      = 8
 
 	// Search by meaning (ADR-20261218233807 amendment 13): the size of a
 	// chunk, the chunks in one provider call and the response it may have,

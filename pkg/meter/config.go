@@ -177,11 +177,9 @@ type Config struct {
 	// (30 s). The probe writes one row per
 	// (host_redacted_hash, region) per tick.
 	UpstreamProbeInterval time.Duration
-	// UpstreamPartitionCreateInterval (ADR-098 PR-C) is how
-	// often the partition-create cron ensures a forward-
-	// rolling window of pre-created data_upstream_probes
-	// partitions. Zero means the production default (1 h).
-	UpstreamPartitionCreateInterval time.Duration
+	// UpstreamProbeRetentionInterval is how often probe samples past
+	// api.UpstreamProbeRetention are deleted. Zero means 1 h.
+	UpstreamProbeRetentionInterval time.Duration
 	// CertExpiryRefresherInterval (ADR-123) is how often the
 	// meterd_tenant_surface_cert_expiry refresher walks
 	// tenant_surfaces WHERE cert_state='issued', upserts the
@@ -293,8 +291,8 @@ func (c *Config) Defaults() {
 	if c.UpstreamProbeInterval == 0 {
 		c.UpstreamProbeInterval = DefaultUpstreamProbeInterval
 	}
-	if c.UpstreamPartitionCreateInterval == 0 {
-		c.UpstreamPartitionCreateInterval = DefaultUpstreamPartitionCreateInterval
+	if c.UpstreamProbeRetentionInterval == 0 {
+		c.UpstreamProbeRetentionInterval = DefaultUpstreamProbeRetentionInterval
 	}
 	if c.CertExpiryRefresherInterval == 0 {
 		c.CertExpiryRefresherInterval = DefaultCertExpiryRefresherInterval

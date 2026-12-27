@@ -5398,7 +5398,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5421,6 +5421,7 @@ Change an app&#39;s settings
 | `--request-timeout <SEC>` | set per-app request timeout in seconds |  |
 | `--function-concurrency <N>` | set requests one Node/Python function worker serves at once |  |
 | `--revision-pin-ttl <DURATION>` | revision pin lifetime; 0 disables, maximum 168h |  |
+| `--old-tab-protection[=true|false]` | preview: browser tabs opened before a deploy keep loading their release&#39;s files for 24h, or --revision-pin-ttl | one of `true` · `false` |
 | `--require-signed <true|false>` | require signed images on deploy | one of `true` · `false` |
 | `--security-policy <value>` | deploy posture policy | one of `off` · `warn` · `enforce` |
 | `--basic-user <USER>` | basic-auth username (required with --public-auth=basic) |  |
@@ -6637,6 +6638,26 @@ gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app -
 ```
 
 Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible.
+
+#### sandbox session compare
+
+Show what each fork of a session changed, and how a program ends in each
+
+`gregale sandbox session compare [--dir <WORKSPACE_DIRECTORY>] [--timeout <D>] <source-id> [<fork-id>...] [-- <program> [args...]]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <WORKSPACE_DIRECTORY>` | directory to compare, and to run the program in (default /workspace) |  |
+| `--timeout <D>` | with a program: stop it after this long (default: the plan&#39;s longest) |  |
+
+Examples:
+
+```sh
+gregale sandbox session compare $SOURCE_ID
+gregale sandbox session compare $SOURCE_ID $FORK_1 $FORK_2 --dir /workspace/app -- npm test
+```
+
+Each fork&#39;s changes are those a transfer would bring to the source, counted from the state the two last had in common; with no forks named, the source&#39;s running forks are compared. Nothing is changed. With a program after --, such as the tests, it runs in every fork at once, in --dir, after the comparison; what it writes stays in the fork. A program that fails is part of the answer: the exit code is 1 only when a fork could not be compared or its program not run. With --json each fork holds the end of the program&#39;s output, up to 48 KiB of each stream.
 
 #### sandbox session watch
 
@@ -21199,6 +21220,30 @@ Run a saved insight now, or export it as CSV
 | `--env <slug>` | named environment (default production) (also --environment) |  |
 | `--format <FORMAT>` | table (default), json or csv |  |
 
+#### insight saved compare
+
+Compare a saved funnel before and after a deploy
+
+`gregale insight saved compare [--project <slug>] [--env <slug>] --app <SLUG> [--release <ID>] [--segment-property <KEY>] [--save] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--app <SLUG>` | the app whose deploy to compare around | required |
+| `--release <ID>` | deployment ID (default the app&#39;s latest deploy) (also --deployment) |  |
+| `--segment-property <KEY>` | break the change down by this property of the first step&#39;s event |  |
+| `--save` | save the result to Release reviews |  |
+
+Examples:
+
+```sh
+gregale insight saved compare checkout-conv --app web --project shop
+gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop
+```
+
+Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too.
+
 #### insight saved delete
 
 Delete a saved insight; its digests and alert stop
@@ -24751,71 +24796,7 @@ Deploy the agent afterwards.
 
 ### agent run
 
-list · get · trace · approval · approve · deny
-
-#### agent run list
-
-List agent runs, newest first
-
-`gregale agent run list [--agent <NAME>] [--state <STATE>] [--tenant <TENANT_ID>] [--limit <N>] [--before <RUN_ID>] [--json]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--agent <NAME>` | only this agent&#39;s runs |  |
-| `--state <STATE>` | only runs in this state, such as failed or awaiting_approval |  |
-| `--tenant <TENANT_ID>` | only runs for this platform tenant |  |
-| `--limit <N>` | how many runs to list |  |
-| `--before <RUN_ID>` | continue a list after this run |  |
-| `--json` | Print JSON |  |
-
-Examples:
-
-```sh
-gregale agent run list
-gregale agent run list --agent pr-triage --state failed
-```
-
-#### agent run get
-
-Show how a run went and what it used
-
-`gregale agent run get [--json] <run-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--json` | Print JSON |  |
-
-Examples:
-
-```sh
-gregale agent run get run_0123
-```
-
-#### agent run trace
-
-Show each step of a run: model calls, tool calls, approvals and state changes
-
-`gregale agent run trace [--follow] [--content] [--otlp] [--json] <run-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--follow` | keep printing until the run ends |  |
-| `--content` | also print what each step read and wrote |  |
-| `--otlp` | print a finished run as an OpenTelemetry trace (OTLP/JSON) |  |
-| `--json` | Print the run and its events as JSON; with --follow, once the run has ended |  |
-
-Examples:
-
-```sh
-gregale agent run trace run_0123
-gregale agent run trace run_0123 --follow
-gregale agent run trace run_0123 --content
-gregale agent run trace run_0123 --otlp > trace.json
-```
-
-A harness tool is one the agent ran inside its own machine, such as a shell command. Its time is an upper bound, and what it did is only in the recorded content.
-
---content needs an agent version with record_content; content is deleted after 7 days. It can hold your users&#39; data.
+approval · approve · deny
 
 #### agent run approval
 
@@ -25340,94 +25321,29 @@ Examples:
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
 
-### agent stats
+### agent failure
 
-Compare an agent&#39;s versions: success, cost per success, time and tools
+Group an agent&#39;s failed runs by how they failed
 
-`gregale agent stats [--days <N>] [--json] <name>`
+#### agent failure list
+
+Group an agent&#39;s failed runs by how they failed
+
+`gregale agent failure list [--days <N>] [--json] <agent>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--days <N>` | how many days to look back (default 7, at most 90) |  |
+| `--days <N>` | days to look back, 1 to 30 (default 7) |  |
 | `--json` | Print JSON |  |
 
 Examples:
 
 ```sh
-gregale agent stats pr-triage
-gregale agent stats pr-triage --days 30
+gregale agent failure list pr-triage
+gregale agent failure list pr-triage --days 30
 ```
 
-SUCCESS leaves out runs that a person cancelled or that Gregale ended. SPEND PER SUCCESS includes what the other runs spent.
-
-Tools come from the latest 100 runs. A harness tool ran inside the agent&#39;s own machine; only the Anthropic and Bedrock formats report its failures.
-
-### agent telemetry
-
-list · create · update · delete
-
-#### agent telemetry list
-
-List where finished runs are sent as OpenTelemetry traces
-
-`gregale agent telemetry list`
-
-#### agent telemetry create
-
-Send every finished run to your observability tool
-
-`gregale agent telemetry create [--preset <NAME>] [--region <REGION>] [--project <PROJECT>] [--endpoint <URL>] [--secret <GROUP/KEY>] [--auth <KIND>] [--auth-header <NAME>] [--header <HEADER>] [--content] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--preset <NAME>` | a known tool: braintrust, grafana, honeycomb, langfuse or langsmith |  |
-| `--region <REGION>` | the tool&#39;s region |  |
-| `--project <PROJECT>` | the tool&#39;s project |  |
-| `--endpoint <URL>` | without a preset: the https base URL of an OTLP/HTTP receiver; /v1/traces is added |  |
-| `--secret <GROUP/KEY>` | the credential, a value of a secret group |  |
-| `--auth <KIND>` | how the secret is sent: bearer (default), basic or header |  |
-| `--auth-header <NAME>` | the header that carries the secret |  |
-| `--header <HEADER>` | another header, not secret, as &#39;Name: value&#39; (repeatable) |  |
-| `--content` | also send recorded prompts, answers and tool results |  |
-
-Examples:
-
-```sh
-gregale agent telemetry create honeycomb --preset honeycomb --secret observability/HONEYCOMB_KEY
-gregale agent telemetry create collector --endpoint https://otel.example.com --secret observability/OTEL_TOKEN
-```
-
-Paid plans only. The credential is a value of one of your secret groups, read again for each delivery, so a rotated value is used at once.
-
-Prompts, answers and tool results are left out unless you give --content. They exist only for agent versions with record_content, already redacted.
-
-Langfuse and Braintrust need --project. For Grafana Cloud, the secret is INSTANCE_ID:TOKEN and --region the stack&#39;s, such as prod-us-east-0.
-
-#### agent telemetry update
-
-Change, pause or resume a destination
-
-`gregale agent telemetry update [--secret <GROUP/KEY>] [--content] [--no-content] [--enable] [--disable] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--secret <GROUP/KEY>` | the new credential, a value of a secret group |  |
-| `--content` | also send recorded prompts, answers and tool results |  |
-| `--no-content` | send steps only |  |
-| `--enable` | send again |  |
-| `--disable` | stop sending and drop the runs that wait |  |
-
-Examples:
-
-```sh
-gregale agent telemetry update honeycomb --disable
-```
-
-#### agent telemetry delete
-
-Delete a destination and what waits for it
-
-`gregale agent telemetry delete <name>`
+A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted.
 
 ### agent oauth
 
