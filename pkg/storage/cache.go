@@ -1277,22 +1277,7 @@ func linkCacheFile(file *os.File, name, path string) error {
 		if err != nil {
 			return fmt.Errorf("cache stat retained file: %w", err)
 		}
-		return cloneOpenedFile(file, path)
-	}
-	return nil
-}
-
-// cloneOpenedFile retains a file whose cache name was replaced after it was
-// opened, as a sharing pass does (share_clone.go): the clone holds the opened
-// bytes without the caller copying them.
-func cloneOpenedFile(file *os.File, path string) error {
-	dst, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, cacheEntryMode) //nolint:forbidigo // caller-owned retention path.
-	if err != nil {
-		return fmt.Errorf("cache retain opened file: %w", err)
-	}
-	if err := errors.Join(ficloneFile(dst, file), dst.Close()); err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("cache retain opened file: cache path was replaced: %w", err)
+		return fmt.Errorf("cache retain opened file: cache path was replaced")
 	}
 	return nil
 }

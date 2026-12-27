@@ -84,8 +84,8 @@ func TestSharingReplacesTheFileInsteadOfChangingIt(t *testing.T) {
 			if os.SameFile(before, after) {
 				t.Fatal("the pass shared blocks of the file a reader has open")
 			}
-			if after.Mode() != before.Mode() || !after.ModTime().Equal(before.ModTime()) {
-				t.Fatalf("mode %v mtime %v, want %v %v", after.Mode(), after.ModTime(), before.Mode(), before.ModTime())
+			if after.Mode() != cacheEntryMode || !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("mode %v mtime %v, want %v %v", after.Mode(), after.ModTime(), os.FileMode(cacheEntryMode), before.ModTime())
 			}
 			if got := sharedExtentBytes(t, path); got != int64(len(want)) {
 				t.Fatalf("FIEMAP reports %d shared bytes, want %d", got, len(want))
@@ -201,31 +201,6 @@ func TestEvictionOwnerRemovesStaleShareClones(t *testing.T) {
 		if _, err := os.Lstat(path); err != nil {
 			t.Fatal(err)
 		}
-	}
-}
-
-// A restore that opened the entry before a swap still retains the bytes it
-// opened, without the caller copying the file.
-func TestRetainOpenedFileAcrossASwap(t *testing.T) {
-	dir := t.TempDir()
-	requireBlockSharing(t, dir)
-	cache := newTestCache(t, dir)
-	const key = "snap/d/captures/a/v2/mem"
-	_, want := shareFixture(t, cache, key, 2*minRunPages)
-	opened, err := cache.Get(t.Context(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = opened.Close() }()
-	if got, err := NewMemoryShareIndex().ShareSnapshotMemory(t.Context(), cache, key, []string{"apps/app/dep.ext4"}); err != nil || got.SharedBytes == 0 {
-		t.Fatalf("pass = %+v, %v; want blocks shared", got, err)
-	}
-	kept := filepath.Join(dir, "kept")
-	if err := opened.(LocalFileLinker).LinkTo(kept); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("retained bytes differ (err=%v)", err)
 	}
 }
 

@@ -344,9 +344,9 @@ func fileDigest(t *testing.T, path string) [32]byte {
 	return sum
 }
 
-// remoteStore hides that a store's files are local, so the node cache serves
+// pathlessStore hides that a store's files are local, so the node cache serves
 // its own copy, as over production's object store.
-type remoteStore struct{ storage.StorageBackend }
+type pathlessStore struct{ storage.StorageBackend }
 
 // TestMetalWakeWhileMemoryIsShared restores a guest again and again while
 // passes keep swapping the cached memory file under it (ADR-956, amendment
@@ -362,7 +362,7 @@ func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err := storage.NewLocalCacheBackend(remoteStore{store}, filepath.Join(work, "cache"), 4<<30)
+	cache, err := storage.NewLocalCacheBackend(pathlessStore{store}, filepath.Join(work, "cache"), 4<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
