@@ -373,7 +373,7 @@ func (s *server) validateReleaseRecoveryFix(w http.ResponseWriter, r *http.Reque
 	var pending *insights.FunnelReleaseNotReady
 	if errors.As(err, &pending) {
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusAccepted, funnelReleaseComparisonPending{ReadyAt: pending.ReadyAt})
+		writeJSON(w, http.StatusAccepted, api.FunnelReleaseComparisonPending{ReadyAt: pending.ReadyAt})
 		return
 	}
 	if errors.Is(err, state.ErrNotFound) {

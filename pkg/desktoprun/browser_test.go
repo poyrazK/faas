@@ -182,3 +182,43 @@ func TestStartURLIsInTheGoal(t *testing.T) {
 		}
 	}
 }
+
+// §3: with typed credentials a run has type_secret, by ref in the text view
+// and into the focused field in the screenshots view, and the prompt names
+// them; without, it has neither.
+func TestBrowserTypesACredential(t *testing.T) {
+	typed := []desktoprun.TypedCredential{{Name: "shop", Hosts: []string{"login.example.com"}}, {Name: "shop-code", Hosts: []string{"login.example.com"}, TOTP: true}}
+	for _, view := range api.SandboxBrowserRunViews {
+		for name, build := range map[string]func(desktoprun.Input) ([]byte, error){"anthropic": desktoprun.Request, "openai": desktoprun.OpenAIRequest} {
+			in := desktoprun.Input{Model: "m", Goal: "g", View: view, Confirm: api.SandboxBrowserRunConfirmAsk}
+			bare, err := build(in)
+			if err != nil || strings.Contains(string(bare), "type_secret") || !strings.Contains(string(bare), "When you meet a sign-in, a verification code") {
+				t.Fatalf("%s %s without credentials (%v): %s", name, view, err, bare)
+			}
+			in.Typed = typed
+			body, err := build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`"name":"type_secret"`, `"enum":["shop","shop-code"]`, "- shop: secret for login.example.com",
+				"- shop-code: current one-time code for login.example.com", "a sign-in you have no typed credential for"} {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("%s %s has no %q", name, view, want)
+				}
+			}
+			if focused := strings.Contains(string(body), "Click the field first"); focused != (view == api.SandboxBrowserRunViewScreenshots) {
+				t.Errorf("%s %s types into the focused field: %v", name, view, focused)
+			}
+		}
+	}
+	if c, refusal := desktoprun.BrowserAction("type_secret", json.RawMessage(`{"ref":4,"name":"shop","submit":true}`)); refusal != "" ||
+		c.Kind != api.SandboxBrowserActionTypeSecret || c.Text != "shop" || c.Ref != 4 || c.Selector != "" || !c.Submit {
+		t.Errorf("by ref = %+v, %q", c, refusal)
+	}
+	if c, _ := desktoprun.BrowserAction("type_secret", json.RawMessage(`{"name":"shop","submit":false}`)); c.Ref != 0 || c.Selector != ":focus" {
+		t.Errorf("into the focused field = %+v", c)
+	}
+	if !desktoprun.BrowserRefTool("type_secret") {
+		t.Error("type_secret with an old ref would type into another field")
+	}
+}

@@ -84,7 +84,7 @@ func Sandbox() Tool {
 		Class:         ClassCall,
 		Sensitive:     true,
 		Actions:       slices.Clone(sandboxActions),
-		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
+		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunMemoryMBPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
 			"SandboxExecTimeoutMaxSec", "SandboxExecActionsMax", "AgentRunToolExecTimeoutSec", "SandboxTaskTimeoutSec",
 			"AgentCapabilityResultMaxBytes", "AgentCapabilitySessionStartSec"},
 	}

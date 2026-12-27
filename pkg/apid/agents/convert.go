@@ -34,7 +34,7 @@ func versionJSON(v agentstore.Version) api.AgentVersion {
 			PromptTemplate: v.PromptTemplate, RAMMB: v.RAMMB, TimeoutSec: v.TimeoutSec,
 			Integrations: v.Integrations, AIBudgetMillicents: v.AIBudgetMillicents, Deliveries: deliveriesJSON(v.Deliveries),
 			PauseDuringModelCalls: &pause, CapabilityPolicy: policy, RecordContent: v.RecordContent,
-			KeepWorkspace: v.KeepWorkspace, ResultSchema: v.ResultSchema,
+			KeepWorkspace: v.KeepWorkspace, Memory: v.Memory, ResultSchema: v.ResultSchema,
 		},
 		CreatedAt: v.CreatedAt,
 	}
@@ -62,7 +62,7 @@ func runJSON(r agentstore.Run) api.AgentRun {
 		ID: r.ID, Agent: r.AgentName, AgentID: r.AgentID, AgentVersion: r.AgentVersion, Tenant: r.TenantID,
 		Trigger: r.Trigger, DedupeKey: r.DedupeKey, State: r.State, RAMMB: r.RAMMB, TimeoutSec: r.TimeoutSec,
 		Attempt: r.Attempt, CancelRequestedAt: r.CancelRequestedAt, QueuedAt: r.QueuedAt,
-		StartedAt: r.StartedAt, RunningAt: r.RunningAt, FinishedAt: r.FinishedAt,
+		StartedAt: r.StartedAt, RunningAt: r.RunningAt, FinishedAt: r.FinishedAt, NoResult: r.NoResult,
 	}
 	if r.OutcomeCode != "" {
 		out.Outcome = &api.AgentRunOutcome{Code: r.OutcomeCode, Message: r.OutcomeMessage}

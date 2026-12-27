@@ -33,9 +33,9 @@ const SandboxDesktopBaseRefEnv = "FAAS_SANDBOX_DESKTOP_BASE_REF"
 
 const (
 	agentLayerLabel = "agent-layer"
-	// agentLayerMB sizes drive1. The marker is its only file; the rest is the
-	// run's scratch (the checkout's tree and outputs) until runs get a
-	// plan-sized scratch drive (ADR-20261027090010 §3).
+	// agentLayerMB sizes the stored drive1. The marker is its only file. vmmd
+	// extends each VM's own copy to the run's disk or the session's workspace
+	// (AgentRunDiskMB, SandboxWorkspaceMaxMB).
 	agentLayerMB = 512
 	// agentManifestJSON selects guest-init's agent mode (guest/init/agent_run.go).
 	agentManifestJSON = `{"kind":"agent","version":1}`

@@ -39,6 +39,7 @@ from .filesystem import (
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
 from .syncrun import RunSyncedResult
 from .syncwatch import SyncWatch
+from .transfer import TransferChange, TransferConflict, TransferResult
 from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
 from .template import TEMPLATE_CONTEXT_MAX_BYTES, Template
 from .volume import Volume
@@ -114,6 +115,9 @@ __all__ = [
     "CheckpointInfo",
     "TEMPLATE_CONTEXT_MAX_BYTES",
     "Template",
+    "TransferChange",
+    "TransferConflict",
+    "TransferResult",
     "UndoSyncResult",
     "Volume",
     "kept_syncs",

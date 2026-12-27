@@ -55,6 +55,7 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
 | An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
 | Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
+| verifiers (RL environments) | `verifiers-gregale` | `import_path = "verifiers_gregale.GregaleBackend"` in the agent's runtime |
 | Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
 
 For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see

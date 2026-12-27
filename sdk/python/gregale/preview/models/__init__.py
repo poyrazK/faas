@@ -1521,6 +1521,7 @@ from .create_release_gate_request import CreateReleaseGateRequest
 from .create_release_gate_request_comparison import CreateReleaseGateRequestComparison
 from .create_release_gate_request_kind import CreateReleaseGateRequestKind
 from .create_release_gate_request_labels import CreateReleaseGateRequestLabels
+from .create_release_notes_summary_request import CreateReleaseNotesSummaryRequest
 from .create_release_recovery_request import CreateReleaseRecoveryRequest
 from .create_release_recovery_validation_cohort_request import CreateReleaseRecoveryValidationCohortRequest
 from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
@@ -2061,6 +2062,8 @@ from .deployment_staging_snapshot import DeploymentStagingSnapshot
 from .deployment_staging_snapshot_settings import DeploymentStagingSnapshotSettings
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
+from .deployment_traffic_change import DeploymentTrafficChange
+from .deployment_traffic_change_list import DeploymentTrafficChangeList
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .detach_environment_git_source_request import DetachEnvironmentGitSourceRequest
 from .detach_secret_sync_key_request import DetachSecretSyncKeyRequest
@@ -3107,6 +3110,8 @@ from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransi
 from .funnel_alert_history_page import FunnelAlertHistoryPage
 from .funnel_alert_release_timeline import FunnelAlertReleaseTimeline
 from .funnel_alert_snapshot import FunnelAlertSnapshot
+from .funnel_deployment_comparison_evidence import FunnelDeploymentComparisonEvidence
+from .funnel_deployment_comparison_preview import FunnelDeploymentComparisonPreview
 from .funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
 from .funnel_release_comparison_pending import FunnelReleaseComparisonPending
 from .funnel_release_comparison_preview import FunnelReleaseComparisonPreview
@@ -3405,6 +3410,7 @@ from .insight_funnel_accounts_request_outcome import InsightFunnelAccountsReques
 from .insight_funnel_accounts_request_sort import InsightFunnelAccountsRequestSort
 from .insight_funnel_breakdown import InsightFunnelBreakdown
 from .insight_funnel_cohort_comparison import InsightFunnelCohortComparison
+from .insight_funnel_deployment_comparison import InsightFunnelDeploymentComparison
 from .insight_funnel_drop_off_path import InsightFunnelDropOffPath
 from .insight_funnel_drop_off_request import InsightFunnelDropOffRequest
 from .insight_funnel_drop_off_result import InsightFunnelDropOffResult
@@ -7665,6 +7671,11 @@ from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmok
 from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
 from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
+from .release_notes import ReleaseNotes
+from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_summary import ReleaseNotesSummary
+from .release_notes_summary_state import ReleaseNotesSummaryState
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -7721,6 +7732,9 @@ from .release_recovery_validation_setup import ReleaseRecoveryValidationSetup
 from .release_recovery_validation_setup_window_days import ReleaseRecoveryValidationSetupWindowDays
 from .release_recovery_validation_target import ReleaseRecoveryValidationTarget
 from .release_recovery_validation_window_days import ReleaseRecoveryValidationWindowDays
+from .release_report import ReleaseReport
+from .release_report_app import ReleaseReportApp
+from .release_report_period import ReleaseReportPeriod
 from .release_restore_point import ReleaseRestorePoint
 from .release_retention_assessment import ReleaseRetentionAssessment
 from .release_retention_assessment_status import ReleaseRetentionAssessmentStatus
@@ -11029,6 +11043,7 @@ __all__ = (
     "CreateReleaseGateRequestComparison",
     "CreateReleaseGateRequestKind",
     "CreateReleaseGateRequestLabels",
+    "CreateReleaseNotesSummaryRequest",
     "CreateReleaseRecoveryRequest",
     "CreateReleaseRecoveryValidationCohortRequest",
     "CreateReleaseRecoveryValidationRequest",
@@ -11555,6 +11570,8 @@ __all__ = (
     "DeploymentStagingSnapshotSettings",
     "DeploymentSubmissionReceipt",
     "DeploymentSummaryResponse",
+    "DeploymentTrafficChange",
+    "DeploymentTrafficChangeList",
     "DeploymentWorkerDrainStatus",
     "DeployTokenResponse",
     "DeployTokenResponseScopesItem",
@@ -12564,6 +12581,8 @@ __all__ = (
     "FunnelAlertHistoryPage",
     "FunnelAlertReleaseTimeline",
     "FunnelAlertSnapshot",
+    "FunnelDeploymentComparisonEvidence",
+    "FunnelDeploymentComparisonPreview",
     "FunnelReleaseComparisonEvidence",
     "FunnelReleaseComparisonPending",
     "FunnelReleaseComparisonPreview",
@@ -12856,6 +12875,7 @@ __all__ = (
     "InsightFunnelAccountsRequestSort",
     "InsightFunnelBreakdown",
     "InsightFunnelCohortComparison",
+    "InsightFunnelDeploymentComparison",
     "InsightFunnelDropOffPath",
     "InsightFunnelDropOffRequest",
     "InsightFunnelDropOffResult",
@@ -16820,6 +16840,11 @@ __all__ = (
     "ReleaseGitHubWorkflowDelivery",
     "ReleaseNextAction",
     "ReleaseNextActionKind",
+    "ReleaseNotes",
+    "ReleaseNotesCommit",
+    "ReleaseNotesPullRequest",
+    "ReleaseNotesSummary",
+    "ReleaseNotesSummaryState",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",
@@ -16874,6 +16899,9 @@ __all__ = (
     "ReleaseRecoveryValidationSetupWindowDays",
     "ReleaseRecoveryValidationTarget",
     "ReleaseRecoveryValidationWindowDays",
+    "ReleaseReport",
+    "ReleaseReportApp",
+    "ReleaseReportPeriod",
     "ReleaseRestorePoint",
     "ReleaseRetentionAssessment",
     "ReleaseRetentionAssessmentStatus",

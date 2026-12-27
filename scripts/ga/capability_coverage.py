@@ -220,7 +220,7 @@ RULES = [
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
     # Agents on any site (ADR-20261223163000).
     (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
-    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"agent-run|agent-context|agent-conversation|agent-chat|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -286,7 +286,7 @@ RULES = [
     (r"logs?$|^log-|log-archive|tail|logarchive|/logs", "Logs, tail"),
     (r"metrics|analytics|request-telemetry|telemetry|long-lived-latency", "App, service and account metrics"),
     # --- data
-    (r"gregale-models|ai-models?-|ai-models$|^ai-supplied-|aimodels", "AI models supplied by Gregale"),
+    (r"gregale-models|ai-models?-|ai-models$|^ai-supplied-|aimodel", "AI models supplied by Gregale"),
     (r"ai-gateway|ai-access|aigateway|^ai$|llm|moderation|prompt", "AI gateway"),
     (r"outbound|integration", "Outbound integrations"),
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
@@ -423,7 +423,7 @@ RULES = [
 # infra list would misfile.
 PRIORITY_RULES = [
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
-    (r"^customer-360$|^customer-health$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
+    (r"^customer-360$|^customer-health$|^customer-outreach$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|^customer[-_]outreach[-_](settings|keys|messages|opt[-_]outs)$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -450,6 +450,11 @@ PRIORITY_RULES = [
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
+    # ADR-20261225190000: preview, while the release diff is beta.
+    (r"release-notes?|^release_note", "Release notes: commits"),
+    # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
+    (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
+    (r"release-report", "Release report: releases"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while

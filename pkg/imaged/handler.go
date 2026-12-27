@@ -4498,6 +4498,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		if frozen, err := h.refuseReleaseFrozenSinceDeploy(ctx, dep); err != nil || frozen {
 			return err
 		}
+		if refused, err := h.refuseIngressMismatchSinceDeploy(ctx, app, dep); err != nil || refused {
+			return err
+		}
 	}
 	recovering, _ := ctx.Value(mcpTaskRecoveryContextKey{}).(bool)
 	if !recovering {

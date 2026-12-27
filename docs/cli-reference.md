@@ -1126,7 +1126,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
@@ -5398,7 +5398,7 @@ Show an app&#39;s settings and status
 
 Change an app&#39;s settings
 
-`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
+`gregale app update [--concurrency] [--env <SLUG>] [--visibility <public|internal>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--spare-instances <N>] [--concurrency-overflow <value>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <N>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <N>] [--idle <SEC>] [--request-timeout <SEC>] [--function-concurrency <N>] [--revision-pin-ttl <DURATION>] [--old-tab-protection[=true|false]] [--require-signed <true|false>] [--security-policy <value>] [--basic-user <USER>] [--basic-pass <PASS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--eviction-priority <best_effort|reserved>] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode <optional|required>] [--only-declared-routes] [--no-only-declared-routes] [--head-wakes[=true|false]] [--ports <[NAME=]tcp|udp:PORT[:internal],...>] [--crawler-policy <wake|cached|block>] [--pre-auth <off|observe|enforce>] [--pre-auth-rps <N>] [--pre-auth-burst <N>] [--release-policy <safe|fast|immediate>] [--sandbox-callers <ENV,ENV|none>] [--release-probe-paths <PATH,PATH>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--request-rate-limit-rps <N>] [--request-rate-limit-burst <N>] [--cors-default] [--no-cors-default] [--cors-default-origins <ORIGINS>] [--session-affinity] [--no-session-affinity] [--version-affinity-cookie <NAME>] [--version-affinity-managed-cookie] [--no-version-affinity-managed-cookie] [--robots-txt-file <PATH>] [--default-robots-txt] [--favicon-file <PATH>] [--no-favicon] [--app-protocol <http1|http2|grpc>] [--public-auth <open|bearer|basic|ip_allowlist|internal_only>] [--ip-allowlist <CIDR>]... [--overflow-node <NAME>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5421,6 +5421,7 @@ Change an app&#39;s settings
 | `--request-timeout <SEC>` | set per-app request timeout in seconds |  |
 | `--function-concurrency <N>` | set requests one Node/Python function worker serves at once |  |
 | `--revision-pin-ttl <DURATION>` | revision pin lifetime; 0 disables, maximum 168h |  |
+| `--old-tab-protection[=true|false]` | preview: browser tabs opened before a deploy keep loading their release&#39;s files for 24h, or --revision-pin-ttl | one of `true` · `false` |
 | `--require-signed <true|false>` | require signed images on deploy | one of `true` · `false` |
 | `--security-policy <value>` | deploy posture policy | one of `off` · `warn` · `enforce` |
 | `--basic-user <USER>` | basic-auth username (required with --public-auth=basic) |  |
@@ -5824,7 +5825,7 @@ Run code, or one command from an image, in a disposable sandbox
 | `--profile <P>` | preinstalled dependencies (data requires python313) | one of `standard` · `python-data-v1` |
 | `--runtime <R>` | runtime (node22\|node24\|python312\|python313) | one of `node22` · `node24` · `python312` · `python313` |
 | `--source <CODE>` | inline source code |  |
-| `--file <PATH>` | source file (regular file only) |  |
+| `--file <PATH>` | source file (regular file only); on Node a .ts file runs as TypeScript |  |
 | `--input <J|@file|->` | JSON input (inline \| @file \| -) |  |
 | `--timeout-ms <N>` | execution timeout |  |
 | `--memory-mb <N>` | memory limit |  |
@@ -6467,6 +6468,44 @@ Examples:
 gregale sandbox session export $SANDBOX_ID /workspace/results --out ./results --directory
 ```
 
+#### sandbox session folder
+
+Save a workspace folder and mount copies of it in other sessions
+
+`gregale sandbox session folder <save|mount>`
+
+##### sandbox session folder save
+
+Save one workspace folder as a snapshot
+
+`gregale sandbox session folder save <id> <path>`
+
+Examples:
+
+```sh
+gregale sandbox session folder save $SANDBOX_ID /workspace/node_modules
+```
+
+Prints the snapshot ID. Snapshots expire after the plan&#39;s retention and count toward its snapshot storage.
+
+##### sandbox session folder mount
+
+Unpack a saved folder into a running session
+
+`gregale sandbox session folder mount --to <PATH> <id> <snapshot-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--to <PATH>` | new or empty directory inside the sandbox workspace | required |
+
+Examples:
+
+```sh
+gregale sandbox session folder mount $SANDBOX_ID $SNAPSHOT_ID --to /workspace/node_modules
+```
+
+The session gets its own writable copy. Its changes never reach the snapshot or another session.
+
 #### sandbox session list
 
 List sandbox sessions, newest first
@@ -6579,7 +6618,7 @@ gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
 
 Bring one session&#39;s file changes into another, such as a fork&#39;s into its source
 
-`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--dry-run] <from-id> <to-id>`
+`gregale sandbox session transfer [--from-dir <WORKSPACE_DIRECTORY>] [--to-dir <WORKSPACE_DIRECTORY>] [--on-conflict <POLICY>] [--only <[VERSION=]PATH>] [--allow-deletes] [--merge] [--dry-run] <from-id> <to-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -6588,6 +6627,7 @@ Bring one session&#39;s file changes into another, such as a fork&#39;s into its
 | `--on-conflict <POLICY>` | a path changed in both sessions: fail (default), from (take the first session&#39;s) or to (keep the second&#39;s) | one of `fail` · `from` · `to` |
 | `--only <[VERSION=]PATH>` | take only this file or directory (repeatable); with the VERSION that --dry-run --json reports, stop if the first session changed the file since |  |
 | `--allow-deletes` | delete any number of files; without it a transfer that would lose more than 50 files, or over a quarter of the common files, stops |  |
+| `--merge` | merge a text file edited in both sessions when the edits are on different lines (default true) |  |
 | `--dry-run` | print what would change without changing anything |  |
 
 Examples:
@@ -6597,7 +6637,27 @@ gregale sandbox session transfer $FORK_ID $SOURCE_ID --dry-run
 gregale sandbox session transfer $FORK_ID $SOURCE_ID --from-dir /workspace/app --only src
 ```
 
-Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork when the session was running and forked with this CLI or the MCP tool. Without one, every file that differs is a conflict. A conflict changes nothing until you pick a side. The files pass through this computer and are not kept on it. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped, and so are empty directories.
+Only files that changed in the first session since the two last had the same files are written or deleted; the second session&#39;s own edits stay. That starting point is the last transfer between them, or the fork, of a running or a paused session. Without one, every file that differs is a conflict. A small text file edited in both is merged when the edits are on different lines; any other file changed in both is a conflict, which changes nothing until you pick a side; files that merge are still merged then, unless --merge=false is given. The files pass through this computer and are not kept on it. Of a file of 256 KiB or more only the parts the second session lacks are sent. .git, node_modules/, .venv/ and paths the first session&#39;s .gitignore files name are skipped. Empty directories are brought too, unless --only is given or a session started before that was possible.
+
+#### sandbox session compare
+
+Show what each fork of a session changed, and how a program ends in each
+
+`gregale sandbox session compare [--dir <WORKSPACE_DIRECTORY>] [--timeout <D>] <source-id> [<fork-id>...] [-- <program> [args...]]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <WORKSPACE_DIRECTORY>` | directory to compare, and to run the program in (default /workspace) |  |
+| `--timeout <D>` | with a program: stop it after this long (default: the plan&#39;s longest) |  |
+
+Examples:
+
+```sh
+gregale sandbox session compare $SOURCE_ID
+gregale sandbox session compare $SOURCE_ID $FORK_1 $FORK_2 --dir /workspace/app -- npm test
+```
+
+Each fork&#39;s changes are those a transfer would bring to the source, counted from the state the two last had in common; with no forks named, the source&#39;s running forks are compared. Nothing is changed. With a program after --, such as the tests, it runs in every fork at once, in --dir, after the comparison; what it writes stays in the fork. A program that fails is part of the answer: the exit code is 1 only when a fork could not be compared or its program not run. With --json each fork holds the end of the program&#39;s output, up to 48 KiB of each stream.
 
 #### sandbox session watch
 
@@ -19019,7 +19079,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -19032,7 +19092,7 @@ gregale webhook account add --target-url https://ops.example.com/hooks --event d
 gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
-Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.run.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
 
 #### webhook account get
 
@@ -19049,7 +19109,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.run.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -19507,6 +19567,30 @@ Show which routes an app&#39;s memory and CPU peaks come from
 Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
+
+### debug trace
+
+Look up a distributed trace by its trace ID or a request ID
+
+`gregale debug trace [--app <SLUG>] [--follow] [--interval <DURATION>] [--timeout <DURATION>] <trace-id-or-request-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app the request ID belongs to (default: the linked app) |  |
+| `--follow` | poll until linked invocations reach a terminal state (also --watch) |  |
+| `--interval <DURATION>` | poll interval (default 1s) |  |
+| `--timeout <DURATION>` | maximum watch duration (default 5m) |  |
+
+Examples:
+
+```sh
+gregale debug trace 4bf92f3577b34da6a3ce929d0e0e4736
+gregale debug trace 019a3c5e7d1b7f2a9c4e6b8d0f1a2c3e --app my-api --json
+```
+
+A trace ID is 32 hex characters and spans the account: edge and app requests, wake method and restore fallback, queue, delayed and cron invocations to dead letter, access logs and spans.
+
+An x-faas-request-id works too: request ids have the same 32-hex shape, so when no trace has the id it is resolved as a request of the app (--app, else the linked app) to the request&#39;s trace. A request with no trace shows its own evidence.
 
 ### debug issue
 
@@ -20111,6 +20195,22 @@ Atomically triage up to 50 selected issue groups
 |---|---|---|
 | `--issues <ISSUES>` | triage up to 50 selected issue groups at once (with --action) (with it: --app, --action, --team, --assignee, --deployment, --until) | required |
 
+### debug explain
+
+Explain why a release was rolled back or held, with request evidence
+
+`gregale debug explain [--release <UUID>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--release <UUID>` | deployment to explain (default: the newest canary rollout) (also --deployment-id) |  |
+
+Examples:
+
+```sh
+gregale debug explain checkout-api
+```
+
 ### debug incident
 
 advance · note
@@ -20388,6 +20488,128 @@ gregale debug incident note create --incident-dir checkout-incident --reopens "$
 
 Supply --kind and --text to write a note, or use --completes and --from-result to reuse saved progress. Use --reopens with --text to reopen the latest completion. Runs offline. Incident handoffs and exports include the notes and their saved evidence links.
 
+### debug requests
+
+Per-request telemetry and root-cause synthesis
+
+#### debug requests list
+
+List recent request telemetry
+
+`gregale debug requests list [--since <DURATION>] [--route <PATH>] [--release <UUID>] [--status <N>] [--cold-boot <BOOL>] [--consumer-id <ID>] [--min-latency-ms <N>] [--limit <N>] [--cursor <CURSOR>] [--all] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback window |  |
+| `--route <PATH>` | route filter: /path matches every method |  |
+| `--release <UUID>` | deployment filter (also --deployment-id) |  |
+| `--status <N>` | exact HTTP status (100..599) |  |
+| `--cold-boot <BOOL>` | cold-start filter | one of `true` · `false` |
+| `--consumer-id <ID>` | consumer UUID or __anonymous__ |  |
+| `--min-latency-ms <N>` | minimum latency bucket in milliseconds |  |
+| `--limit <N>` | maximum rows per page (1..200) |  |
+| `--cursor <CURSOR>` | opaque pagination cursor |  |
+| `--all` | walk every retained page |  |
+
+#### debug requests export
+
+Export metadata-only request telemetry
+
+`gregale debug requests export [--since <DURATION>] [--route <PATH>] [--release <UUID>] [--status <N>] [--cold-boot <BOOL>] [--consumer-id <ID>] [--min-latency-ms <N>] [--format <FORMAT>] [--limit <N>] [--output <PATH>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback window |  |
+| `--route <PATH>` | route filter: /path matches every method |  |
+| `--release <UUID>` | deployment filter (also --deployment-id) |  |
+| `--status <N>` | exact HTTP status (100..599) |  |
+| `--cold-boot <BOOL>` | cold-start filter | one of `true` · `false` |
+| `--consumer-id <ID>` | consumer UUID or __anonymous__ |  |
+| `--min-latency-ms <N>` | minimum latency bucket in milliseconds |  |
+| `--format <FORMAT>` | export format (default ndjson) | one of `ndjson` · `csv` |
+| `--limit <N>` | maximum exported rows (1..10000) |  |
+| `--output <PATH>` | destination file; - writes stdout |  |
+
+#### debug requests watch
+
+Watch new or changed telemetry rows
+
+`gregale debug requests watch [--since <DURATION>] [--route <PATH>] [--release <UUID>] [--status <N>] [--cold-boot <BOOL>] [--consumer-id <ID>] [--min-latency-ms <N>] [--limit <N>] [--interval <DURATION>] [--once] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback window |  |
+| `--route <PATH>` | route filter: /path matches every method |  |
+| `--release <UUID>` | deployment filter (also --deployment-id) |  |
+| `--status <N>` | exact HTTP status (100..599) |  |
+| `--cold-boot <BOOL>` | cold-start filter | one of `true` · `false` |
+| `--consumer-id <ID>` | consumer UUID or __anonymous__ |  |
+| `--min-latency-ms <N>` | minimum latency bucket in milliseconds |  |
+| `--limit <N>` | maximum rows per poll (1..200) |  |
+| `--interval <DURATION>` | poll interval (250ms..1h) |  |
+| `--once` | poll once and exit |  |
+
+#### debug requests get
+
+Show request metadata
+
+`gregale debug requests get <slug> <request-id-or-row-id>`
+
+#### debug requests show
+
+Show the request timeline and evidence
+
+`gregale debug requests show <slug> <request-id-or-row-id>`
+
+#### debug requests evidence
+
+Show request evidence and explanation
+
+`gregale debug requests evidence <slug> <request-id-or-row-id>`
+
+#### debug requests explain
+
+Synthesize findings and next actions
+
+`gregale debug requests explain <slug> <request-id-or-row-id>`
+
+#### debug requests trace
+
+Show the linked span tree
+
+`gregale debug requests trace <slug> <request-id-or-row-id>`
+
+#### debug requests inspect
+
+Inspect one retained request, or the latest one
+
+`gregale debug requests inspect [--since <DURATION>] [--route <PATH>] [--release <UUID>] [--status <N>] [--cold-boot <BOOL>] [--consumer-id <ID>] [--min-latency-ms <N>] [--latest] <slug> [<request-id-or-row-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback window |  |
+| `--route <PATH>` | route filter: /path matches every method |  |
+| `--release <UUID>` | deployment filter (also --deployment-id) |  |
+| `--status <N>` | exact HTTP status (100..599) |  |
+| `--cold-boot <BOOL>` | cold-start filter | one of `true` · `false` |
+| `--consumer-id <ID>` | consumer UUID or __anonymous__ |  |
+| `--min-latency-ms <N>` | minimum latency bucket in milliseconds |  |
+| `--latest` | select the newest retained request matching the filters |  |
+
+#### debug requests replay
+
+Queue a request replay against a mirror target
+
+`gregale debug requests replay [--deployment-id <UUID>] [--deployment <UUID>] [--wait] [--timeout <DURATION>] [--interval <DURATION>] <slug> <request-id-or-row-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--deployment-id <UUID>` | enabled mirror target deployment |  |
+| `--deployment <UUID>` | alias for --deployment-id |  |
+| `--wait` | wait for a terminal replay state |  |
+| `--timeout <DURATION>` | maximum wait (1s..1h) |  |
+| `--interval <DURATION>` | poll interval (250ms..1m) |  |
+
 ### debug dependencies
 
 Show observed dependency latency and regressions
@@ -20514,6 +20736,20 @@ Roll back an app from the regressions view
 |---|---|---|
 | `--to <ID>` | target superseded deployment ID |  |
 | `--yes` | confirm the rollback | required |
+
+### debug compare
+
+Per-route deployment-vs-deployment compare
+
+`gregale debug compare --source <ID> --mirror <ID> [--route <PATH>] [--since <DURATION>] [--until <RFC3339>] <slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source <ID>` | source deployment ID | required |
+| `--mirror <ID>` | comparison deployment ID | required |
+| `--route <PATH>` | route filter: /path matches every method |  |
+| `--since <DURATION>` | lookback window |  |
+| `--until <RFC3339>` | end of comparison window (RFC3339) |  |
 
 ### debug bundle
 
@@ -20983,6 +21219,30 @@ Run a saved insight now, or export it as CSV
 | `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
 | `--env <slug>` | named environment (default production) (also --environment) |  |
 | `--format <FORMAT>` | table (default), json or csv |  |
+
+#### insight saved compare
+
+Compare a saved funnel before and after a deploy
+
+`gregale insight saved compare [--project <slug>] [--env <slug>] --app <SLUG> [--release <ID>] [--segment-property <KEY>] [--save] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--app <SLUG>` | the app whose deploy to compare around | required |
+| `--release <ID>` | deployment ID (default the app&#39;s latest deploy) (also --deployment) |  |
+| `--segment-property <KEY>` | break the change down by this property of the first step&#39;s event |  |
+| `--save` | save the result to Release reviews |  |
+
+Examples:
+
+```sh
+gregale insight saved compare checkout-conv --app web --project shop
+gregale insight saved compare checkout-conv --app web --release DEPLOYMENT_ID --save --project shop
+```
+
+Each side covers whole days with a full conversion window. After a canary, people who entered while both versions served count on neither side. Other deploys in the same period are listed, because they could explain a change too.
 
 #### insight saved delete
 
@@ -21632,6 +21892,159 @@ Delete a channel
 | Flag | Meaning | |
 |---|---|---|
 | `--yes` | delete without prompting on a terminal |  |
+
+### alert slo
+
+Define SLOs and track their error budgets
+
+#### alert slo list
+
+List the app&#39;s SLOs, with the measured panel for a window
+
+`gregale alert slo list [--app <slug>] [--window <WINDOW>] [--account]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--window <WINDOW>` | also show the measured SLO panel for this window | one of `1h` · `24h` · `7d` |
+| `--account` | show the account-wide SLO panel |  |
+
+Examples:
+
+```sh
+gregale alert slo list --app my-api
+gregale alert slo list --app my-api --window 24h
+```
+
+#### alert slo create
+
+Define an availability or latency SLO
+
+`gregale alert slo create [--app <slug>] --name <NAME> --objective <PCT> [--sli <SLI>] [--latency-threshold-ms <MS>] [--window-days <DAYS>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--name <NAME>` | SLO name, unique per app | required |
+| `--objective <PCT>` | objective percentage, 90 to 99.99 | required |
+| `--sli <SLI>` | service level indicator | one of `availability` · `latency` |
+| `--latency-threshold-ms <MS>` | latency threshold (5\|10\|25\|50\|100\|250\|500\|1000\|2000\|5000\|10000) |  |
+| `--window-days <DAYS>` | rolling window | one of `7` · `30` |
+
+#### alert slo status
+
+Show an SLO&#39;s attainment, budget remaining and burn rate
+
+`gregale alert slo status [--app <slug>] <slo-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+
+#### alert slo delete
+
+Delete one SLO
+
+`gregale alert slo delete [--app <slug>] [--yes] <slo-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--yes` | accepted for consistency; rm does not prompt |  |
+
+### alert check
+
+Schedule HTTP checks against an app
+
+#### alert check list
+
+List the app&#39;s synthetic checks
+
+`gregale alert check list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+
+#### alert check create
+
+Schedule a GET or HEAD check on a path
+
+`gregale alert check create [--app <slug>] --name <NAME> [--path <PATH>] [--method <METHOD>] [--expect-status <N>] [--timeout-ms <MS>] [--every-minutes <MIN>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--name <NAME>` | check name, unique per app | required |
+| `--path <PATH>` | path on the app (default /) |  |
+| `--method <METHOD>` | HTTP method | one of `GET` · `HEAD` |
+| `--expect-status <N>` | exact expected status (default any 2xx) |  |
+| `--timeout-ms <MS>` | timeout including any wake, 1000-30000 |  |
+| `--every-minutes <MIN>` | interval | one of `5` · `15` · `60` |
+
+#### alert check status
+
+Show a check&#39;s uptime, latency and recent runs
+
+`gregale alert check status [--app <slug>] <check-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+
+#### alert check pause
+
+Stop running a check
+
+`gregale alert check pause [--app <slug>] <check-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+
+#### alert check resume
+
+Resume a paused check
+
+`gregale alert check resume [--app <slug>] <check-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+
+#### alert check delete
+
+Delete a check and its history
+
+`gregale alert check delete [--app <slug>] [--yes] <check-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to the linked app) |  |
+| `--yes` | accepted for consistency; rm does not prompt |  |
+
+### alert actions
+
+Read or wait for automatic rollback status and evidence
+
+`gregale alert actions [--interactive] [--app <slug>] [--fire <UUID>] [--wait] [--timeout <duration>] [--poll-interval <duration>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--interactive` | choose an action, inspect details, and optionally follow it |  |
+| `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
+| `--fire <UUID>` | one production alert delivery UUID |  |
+| `--wait` | wait for the selected fire to complete |  |
+| `--timeout <duration>` | wait deadline (default 10m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+
+Examples:
+
+```sh
+gregale alert actions --app my-api --interactive
+```
+
+Includes deployment evidence and service handoffs.
 
 ### alert list
 
@@ -24907,6 +25320,30 @@ Examples:
 ```sh
 gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page
 ```
+
+### agent failure
+
+Group an agent&#39;s failed runs by how they failed
+
+#### agent failure list
+
+Group an agent&#39;s failed runs by how they failed
+
+`gregale agent failure list [--days <N>] [--json] <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | days to look back, 1 to 30 (default 7) |  |
+| `--json` | Print JSON |  |
+
+Examples:
+
+```sh
+gregale agent failure list pr-triage
+gregale agent failure list pr-triage --days 30
+```
+
+A group is resolved after 20 runs of a newer version have finished without that failure. Cancelled, dev and test runs are not counted.
 
 ### agent oauth
 

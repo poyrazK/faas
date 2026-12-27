@@ -11,6 +11,7 @@ import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
 import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
 import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
+import { transfer, type TransferOpts, type TransferResult } from './transfer.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { ensureTemplate, TemplateBuilder } from './template.js';
 import { controlCall, deleted } from './volume.js';
@@ -91,6 +92,11 @@ export type SandboxOpts = ConnectionOpts & {
   portVisibility?: 'private' | 'public';
   /** Start from a workspace snapshot. */
   snapshotId?: string;
+  /**
+   * Gregale only: folders saved with snapshotFolder, each unpacked into this
+   * session as its own writable copy before create returns.
+   */
+  folders?: FolderMount[];
   /**
    * Gregale only: start from a checkpoint's memory and disk
    * (createCheckpoint). The checkpoint fixes the session's shape, so a
@@ -371,6 +377,18 @@ export class Sandbox {
   }
 
   /**
+   * Gregale only: brings this sandbox's file changes into target, such as a
+   * fork's work back into the sandbox it was forked from
+   * (ADR-20261218140941). Only files that changed here since the two last had
+   * the same files are written or deleted. A path changed in both stops it
+   * and is returned in conflicts (applied: false) unless onConflict says
+   * whose to take.
+   */
+  async transferTo(target: Sandbox, opts?: TransferOpts): Promise<TransferResult> {
+    return transfer(this.#conn, target.#conn, opts);
+  }
+
+  /**
    * Creates a session and waits until it runs. A Template() is built the
    * first time its content is used and reused after that.
    */
@@ -438,6 +456,7 @@ export class Sandbox {
   async #start(opts: SandboxOpts): Promise<void> {
     await this.#conn.waitReady({ signal: opts.signal });
     if (opts.envs && Object.keys(opts.envs).length > 0) await this.setEnvs(opts.envs, { signal: opts.signal });
+    for (const f of opts.folders ?? []) await this.mountFolder(f.snapshotId, f.path, { signal: opts.signal });
     for (const port of opts.ports ?? []) await this.exposePort(port);
     if (opts.storageState !== undefined) await this.browserLoadStorageState(opts.storageState);
   }
@@ -947,7 +966,43 @@ export class Sandbox {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
   }
+
+  /**
+   * Gregale only: saves one folder of /workspace, such as node_modules, and
+   * answers an id that mountFolder and create's folders take. It is kept for
+   * the plan's snapshot retention.
+   */
+  async snapshotFolder(path: string): Promise<{ snapshotId: string }> {
+    if (!path) throw new InvalidArgumentError('path is required');
+    const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: { path } });
+    return { snapshotId: res.snapshot_id };
+  }
+
+  /**
+   * Gregale only: unpacks a saved folder at path, a new or empty directory
+   * inside /workspace. This session gets its own writable copy: its changes
+   * never reach the snapshot or another session.
+   */
+  async mountFolder(snapshotId: string, path: string, opts: { signal?: AbortSignal } = {}): Promise<{ path: string }> {
+    const res = await this.#conn.control<{ path: string }>('POST', '/folders', {
+      json: { snapshot_id: snapshotId, path },
+      signal: opts.signal,
+      timeoutMs: FOLDER_MOUNT_TIMEOUT_MS,
+    });
+    return { path: res.path };
+  }
 }
+
+/** A mount copies the files into the session within 90 s, or fails. */
+const FOLDER_MOUNT_TIMEOUT_MS = 100_000;
+
+/** A saved folder mounted at create. */
+export type FolderMount = {
+  /** The id snapshotFolder (or createSnapshot) answered. */
+  snapshotId: string;
+  /** A new or empty directory inside /workspace. */
+  path: string;
+};
 
 /** A named volume attached at create. */
 export type VolumeAttach = {

@@ -86,6 +86,9 @@ type Config struct {
 	// RunHandover hands the running runs of a replica that stops to the next
 	// one (ADR-20261225190100). It stays off until schedd knows the frames.
 	RunHandover bool
+	// Memory tells runs of versions with memory what earlier runs learned
+	// (ADR-20261224201500).
+	Memory bool
 	// CreditPoll is how often a credited run's approval waits are read;
 	// zero: AgentRunApprovalCreditPollSec.
 	CreditPoll time.Duration
@@ -146,6 +149,7 @@ type Agentd struct {
 	workspaceCleanup *workspaceCleanup
 	conversations    *conversations
 	metrics          *Metrics
+	cancels          runCancels
 
 	mu           sync.Mutex
 	backoffUntil time.Time
@@ -240,6 +244,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	go a.watchCancels(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
 	}
@@ -464,6 +469,7 @@ type run struct {
 // drive takes one claimed run from starting to a terminal state, or back to
 // the queue if it never reached a VM.
 func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
+	defer a.cancels.watch(claim.RunID)()
 	if !claim.QueuedAt.IsZero() && claim.Attempt <= 1 { // a restarted run keeps its place, not a new wait
 		a.metrics.stage(stageQueue, time.Since(claim.QueuedAt))
 	}
@@ -472,6 +478,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		// again after a cancel: end it before it costs anything.
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled"})
 		return
+	}
+	if !a.cfg.Memory {
+		claim.Memory, claim.Memories = false, nil
 	}
 	machine, req, err := prepare(claim)
 	if err != nil {
@@ -632,11 +641,13 @@ func (a *Agentd) whileLeased(ctx context.Context, claim agentstore.Claim, do fun
 func (a *Agentd) holdLease(ctx context.Context, claim agentstore.Claim, stop context.CancelFunc) error {
 	tick := time.NewTicker(a.cfg.LeaseTTL / 3)
 	defer tick.Stop()
+	cancelled := a.cancels.of(claim.RunID)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+		case <-cancelled:
 		}
 		cancelRequested, err := a.store.Renew(ctx, claim.RunID, claim.LeaseToken, a.cfg.LeaseTTL)
 		switch {
@@ -711,16 +722,18 @@ func (r *run) startLease(ctx context.Context) {
 	}()
 }
 
-// keepLease renews the lease every third of its TTL, forwards a requested
-// cancel to schedd once, and ends the stream if the lease is lost.
+// keepLease renews the lease every third of its TTL, and at once when a
+// cancel is requested. It forwards the cancel to schedd once, and ends the stream if the lease is lost.
 func (r *run) keepLease(ctx context.Context) {
 	tick := time.NewTicker(r.a.cfg.LeaseTTL / 3)
 	defer tick.Stop()
+	cancelled := r.a.cancels.of(r.claim.RunID)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-cancelled:
 		}
 		cancelRequested, err := r.a.store.Renew(ctx, r.claim.RunID, r.claim.LeaseToken, r.a.cfg.LeaseTTL)
 		if errors.Is(err, agentstore.ErrLeaseLost) {

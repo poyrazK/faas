@@ -6,6 +6,15 @@ app's production release, and goes back when you roll the release back.
 
 Agents as code must be enabled for your account.
 
+## Start from an example
+
+```sh
+gregale init --template pr-reviewer --path ./agents
+```
+
+This writes a pull request reviewer with two test cases and an agent that reads
+a feed every week. Its `README.md` lists the few commands to deploy it.
+
 ## Declare an agent
 
 ```yaml
@@ -196,6 +205,31 @@ data, so read the file before you commit it. A run that had its own prompt, an
 agent context, a pull request or issue, or continued another run cannot be
 saved, nor can a dev run without a checkout.
 
+### Try other models and agents on your test cases
+
+```sh
+gregale agent export pr-triage --output ./tasks
+harbor run -p ./tasks -a claude-code -m anthropic/claude-haiku-5-5
+```
+
+The first command writes each test case as a task for
+[Harbor](https://www.harborframework.com), an open source tool that runs agents
+on tasks and scores them. A task has the case's prompt, inputs and checkout. The
+reward is 1 when `result.json` matches the result schema and every check of the
+case, and 0 otherwise. The command needs no login, and the runs use your own
+model key.
+
+- A task with a checkout holds that code, so share it only with people who may
+  read the repository. For a private repository, the command uses your own Git
+  credentials.
+- Gregale's tools and connections are not available in a task, and its container
+  has network access. The command warns you when the agent uses such tools, or
+  when the repository itself shows what a case expects.
+- An agent with an image of its own cannot be exported.
+
+Harbor builds the tasks with Docker on your machine. To run them on Gregale, see
+[Harbor in the sandbox guide](sandbox-migration.md).
+
 ## Compare a new version with past runs
 
 ```sh
@@ -373,6 +407,18 @@ gregale deploy
 ```
 
 Runs keep the current version until that deployment is live.
+
+## What it costs
+
+Every run is billed the same way, whether a trigger, `agent dev`,
+`agent replay` or a test case started it:
+
+- **Running time**, by the memory the run uses. It draws on your plan's included
+  GB-hours first. See [the rate](plans.md#sandbox-running-time).
+- **Model calls**, billed by your model provider. `budget_usd` limits them for
+  each run.
+
+A release runs the test cases of each agent it changes, once per version.
 
 ## Limits
 

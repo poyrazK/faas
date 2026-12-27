@@ -1189,11 +1189,15 @@ A typical loop:
    a later sync and are listed in `left_out`.
    `gregale_transfer_sandbox_files` needs no local directory: it brings the
    file changes of `from_sandbox_id` into `to_sandbox_id`, such as a fork's
-   work back into its source. A file changed in both answers
-   `applied: false` with the `conflicts` and changes nothing; pick a side
-   with `on_conflict` `from` or `to`. Fork a running session with
-   `gregale_fork_sandbox` or the CLI: a fork of a paused session has no
-   recorded starting point, so every file that differs is a conflict.
+   work back into its source. A small text file edited in both is merged when
+   the edits are on different lines, and listed in `merged`. Any other file
+   changed in both answers `applied: false` with the `conflicts` and changes
+   nothing; pick a side with `on_conflict` `from` or `to`. That decides only
+   what does not merge, unless `no_merge` is given.
+   `gregale_compare_sandbox_forks` helps to choose among forks: it lists what
+   each fork of `source_sandbox_id` changed and which files several of them
+   changed, and with `shell`, such as `npm test`, how that command ended in
+   each.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,
@@ -1764,6 +1768,13 @@ and goes on once they hand back (or fails after 30 minutes). It ends
 adds each model turn's note and actions. While a run works, the session's
 other desktop actions are refused.
 
+`gregale_start_sandbox_browser_run` does the same for a website in one call
+(ADR-20261223230500; off until the platform enables it): give it a `start_url`,
+a `goal`, an `integration_id` and a `model`. It opens a browser session, and
+closes it when the run ends. Read and cancel it with the two run tools above,
+by the run's `sandbox_id`. `view: "screenshots"` has the model work from the
+picture, `credentials` name stored logins it may type and never sees.
+
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
 its noVNC preview port (6080 to use it, 6081 to watch);
@@ -1807,7 +1818,7 @@ with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 An agent's harness does not need to poll these sessions. Sessions publish
 `sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
 browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
-and `sandbox.recording.finished`, to the account's event bus and to account
+and `sandbox.recording.finished`, and hosted runs `sandbox.run.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
 `gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
 to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,

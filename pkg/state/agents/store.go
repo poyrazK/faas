@@ -186,6 +186,9 @@ type VersionSpec struct {
 	// KeepWorkspace has each finished run leave its workspace for a
 	// follow-up run (ADR-20261223080000).
 	KeepWorkspace bool
+	// Memory has the version's runs remember (ADR-20261224201500); nil is
+	// off.
+	Memory *api.AgentMemory `json:",omitempty"`
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
@@ -226,8 +229,10 @@ type Run struct {
 	Context      *RunContext
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next (ADR-20261223080000).
-	ContinuedFrom     string
-	Workspace         *Workspace
+	ContinuedFrom string
+	Workspace     *Workspace
+	// NoResult: it succeeded without a result.json or an output file.
+	NoResult          bool
 	GitHub            *GitHubTarget
 	State             string
 	RAMMB             int
@@ -307,6 +312,9 @@ type Admission struct {
 	Callback *RunCallback
 	// Issue links a run to the issue it explains (ADR-20261223090000).
 	Issue *IssueLink
+	// Failure links a run to the failure group it explains
+	// (ADR-20261224201600).
+	Failure *FailureLink
 	// Customer is set when the tenant starts the run itself, with its own
 	// token (ADR-20261222164500 §7).
 	Customer *CustomerStart
@@ -491,6 +499,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var memory []byte
+	if spec.Memory != nil {
+		if memory, err = json.Marshal(spec.Memory); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode memory: %w", err)
+		}
+	}
 	var rollout []byte
 	if spec.Rollout != nil {
 		if rollout, err = json.Marshal(spec.Rollout); err != nil {
@@ -508,6 +522,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
+		Memory:     memory,
 		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout,
 	})
 	if err != nil {
@@ -662,7 +677,8 @@ func (s *Store) DeleteAgent(ctx context.Context, accountID, name string) error {
 		if _, err := s.q.MarkAgentDeleted(ctx, tx, sqlc.MarkAgentDeletedParams{AgentID: agent.ID, AccountID: accountID}); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
-		return nil
+		_, err = s.forget(ctx, tx, accountID, agent.ID, MemoryTenant{})
+		return err
 	})
 }
 
@@ -700,6 +716,16 @@ func (s *Store) AdmitRun(ctx context.Context, a Admission) (run Run, existing bo
 		}
 		if a.Issue != nil {
 			active, err := s.checkIssueRun(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if active != "" {
+				id, existing = active, true
+				return nil
+			}
+		}
+		if a.Failure != nil {
+			active, err := s.checkFailureRun(ctx, tx, a)
 			if err != nil {
 				return err
 			}
@@ -759,7 +785,7 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 	if err != nil {
 		return "", err
 	}
-	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkContext, s.linkContinuation, s.linkCallback} {
+	for _, link := range []func(context.Context, pgx.Tx, Admission, string) error{s.linkIssue, s.linkFailure, s.linkContext, s.linkContinuation, s.linkCallback} {
 		if err := link(ctx, tx, a, id); err != nil {
 			return "", err
 		}
@@ -1048,6 +1074,9 @@ func (s *Store) cancelRun(ctx context.Context, tx pgx.Tx, accountID, id string) 
 	if n == 0 {
 		return errNoTransition
 	}
+	if err := s.q.NotifyAgentRunCancelRequested(ctx, tx, id); err != nil {
+		return fmt.Errorf("announce run cancel: %w", err)
+	}
 	return nil
 }
 
@@ -1117,6 +1146,13 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	var memory *api.AgentMemory
+	if len(row.Memory) > 0 {
+		memory = &api.AgentMemory{}
+		if err := json.Unmarshal(row.Memory, memory); err != nil {
+			return Version{}, fmt.Errorf("decode memory: %w", err)
+		}
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1124,7 +1160,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ResultSchema: row.ResultSchema,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Memory: memory, ResultSchema: row.ResultSchema,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1160,7 +1196,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		prompt := row.Prompt.String
 		run.Prompt = &prompt
 	}
-	run.ContinuedFrom, run.Workspace = row.ContinuedFrom, workspaceFrom(row)
+	run.ContinuedFrom, run.Workspace, run.NoResult = row.ContinuedFrom, workspaceFrom(row), row.NoResult
 	run.Checkout = checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID)
 	if row.GithubRepository.Valid {
 		run.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,

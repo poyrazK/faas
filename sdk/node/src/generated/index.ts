@@ -845,6 +845,7 @@ export type { CreateQueueBindingCanaryRequest } from './models/CreateQueueBindin
 export type { CreateQueueBindingRequest } from './models/CreateQueueBindingRequest.js';
 export type { CreateReleaseFreezeRequest } from './models/CreateReleaseFreezeRequest.js';
 export type { CreateReleaseGateRequest } from './models/CreateReleaseGateRequest.js';
+export type { CreateReleaseNotesSummaryRequest } from './models/CreateReleaseNotesSummaryRequest.js';
 export type { CreateReleaseRecoveryRequest } from './models/CreateReleaseRecoveryRequest.js';
 export type { CreateReleaseRecoveryValidationCohortRequest } from './models/CreateReleaseRecoveryValidationCohortRequest.js';
 export type { CreateReleaseRecoveryValidationRequest } from './models/CreateReleaseRecoveryValidationRequest.js';
@@ -1150,6 +1151,8 @@ export type { DeploymentStagingRequest } from './models/DeploymentStagingRequest
 export type { DeploymentStagingSnapshot } from './models/DeploymentStagingSnapshot.js';
 export type { DeploymentSubmissionReceipt } from './models/DeploymentSubmissionReceipt.js';
 export type { DeploymentSummaryResponse } from './models/DeploymentSummaryResponse.js';
+export type { DeploymentTrafficChange } from './models/DeploymentTrafficChange.js';
+export type { DeploymentTrafficChangeList } from './models/DeploymentTrafficChangeList.js';
 export type { DeploymentWorkerDrainStatus } from './models/DeploymentWorkerDrainStatus.js';
 export type { DeployTokenResponse } from './models/DeployTokenResponse.js';
 export type { DetachEnvironmentGitSourceRequest } from './models/DetachEnvironmentGitSourceRequest.js';
@@ -1707,6 +1710,8 @@ export type { FunnelAlertHistoryEntry } from './models/FunnelAlertHistoryEntry.j
 export type { FunnelAlertHistoryPage } from './models/FunnelAlertHistoryPage.js';
 export type { FunnelAlertReleaseTimeline } from './models/FunnelAlertReleaseTimeline.js';
 export type { FunnelAlertSnapshot } from './models/FunnelAlertSnapshot.js';
+export type { FunnelDeploymentComparisonEvidence } from './models/FunnelDeploymentComparisonEvidence.js';
+export type { FunnelDeploymentComparisonPreview } from './models/FunnelDeploymentComparisonPreview.js';
 export type { FunnelReleaseComparisonEvidence } from './models/FunnelReleaseComparisonEvidence.js';
 export type { FunnelReleaseComparisonPending } from './models/FunnelReleaseComparisonPending.js';
 export type { FunnelReleaseComparisonPreview } from './models/FunnelReleaseComparisonPreview.js';
@@ -1832,6 +1837,7 @@ export type { InsightFunnelAccountsPage } from './models/InsightFunnelAccountsPa
 export type { InsightFunnelAccountsRequest } from './models/InsightFunnelAccountsRequest.js';
 export type { InsightFunnelBreakdown } from './models/InsightFunnelBreakdown.js';
 export type { InsightFunnelCohortComparison } from './models/InsightFunnelCohortComparison.js';
+export type { InsightFunnelDeploymentComparison } from './models/InsightFunnelDeploymentComparison.js';
 export type { InsightFunnelDropOffPath } from './models/InsightFunnelDropOffPath.js';
 export type { InsightFunnelDropOffRequest } from './models/InsightFunnelDropOffRequest.js';
 export type { InsightFunnelDropOffResult } from './models/InsightFunnelDropOffResult.js';
@@ -4208,6 +4214,10 @@ export type { ReleaseGitHubProductionSmoke } from './models/ReleaseGitHubProduct
 export type { ReleaseGitHubProductionSmokeAttempt } from './models/ReleaseGitHubProductionSmokeAttempt.js';
 export type { ReleaseGitHubWorkflowDelivery } from './models/ReleaseGitHubWorkflowDelivery.js';
 export type { ReleaseNextAction } from './models/ReleaseNextAction.js';
+export type { ReleaseNotes } from './models/ReleaseNotes.js';
+export type { ReleaseNotesCommit } from './models/ReleaseNotesCommit.js';
+export type { ReleaseNotesPullRequest } from './models/ReleaseNotesPullRequest.js';
+export type { ReleaseNotesSummary } from './models/ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './models/ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './models/ReleasePerformanceCaptureSource.js';
 export type { ReleasePerformanceCaptureStatus } from './models/ReleasePerformanceCaptureStatus.js';
@@ -4246,6 +4256,9 @@ export type { ReleaseRecoveryValidationSegmentCounts } from './models/ReleaseRec
 export type { ReleaseRecoveryValidationSegments } from './models/ReleaseRecoveryValidationSegments.js';
 export type { ReleaseRecoveryValidationSetup } from './models/ReleaseRecoveryValidationSetup.js';
 export type { ReleaseRecoveryValidationTarget } from './models/ReleaseRecoveryValidationTarget.js';
+export type { ReleaseReport } from './models/ReleaseReport.js';
+export type { ReleaseReportApp } from './models/ReleaseReportApp.js';
+export type { ReleaseReportPeriod } from './models/ReleaseReportPeriod.js';
 export type { ReleaseRestorePoint } from './models/ReleaseRestorePoint.js';
 export type { ReleaseRetentionAssessment } from './models/ReleaseRetentionAssessment.js';
 export type { ReleaseRetentionCapture } from './models/ReleaseRetentionCapture.js';
