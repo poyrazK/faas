@@ -31,7 +31,8 @@ func TestFunctionImageMetal(t *testing.T) {
 	if os.Getenv("FAAS_BUILDER_BASE_PATH") == "" {
 		t.Skip("FAAS_BUILDER_BASE_PATH unset; skipping metal function image test")
 	}
-	env := append(secretSealingEnv(t),
+	// A function pins its runtime release, which needs a base ref with a digest.
+	env := append(append(secretSealingEnv(t), pinnedRuntimeBaseEnv(t)...),
 		"FAAS_FUNCTION_RUNNER_NODE24="+realFunctionRunner(t, "node24"),
 		"FAAS_FUNCTION_RUNNER_PYTHON313="+realFunctionRunner(t, "python313"))
 	pool := pgtest.OpenMigrated(t)
