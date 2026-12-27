@@ -253,7 +253,7 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"logs":    "sandbox.ready,sandbox.paused,sandbox.resumed,sandbox.ended,sandbox.ready,sandbox.job.finished,sandbox.recording.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished",
+		"logs":    "sandbox.ready,sandbox.paused,sandbox.resumed,sandbox.ended,sandbox.ready,sandbox.expiring,sandbox.job.finished,sandbox.recording.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished",
 		"metrics": "start,start",
 		"off":     "",
 	} {
