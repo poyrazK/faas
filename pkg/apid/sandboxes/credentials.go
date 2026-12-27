@@ -127,14 +127,21 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			}
 		}
 	}
-	hosts := slices.Clone(registryHosts)
+	// Rules send nothing to their hosts, so an agent may set them for any
+	// host the session may reach.
+	hosts, ruleHosts := slices.Clone(registryHosts), []string{}
 	for _, c := range creds {
+		if c.HasNoValue() {
+			ruleHosts = append(ruleHosts, c.Hosts...)
+			continue
+		}
 		hosts = append(hosts, c.Hosts...)
 	}
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)
+	slices.Sort(ruleHosts)
 	for _, c := range creds {
-		if modelChosen && c.Secret == nil {
+		if modelChosen && c.Secret == nil && !c.HasNoValue() {
 			return api.ErrValidation("an agent's credentials name a secret group value; values are never given in a tool call")
 		}
 		if c.Secret != nil && caller.Groups != nil {
@@ -142,6 +149,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		}
 	}
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
+		return prob
+	}
+	if prob := h.credentialHostsAllowed(ctx, acct, slices.Compact(ruleHosts), false, a); prob != nil {
 		return prob
 	}
 	var forwards []string
@@ -188,13 +198,16 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		view := api.SandboxCredentialView{Allow: c.Allow, URL: c.URL, Integration: c.Integration, Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
 			Source: api.SandboxCredentialSourceInline}
 		switch c.Use {
-		case api.SandboxCredentialUseNPM, api.SandboxCredentialUseForward:
+		case api.SandboxCredentialUseNPM, api.SandboxCredentialUseForward, api.SandboxCredentialUseRules:
 			// The guest gets no placeholder for these.
 			sc.Use, view.Use, view.Placeholder = c.Use, c.Use, ""
 		case api.SandboxCredentialUseModel:
 			view.Use = c.Use
 		}
-		if c.Secret != nil {
+		switch {
+		case c.HasNoValue():
+			view.Source = ""
+		case c.Secret != nil:
 			if h.SealGroupCredential == nil {
 				return api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
 			}
@@ -204,7 +217,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			}
 			sc.ValueSealed = valueSealed
 			view.Source = strings.TrimSpace(c.Secret.Group) + "/" + strings.TrimSpace(c.Secret.Key)
-		} else {
+		default:
 			sc.Value = c.Value
 		}
 		sealed.Credentials = append(sealed.Credentials, sc)

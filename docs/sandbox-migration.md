@@ -571,7 +571,7 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 
 ### Allow only some requests
 
-> Request rules and the npm, model and forward credentials below are off until the platform enables them. Until then they answer `sandbox_unsupported`.
+> Request rules and the npm, model, forward and rules credentials below are off until the platform enables them. Until then they answer `sandbox_unsupported`.
 
 `allow` narrows a credential to the requests you name:
 
@@ -588,6 +588,16 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Hosts you list.** A redirect to a host you did not list is an ordinary request without the credential.
 - **Ambiguous requests are refused.** These are paths with `..` or doubly encoded parts, and headers such as `X-HTTP-Method-Override`. Plain HTTP to these hosts is closed.
 - **Bodies are not read.** A GraphQL API is one path, so a rule cannot tell its queries apart.
+
+A host you hold no credential for takes rules too. `"use": "rules"` has no secret, only hosts and what they accept:
+
+```json
+{"use": "rules", "hosts": ["api.github.com"],
+ "allow": [{"methods": ["GET"], "paths": ["/repos/acme/**"]}]}
+```
+
+- **Together with a credential.** A request goes out when the host's rules or a credential's own `allow` allows it. A credential without `allow` does not open a host that has rules.
+- **Use an allow list with it.** The proxy knows a host by the name the connection asks for. Some networks serve one site under another's name, so set `network.allow` to the hosts the session needs.
 
 The CLI reads credentials like this from a JSON array: `gregale sandbox session create --credentials-file credentials.json`.
 
@@ -618,14 +628,28 @@ A forward sends the requests you name to your HTTPS service instead of their hos
 ```json
 {"use": "forward", "hosts": ["api.stripe.com"],
  "url": "https://approvals.example.com/sandbox",
- "secret": {"group": "ci", "key": "FORWARD_TOKEN"},
+ "secret": {"group": "ci", "key": "FORWARD_KEY"},
  "allow": [{"methods": ["POST"], "paths": ["/v1/refunds"]}]}
 ```
 
 - **What your service gets.** The method, path, query, headers and body the sandbox sent, with the path added to your URL. Credentials are still placeholders: your service never sees a value.
-- **How it knows the request is ours.** `Gregale-Forward-Authorization` is `Bearer` and the token you gave. `Gregale-Forward-Host` is the original host, and `Gregale-Forward-Sandbox-Id` the session.
+- **How it knows the request is ours.** `Gregale-Forward-Signature` signs the request with the secret you gave, which is never sent. `Gregale-Forward-Url` is what the sandbox asked for, `Gregale-Forward-Host` its host, and `Gregale-Forward-Sandbox-Id` the session.
 - **What the sandbox gets.** Your service's answer. If your service cannot be reached, the sandbox gets a 502; the request never goes to the original host.
 - **Choosing requests.** `allow` takes methods and paths. Without it every request to the hosts is forwarded. A path that differs only in upper or lower case, a trailing slash or `;parameters` is forwarded too. If the host also answers other spellings of a path, such as `/v1/refunds.json`, list them or leave out `allow`.
+
+Check the signature before you act on a request, and refuse one signed more than five minutes ago:
+
+```python
+import hashlib, hmac, time
+
+def from_gregale(method, headers, key):
+    h = lambda name: headers.get("Gregale-Forward-" + name, "")
+    text = "\n".join(["v1", h("Id"), h("Timestamp"), h("Sandbox-Id"), method, h("Url")])
+    want = "v1=" + hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, h("Signature")) and abs(time.time() - int(h("Timestamp"))) < 300
+```
+
+The signature does not cover the body, which is passed on as it arrives.
 
 ## Use a cloud role without a key
 

@@ -159,6 +159,8 @@ func describeSpecialCredential(c api.SandboxCredentialView) string {
 		return fmt.Sprintf("  npm credential → %s (%s)  sent with package reads", hosts, c.Source)
 	case api.SandboxCredentialUseForward:
 		return fmt.Sprintf("  forward %s → %s (%s)", hosts, c.URL, c.Source)
+	case api.SandboxCredentialUseRules:
+		return fmt.Sprintf("  request rules → %s  %d allowed kinds of request", hosts, len(c.Allow))
 	case api.SandboxCredentialUseModel:
 		return fmt.Sprintf("  model credential %s → AI integration %s (%s)", c.Env, c.Integration, c.Source)
 	}

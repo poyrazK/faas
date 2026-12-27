@@ -35,6 +35,7 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 - A host is *ruled* when a credential for it has rules. A request to a ruled host goes out when a rule allows it, or when another credential of the host has no rules. A request that carries a ruled credential's placeholder goes out only when that credential's own rules allow it.
 - Any other request is answered by the proxy: `403` with code `sandbox_request_not_allowed`, naming the request and what the credential's rules allow. It never repeats the query or a value.
 - On a ruled host the proxy also refuses what a server could read as another request: empty, dot or doubly encoded segments, backslashes, an encoded slash under a wildcard, and method or URL override headers. A `headers` rule is checked against what the host receives, without the headers `Connection` names or the proxy drops. Port 80 to such a host is closed.
+- `use: rules` puts rules on hosts with no credential (amendment 1). It has `hosts` and `allow` and no value. On such a host a request goes out only when these rules or a ruled credential's own allow it: a credential without rules, or an npm token, does not open it. A ruled credential's placeholder still goes only where its own rules say. Forwards are chosen first.
 - Rules guard what the credential's hosts are asked by name. They do not inspect bodies (a GraphQL `POST` is one path) and do not replace the session's domain rules.
 
 ### 4. npm tokens (`use: npm`)
@@ -53,7 +54,8 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 ### 6. Forwards (`use: forward`)
 
 - Requests to `hosts` that `allow` names (all of them without it) go to the customer's own HTTPS `url` instead. `allow` takes methods and paths only, since the sandbox controls its query and headers.
-- The service gets the request as the sandbox sent it: **placeholders, never a value**. The proxy adds `Gregale-Forward-Authorization: Bearer <the forward's value>`, `Gregale-Forward-Host` and `Gregale-Forward-Sandbox-Id`, and drops any the sandbox sent, spelled with `_` too.
+- The service gets the request as the sandbox sent it: **placeholders, never a value**. The proxy adds `Gregale-Forward-Id`, `-Timestamp`, `-Url`, `-Host`, `-Sandbox-Id` and `-Signature`, and drops any `Gregale-Forward-*` header the sandbox sent, spelled with `_` too.
+- The signature is `v1=` and the hex HMAC-SHA256, keyed with the forward's value, of `v1`, the ID, the timestamp, the session, the method and the URL, joined by newlines (amendment 1). The value itself is never sent. The body is not signed: it streams, and TLS to the service protects it.
 - Its answer is the sandbox's answer. A service that cannot be reached is a `502`; the request never falls back to the host.
 - The service's name is resolved at each dial and must be a public address, on port 443, within the account's egress policy. A session with an egress proxy reaches it through that proxy.
 - A path-matched forward errs toward the customer's service: a method or path that differs from the rule's only in case, a trailing slash or `;parameters` is forwarded too, and a path another server could read differently is refused as in §3. The proxy cannot know a server's own aliases (`/refunds.json`): a customer whose host has them leaves out `allow`, or names them.
@@ -65,6 +67,17 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 - Names and `sandbox.expiring` need no switch: they are apid, agentd and Postgres only. An older agentd warns of nothing.
 - §3-§6 need `FAAS_SANDBOX_CREDENTIAL_RULES=1` on apid, off by default, with `FAAS_SANDBOX_CREDENTIALS`. Turn it on once every agentproxyd and vmmd runs the release.
 - An older node must not run such a session with its rules dropped. The sealed set, and vmmd's registration with agentproxyd, start with a marker (`requires: request_rules`) that has no placeholder. An older vmmd or agentproxyd refuses the set because of it, and the session fails closed with `credential_broker_unsupported`.
+
+## Amendment 1 (2026-12-27): rules without a credential, signed forwards
+
+Another branch built `network.request_rules` (ADR-20261226014200, never merged) beside this ADR's rules. Two ways to do one thing, with opposite answers for a request no rule names, would confuse customers. This ADR's API stays, and takes the two things it lacked:
+
+- **`use: rules`** (§3). It is an entry of `credentials`, so sealing, live updates, forks and the refusal on older nodes work as they do for the other uses. Its hosts join the allow list as a credential's do. An agent may set it through MCP: it can only narrow. The host is known by the name in the TLS hello, so a CDN that serves it under another name could be a way round for a host without a credential; the docs say to pair it with an allow list.
+- **A signed forward** (§6) in place of the bearer token, which sent the key to the service on every request and said nothing about the request it came with.
+
+Not taken: `block` rules and first-match order (one rule list, one default), and rules that set headers.
+
+Neither had been released, so nothing needs migrating.
 
 ## Consequences
 

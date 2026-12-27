@@ -91,10 +91,12 @@ func TestCredentialUsesRefusals(t *testing.T) {
 		"a forward by header":     {body: web(`{"use":"forward","hosts":["a.example.com"],"url":"https://b.example.com","value":"fwd_secret123","allow":[{"headers":{"X-A":"1"}}]}`)},
 		"a denied forward host": {body: web(`{"use":"forward","hosts":["a.example.com"],"url":"https://b.example.com","value":"fwd_secret123"}`),
 			set: func(f *fixture) { f.store.egress = agentstore.SandboxEgressPolicy{Deny: []string{"b.example.com"}} }},
-		"an empty rule":   {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{}]}`)},
-		"a dotted path":   {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a/../b"]}]}`)},
-		"a part wildcard": {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a*"]}]}`)},
-		"a stray url":     {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","url":"https://b.example.com"}`)},
+		"an empty rule":        {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{}]}`)},
+		"a dotted path":        {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a/../b"]}]}`)},
+		"a part wildcard":      {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","allow":[{"paths":["/a*"]}]}`)},
+		"rules with a value":   {body: web(`{"use":"rules","hosts":["a.example.com"],"value":"value-0001","allow":[{"methods":["GET"]}]}`)},
+		"rules without a rule": {body: web(`{"use":"rules","hosts":["a.example.com"]}`)},
+		"a stray url":          {body: web(`{"env":"T","hosts":["a.example.com"],"value":"value-0001","url":"https://b.example.com"}`)},
 	} {
 		f := credentialRulesFixture(t)
 		if tc.set != nil {
@@ -106,5 +108,28 @@ func TestCredentialUsesRefusals(t *testing.T) {
 		if len(f.store.sessions) != 0 {
 			t.Errorf("%s: a session was admitted", name)
 		}
+	}
+}
+
+// Rules alone need no secret: the session gets a CA for the host and the
+// proxy its rules, and nothing has a value or a placeholder to show.
+func TestCreateWithHostRules(t *testing.T) {
+	f := credentialRulesFixture(t)
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex","network":{"mode":"web","allow":["pypi.org"]},
+	  "credentials":[{"use":"rules","hosts":["api.github.com"],"allow":[{"methods":["GET"]}]}]}`, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	if v := sb.Credentials; len(v) != 1 || v[0].Use != "rules" || v[0].Placeholder != "" || v[0].Source != "" || len(v[0].Allow) != 1 {
+		t.Fatalf("credentials = %+v", v)
+	}
+	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	if c := sealed.Credentials; len(c) != 2 || c[0].Requires != api.SandboxRequestRulesFeature || c[1].Use != "rules" ||
+		c[1].Value != "" || len(c[1].ValueSealed) != 0 || sealed.CACertPEM == "" {
+		t.Fatalf("sealed = %+v", c)
+	}
+	// The host joins the session's allow list, as a credential's does.
+	if !slices.Contains(f.store.admitted.EgressAllow, "api.github.com") {
+		t.Errorf("allow = %v", f.store.admitted.EgressAllow)
 	}
 }
