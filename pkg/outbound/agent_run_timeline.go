@@ -49,6 +49,9 @@ type modelCallEvent struct {
 	// Step numbers the call as guest-init counted it, for a run with
 	// checkpoints. The guest names it, so it is a label only.
 	Step int32 `json:"step,omitempty"`
+	// StepMillis is how long before this event the step's checkpoint began:
+	// what tools did since is not in it.
+	StepMillis int64 `json:"step_ms,omitempty"`
 }
 
 // How a tool call ended, as tool_finished reports it.
@@ -112,21 +115,38 @@ func (g *CapabilityGateway) noteToolCall(ctx context.Context, cr capabilityRun, 
 
 type agentRunStepKey struct{}
 
-// takeAgentRunStep moves the step header of an agent run's model call to the
-// request's context, so no provider sees it.
-func takeAgentRunStep(r *http.Request) *http.Request {
-	raw := r.Header.Get(api.AgentRunStepHeader)
-	r.Header.Del(api.AgentRunStepHeader)
-	step, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || step < 1 {
-		return r
-	}
-	return r.WithContext(context.WithValue(r.Context(), agentRunStepKey{}, int32(step)))
+// agentRunStep is a numbered model call and when guest-init began to hold it
+// for its checkpoint, on this host's clock.
+type agentRunStep struct {
+	number int32
+	began  time.Time
 }
 
-func agentRunStep(ctx context.Context) int32 {
-	step, _ := ctx.Value(agentRunStepKey{}).(int32)
-	return step
+// agentRunStepHeldMax bounds how long a guest may say it held a call.
+const agentRunStepHeldMax = time.Minute
+
+// takeAgentRunStep moves the step header of an agent run's model call,
+// "NUMBER;MILLISECONDS HELD", to the request's context, so no provider sees it.
+func takeAgentRunStep(r *http.Request) *http.Request {
+	raw, held, _ := strings.Cut(r.Header.Get(api.AgentRunStepHeader), ";")
+	r.Header.Del(api.AgentRunStepHeader)
+	number, err := strconv.ParseInt(raw, 10, 32)
+	ms, heldErr := strconv.ParseInt(held, 10, 32)
+	if err != nil || heldErr != nil || number < 1 || ms < 0 {
+		return r
+	}
+	step := agentRunStep{number: int32(number), began: time.Now().Add(-min(time.Duration(ms)*time.Millisecond, agentRunStepHeldMax))}
+	return r.WithContext(context.WithValue(r.Context(), agentRunStepKey{}, step))
+}
+
+// agentRunStepOf returns the call's number and how long ago its checkpoint
+// began, at least 1 ms; both are 0 for a run without checkpoints.
+func agentRunStepOf(ctx context.Context) (number int32, ms int64) {
+	step, ok := ctx.Value(agentRunStepKey{}).(agentRunStep)
+	if !ok {
+		return 0, 0
+	}
+	return step.number, max(time.Since(step.began).Milliseconds(), 1)
 }
 
 // noteModelCall records a run's settled model call at the cost its spend cap
@@ -139,10 +159,11 @@ func (h *Handler) noteModelCall(ctx context.Context, integration Integration, us
 	}
 	// The provider names the model, so the name is bounded and made storable.
 	model := strings.ReplaceAll(strings.ToValidUTF8(usage.Model, ""), "\x00", "")
+	step, stepMillis := agentRunStepOf(ctx)
 	appendRunEvent(ctx, h.AgentRunSpend, run, api.AgentRunEventModelCall, modelCallEvent{Provider: string(integration.AIProvider),
 		Model: safetext.Truncate(model, runEventModelMax), Outcome: string(outcome),
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostMillicents: max(cost, 0),
-		Step: agentRunStep(ctx)}, capture.content())
+		Step: step, StepMillis: stepMillis}, capture.content())
 }
 
 // AppendRunEvent adds one event to the run's timeline; a full timeline counts

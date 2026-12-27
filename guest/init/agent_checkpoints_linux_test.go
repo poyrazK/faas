@@ -124,6 +124,10 @@ func TestAgentCheckpointsWaitForTheSession(t *testing.T) {
 	call := func(body string) time.Duration {
 		r, begun := modelCall(body), time.Now()
 		c.beforeModelCall(r)
+		_, ms, _ := strings.Cut(r.Header.Get(api.AgentRunStepHeader), ";")
+		if held, err := strconv.Atoi(ms); err != nil || time.Duration(held)*time.Millisecond > time.Since(begun) || time.Since(begun)-time.Duration(held)*time.Millisecond > 100*time.Millisecond {
+			t.Errorf("held for %s and says %q", time.Since(begun), ms)
+		}
 		if got, err := io.ReadAll(r.Body); err != nil || string(got) != body {
 			t.Errorf("the call goes on with %q, %v; want %q", got, err, body)
 		}
@@ -224,7 +228,7 @@ func TestAgentCheckpointsFollowTheMainConversation(t *testing.T) {
 		r.Header.Set(api.AgentRunStepHeader, "9") // the harness's own is replaced
 		c.write(t, strconv.Itoa(i), "x")
 		c.beforeModelCall(r)
-		if got := r.Header.Values(api.AgentRunStepHeader); !slices.Equal(got, []string{strconv.Itoa(i + 1)}) {
+		if got := r.Header.Values(api.AgentRunStepHeader); len(got) != 1 || !strings.HasPrefix(got[0], strconv.Itoa(i+1)+";") {
 			t.Errorf("call %d is labelled %v", i+1, got)
 		}
 	}

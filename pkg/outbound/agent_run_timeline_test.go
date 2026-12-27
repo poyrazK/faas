@@ -137,7 +137,7 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	// Every type the gateway writes passes the table's CHECK.
 	h := &Handler{AgentRunSpend: a}
 	identity := AgentRunIdentity{AccountID: account, RunID: run.ID}
-	labelled := &http.Request{Header: http.Header{api.AgentRunStepHeader: {"4"}}}
+	labelled := &http.Request{Header: http.Header{api.AgentRunStepHeader: {"4;1500"}}}
 	h.noteModelCall(withRelayPrincipal(takeAgentRunStep(labelled.WithContext(ctx)).Context(), relayPrincipal{agentRun: &identity}), Integration{AIProvider: "openai"},
 		AIUsage{Model: "gpt\x00-5" + strings.Repeat("x", 500), InputTokens: 7, OutputTokens: 3}, AIUsageOutcomeKnown, 12, nil)
 	types := []string{api.AgentRunEventToolStarted, api.AgentRunEventToolFinished, api.AgentRunEventToolRefused,
@@ -153,21 +153,21 @@ func TestPostgresAppendRunEvent(t *testing.T) {
 	}
 	var call modelCallEvent
 	if err := json.Unmarshal(page.Items[1].Data, &call); err != nil || page.Items[1].Type != api.AgentRunEventModelCall ||
-		call.CostMillicents != 12 || call.Step != 4 || call.InputTokens != 7 || !strings.HasPrefix(call.Model, "gpt-5") || len(call.Model) > runEventModelMax {
+		call.CostMillicents != 12 || call.Step != 4 || call.StepMillis < 1500 || call.StepMillis > 60_000 || call.InputTokens != 7 || !strings.HasPrefix(call.Model, "gpt-5") || len(call.Model) > runEventModelMax {
 		t.Fatalf("model call %s %v", page.Items[1].Data, err)
 	}
 }
 
-// The step comes from the guest: only a positive number is kept, and the
+// The step comes from the guest: only a positive number with a time is kept, and the
 // header never travels on.
 func TestTakeAgentRunStep(t *testing.T) {
-	for value, want := range map[string]int32{"": 0, "7": 7, "0": 0, "-3": 0, "99999999999": 0, "2; x": 0} {
+	for value, want := range map[string]int32{"": 0, "7;0": 7, "8;99999999": 8, "7": 0, "0;1": 0, "-3;1": 0, "3;-1": 0, "99999999999;1": 0, "2; x": 0} {
 		r := (&http.Request{Header: http.Header{}}).WithContext(context.Background())
 		if value != "" {
 			r.Header.Set(api.AgentRunStepHeader, value)
 		}
 		r = takeAgentRunStep(r)
-		if got := agentRunStep(r.Context()); got != want || r.Header.Get(api.AgentRunStepHeader) != "" {
+		if got, ms := agentRunStepOf(r.Context()); got != want || (ms > 0) != (want > 0) || ms > 2*agentRunStepHeldMax.Milliseconds() || r.Header.Get(api.AgentRunStepHeader) != "" {
 			t.Errorf("%q: step %d, header %v", value, got, r.Header)
 		}
 	}

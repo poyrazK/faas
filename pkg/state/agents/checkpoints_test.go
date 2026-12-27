@@ -207,7 +207,7 @@ func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 	if err := s.ReserveCheckpoint(ctx, account, run, lease, slow); err != nil {
 		t.Fatal(err)
 	}
-	event("model_call", `{"step":1}`)
+	event("model_call", `{"step":1,"step_ms":1}`)
 	event("tool_finished", `{"tool":"web_fetch"}`)
 	if ok, err := s.RestartRun(ctx, run, lease, agents.LostTransport, api.AgentRunAttemptsMax); err != nil || !ok {
 		t.Fatalf("restart %v %v", ok, err)
@@ -226,7 +226,7 @@ func TestRestartedRunTakesItsOwnCheckpoints(t *testing.T) {
 	if due, err := s.ExpiredCheckpoints(ctx); err != nil || len(due) != 0 {
 		t.Errorf("deleting objects the attempt may still write: %+v %v", due, err)
 	}
-	event("model_call", `{"step":1}`)
+	event("model_call", `{"step":1,"step_ms":1}`)
 	if n, err := s.ToolCallsAfterStep(ctx, account, run, 1); err != nil || n == nil || *n != 0 {
 		t.Errorf("tool calls after step 1: %v %v", n, err)
 	}
@@ -267,20 +267,21 @@ func TestToolCallsAfterStep(t *testing.T) {
 	}
 	event("model_call", `{}`) // a run without checkpoints has no numbers
 	event("tool_finished", `{}`)
-	check(map[int]int64{0: -1, 1: -1})
-	event("model_call", `{"step":1}`)
+	check(map[int]int64{0: 1, 1: -1})
+	event("model_call", `{"step":1,"step_ms":1}`)
 	event("tool_started", `{}`)
 	event("tool_finished", `{}`)
-	event("model_call", `{"step":3}`) // call 2 never got an answer
+	event("model_call", `{"step":3,"step_ms":1}`) // call 2 never got an answer
 	event("tool_finished", `{}`)
-	check(map[int]int64{0: 2, 1: 2, 2: 1, 3: 1, 4: -1})
-	// Step 4 was open while a subagent took step 5 and finished two calls.
-	time.Sleep(20 * time.Millisecond)
+	check(map[int]int64{0: 3, 1: 2, 2: -1, 3: 1, 4: -1})
+	// Step 4 was held or open while a subagent took step 5 and finished two calls.
+	time.Sleep(500 * time.Millisecond)
 	event("tool_finished", `{}`)
-	event("model_call", `{"step":5,"duration_ms":2}`)
+	event("model_call", `{"step":5,"step_ms":1}`)
 	event("tool_finished", `{}`)
-	event("model_call", `{"step":4,"duration_ms":15}`)
-	check(map[int]int64{1: 4, 3: 3, 4: 2})
+	event("model_call", `{"step":4,"step_ms":400}`)
+	event("model_call", `{"step":6}`) // without its time nobody can say
+	check(map[int]int64{0: 5, 1: 4, 3: 3, 4: 2, 6: -1})
 	if got, err := s.ToolCallsAfterStep(ctx, uuid.NewString(), run, 1); err != nil || got != nil {
 		t.Errorf("another account counted %v %v", got, err)
 	}

@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -98,20 +97,23 @@ func (c *agentCheckpoints) beforeModelCall(r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.step++
-	r.Header.Set(api.AgentRunStepHeader, strconv.Itoa(c.step)) // the timeline names the step
+	step := c.step
+	begun := time.Now()
+	defer func() { // the timeline names the step and works out when it was
+		r.Header.Set(api.AgentRunStepHeader, fmt.Sprintf("%d;%d", step, time.Since(begun).Milliseconds()))
+	}()
 	if !main || c.stopped != "" {
 		return
 	}
-	begun := time.Now()
 	if c.session != nil {
 		c.session.expect(results)
 		if !c.session.wait(api.AgentRunCheckpointSessionMaxMillis * time.Millisecond) {
-			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", c.step)
+			c.log.Warn("agent run: no checkpoint: the harness has not written its session", "step", step)
 			return
 		}
 	}
-	if err := c.take(c.step, time.Since(begun)); err != nil {
-		c.halt(c.step, err)
+	if err := c.take(step, time.Since(begun)); err != nil {
+		c.halt(step, err)
 	}
 }
 

@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             if results:
                 log(f"RESULT {results[-1][0]} {json.dumps(results[-1][1])[:400]}")
             if "SECONDWORD" not in raw and ("TEAMWORD" in raw or "SUBWORD" in raw):
-                calls = team_calls(body, raw, self.headers.get("X-Gregale-Agent-Run-Step"))
+                calls = team_calls(body, raw, self.headers["X-Gregale-Agent-Run-Step"].split(";")[0])
             elif "SECONDWORD" not in raw and step <= STEPS:
                 calls = [write_call(body, f"step{step}", f"call{step}")]
         if "responses" in self.path:

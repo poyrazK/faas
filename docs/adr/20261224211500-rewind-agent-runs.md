@@ -172,9 +172,8 @@ Not covered: a real model. Parallel model calls are in amendment 1.
   expire, and why it stopped taking more. Only steps whose whole chain is stored
   are listed, so each of them is accepted.
 - **The new run** has `continued_from_step` and `tool_calls_after_step`. The count is
-  read from the earlier run's timeline: `tool_finished` events after the first
-  `model_call` numbered at or past the step. It is left out, not zero, when that
-  timeline has no such call or dropped events.
+  read from the earlier run's timeline: `tool_finished` events since the step (amendment
+  1). It is left out, not zero, when that timeline has no such call or dropped events.
 - **`X-Gregale-Agent-Run-Step`** carries the number from guest-init. It replaces one the
   harness sets, and outboundd removes it on every relay connection.
 - **CLI:** `gregale agent run steps` and `gregale agent run rewind`. The second asks only
@@ -222,9 +221,14 @@ are open.
 - The whole harness is frozen for the copy, subagents too, so their files are as they
   were at one moment.
 - `AgentRunCheckpointOverlapMaxMillis` is gone, and so is the wait it bounded.
-- **Tool calls after a step** include those a subagent finished while the main call was
-  open. `model_call` events are written at the end of a call, so this uses their
-  `duration_ms` (ADR-20261222121500 amendment 2). Without it such calls are left out.
+- **Tool calls after a step** are those that finished since its checkpoint began, so also
+  those of a subagent while the main call was held or open. A `model_call` event is
+  written when the call ends; its `step_ms` says how long before that the checkpoint
+  began. guest-init sends the time it held the call in `X-Gregale-Agent-Run-Step`
+  (`5;120`), and outboundd adds its own, so no two clocks are compared. The time to send
+  the call to the host and to write the event, some milliseconds, is not counted. When
+  the step's own event or its time is missing, the count is left out and the CLI says
+  that the timeline is incomplete.
 
 `TestMetalAgentRunRewind` now also goes back to every step of a run with two subagents,
 for each preset: all 21 pass (2026-12-27, the same host), with the files the subagents
