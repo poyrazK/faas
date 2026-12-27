@@ -274,7 +274,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227143718200_agent_mission_task_records.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
 		// ADR-20261224185300: filesystem pauses.
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.
@@ -293,7 +293,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
 		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
 		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
-		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql", "20261227210000100_agent_public_page.sql",
+		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql", "20261228003000100_agent_public_page.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

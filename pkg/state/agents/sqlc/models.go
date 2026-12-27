@@ -1114,6 +1114,7 @@ type AgentRunAiSpend struct {
 	Calls           int64
 	UpdatedAt       pgtype.Timestamptz
 	RefusedAt       pgtype.Timestamptz
+	MissionRefusal  pgtype.Text
 }
 
 type AgentRunApproval struct {

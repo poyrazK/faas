@@ -91,7 +91,7 @@ func (a *PostgresAgentRuns) AuthorizeAgentRun(ctx context.Context, identity Agen
 // fits clears it: an earlier one may only have waited for reservations.
 func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL
 		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR $2)`, runID, refused); err != nil {
 		return fmt.Errorf("record agent run refusal: %w", err)
 	}

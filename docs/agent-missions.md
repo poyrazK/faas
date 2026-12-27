@@ -219,8 +219,12 @@ recorded spend reaches the budget:
 - The timeline records `budget_reached`.
 - New handoffs, jobs, Runs, Run tasks, pipelines and sandbox sessions from
   its threads answer `mission_budget_reached`, with the budget and spend.
-- Work already running continues, so a mission can overrun by what was in
-  flight and what ran since the last record.
+- Paid AI gateway calls that carry the mission's `ai_tag`, and those of Runs
+  the mission started, answer `403` with `mission_budget_reached`. A Run
+  stopped this way ends as `budget_exhausted`, or `mission_closed` once the
+  mission has ended. This model stop is switched on per account.
+- Other work already running continues, so a mission can overrun by what was
+  in flight and what ran since the last record.
 - A handoff or work call that a member thread of your account makes then
   waits instead of being refused: the thread gets no answer until a person
   decides. A mission holds up to 64 waiting calls; later ones answer

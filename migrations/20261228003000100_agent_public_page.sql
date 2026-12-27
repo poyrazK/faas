@@ -1,4 +1,4 @@
--- filename: 20261227210000100_agent_public_page.sql
+-- filename: 20261228003000100_agent_public_page.sql
 -- migration-compat: expand
 -- ADR-20261227203000 slice 1: a seller's page that strangers can sign up on.
 -- apid writes all of it.
