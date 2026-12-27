@@ -154,8 +154,20 @@ The Auth app is a second way to prove an address, not a second identity. If it
 says the address is verified, the browser gets the same one-time link an email
 would have carried, and the page goes on as in §2, including the button that
 names the address. So both ways lead to the same customer, and a link that
-carries someone else's token cannot sign a person in unseen. A user without a
-verified address cannot sign in this way.
+carries someone else's token cannot sign a person in unseen.
+
+The link opens whichever customer has the address, so an address counts only
+if nobody else could have claimed it. Refused are:
+
+- a user without a confirmed address, and any user while the app runs with
+  `--autoconfirm`, which confirms every address (saving the page refuses such
+  an app too);
+- a user of an organization's SSO, whose identity provider can assert any
+  address;
+- a token an OAuth client holds for a user, or that of somebody acting as one.
+
+Not detected: accounts made while `--autoconfirm` was on, after it is turned
+off. The guide says so.
 
 The seller adds the page's `public_url` to the Auth app's `--redirect-urls`.
 

@@ -4,7 +4,9 @@ package agentoffers_test
 // nothing about its customers, and become a customer when their link is used.
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -398,55 +400,90 @@ func TestCustomerSavesACard(t *testing.T) {
 	}
 }
 
-func TestSignupWithTheSellersAuthApp(t *testing.T) {
-	const token = "eyJh.bGciOi.JIUzI1"
-	user := `{"id":"u1","email":"Ada@Example.com","email_confirmed_at":"2026-12-01T00:00:00Z"}`
+// authToken is an access token with these claims; the fake Auth app stands in
+// for the signature check.
+func authToken(claims string) string {
+	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".c2ln"
+}
+
+const (
+	authUser     = `{"id":"u1","email":"Ada@Example.com","email_confirmed_at":"2026-12-01T00:00:00Z","app_metadata":{"provider":"email","providers":["email"]}}`
+	authSettings = `{"signup":{"enabled":true,"autoconfirm":false}}`
+)
+
+// authApp is a seller's Auth app that knows one user.
+func authApp(t *testing.T, token, user, settings string) *fake {
+	t.Helper()
 	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/auth/v1/user" || r.Header.Get("Authorization") != "Bearer "+token {
+		switch {
+		case r.URL.Path == "/settings/v1":
+			_, _ = w.Write([]byte(settings))
+		case r.URL.Path == "/auth/v1/user" && r.Header.Get("Authorization") == "Bearer "+token:
+			_, _ = w.Write([]byte(user))
+		default:
 			w.WriteHeader(http.StatusUnauthorized)
-			return
 		}
-		_, _ = w.Write([]byte(user))
 	}))
-	defer auth.Close()
-	setup := func() *fake {
-		f := publicFake()
-		f.public.AuthApp, f.authOrigin = "shop-auth", auth.URL
-		return f
-	}
+	t.Cleanup(auth.Close)
+	f := publicFake()
+	f.public.AuthApp, f.authOrigin = "shop-auth", auth.URL
+	return f
+}
+
+func TestSignupWithTheSellersAuthApp(t *testing.T) {
 	ask := func(f *fake, token string) *httptest.ResponseRecorder {
 		return stranger(publicService(f).SignupAuth, http.MethodPost, "/", `{"seller":"acme","access_token":"`+token+`"}`)
 	}
-	f := setup()
+	token := authToken(`{"sub":"u1"}`)
+	f := authApp(t, token, authUser, authSettings)
 	rec := ask(f, token)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), f.signup.Secret) || !f.signup.Vouched || f.signup.Subject != "ada@example.com" || len(f.mail) != 0 {
 		t.Fatalf("ticket = %d %s, link %+v", rec.Code, rec.Body, f.signup)
 	}
 	if rec := stranger(publicService(f).PublicListing, http.MethodGet, "/?seller=acme", ""); !strings.Contains(rec.Body.String(),
-		`"auth_url":"`+auth.URL+`/ui/sign-in?redirect_to=https%3A%2F%2Fapi.example%2Fv1%2Fcustomer-agents%3Fseller%3Dacme"`) {
+		`"auth_url":"`+f.authOrigin+`/ui/sign-in?redirect_to=`) || !strings.Contains(rec.Body.String(), "seller%3Dacme") {
 		t.Fatalf("listing = %s", rec.Body)
 	}
 
-	for name, body := range map[string]string{"an address nobody verified": `{"id":"u1","email":"ada@example.com"}`, "no address": `{"id":"u1","email":"","email_confirmed_at":"2026-12-01T00:00:00Z"}`, "no user": `[]`} {
-		user = body
-		f := setup()
-		if rec := ask(f, token); rec.Code != http.StatusConflict || f.signup.Secret != "" {
-			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
+	client, actor := authToken(`{"sub":"u1","client_id":"other-app"}`), authToken(`{"sub":"u1","act":{"sub":"staff"}}`)
+	for name, tc := range map[string]struct {
+		known, asked, user, settings string
+		set                          func(*fake)
+	}{
+		"an address nobody verified":        {user: `{"id":"u1","email":"ada@example.com"}`},
+		"no address":                        {user: `{"id":"u1","email":"","email_confirmed_at":"2026-12-01T00:00:00Z"}`},
+		"no user":                           {user: `[]`},
+		"an organization's sign-in":         {user: strings.Replace(authUser, `"provider":"email"`, `"provider":"sso:9f"`, 1)},
+		"an app that verifies no addresses": {settings: `{"signup":{"enabled":true,"autoconfirm":true}}`},
+		"an app that does not say":          {settings: `{}`},
+		"another app's token":               {known: client, asked: client},
+		"somebody acting as the user":       {known: actor, asked: actor},
+		"a token the app does not know":     {asked: authToken(`{"sub":"u2"}`)},
+		"no token":                          {asked: `x\r\nHost: y`},
+		"no Auth app":                       {set: func(f *fake) { f.public.AuthApp = "" }},
+		"a deleted Auth app":                {set: func(f *fake) { f.authOrigin = "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := authApp(t, cmp.Or(tc.known, token), cmp.Or(tc.user, authUser), cmp.Or(tc.settings, authSettings))
+			if tc.set != nil {
+				tc.set(f)
+			}
+			if rec := ask(f, cmp.Or(tc.asked, token)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodeAgentSignupAuth) || f.signup.Secret != "" {
+				t.Fatalf("answer = %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+func TestPublicPageRefusesAnAuthAppThatVerifiesNobody(t *testing.T) {
+	for settings, ok := range map[string]bool{authSettings: true, `{"signup":{"autoconfirm":true}}`: false} {
+		s := publicService(authApp(t, "", "", settings))
+		if prob := s.checkAuthApp(t.Context(), state.Account{ID: "acct"}, "shop-auth"); (prob == nil) != ok {
+			t.Errorf("settings %s: %v", settings, prob)
 		}
 	}
-	for name, tc := range map[string]struct {
-		token string
-		set   func(*fake)
-	}{
-		"another token":      {"eyJh.other.x", func(*fake) {}},
-		"a header injection": {`x\r\nHost: y`, func(*fake) {}},
-		"no Auth app":        {token, func(f *fake) { f.public.AuthApp = "" }},
-		"a deleted Auth app": {token, func(f *fake) { f.authOrigin = "" }},
-	} {
-		f := setup()
-		tc.set(f)
-		if rec := ask(f, tc.token); rec.Code < 400 || rec.Code >= 500 || f.signup.Secret != "" {
-			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
-		}
+	s := publicService(authApp(t, "", "", authSettings))
+	if prob := s.checkAuthApp(t.Context(), state.Account{ID: "acct"}, "not-mine"); prob == nil {
+		t.Error("another account's app was accepted")
 	}
 }

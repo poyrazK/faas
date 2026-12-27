@@ -81,10 +81,8 @@ func (s *Service) checkPublicPage(ctx context.Context, acct state.Account, in *a
 	if uuid.Validate(page.SignupPlanID) != nil {
 		return nil, api.ErrValidation("public.signup_plan_id must be the ID of a tenant plan")
 	}
-	if page.AuthApp != "" {
-		if _, err := s.Host.AuthOrigin(ctx, acct, page.AuthApp); err != nil {
-			return nil, api.ErrValidation("public.auth_app must be one of your Gregale Auth apps")
-		}
+	if prob := s.checkAuthApp(ctx, acct, page.AuthApp); prob != nil {
+		return nil, prob
 	}
 	return page, s.Host.CheckSignupPlan(ctx, acct, page.SignupPlanID)
 }
