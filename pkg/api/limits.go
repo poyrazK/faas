@@ -4889,6 +4889,20 @@ const (
 	// RevisionPinMaxTTLSeconds bounds how long a superseded deployment can
 	// remain addressable by clients after a stable cutover.
 	RevisionPinMaxTTLSeconds = 7 * 24 * 60 * 60
+	// OldTabProtectionTTLSeconds is the pin window old tab protection sets on
+	// an app that has none (ADR-20261225160000).
+	OldTabProtectionTTLSeconds = 24 * 60 * 60
+	// OldTabMaxReleases bounds how many other releases one missing file is
+	// looked up in, newest first; OldTabLookupTimeout bounds the whole lookup.
+	OldTabMaxReleases   = 3
+	OldTabLookupTimeout = 10 * time.Second
+	// OldTabMaxReleaseList bounds the releases a Next.js deployment ID can name.
+	OldTabMaxReleaseList = 100
+	// OldTabMaxHeldBytes bounds the "not found" answer kept while other
+	// releases are tried; a larger one is sent as it is.
+	OldTabMaxHeldBytes = 256 << 10
+	// OldTabMinConcurrency: the old release runs beside the new one.
+	OldTabMinConcurrency = 2
 	// RevisionPinCleanupPageMax bounds one expiry transaction and excludes active operation references.
 	RevisionPinCleanupPageMax    = 500
 	ProjectReleaseSetMaxMembers  = 100
@@ -8445,6 +8459,9 @@ func (l Limits) LayerExtractionBudgetBytes() int64 {
 // goroutine budget under burst. Lives as a top-level constant (not
 // on the Limits struct) per ADR-098 §263.
 const UpstreamProbeMaxConcurrent = 64
+
+// UpstreamProbeRetention is how long meterd keeps upstream probe samples.
+const UpstreamProbeRetention = 30 * 24 * time.Hour
 
 // ADR-570: bounds for resolved TCP circuit sets. Reject an oversized DNS
 // response rather than claiming protection for only a subset of its answers.
@@ -15375,6 +15392,20 @@ const (
 	// repository to the control plane's disk.
 	AgentContextPullRequestsMax      = 4
 	AgentContextGitSyncRetentionDays = 30
+	// Checks on pull requests that change a package (amendment 11): the
+	// suites they may start per account and day, the model cost allowed for
+	// one pull request, how many checks a list shows and how long finished
+	// ones are kept, how many a worker reads at once, and how often a
+	// result GitHub refused is sent again.
+	AgentContextChecksPerDay                  = 20
+	AgentContextCheckMaxCostMinMillicents     = 1_000
+	AgentContextCheckMaxCostDefaultMillicents = 200_000
+	AgentContextCheckMaxCostMaxMillicents     = 10_000_000
+	AgentContextChecksListMax                 = 20
+	AgentContextCheckRetentionDays            = 30
+	AgentContextCheckBatch                    = 100
+	AgentContextCheckDeliveryLeaseSeconds     = 60
+	AgentContextCheckDeliveryAttemptsMax      = 8
 
 	// Search by meaning (ADR-20261218233807 amendment 13): the size of a
 	// chunk, the chunks in one provider call and the response it may have,

@@ -65,7 +65,7 @@ func (m *Manager) WithEgressCircuitBreaker(enabled bool) *Manager {
 }
 
 // WithEgressCircuitSource configures the schedd-owned durable read source.
-// Production requires this when enabled. Read failures refuse new guest boots.
+// Production requires this when enabled. A failed read never refuses a guest.
 func (m *Manager) WithEgressCircuitSource(source func(context.Context, string) (netns.EgressCircuitSnapshot, error)) *Manager {
 	m.egressCircuitSource = source
 	return m
@@ -156,6 +156,18 @@ func (m *Manager) rememberEgressCircuitsLocked(appID string, targets []netns.Egr
 // as Update makes a simultaneous change either seed this network or patch it
 // as a pending network; it cannot fall between those two paths.
 func (m *Manager) registerEgressCircuitNetwork(ctx context.Context, appID string, nc netns.Config) error {
+	return m.registerEgressCircuits(ctx, appID, nc, false)
+}
+
+// adoptEgressCircuitNetwork registers the surviving namespace of an adopted
+// guest. The namespace still holds what the previous vmmd pushed, so the
+// current set is applied even when it is empty: a circuit that closed during
+// the restart, or a breaker switched off since, must not keep rejecting.
+func (m *Manager) adoptEgressCircuitNetwork(ctx context.Context, appID string, nc netns.Config) error {
+	return m.registerEgressCircuits(ctx, appID, nc, true)
+}
+
+func (m *Manager) registerEgressCircuits(ctx context.Context, appID string, nc netns.Config, surviving bool) error {
 	if !nc.EgressCircuitEnabled {
 		return nil
 	}
@@ -173,24 +185,21 @@ func (m *Manager) registerEgressCircuitNetwork(ctx context.Context, appID string
 	if scope, ok := ctx.Value(nativeNetworkScopeKey{}).(nativeNetworkCommandScope); ok {
 		generation = scope.owner.Generation
 	}
-	var durable netns.EgressCircuitSnapshot
-	if m.egressCircuitSource != nil {
-		var err error
-		durable, err = m.egressCircuitSource(ctx, appID)
-		if err != nil {
-			return fmt.Errorf("fcvm: load egress circuits before guest boot: %w", err)
-		}
-		durable.Targets, err = canonicalEgressCircuitTargets(durable.Targets)
-		if err != nil || durable.Revision < 0 || (durable.Revision == 0 && len(durable.Targets) > 0) {
-			return fmt.Errorf("fcvm: invalid durable circuit policy: %w", errors.Join(err, ErrEgressCircuitRevision))
-		}
+	// The breaker only shortens a wait on a dead dependency, so a policy that
+	// cannot be read must not stop the app: it boots with the set this vmmd
+	// remembers, and schedd's next reconcile pushes the current one.
+	durable, err := m.durableEgressCircuits(ctx, appID)
+	known := err == nil
+	if err != nil {
+		m.log.Warn("fcvm: egress circuit policy unavailable; the guest starts with the remembered set",
+			"instance", nc.Instance, "app", appID, "err", err)
 	}
 	m.egressCircuitMu.Lock()
 	defer m.egressCircuitMu.Unlock()
-	if m.egressCircuitSource != nil && durable.Revision >= m.appEgressCircuitRevisions[appID] {
+	if known && m.egressCircuitSource != nil && durable.Revision >= m.appEgressCircuitRevisions[appID] {
 		m.rememberEgressCircuitSnapshotLocked(appID, durable)
 	}
-	if targets := m.appEgressCircuits[appID]; len(targets) > 0 {
+	if targets := m.appEgressCircuits[appID]; len(targets) > 0 || surviving {
 		if err := m.applyEgressCircuits(ctx, nc, targets); err != nil {
 			return fmt.Errorf("fcvm: seed egress circuit before guest boot: %w", err)
 		}
@@ -199,8 +208,23 @@ func (m *Manager) registerEgressCircuitNetwork(ctx context.Context, appID string
 		m.egressCircuitNetworks = make(map[string]egressCircuitNetwork)
 	}
 	m.egressCircuitNetworks[nc.Instance] = egressCircuitNetwork{appID: appID, net: nc, nativeGeneration: generation,
-		appliedRevision: m.appEgressCircuitRevisions[appID], targetCount: len(m.appEgressCircuits[appID]), inSync: true}
+		appliedRevision: m.appEgressCircuitRevisions[appID], targetCount: len(m.appEgressCircuits[appID]), inSync: known}
 	return nil
+}
+
+func (m *Manager) durableEgressCircuits(ctx context.Context, appID string) (netns.EgressCircuitSnapshot, error) {
+	if m.egressCircuitSource == nil {
+		return netns.EgressCircuitSnapshot{}, nil
+	}
+	durable, err := m.egressCircuitSource(ctx, appID)
+	if err != nil {
+		return netns.EgressCircuitSnapshot{}, fmt.Errorf("fcvm: load egress circuits: %w", err)
+	}
+	durable.Targets, err = canonicalEgressCircuitTargets(durable.Targets)
+	if err != nil || durable.Revision < 0 || (durable.Revision == 0 && len(durable.Targets) > 0) {
+		return netns.EgressCircuitSnapshot{}, fmt.Errorf("fcvm: invalid durable circuit policy: %w", errors.Join(err, ErrEgressCircuitRevision))
+	}
+	return durable, nil
 }
 
 // Call after killing the guest and before deleting the namespace. It also
