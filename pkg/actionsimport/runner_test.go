@@ -212,6 +212,94 @@ jobs:
 	}
 }
 
+// Each case is a way in which a step once ran, failed or was skipped when it
+// should not.
+func TestRunnerDetails(t *testing.T) {
+	const skipped = "Skipped: the condition of this step is false.\n"
+	for name, tc := range map[string]struct {
+		head, steps string
+		env         []string
+		want        string
+	}{
+		"false in the matrix": {
+			steps: "      - {run: echo cov, if: matrix.cov}\n      - {run: echo no, if: '!matrix.cov'}\n      - {run: echo is, if: matrix.cov == false}\n",
+			env:   []string{"MATRIX_COV=false"}, want: skipped + "no\nis\n"},
+		"skipped without its values": {
+			steps: "      - {run: 'echo $R', if: github.event_name == 'push', env: {R: '${{ github.ref_name }}'}}\n",
+			env:   []string{"GITHUB_EVENT_NAME=workflow_dispatch"}, want: skipped},
+		"own env in the condition": {
+			head:  "env: {K: job}\n",
+			steps: "      - run: echo Z=1 >> $GITHUB_ENV\n      - {run: echo own $K, if: env.K == 'x', env: {K: x}}\n", want: "own x\n"},
+		"set -u": {
+			steps: "      - {id: s, run: 'true'}\n      - run: echo A=1 >> $GITHUB_ENV\n      - run: set -u; echo \"[${{ github.base_ref }}${{ steps.s.outputs.x }}${{ env.B }}]\"\n",
+			want:  "[]\n"},
+		"names a shell cannot export": {
+			steps: "      - run: printf 'UID=0\\nMY-VAR=1\\nmy.out=2\\nOK=3\\n' >> $GITHUB_ENV\n      - run: echo $OK\n      - {run: echo $OK, shell: sh}\n", want: "3\n3\n"},
+		"files exist": {
+			steps: "      - {id: s, run: 'test -f \"$GITHUB_OUTPUT\" && echo there'}\n      - run: echo ${{ steps.s.outputs.x }}.\n", want: "there\n.\n"},
+		"a job variable that the step does not use": {
+			head: "env: {TAG: '${{ github.ref_name }}'}\n", steps: "      - run: echo tests\n", want: "tests\n"},
+		"other alphabets": {
+			steps: "      - {run: echo same, if: github.ref_name == 'Änderung'}\n", env: []string{"GITHUB_REF_NAME=Änderung"}, want: "same\n"},
+		"a default for the ref": {
+			steps: "      - run: echo ${GITHUB_REF:-none}\n", want: "none\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := convert(t, "on: push\n"+tc.head+"jobs:\n  a:\n    strategy: {matrix: {cov: [true, false]}}\n    steps:\n"+tc.steps, "")
+			out, err := runSteps(t, r, tc.env...)
+			if err != nil || out != tc.want || hasNote(r, "left out:") {
+				t.Errorf("printed %q, %v, want %q; notes %q", out, err, tc.want, r.Notes)
+			}
+		})
+	}
+
+	for name, steps := range map[string]string{
+		"job variable": "      - run: echo push $TAG\n",
+		"cut":          "      - run: echo push ${GITHUB_REF_NAME##*/}\n",
+	} {
+		r := convert(t, "on: push\nenv: {TAG: '${{ github.ref_name }}'}\njobs:\n  a:\n    steps:\n"+steps, "")
+		if out, err := runSteps(t, r); err == nil || strings.Contains(out, "push") {
+			t.Errorf("%s: went on without the branch: %q", name, out)
+		}
+	}
+}
+
+func TestDroppedConditionsAndOutputsAreNoted(t *testing.T) {
+	r := convert(t, `
+on: push
+env: {VERSION: a}
+jobs:
+  a:
+    needs: test
+    strategy: {matrix: {cov: [true, false], mixed: [true, x]}}
+    steps:
+      - run: echo VERSION=${{ secrets.X }} >> $GITHUB_ENV
+      - {run: echo stale, if: env.VERSION == 'a'}
+      - {id: v, run: 'echo "::set-output name=ship::true"'}
+      - {run: ./deploy.sh, if: steps.v.outputs.ship == 'true'}
+      - {run: echo type, if: matrix.cov == 'true'}
+      - {run: echo type, if: matrix.mixed}
+      - {run: echo push, if: github.event_name == 'push'}
+      - uses: actions/upload-artifact@v4
+        with: {path: /var/log/app}
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/main'
+        with: {path: dist}
+`, "")
+	for _, note := range [][]string{
+		{"Step 2 is left out", "VERSION"}, {"::set-output"}, {"Step 4 is left out", "step v"}, {"Step 5 is left out", "another type"},
+		{"Step 6 is left out", "different types"}, {"Step 8", "left out"}, {"Step 9", "is not converted", "saves the directory"}, {"A pipeline does not pass these on"},
+	} {
+		if !hasNote(r, note...) {
+			t.Errorf("no note about %v in %q", note, r.Notes)
+		}
+	}
+	script := r.Spec.Steps[len(r.Spec.Steps)-1].Command[3]
+	if !strings.Contains(script, "mkdir -p -- dist\n") {
+		t.Errorf("makes other directories than the job saves:\n%s", script)
+	}
+}
+
 func TestStepsAfterOneThatIsLeftOut(t *testing.T) {
 	r := convert(t, `
 on: push

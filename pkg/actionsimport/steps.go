@@ -19,7 +19,7 @@ const builtInNodeMajor = "22"
 func (c *converter) convertStep(i int, s step) {
 	label := stepLabel(i, s)
 	if s.Uses != "" {
-		c.convertAction(label, s)
+		c.convertAction(i, label, s)
 		return
 	}
 	if strings.TrimSpace(s.Run) == "" {
@@ -46,7 +46,13 @@ func (c *converter) convertStep(i int, s step) {
 
 func (c *converter) runStep(i int, s step) (api.SandboxJobStep, error) {
 	var out api.SandboxJobStep
+	own, err := c.stepEnv(s)
+	if err != nil {
+		return out, err
+	}
+	c.stepOwn = own
 	status, condition, err := c.condition(string(s.If))
+	c.stepOwn = nil
 	if err != nil {
 		return out, err
 	}
@@ -72,10 +78,6 @@ func (c *converter) runStep(i int, s step) (api.SandboxJobStep, error) {
 	case "python":
 	default:
 		return out, fmt.Errorf("it uses the shell %q", shell)
-	}
-	own, err := c.stepEnv(s)
-	if err != nil {
-		return out, err
 	}
 	body, err := c.body(s, python)
 	if err != nil {
@@ -176,6 +178,9 @@ func (c *converter) checkScript(label, script string) {
 	if len(seen) > 0 {
 		c.note("%s uses %s, which a sandbox does not set", label, strings.Join(seen, ", "))
 	}
+	if strings.Contains(script, "::set-output") {
+		c.note("%s uses ::set-output, which is not supported. Write to the file $GITHUB_OUTPUT", label)
+	}
 	if names(script, "GITHUB_STEP_SUMMARY") {
 		c.note("%s writes a summary, which is not shown anywhere", label)
 	}
@@ -187,7 +192,7 @@ func (c *converter) checkScript(label, script string) {
 	}
 }
 
-func (c *converter) convertAction(label string, s step) {
+func (c *converter) convertAction(i int, label string, s step) {
 	action, _, _ := strings.Cut(s.Uses, "@")
 	switch action {
 	case "actions/checkout":
@@ -214,11 +219,11 @@ func (c *converter) convertAction(label string, s step) {
 			c.note("%s: restore-keys is not converted. Only an exact key restores the cache", label)
 		}
 	case "actions/upload-artifact":
-		if err := c.convertArtifact(s); err != nil {
+		if err := c.refused[i]; err != nil { // readSteps converted it.
 			c.note("%s is left out: %v", label, err)
 			return
 		}
-		if status, _, _ := c.condition(string(s.If)); s.If != "" && status != api.SandboxJobIfAlways {
+		if status, rest, err := c.condition(string(s.If)); s.If != "" && (err != nil || status != api.SandboxJobIfAlways || !rest.known) {
 			c.note("%s: its condition %q is not converted. Every job whose steps ran saves the directory", label, s.If)
 		}
 	default:

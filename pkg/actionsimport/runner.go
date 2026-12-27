@@ -30,6 +30,11 @@ func isSet(name string) bool {
 	return slices.Contains(runnerVariables, name) || slices.Contains(slices.Collect(maps.Values(githubVariables)), name)
 }
 
+// namesEvent says whether a script needs the event or the branch.
+func namesEvent(script string) bool {
+	return regexp.MustCompile(`GITHUB_(EVENT_NAME|REF|REF_NAME):\?`).MatchString(script)
+}
+
 func names(script, name string) bool {
 	return regexp.MustCompile(`\b` + name + `\b`).MatchString(script)
 }
@@ -49,6 +54,9 @@ const loadFunction = `load() {
     *) continue ;;
     esac
     [ -z "$2" ] || _n=$2$(printf %s "$_n" | tr - _)
+    case $_n in
+    '' | [0-9]* | *[!A-Za-z0-9_]* | UID | EUID | PPID | SHELLOPTS | BASHOPTS) continue ;;
+    esac
     export "$_n=$_v"
   done <"$1"
 }
@@ -82,15 +90,14 @@ func (s step) text() string {
 // readSteps notes what a step must know about the steps after it: whose
 // outputs they read, and which directories the job saves.
 func (c *converter) readSteps(steps []step) {
-	c.wanted = map[string]bool{}
-	for _, s := range steps {
+	c.wanted, c.refused = map[string]bool{}, map[int]error{}
+	for i, s := range steps {
 		for _, m := range outputReference.FindAllStringSubmatch(s.text(), -1) {
 			c.wanted[m[1]] = true
 		}
 		if action, _, _ := strings.Cut(s.Uses, "@"); action == "actions/upload-artifact" {
-			if dirs, err := artifactDirs(s); err == nil {
-				c.saved = append(c.saved, dirs...)
-			}
+			// Before the scripts, which make these directories when they skip.
+			c.refused[i] = c.convertArtifact(s)
 		}
 	}
 }
@@ -115,11 +122,13 @@ func exports(env []variable) string {
 
 func (c *converter) assemble(p scriptParts) string {
 	env, own := exports(p.env), exports(p.own)
-	all := env + p.condition.shell + own + p.body
-	outputs := map[string]bool{}
+	all := env + p.condition.shell + own + "\n" + p.body
+	// Reading an output that no step wrote gives an empty text on GitHub.
+	outputs, empty := map[string]bool{}, map[string]bool{}
 	for id := range c.outputs {
-		if strings.Contains(all, "${"+outputVariable(id, "")) {
-			outputs[id] = true
+		prefix := outputVariable(id, "")
+		for _, m := range regexp.MustCompile(`\$\{(`+prefix+`[A-Za-z0-9_]*)\}`).FindAllStringSubmatch(all, -1) {
+			outputs[id], empty[m[1]] = true, true
 		}
 	}
 
@@ -127,38 +136,82 @@ func (c *converter) assemble(p scriptParts) string {
 	var out strings.Builder
 	out.WriteString("export CI=true\n")
 	out.WriteString(c.runnerSetup(p, all, len(outputs) > 0))
-	out.WriteString(c.guards(p, all))
+	if names(all, "GITHUB_BASE_REF") {
+		out.WriteString("export GITHUB_BASE_REF=\"${GITHUB_BASE_REF-}\"\n")
+	}
+	early := c.guards(p, p.condition.shell)
+	out.WriteString(early)
 	out.WriteString(env)
+	for _, name := range slices.Sorted(maps.Keys(empty)) {
+		out.WriteString(name + "=\n")
+	}
+	out.WriteString(c.loads(outputs))
+	if !p.condition.known {
+		out.WriteString(c.skip(p.condition))
+	}
+	// Only now, because a step that is skipped needs none of its values.
+	for _, line := range strings.SplitAfter(c.guards(p, c.sources(p, own+p.body)), "\n") {
+		if !strings.Contains(early, line) {
+			out.WriteString(line)
+		}
+	}
+	out.WriteString(own)
+	out.WriteString(p.body)
+	return strings.TrimRight(out.String(), "\n")
+}
+
+// sources adds to a script the values of the job's variables that it names.
+// The job's matrix values always count, because a program can read a variable
+// that the script does not name.
+func (c *converter) sources(p scriptParts, script string) string {
+	text := script
+	for _, v := range p.env {
+		if names(script, v.name) || strings.Contains(v.value, "${MATRIX_") {
+			text += "\n" + v.value
+		}
+	}
+	return text
+}
+
+// loads reads what earlier steps wrote.
+func (c *converter) loads(outputs map[string]bool) string {
+	var out strings.Builder
 	if c.envFile || len(outputs) > 0 {
 		out.WriteString(loadFunction)
 	}
 	if c.envFile {
 		out.WriteString("load \"$RUNNER_TEMP/env\" ''\n")
+		for _, name := range slices.Sorted(maps.Keys(c.loose)) {
+			fmt.Fprintf(&out, ": \"${%s=}\"\n", name)
+		}
 	}
+	c.loose = nil
 	for _, id := range slices.Sorted(maps.Keys(outputs)) {
 		fmt.Fprintf(&out, "load \"$RUNNER_TEMP/output-%s\" %s\n", id, outputVariable(id, ""))
 	}
 	if c.pathFile {
 		out.WriteString(pathLoader)
 	}
-	if !p.condition.known {
-		if strings.Contains(p.condition.shell, "$(lower ") {
-			out.WriteString(lowerFunction)
-		}
-		out.WriteString("if ! { " + p.condition.shell + "; }; then\n")
-		if len(c.saved) > 0 {
-			// The job fails when a directory it saves is not there.
-			out.WriteString("  mkdir -p --")
-			for _, dir := range c.saved {
-				out.WriteString(" " + singleQuote(dir))
-			}
-			out.WriteString("\n")
-		}
-		out.WriteString("  echo 'Skipped: the condition of this step is false.'\n  exit 0\nfi\n")
+	return out.String()
+}
+
+// skip ends the step when its condition is false.
+func (c *converter) skip(condition test) string {
+	var out strings.Builder
+	if strings.Contains(condition.shell, "$(lower ") {
+		out.WriteString(lowerFunction)
 	}
-	out.WriteString(own)
-	out.WriteString(p.body)
-	return strings.TrimRight(out.String(), "\n")
+	out.WriteString("if ! { " + condition.shell + "; }; then\n")
+	if len(c.Spec.Artifacts) > 0 {
+		// The job fails when a directory it saves is not there.
+		out.WriteString("  mkdir -p --")
+		for _, dir := range c.Spec.Artifacts {
+			out.WriteString(" " + singleQuote(dir))
+		}
+		out.WriteString("\n")
+	}
+	out.WriteString("  echo 'Skipped: the condition of this step is false.'\n  exit 0\nfi\n")
+	return out.String()
 }
 
 // runnerSetup sets the variables and files of GitHub's runner that the step or
@@ -177,7 +230,8 @@ func (c *converter) runnerSetup(p scriptParts, all string, readsOutputs bool) st
 	var files strings.Builder
 	for _, v := range [][2]string{{"GITHUB_ENV", "env"}, {"GITHUB_PATH", "path"}, {"GITHUB_OUTPUT", output}, {"GITHUB_STEP_SUMMARY", "summary"}} {
 		if names(all, v[0]) || v[0] == "GITHUB_OUTPUT" && c.wanted[p.step.ID] {
-			fmt.Fprintf(&files, "export %s=\"$RUNNER_TEMP/%s\"\n", v[0], v[1])
+			// GitHub's own library refuses to write to a file that is not there.
+			fmt.Fprintf(&files, "export %s=\"$RUNNER_TEMP/%s\"\n: >>\"$%s\"\n", v[0], v[1], v[0])
 		}
 	}
 	if files.Len() > 0 || readsOutputs || c.envFile || c.pathFile || names(all, "RUNNER_TEMP") {
@@ -199,7 +253,8 @@ func (c *converter) guards(p scriptParts, all string) string {
 	}
 	for _, name := range slices.Sorted(maps.Values(githubVariables)) {
 		// GitHub leaves GITHUB_BASE_REF empty too, except on pull requests.
-		if name == "GITHUB_BASE_REF" || name == "RUNNER_TEMP" || !regexp.MustCompile(`\$(`+name+`\b|\{`+name+`\})`).MatchString(all) ||
+		// ${NAME:-x} and its like say what to do without a value.
+		if name == "GITHUB_BASE_REF" || name == "RUNNER_TEMP" || !regexp.MustCompile(`\$(`+name+`\b|\{#?`+name+`([}#%/^,@]|:[0-9 (]))`).MatchString(all) ||
 			slices.ContainsFunc(slices.Concat(p.env, p.own), func(v variable) bool { return v.name == name }) {
 			continue
 		}
@@ -218,7 +273,8 @@ var publishedName = regexp.MustCompile(`(?:echo|printf)\s+(?:-\w+\s+)?["']?([A-Z
 func (c *converter) published(s step) {
 	c.envFile = c.envFile || names(s.Run, "GITHUB_ENV")
 	c.pathFile = c.pathFile || names(s.Run, "GITHUB_PATH")
-	if s.ID != "" {
+	// The old command only prints to the log, so nobody can read the output.
+	if s.ID != "" && !strings.Contains(s.Run, "::set-output") {
 		if c.outputs == nil {
 			c.outputs = map[string]bool{}
 		}

@@ -21,15 +21,15 @@ func TestJobCommandEnv(t *testing.T) {
 		want    map[string]string
 	}{
 		"merge result": {
-			agentstore.SandboxJobInput{PullRequest: link(7, "main", ""), GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "pull_request", MergeResult: true}},
+			agentstore.SandboxJobInput{PullRequest: link(7, "main", ""), GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "pull_request", Ref: "refs/pull/7/merge", BaseRef: "main"}},
 			map[string]string{"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/7/merge", "GITHUB_REF_NAME": "7/merge", "GITHUB_BASE_REF": "main"},
 		},
-		"head commit": {
-			agentstore.SandboxJobInput{PullRequest: link(7, "main", ""), GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "pull_request"}},
+		"a pull request from before the event was kept": {
+			agentstore.SandboxJobInput{PullRequest: link(7, "main", "")},
 			map[string]string{"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/7/head", "GITHUB_REF_NAME": "7/head", "GITHUB_BASE_REF": "main"},
 		},
 		"push": {
-			agentstore.SandboxJobInput{PullRequest: link(0, "", "release/1"), GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "push"}},
+			agentstore.SandboxJobInput{PullRequest: link(0, "", "release/1"), GitHubEvent: &agentstore.SandboxJobGitHubEvent{Name: "push", Ref: "refs/heads/release/1"}},
 			map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release/1", "GITHUB_REF_NAME": "release/1"},
 		},
 		"a job from before the event was kept": {
@@ -66,12 +66,44 @@ func TestJobCommandEnv(t *testing.T) {
 	}
 }
 
+func TestRerunsKeepTheEventAndCommit(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	original := agentstore.SandboxJob{
+		Request: agentstore.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+			SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "acme/api", Ref: "refs/heads/main"}}},
+		Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Repository: "acme/api", CommitSHA: sha, Workdir: "/workspace/x"}},
+	}
+	want := sandboxes.JobCommandEnv(&original, nil)
+	rerun := original
+	rerun.Request.Ref = sha
+	for range 2 { // A rerun of a rerun too.
+		rerun.Request.GitHubEvent = sandboxes.RerunGitHubEvent(&original)
+		if got := sandboxes.JobCommandEnv(&rerun, nil); !reflect.DeepEqual(got, want) || got["GITHUB_REF"] != "refs/heads/main" {
+			t.Errorf("rerun %v, want %v", got, want)
+		}
+		original = rerun
+	}
+
+	saved := agentstore.SandboxJob{Request: agentstore.SandboxJobInput{GitHubEvent: sandboxes.RerunGitHubEvent(&original)}}
+	saved.Request.SnapshotID = "snapshot"
+	want["GITHUB_WORKSPACE"] = "/workspace"
+	for range 2 {
+		if got := sandboxes.JobCommandEnv(&saved, nil); !reflect.DeepEqual(got, want) {
+			t.Errorf("rerun from a workspace %v, want %v", got, want)
+		}
+		saved.Request.GitHubEvent = sandboxes.RerunGitHubEvent(&saved)
+	}
+	if event := sandboxes.RerunGitHubEvent(&agentstore.SandboxJob{}); event != nil {
+		t.Errorf("a job without a commit got the event %+v", event)
+	}
+}
+
 func TestTriggeredJobKeepsItsEvent(t *testing.T) {
 	f := newPullRequestTest(t)
 	f.s.run.Event = agentstore.SandboxJobEventPullRequest
 	f.step(t, "start")
 	event := f.jobs.job.Request.GitHubEvent
-	if event == nil || event.Name != f.s.run.Event || event.MergeResult {
+	if event == nil || event.Name != f.s.run.Event || event.Ref != "refs/pull/5/head" || event.BaseRef != "main" {
 		t.Fatalf("event %+v, run %+v", event, f.s.run)
 	}
 }

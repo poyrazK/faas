@@ -14,6 +14,8 @@ import (
 type node struct {
 	kind, text string
 	args       []node
+	// types lists the YAML types of a matrix key's values.
+	types map[string]bool
 }
 
 var conditionToken = regexp.MustCompile(`^\s*(?:('(?:[^']|'')*')|(&&|\|\||==|!=|!|\(|\)|,)|([A-Za-z_][A-Za-z0-9_.\-]*)|(-?[0-9]+(?:\.[0-9]+)?))`)
@@ -268,6 +270,12 @@ func (c *converter) compile(n node) (test, error) {
 	case value.kind == "num":
 		return test{}, fmt.Errorf("it tests a number")
 	}
+	if value.types["!!bool"] || value.types["!!int"] || value.types["!!float"] {
+		if value.types["!!str"] {
+			return test{}, fmt.Errorf("%s has values of different types", n.text)
+		}
+		return test{shell: "case " + lower(value) + " in false|0|0.0) false ;; *) true ;; esac"}, nil
+	}
 	return test{shell: "[ -n " + value.text + " ]"}, nil
 }
 
@@ -284,6 +292,13 @@ func (c *converter) operand(n node) (node, error) {
 	if n.text == "github.event.pull_request.draft" {
 		return node{kind: "bool", text: "false"}, nil
 	}
+	if key, ok := strings.CutPrefix(n.text, "env."); ok {
+		for _, v := range c.stepOwn { // Exported after the test, so its value goes in here.
+			if v.name == key {
+				return node{kind: "word", text: v.value}, nil
+			}
+		}
+	}
 	name, text, err := c.resolve(n.text)
 	if err != nil {
 		return node{}, err
@@ -292,7 +307,17 @@ func (c *converter) operand(n node) (node, error) {
 		return node{kind: "str", text: text}, nil
 	}
 	word, err := c.quote("${{ " + n.text + " }}")
-	return node{kind: "word", text: word}, err
+	return node{kind: "word", text: word, types: c.matrixTypes[strings.TrimPrefix(n.text, "matrix.")]}, err
+}
+
+// lowerASCII does what "tr A-Z a-z" does to the other side.
+func lowerASCII(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r - 'A' + 'a'
+		}
+		return r
+	}, text)
 }
 
 // lower writes a value in lower case, because GitHub compares without case.
@@ -300,7 +325,7 @@ func lower(n node) string {
 	if n.kind == "word" {
 		return `"$(lower ` + n.text + `)"`
 	}
-	return `'` + strings.ReplaceAll(strings.ToLower(n.text), `'`, `'\''`) + `'`
+	return `'` + strings.ReplaceAll(lowerASCII(n.text), `'`, `'\''`) + `'`
 }
 
 func (c *converter) operands(args []node) (a, b node, err error) {
@@ -321,6 +346,15 @@ func (c *converter) equal(left, right node) (test, error) {
 			return test{}, fmt.Errorf("it compares values of two types")
 		}
 		return fixed(strings.EqualFold(a.text, b.text)), nil
+	}
+	if a.kind == "bool" {
+		a, b = b, a
+	}
+	if a.types["!!bool"] {
+		if len(a.types) > 1 || b.kind != "bool" {
+			return test{}, fmt.Errorf("it compares %s with another type", left.text+right.text)
+		}
+		return test{shell: "[ " + lower(a) + " = " + b.text + " ]"}, nil
 	}
 	for _, n := range []node{a, b} {
 		// GitHub makes numbers of both sides then, and 3.10 is 3.1.

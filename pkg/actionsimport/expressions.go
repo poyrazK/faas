@@ -43,14 +43,20 @@ func (c *converter) resolve(expr string) (name, text string, err error) {
 		return c.matrix[key], "", nil
 	}
 	if key, ok := strings.CutPrefix(expr, "env."); ok {
-		_, own := c.own[key]
-		if _, ok := c.envValue(key); ok || own {
+		if _, own := c.own[key]; own {
 			return key, "", nil
 		}
 		if lost := c.lost[key]; lost != nil {
 			return "", "", fmt.Errorf("it uses %s: %w", key, lost)
 		}
+		if _, ok := c.envValue(key); ok {
+			return key, "", nil
+		}
 		if c.envFile && validVariable(key) {
+			if c.loose == nil {
+				c.loose = map[string]bool{}
+			}
+			c.loose[key] = true
 			return key, "", nil
 		}
 	}

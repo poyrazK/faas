@@ -94,9 +94,13 @@ type SandboxJobInput struct {
 
 // SandboxJobGitHubEvent describes the GitHub event or schedule behind a job.
 type SandboxJobGitHubEvent struct {
-	Name string `json:"name"`
-	// MergeResult is set when the job tests a pull request as merged.
-	MergeResult bool `json:"merge_result,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// Repository and SHA name the original's commit in a rerun, which may start
+	// from a workspace in place of a checkout.
+	Repository string `json:"repository,omitempty"`
+	SHA        string `json:"sha,omitempty"`
 }
 
 type SandboxJob struct {

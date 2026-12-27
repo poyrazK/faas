@@ -13,60 +13,83 @@ import (
 // GITHUB_ACTIONS is not among them: tools take it as a promise of the rest of
 // GitHub's runner. A value that is not known is left out, never guessed.
 func jobGitHubEnv(job *agentstore.SandboxJob) map[string]string {
-	checkout := job.Progress.Checkout
-	if checkout == nil || checkout.CommitSHA == "" {
+	event := jobGitHubEvent(job)
+	repository, sha := event.Repository, event.SHA
+	for _, checkout := range []*api.SandboxCheckout{job.Request.WorkspaceCheckout, job.Progress.Checkout} {
+		if checkout != nil {
+			repository, sha = checkout.Repository, checkout.CommitSHA
+		}
+	}
+	if sha == "" {
 		return nil
 	}
-	owner, _, _ := strings.Cut(checkout.Repository, "/")
+	owner, _, _ := strings.Cut(repository, "/")
 	env := map[string]string{
 		"GITHUB_SERVER_URL":       "https://github.com",
-		"GITHUB_REPOSITORY":       checkout.Repository,
+		"GITHUB_REPOSITORY":       repository,
 		"GITHUB_REPOSITORY_OWNER": owner,
-		"GITHUB_SHA":              checkout.CommitSHA,
-		"GITHUB_WORKSPACE":        checkout.Workdir,
+		"GITHUB_SHA":              sha,
+		"GITHUB_WORKSPACE":        sandboxJobWorkdir(job),
 	}
-	if ref := jobGitHubRef(job, env); ref != "" {
-		env["GITHUB_REF"] = ref
-		for _, prefix := range []string{"refs/heads/", "refs/tags/", "refs/pull/"} {
-			if name, ok := strings.CutPrefix(ref, prefix); ok {
-				env["GITHUB_REF_NAME"] = name
-			}
+	for name, value := range map[string]string{"GITHUB_EVENT_NAME": event.Name, "GITHUB_REF": event.Ref, "GITHUB_BASE_REF": event.BaseRef} {
+		if value != "" {
+			env[name] = value
+		}
+	}
+	for _, prefix := range []string{"refs/heads/", "refs/tags/", "refs/pull/"} {
+		if name, ok := strings.CutPrefix(event.Ref, prefix); ok {
+			env["GITHUB_REF_NAME"] = name
 		}
 	}
 	return env
 }
 
-// jobGitHubRef sets the event in env and returns the full ref, or nothing when
-// the request does not tell a branch from a tag or a commit.
-func jobGitHubRef(job *agentstore.SandboxJob, env map[string]string) string {
-	link, event := job.Request.PullRequest, job.Request.GitHubEvent
-	switch {
-	case link == nil:
-		// A pipeline does not pass its event on to its stages.
-		if job.Request.WorkflowStage == nil {
-			env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
-		}
-		if strings.HasPrefix(job.Request.Ref, "refs/") {
-			return job.Request.Ref
-		}
-		return ""
-	case link.Number > 0:
-		env["GITHUB_EVENT_NAME"] = "pull_request"
-		if link.BaseBranch != "" {
-			env["GITHUB_BASE_REF"] = link.BaseBranch
-		}
-		kind := "head"
-		if event != nil && event.MergeResult {
-			kind = "merge"
-		}
-		return "refs/pull/" + strconv.FormatInt(link.Number, 10) + "/" + kind
-	case link.Branch != "":
-		if event != nil {
-			env["GITHUB_EVENT_NAME"] = event.Name
-		}
-		return "refs/heads/" + link.Branch
+// runGitHubEvent describes the event that a trigger's run stands for.
+func runGitHubEvent(run agentstore.SandboxJobPullRequestRun) *agentstore.SandboxJobGitHubEvent {
+	return linkGitHubEvent(run.SandboxJobPullRequestLink, run.Event, run.MergeSHA != "")
+}
+
+func linkGitHubEvent(link agentstore.SandboxJobPullRequestLink, name string, merged bool) *agentstore.SandboxJobGitHubEvent {
+	if link.Number == 0 {
+		return &agentstore.SandboxJobGitHubEvent{Name: name, Ref: "refs/heads/" + link.Branch}
 	}
-	return ""
+	kind := "head"
+	if merged {
+		kind = "merge"
+	}
+	return &agentstore.SandboxJobGitHubEvent{Name: agentstore.SandboxJobEventPullRequest, BaseRef: link.BaseBranch,
+		Ref: "refs/pull/" + strconv.FormatInt(link.Number, 10) + "/" + kind}
+}
+
+// jobGitHubEvent returns the job's event as far as it is known. A short ref
+// does not tell a branch from a tag or a commit.
+func jobGitHubEvent(job *agentstore.SandboxJob) agentstore.SandboxJobGitHubEvent {
+	switch {
+	case job.Request.GitHubEvent != nil:
+		return *job.Request.GitHubEvent
+	case job.Request.PullRequest != nil: // Started before the event was kept.
+		return *linkGitHubEvent(*job.Request.PullRequest, "", false)
+	case job.Request.WorkflowStage != nil: // A pipeline does not pass its event on.
+		return agentstore.SandboxJobGitHubEvent{}
+	}
+	event := agentstore.SandboxJobGitHubEvent{Name: "workflow_dispatch"}
+	if strings.HasPrefix(job.Request.Ref, "refs/") {
+		event.Ref = job.Request.Ref
+	}
+	return event
+}
+
+// rerunGitHubEvent keeps the original's event and commit for a rerun, whose
+// own request names only the commit or a saved workspace.
+func rerunGitHubEvent(original *agentstore.SandboxJob) *agentstore.SandboxJobGitHubEvent {
+	event := jobGitHubEvent(original)
+	if checkout := original.Progress.Checkout; checkout != nil {
+		event.Repository, event.SHA = checkout.Repository, checkout.CommitSHA
+	}
+	if event.SHA == "" {
+		return original.Request.GitHubEvent
+	}
+	return &event
 }
 
 // jobCommandEnv adds the matrix values and then the job's own secrets, which
