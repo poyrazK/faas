@@ -1,4 +1,4 @@
--- filename: 20261226150000100_sandbox_job_trigger_changes.sql
+-- filename: 20261227072625576_sandbox_job_trigger_changes.sql
 -- migration-compat: expand
 -- ADR-20261223224611 amendment 6: a trigger may skip commits that change none of
 -- its paths. A run that a person started over ignores them. Each step is
