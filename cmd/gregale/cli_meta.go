@@ -2449,6 +2449,7 @@ var cliCommands = []cliCommand{
 			{Name: "request-timeout", Group: "Queues and timeouts", Short: "set per-app request timeout in seconds", Value: "SEC"},
 			{Name: "function-concurrency", Group: "Resources and scaling", Short: "set requests one Node/Python function worker serves at once", Value: "N"},
 			{Name: "revision-pin-ttl", Group: "Queues and timeouts", Short: "revision pin lifetime; 0 disables, maximum 168h", Value: "DURATION"},
+			{Name: "old-tab-protection", Group: "Releases", Short: "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl", Bool: true, ClosedSet: []string{"true", "false"}},
 			{Name: "require-signed", Group: "Access and security", Short: "require signed images on deploy", Value: "true|false", ClosedSet: []string{"true", "false"}},
 			{Name: "security-policy", Group: "Access and security", Short: "deploy posture policy", ClosedSet: []string{"off", "warn", "enforce"}},
 			{Name: "basic-user", Group: "Access and security", Short: "basic-auth username (required with --public-auth=basic)", Value: "USER"},
@@ -6620,6 +6621,16 @@ var cliCommands = []cliCommand{
 					{Name: "status", Short: "Show the branch a package follows and its last sync", Positionals: []string{"<name>"}},
 					{Name: "sync", Short: "Read the branch's newest commit now", Positionals: []string{"<name>"}, Flags: []cliFlag{
 						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}},
+					{Name: "checks", Short: "Run a suite on every pull request that changes the package, as a GitHub check", Subcommands: []cliSub{
+						{Name: "set", Short: "Turn the checks on, or replace the suite", Positionals: []string{"<name>"}, Flags: []cliFlag{
+							{Name: "file", Short: "the suite file: checkpoint and run, or agent, and tasks", Value: "SUITE.yaml", Req: true},
+							{Name: "max-cost", Short: "model cost in USD that all checks of one pull request may use (default 2)", Value: "USD"},
+						}, Notes: []string{
+							"The suite runs for the package before the pull request and for the one it changes to. Only model calls through the Gregale AI gateway count toward --max-cost.",
+						}, Examples: []string{"gregale agent package git checks set shop --file suite.yaml --max-cost 5"}},
+						{Name: "show", Short: "Show the settings and newest checks, or one check with its trials", Positionals: []string{"<name>", "[<id>]"}},
+						{Name: "off", Short: "Turn the checks off and cancel those that run", Positionals: []string{"<name>"}},
 					}},
 					{Name: "disconnect", Short: "Stop following the branch; the versions stay", Positionals: []string{"<name>"}},
 				}},
