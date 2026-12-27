@@ -14184,6 +14184,10 @@ var (
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
 
+	// SandboxTelemetryDestinationsMax bounds the OpenTelemetry destinations
+	// an account sends sandbox metrics and events to (ADR-20261226103000).
+	SandboxTelemetryDestinationsMax = [4]int{0, 1, 3, 10}
+
 	// AgentEgressHandshakeMaxAgeSec bounds how old the agent tunnel's latest
 	// WireGuard handshake may be when a sandbox session boots on it
 	// (ADR-20261117185346 §3). WireGuard rekeys every two minutes while
@@ -15354,6 +15358,40 @@ const (
 	AgentMissionParkedResumeBatch  = 32
 	AgentMissionParkedLeaseSeconds = 60
 	AgentMissionParkedAttempts     = 10
+	// Mission tasks (ADR-20261225073835). A task is one unit of max_jobs and
+	// counts toward AgentMissionWorkPerMinute; its messages share
+	// AgentMissionPostsMax with the mission's channel.
+	AgentMissionParticipantsMax     = 64
+	AgentMissionTaskBriefMaxBytes   = 16 << 10
+	AgentMissionTaskLabelsMax       = 8
+	AgentMissionTaskLabelMaxBytes   = 128
+	AgentMissionTaskNeedsMax        = 16
+	AgentMissionTaskSchemaMaxBytes  = 16 << 10
+	AgentMissionTaskMessageMaxChars = 10000 // a result's JSON too
+	AgentMissionTaskPlanMax         = 50
+	AgentMissionTaskAttempts        = 5
+	AgentMissionTaskDefaultLease    = 300  // seconds
+	AgentMissionTaskMinLease        = 30   // seconds
+	AgentMissionTaskMaxLease        = 3600 // seconds
+	AgentMissionTaskPageSize        = 100
+	AgentMissionFeedMaxWaitSeconds  = 25
+	// The feed shows a mission event once it is this old, so one that
+	// commits late is never skipped.
+	AgentMissionFeedSettleSeconds = 2
+	// The most one claim may report as its own cost.
+	AgentMissionReportedMaxCents = 1_000_000
+	// Hosted agents that take tasks (slice 3). A claim is held for the
+	// lease and renewed at a third of it, so a control plane that is down
+	// for a few minutes loses none. A worker refused for a passing reason,
+	// such as a full run queue, tries again after the retry time.
+	AgentMissionWorkerRunsMax      = 16
+	AgentMissionWorkerLeaseSeconds = 900
+	AgentMissionWorkerHoldSeconds  = 10
+	AgentMissionWorkerRetrySeconds = 300
+	AgentMissionWorkerBatch        = 16
+	AgentMissionWorkerRunBatch     = 64
+	// What a run is told of its task, within AgentRunPromptMaxBytes.
+	AgentMissionWorkerPromptBytes = 60 << 10
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act
@@ -15928,9 +15966,16 @@ const (
 	ExecutionCPUMillicoresDefault           = 250
 	ExecutionCPUMillicoresMax               = DefaultAppCPUMillicores
 	ExecutionEphemeralDiskDefaultMB         = 64
-	ExecutionOutputDefaultBytes             = 256 << 10
-	ExecutionOutputMinBytes                 = 1 << 10
-	ExecutionOutputHardMaxBytes             = 16 << 20
+	// A Run below one CPU may use one full CPU while its VM starts and for
+	// this long afterwards (ADR-171 amendment 14): from the end of a restore,
+	// or from the start of a cold VM, whose guest boots in that time.
+	ExecutionStartupCPUBoost = time.Second
+	// schedd counts the extra CPU in the node ledger for this long: a slow
+	// start plus the boost. The count only steers placement.
+	ExecutionCPUBoostReservation = 5 * time.Second
+	ExecutionOutputDefaultBytes  = 256 << 10
+	ExecutionOutputMinBytes      = 1 << 10
+	ExecutionOutputHardMaxBytes  = 16 << 20
 	// Artifact metadata and base64 content share the existing output budget.
 	ExecutionArtifactMaxFiles       = 8
 	ExecutionArtifactMaxPathBytes   = 256
@@ -19651,6 +19696,16 @@ func FunctionExecutionLeaseDuration(plan Plan, foreground time.Duration) time.Du
 // whose setting is above one; the adapter then advertises that many slots
 // per worker.
 const FunctionConcurrencyEnv = "FAAS_FUNCTION_CONCURRENCY"
+
+// A function's image in code (ADR-20261225170000): the system packages and
+// commands a function may add to its runtime's base, on every plan. The app
+// layer limit bounds what they add.
+const (
+	FunctionImageMaxPackages     = 64
+	FunctionImagePackageMaxBytes = 128
+	FunctionImageMaxCommands     = 32
+	FunctionImageCommandMaxBytes = 4096
+)
 
 // FunctionWorkflowEnv marks a workflow function's build
 // (ADR-20261113120824 amendment 1): its adapter answers every request that is
@@ -25772,4 +25827,17 @@ const (
 	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
 	// snapshots_sealed_key_check does.
 	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
+)
+
+// Sandbox telemetry export (ADR-20261226103000).
+const (
+	// SandboxTelemetryHeadersMax bounds a destination's request headers and
+	// SandboxTelemetryHeadersMaxBytes their JSON.
+	SandboxTelemetryHeadersMax      = 10
+	SandboxTelemetryHeadersMaxBytes = 8 << 10
+	// SandboxTelemetryRetentionSec is how long an undelivered row waits
+	// before it is dropped.
+	SandboxTelemetryRetentionSec = 3600
+	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
+	SandboxTelemetryErrorMaxBytes = 512
 )

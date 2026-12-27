@@ -91,6 +91,9 @@ type ExecutionRestoreRequest struct {
 	VcpuCount     int
 	MemSizeMiB    int
 	CPUMillicores int
+	// StartupCPUBoost asks vmmd for one full CPU while the Run starts and
+	// shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
 }
 
 // ExecutionPayload stays opaque to the coordinator. The future vmmd adapter

@@ -203,6 +203,7 @@
         "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
+        "/v1/sandbox-telemetry",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
         "=/v1/sandboxes:batch_create",
@@ -3329,6 +3330,7 @@
       "acceptance_test": "pkg/builderd/profile_test.go::TestFunctionRuntimeFramework",
       "settings": [
         "app.function_callables",
+        "app.function_image",
         "app.function_input_schema",
         "manifest.function",
         "manifest.functions",

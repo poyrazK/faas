@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -97,8 +98,9 @@ func TestSourceNetworkAllowlistMetal(t *testing.T) {
 	const switchOn = "FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED=1"
 	loadHostFirewall(t)
 	// The fixture's shape has a plain and a networked template (amendment 1).
+	// Small Runs get the start-up CPU boost (ADR-171 amendment 14).
 	f := startRunFixtureWithServices(t, true, []string{switchOn}, func(string) []string {
-		return []string{"FAAS_SANDBOX_WEB_NODE_EGRESS=1",
+		return []string{"FAAS_SANDBOX_WEB_NODE_EGRESS=1", "FAAS_EXECUTION_STARTUP_CPU_BOOST=1",
 			`FAAS_EXECUTION_NETWORKED_TEMPLATE_SHAPES=[{"runtime":"node24","memory_mb":256,"ephemeral_disk_mb":64}]`}
 	}, e2etest.Gatewayd)
 	waitTemplates(t, f, sched.CurrentRuntimeSnapshotFormatVersion, sched.NetworkedRuntimeSnapshotFormatVersion)
@@ -172,6 +174,10 @@ func TestSourceNetworkAllowlistMetal(t *testing.T) {
 			t.Fatalf("a networkless Run has %v interfaces besides loopback", got["interfaces"])
 		}
 	})
+	t.Run("a_small_run_starts_on_a_full_cpu_and_loses_it", func(t *testing.T) {
+		requireBoostEnds(t, f, "restore", 64)
+		requireBoostEnds(t, f, "cold_boot", 128)
+	})
 	t.Run("payload_erasure_and_single_usage_entry", func(t *testing.T) { f.assertSettled(t) })
 }
 
@@ -186,4 +192,46 @@ func runStartDelay(row api.ExecutionResponse) time.Duration {
 		return 0
 	}
 	return started.Sub(created)
+}
+
+// requireBoostEnds runs a quarter-CPU Run that outlives its start-up boost and
+// watches its VM's quota: one full CPU first, then the Run's own quarter while
+// its code still runs (ADR-171 amendment 14).
+func requireBoostEnds(t *testing.T, f *runFixture, method string, diskMB int) {
+	t.Helper()
+	request := runRequest(`export default async () => { await new Promise(r => setTimeout(r, 6000)); return "ok" }`)
+	request.Limits.CPUMillicores, request.Limits.EphemeralDiskMB = 250, diskMB
+	id := f.submit(t, "cpu-boost-"+method, request).ID
+	var seen []string
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		quota := runCPUQuota(id)
+		if quota != "" && (len(seen) == 0 || seen[len(seen)-1] != quota) {
+			seen = append(seen, quota)
+		}
+		if quota == "" && len(seen) > 0 {
+			break
+		}
+	}
+	f.wait(t, id, api.ExecutionStatusSucceeded)
+	f.requireWakeMethod(t, id, method)
+	// The jailer creates the cgroup with the kernel's default, "max 100000".
+	if len(seen) > 0 && strings.HasPrefix(seen[0], "max ") {
+		seen = seen[1:]
+	}
+	if got := strings.Join(seen, ", "); got != "100000 100000, 25000 100000" {
+		t.Fatalf("%s: cpu.max went through %q, want one CPU and then a quarter", method, got)
+	}
+}
+
+// runCPUQuota reads cpu.max of a Run's VM, or "" while it has no cgroup.
+func runCPUQuota(id string) string {
+	for _, pattern := range []string{"/sys/fs/cgroup/*/" + id, "/sys/fs/cgroup/*/*/" + id, "/sys/fs/cgroup/*/*/*/" + id} {
+		scopes, _ := filepath.Glob(pattern)
+		for _, scope := range scopes {
+			if body, err := os.ReadFile(filepath.Join(scope, "cpu.max")); err == nil {
+				return strings.TrimSpace(string(body))
+			}
+		}
+	}
+	return ""
 }

@@ -87,8 +87,8 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 			spec.Credentials = append(spec.Credentials, agentproxy.RequestRulesMarker())
 			continue
 		}
-		// An npm token and a forward leave nothing in the guest.
-		hidden := c.Use == api.SandboxCredentialUseNPM || c.Use == api.SandboxCredentialUseForward
+		// An npm token, a forward and rules leave nothing in the guest.
+		hidden := c.Use == api.SandboxCredentialUseNPM || c.Use == api.SandboxCredentialUseForward || c.Use == api.SandboxCredentialUseRules
 		// A registry credential has no variable: its placeholder goes into
 		// the Docker config instead.
 		registry := c.DockerRegistry != ""

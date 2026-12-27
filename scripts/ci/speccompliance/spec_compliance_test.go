@@ -719,6 +719,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                                      true,
 	"POST /v1/sandbox-egress-proxies":                                     true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                            true,
+	"GET /v1/sandbox-telemetry":                                           true,
+	"POST /v1/sandbox-telemetry":                                          true,
+	"PATCH /v1/sandbox-telemetry/{name}":                                  true,
+	"DELETE /v1/sandbox-telemetry/{name}":                                 true,
 	"GET /v1/sandbox-egress-addresses":                                    true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":                          true,
 	"PUT /v1/sandbox-browser-challenge-channels":                          true,
@@ -741,6 +745,19 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                                 true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                                   true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-missions":                                             true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/finish":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/participants":                            true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/participants":                           true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/participants/{name}":                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks":                                   true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks":                                  true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}":                          true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/tasks/{number}/messages":                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"DELETE /v1/agent-missions/{id}/tasks/{number}/messages/{seq}":        true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/claims":                                 true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/agent-missions/{id}/tasks/{number}/{action}":                true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
@@ -3542,6 +3559,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		}
 		dtos[schemaName] = audienceDTOs[goName]
 	}
+
+	// adr: 20261225170000 — a function's image lives with its validation.
+	imageDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "function_image.go")})
+	if err != nil {
+		t.Fatalf("scan function image DTOs: %v", err)
+	}
+	if imageDTOs["FunctionImage"] == nil {
+		t.Fatal("missing function image DTO FunctionImage")
+	}
+	dtos["FunctionImage"] = imageDTOs["FunctionImage"]
 
 	var missingInSpec []string
 	for name := range dtos {

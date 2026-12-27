@@ -119,7 +119,8 @@ SDK) from their public registries.
 - **Docker** (`docker: true`, at least 1024 MB): Docker Engine with compose and
   buildx.
 - **Templates.** Build one from a Dockerfile with
-  `gregale sandbox template publish`, or start from your own OCI image.
+  `gregale sandbox template publish`, [write the image in
+  code](sandbox-images-in-code.md), or start from your own OCI image.
 - **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
   logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
@@ -294,6 +295,8 @@ These are built but switched off. Write to us if you need one.
   `shared` (IPv4) and `shared6` (IPv6) addresses.
 - [Private calls](sandbox-private-calls.md) from a session to your internal
   apps, and between the sessions of a group.
+- [OpenTelemetry export](sandbox-telemetry.md) of sandbox metrics and events to
+  your own endpoint (Hobby and up).
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 
