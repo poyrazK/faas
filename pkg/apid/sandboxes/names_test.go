@@ -5,6 +5,8 @@ package sandboxes_test
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -49,7 +51,7 @@ func TestCreateNameRules(t *testing.T) {
 		`{"preset":"codex","name":"Triage"}`,
 		`{"preset":"codex","name":"-a"}`,
 		`{"preset":"codex","name":"a_b"}`,
-		`{"name":"a","checkpoint":"00000000-0000-0000-0000-000000000001"}`,
+		`{"checkpoint":"warm","get_or_create":true}`,
 	} {
 		if _, code := f.create(t, pro(), body); code/100 != 4 {
 			t.Errorf("%s: create = %d, want a 4xx", body, code)
@@ -57,6 +59,109 @@ func TestCreateNameRules(t *testing.T) {
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("refused creates left sessions: %+v", f.store.sessions)
+	}
+}
+
+// wantNames checks sessions' names in order.
+func wantNames(t *testing.T, got []api.Sandbox, want ...string) {
+	t.Helper()
+	var names []string
+	for _, sb := range got {
+		names = append(names, sb.Name)
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("names = %q, want %q", names, want)
+	}
+}
+
+// adr: 20261224200000 amendment 2 — a fork, a batch and a checkpoint start
+// take a name, numbered for several sessions; one taken name starts none.
+func TestForkNames(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent = true
+	src, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent","name":"src"}`)
+	f.store.sessions[0].State = agentstore.SandboxReady
+	fork := func(body string, out any) int {
+		return f.call(t, f.h.Fork, pro(), http.MethodPost, "", body, src.ID, out)
+	}
+	var got api.ForkSandboxResponse
+	if code := fork(`{"name":"idea"}`, &got); code != http.StatusAccepted {
+		t.Fatalf("a named fork = %d", code)
+	}
+	wantNames(t, got.Forks, "idea")
+	got = api.ForkSandboxResponse{}
+	if code := fork(`{"name":"idea","count":2}`, &got); code != http.StatusAccepted {
+		t.Fatalf("two named forks = %d", code)
+	}
+	wantNames(t, got.Forks, "idea-1", "idea-2")
+	got = api.ForkSandboxResponse{}
+	if code := fork(`{}`, &got); code != http.StatusAccepted {
+		t.Fatalf("an unnamed fork = %d", code)
+	}
+	wantNames(t, got.Forks, "")
+	open := len(f.store.sessions)
+	var p api.Problem
+	if code := fork(`{"name":"idea","count":3}`, &p); code != http.StatusConflict || p.Code != api.CodeSandboxNameTaken || !strings.Contains(p.Detail, `"idea-1"`) {
+		t.Fatalf("a taken numbered name = %d %+v", code, p)
+	}
+	for _, body := range []string{`{"name":"Idea"}`, `{"count":2,"name":"` + strings.Repeat("a", 62) + `"}`} {
+		if code := fork(body, &p); code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", body, code)
+		}
+	}
+	if len(f.store.sessions) != open {
+		t.Fatal("a refused fork left sessions")
+	}
+}
+
+func TestBatchNames(t *testing.T) {
+	f := newFixture(t)
+	batch := func(body string, out any) int {
+		return f.call(t, f.h.BatchCreate, pro(), http.MethodPost, "/v1/sandboxes:batch_create", body, "", out)
+	}
+	var got api.CreateSandboxesResponse
+	if code := batch(`{"preset":"codex","name":"eval","count":2}`, &got); code != http.StatusCreated {
+		t.Fatalf("a named batch = %d", code)
+	}
+	wantNames(t, got.Sandboxes, "eval-1", "eval-2")
+	now := f.now
+	for i := range f.store.sessions {
+		if f.store.sessions[i].Name == "eval-1" {
+			f.store.sessions[i].CloseRequestedAt = &now
+		}
+	}
+	var p api.Problem
+	if code := batch(`{"preset":"codex","name":"eval","count":2}`, &p); code != http.StatusConflict || !strings.Contains(p.Detail, `"eval-2"`) || len(f.store.sessions) != 2 {
+		t.Fatalf("a batch with one taken name = %d %+v, %d sessions", code, p, len(f.store.sessions))
+	}
+	if code := batch(`{"preset":"codex","name":"x","get_or_create":true,"count":1}`, &p); code != http.StatusBadRequest {
+		t.Fatalf("get_or_create in a batch = %d", code)
+	}
+}
+
+func TestCheckpointStartNames(t *testing.T) {
+	f, cs := checkpointFixture(t, readyCheckpoint())
+	var got api.StartSandboxCheckpointResponse
+	if code := f.call(t, f.h.StartCheckpoint, pro(), http.MethodPost, "", `{"name":"run","count":2}`, "warm", &got); code != http.StatusAccepted {
+		t.Fatalf("a named start = %d", code)
+	}
+	wantNames(t, got.Sessions, "run-1", "run-2")
+	var p api.Problem
+	if code := f.call(t, f.h.StartCheckpoint, pro(), http.MethodPost, "", `{"name":"run-2"}`, "warm", &p); code != http.StatusConflict || p.Code != api.CodeSandboxNameTaken {
+		t.Fatalf("a start under a taken name = %d %+v", code, p)
+	}
+	// Through create it also gets the open session of the name.
+	const body = `{"checkpoint":"warm","name":"solo","get_or_create":true}`
+	first, code := f.create(t, pro(), body)
+	if code != http.StatusCreated || first.Name != "solo" {
+		t.Fatalf("create from a checkpoint = %d %+v", code, first)
+	}
+	cs.started = nil
+	if again, code := f.create(t, pro(), body); code != http.StatusOK || again.ID != first.ID || !again.Reused || cs.started != nil {
+		t.Fatalf("get_or_create = %d %+v", code, again)
+	}
+	if _, code := f.create(t, pro(), `{"checkpoint":"warm","name":"solo"}`); code != http.StatusConflict {
+		t.Fatalf("a taken name = %d", code)
 	}
 }
 

@@ -215,6 +215,12 @@ function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
 }
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
+  /**
+   * A name the account's other open sessions do not have: the fork's own,
+   * or with several forks name-1, name-2 and so on. If one is taken, no
+   * fork starts.
+   */
+  name?: string;
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
   /** Labels on the forks; the source's by default. */
@@ -454,7 +460,8 @@ export class Sandbox {
    * Gregale only: creates `count` sessions alike in one request and waits
    * until they all run. The batch is admitted whole or not at all, so a plan
    * cap reached partway starts none; if one session then fails to start,
-   * every session of the batch is closed and the error is thrown.
+   * every session of the batch is closed and the error is thrown. A `name`
+   * names them name-1, name-2 and so on.
    */
   static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
   static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
@@ -685,7 +692,7 @@ export class Sandbox {
    */
   async fork(count = 1, opts: ForkOpts = {}): Promise<Sandbox[]> {
     const res = await this.#conn.control<{ forks: SandboxView[] }>('POST', '/fork', {
-      json: { count, kind: opts.kind, labels: opts.metadata },
+      json: { count, name: opts.name || undefined, kind: opts.kind, labels: opts.metadata },
       signal: opts.signal,
     });
     const api = opts.apiKey || opts.apiBase || opts.fetch ? new Api(opts) : this.#conn.api;

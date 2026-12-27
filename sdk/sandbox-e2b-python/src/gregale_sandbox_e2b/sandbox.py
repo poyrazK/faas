@@ -467,7 +467,8 @@ class Sandbox:
         It takes create's options and waits until every session runs. The
         batch is admitted whole or not at all, so a plan cap reached partway
         starts none; if a session then fails to start, every session of the
-        batch is closed and the error is raised.
+        batch is closed and the error is raised. A name names them name-1,
+        name-2 and so on.
         """
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             raise InvalidArgumentException("count must be a whole number of at least 1")
@@ -738,15 +739,18 @@ class Sandbox:
         kind: Optional[str] = None,
         metadata: Optional[Dict[str, str]] = None,
         ready_timeout: Optional[float] = None,
+        name: Optional[str] = None,
     ) -> List["Sandbox"]:
         """Gregale only: starts count new sessions from this one's memory and
         /workspace as they are now, and waits until they run.
 
         A running session is captured without stopping; a paused one forks
         from its pause. Forks are ephemeral unless kind="persistent"; their
-        labels are the source's unless metadata is given.
+        labels are the source's unless metadata is given. name names the fork
+        among the account's open sessions, or several forks name-1, name-2 and
+        so on; if one of the names is taken, no fork starts.
         """
-        res = self._conn.control("POST", "/fork", json_body={"count": count, "kind": kind, "labels": metadata})
+        res = self._conn.control("POST", "/fork", json_body={"count": count, "name": name or None, "kind": kind, "labels": metadata})
         forks = [
             type(self)(
                 _conn=Connection(self._conn.api, v["id"], None, ready_timeout or self._conn.ready_timeout),

@@ -1056,9 +1056,12 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
 	var problem *api.Problem
+	var taken *agentstore.SandboxNameTakenError
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case errors.As(err, &taken):
+		return api.ErrSandboxNameInUse(taken.Name)
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
 	case privateStoreProblem(err) != nil:

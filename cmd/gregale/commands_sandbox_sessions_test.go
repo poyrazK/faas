@@ -162,9 +162,12 @@ func TestSandboxSessionPauseListResumeForkRm(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "is ready") {
 		t.Fatalf("resume = %d %q, want 0 and ready", code, out)
 	}
-	code, out = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--count", "1")
-	if code != 0 || f.fork.Count != 1 || !strings.Contains(out, "f0f0f0f0-0000-4000-8000-000000000001") || strings.Contains(out, "sbx-fork") {
+	code, out = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--count", "1", "--name", "idea")
+	if code != 0 || f.fork.Count != 1 || f.fork.Name != "idea" || !strings.Contains(out, "f0f0f0f0-0000-4000-8000-000000000001") || strings.Contains(out, "sbx-fork") {
 		t.Fatalf("fork = %d %q (request %+v)", code, out, f.fork)
+	}
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "fork", sessionID, "--name", "Not_a_name"); code != 1 {
+		t.Errorf("fork with a bad name = %d, want 1", code)
 	}
 	if code, out = runSessionCLI(t, srv, "sandbox", "session", "delete", sessionID); code != 0 || f.state != "closed" {
 		t.Fatalf("delete = %d %q, state %s", code, out, f.state)

@@ -241,9 +241,11 @@ func (s *Store) DeleteToolSandboxCheckpoint(ctx context.Context, accountID, tool
 // replaces the source's. QueuedMax and PersistentMax are the plan's, checked
 // under the account's agent lock for the whole request.
 type SandboxCheckpointStart struct {
-	AccountID      string
-	Ref            string
-	Count          int
+	AccountID string
+	Ref       string
+	Count     int
+	// Name names the sessions as api.SandboxNumberedName does; "" names none.
+	Name           string
 	Kind           string
 	Labels         map[string]string
 	ExpiresAt      time.Time
@@ -320,6 +322,9 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	if !usable || k.CaptureID == "" {
 		return nil, ErrCheckpointNotReady
 	}
+	if err := s.checkSandboxNames(ctx, tx, a.AccountID, a.Name, a.Count); err != nil {
+		return nil, err
+	}
 	if err := s.checkForkLimits(ctx, tx, SandboxForkAdmission{AccountID: a.AccountID, Count: a.Count, Kind: a.Kind,
 		QueuedMax: a.QueuedMax, PersistentMax: a.PersistentMax, CreatedByKeyID: a.CreatedByKeyID, Caps: a.Caps}); err != nil {
 		return nil, err
@@ -333,8 +338,9 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		idle = pgtype.Int4{Int32: int32(a.IdleTimeoutSec), Valid: true} //nolint:gosec // G115: bounded by the plan.
 	}
 	ids := make([]string, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{SessionID: a.SessionID, Kind: a.Kind,
+			Name:           optText(api.SandboxNumberedName(a.Name, i, a.Count)),
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
 			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly})

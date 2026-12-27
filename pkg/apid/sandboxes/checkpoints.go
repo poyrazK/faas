@@ -191,13 +191,21 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	// Every other field is refused, not dropped: the session is the
 	// checkpoint's.
 	rest := in
+	rest.Name, rest.GetOrCreate = "", false
 	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
 	if !unsetFields(&rest) || len(body.Manifest) > 0 || len(body.Env) > 0 {
-		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
+		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, name, get_or_create, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}
 	sessions, prob := h.startCheckpoint(r, acct, store, in.Checkpoint,
-		api.StartSandboxCheckpointRequest{Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
+		api.StartSandboxCheckpointRequest{Name: in.Name, Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
+	if prob != nil && prob.Code == api.CodeSandboxNameTaken {
+		// Another create took the name after the lookup.
+		if in.GetOrCreate && h.answerNamed(w, r, acct, body) {
+			return
+		}
+		prob = api.ErrSandboxNameTaken(in.Name)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -273,7 +281,7 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.SandboxCheckpoint, body api.StartSandboxCheckpointRequest,
 	idle, lifetime int) (agentstore.SandboxCheckpointStart, *api.Problem) {
 	idx := acct.Plan.PlanIndex()
-	a := agentstore.SandboxCheckpointStart{AccountID: acct.ID, Ref: k.ID, Count: body.Count, Kind: body.Kind, Labels: body.Labels,
+	a := agentstore.SandboxCheckpointStart{AccountID: acct.ID, Ref: k.ID, Count: body.Count, Name: body.Name, Kind: body.Kind, Labels: body.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]}
 	if a.Count == 0 {
 		a.Count = 1
@@ -300,6 +308,9 @@ func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.Sand
 		return a, api.ErrSandboxUnsupported("browser", "the sandbox browser is not available on this platform yet")
 	}
 	if prob := sessionLabels(a.Labels); prob != nil {
+		return a, prob
+	}
+	if prob := api.ValidateSandboxNames(a.Name, a.Count); prob != nil {
 		return a, prob
 	}
 	persistent := a.Kind == api.SandboxKindPersistent

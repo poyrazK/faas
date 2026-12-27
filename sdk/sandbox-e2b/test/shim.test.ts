@@ -745,8 +745,8 @@ test('a persistent session pauses, resumes on connect and forks', async () => {
   assert.deepEqual(fake.controls, ['/pause', '/resume']);
   assert.equal(fake.state, 'ready');
   assert.equal(await back.isRunning(), true);
-  const forks = await back.fork(1, { metadata: { run: 'a' } });
-  assert.deepEqual(fake.forkReq, { count: 1, labels: { run: 'a' } });
+  const forks = await back.fork(1, { name: 'idea', metadata: { run: 'a' } });
+  assert.deepEqual(fake.forkReq, { count: 1, name: 'idea', labels: { run: 'a' } });
   assert.deepEqual(forks.map((f) => f.sandboxId), [FORK]);
 });
 

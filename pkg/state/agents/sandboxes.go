@@ -314,6 +314,46 @@ type SandboxFilter struct {
 // ErrSandboxNameTaken is a create under a name an open session holds.
 var ErrSandboxNameTaken = errors.New("an open sandbox session has that name")
 
+// SandboxNameTakenError is ErrSandboxNameTaken with the name.
+type SandboxNameTakenError struct{ Name string }
+
+func (e *SandboxNameTakenError) Error() string {
+	return fmt.Sprintf("an open sandbox session has the name %q", e.Name)
+}
+
+// Is makes errors.Is(err, ErrSandboxNameTaken) hold.
+func (e *SandboxNameTakenError) Is(target error) bool { return target == ErrSandboxNameTaken }
+
+// checkSandboxName refuses a name an open session of the account holds; ""
+// is no name. The caller holds the account's lock.
+func (s *Store) checkSandboxName(ctx context.Context, tx pgx.Tx, accountID, name string) error {
+	if name == "" {
+		return nil
+	}
+	_, err := s.q.OpenSandboxSessionNamed(ctx, tx, sqlc.OpenSandboxSessionNamedParams{AccountID: accountID, Name: name})
+	switch {
+	case err == nil:
+		return &SandboxNameTakenError{Name: name}
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	}
+	return fmt.Errorf("find named sandbox session: %w", err)
+}
+
+// checkSandboxNames is checkSandboxName for the count sessions a request
+// starts under name (api.SandboxNumberedName).
+func (s *Store) checkSandboxNames(ctx context.Context, tx pgx.Tx, accountID, name string, count int) error {
+	if name == "" {
+		return nil
+	}
+	for i := range count {
+		if err := s.checkSandboxName(ctx, tx, accountID, api.SandboxNumberedName(name, i, count)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // OpenSandboxNamed reads the account's open session of a name; ErrNotFound
 // when none holds it.
 func (s *Store) OpenSandboxNamed(ctx context.Context, accountID, name string) (Sandbox, error) {
@@ -352,7 +392,8 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 // the account's lock: each insert counts the ones before it against the
 // queued and persistent caps, and one refusal admits none. The sessions are
 // read back in the same transaction, so a failed read admits none either:
-// an error never leaves sessions the caller has no IDs for.
+// an error never leaves sessions the caller has no IDs for. a.Name names
+// them as api.SandboxNumberedName does.
 func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) ([]Sandbox, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("create sandboxes: count %d", n)
@@ -363,9 +404,14 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 	}
 	var out []Sandbox
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		if err := s.checkSandboxNames(ctx, tx, a.AccountID, a.Name, n); err != nil {
+			return err
+		}
 		ids := make([]string, 0, n)
-		for range n {
-			id, err := s.insertSandbox(ctx, tx, a, labels)
+		for i := range n {
+			one := a
+			one.Name = api.SandboxNumberedName(a.Name, i, n)
+			id, err := s.insertSandbox(ctx, tx, one, labels)
 			if err != nil {
 				return err
 			}
@@ -389,16 +435,10 @@ func (s *Store) CreateSandboxes(ctx context.Context, a SandboxAdmission, n int) 
 
 // insertSandbox admits a session within the account's lock.
 func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission, labels []byte) (string, error) {
-	if a.Name != "" {
-		// Before the caps, so a retry under a taken name says so rather than
-		// naming a limit its own first session filled.
-		_, err := s.q.OpenSandboxSessionNamed(ctx, tx, sqlc.OpenSandboxSessionNamedParams{AccountID: a.AccountID, Name: a.Name})
-		if err == nil {
-			return "", ErrSandboxNameTaken
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", fmt.Errorf("find named sandbox session: %w", err)
-		}
+	// Before the caps, so a retry under a taken name says so rather than
+	// naming a limit its own first session filled.
+	if err := s.checkSandboxName(ctx, tx, a.AccountID, a.Name); err != nil {
+		return "", err
 	}
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err

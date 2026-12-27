@@ -20,7 +20,7 @@ Changing a live session's lifetime within the plan already exists: `PATCH /v1/sa
 - Without `get_or_create` a taken name is `409 sandbox_name_taken`.
 - The lookup and the insert share the account's lock, so two creates at once make one session.
 - A session of another platform tenant is never returned: the name is taken. A session linked to an app, or with an OIDC identity (ADR-20261223213000), needs the access its `GET` needs, because the answer carries its token; stored idempotent answers are kept apart by that access. A request that names an identity is never answered with a session that has another one, or none: the name is taken.
-- A batch, a fork and a start from a checkpoint take no name.
+- A batch, a fork and a start from a checkpoint take a name, numbered for several sessions (amendment 2).
 
 ### 2. `sandbox.expiring`
 
@@ -79,6 +79,17 @@ Another branch built `network.request_rules` (ADR-20261226014200, never merged) 
 Not taken: `block` rules and first-match order (one rule list, one default), and rules that set headers.
 
 Neither had been released, so nothing needs migrating.
+
+## Amendment 2 (2026-12-27): names for forks, batches and checkpoint starts
+
+The first version named only a plain create, so a client that forked or started from a checkpoint still had to store ids.
+
+- **One field.** `POST /v1/sandboxes/{id}/fork`, `/v1/sandbox-checkpoints/{id}/start` and `/v1/sandboxes:batch_create` take `name`. One session gets the name itself; several get `name-1`, `name-2` and so on. The numbered names must be valid names too. A list of names was the alternative: more to type, and the count could disagree with it.
+- **All or none.** The names are checked before the plan's caps, under the account's lock. If an open session has one of them, the request is `409 sandbox_name_taken` naming it, and no session starts.
+- **`get_or_create`** finds one session, so it stays on `POST /v1/sandboxes`, now with `checkpoint` too. A fork copies a moment of its source; answering with an older fork would hide that, so forks have none.
+- A fork does not take its source's name.
+- The OpenAI Agents SDK client gets `getOrCreate(name, args)`. An open session keeps its files: the manifest is written into a new one only.
+- No migration and no switch: an older apid refuses the request with 400, since it knows no such field or option there.
 
 ## Consequences
 

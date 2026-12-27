@@ -41,10 +41,16 @@ func (c *checkpointStore) DeleteSandboxCheckpoint(context.Context, string, strin
 
 func (c *checkpointStore) StartSandboxCheckpoint(_ context.Context, a agentstore.SandboxCheckpointStart) ([]agentstore.Sandbox, error) {
 	c.started = &a
+	for i := range a.Count {
+		if n := api.SandboxNumberedName(a.Name, i, a.Count); n != "" && c.named(account, n) >= 0 {
+			return nil, &agentstore.SandboxNameTakenError{Name: n}
+		}
+	}
 	out := make([]agentstore.Sandbox, a.Count)
 	for i := range out {
 		out[i] = agentstore.Sandbox{ID: "00000000-0000-4000-8000-00000000000" + string(rune('a'+i)), AccountID: account,
-			Kind: a.Kind, State: agentstore.SandboxQueued, CheckpointID: c.k.ID}
+			Kind: a.Kind, State: agentstore.SandboxQueued, CheckpointID: c.k.ID, Name: api.SandboxNumberedName(a.Name, i, a.Count)}
+		c.sessions = append(c.sessions, out[i])
 	}
 	return out, nil
 }

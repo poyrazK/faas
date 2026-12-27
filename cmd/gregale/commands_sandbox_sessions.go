@@ -26,7 +26,7 @@ const (
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
-	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--kind ephemeral|persistent]"
+	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--name NAME] [--kind ephemeral|persistent]"
 	sandboxSessionPollDefault = 2 * time.Second
 )
 
@@ -161,7 +161,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	fs.Var(&npmCredentialArgs, "npm-credential", "npm installs private packages with this secret group token: GROUP/KEY[@REGISTRY_HOST] (repeatable)")
 	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
 	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
-	name := fs.String("name", "", "name the session among the account's open ones")
+	name := fs.String("name", "", "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on")
 	getOrCreate := fs.Bool("get-or-create", false, "with --name: use the open session of that name when there is one")
 	idempotencyKey := fs.String("idempotency-key", "", "reuse this key when retrying; a repeat returns the first call's sessions (24 h)")
 	if err := fs.Parse(flags); err != nil {
@@ -218,7 +218,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	if problem := sandboxNameProblem(*name, *getOrCreate, *count, *checkpoint); problem != "" {
+	if problem := sandboxNameProblem(*name, *getOrCreate, *count); problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
@@ -755,6 +755,7 @@ func cmdSandboxSessionFork(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox session fork", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxForkMax")
+	name := fs.String("name", "", "name the fork among the account's open sessions; with --count, NAME-1, NAME-2 and so on")
 	kind := fs.String("kind", "", "the forks' kind: ephemeral (default) or persistent")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -763,12 +764,16 @@ func cmdSandboxSessionFork(args []string) int {
 		PrintUsage(os.Stderr, sandboxSessionForkUsage, "sandbox-sessions")
 		return 1
 	}
+	if problem := sandboxNamesProblem(*name, *count); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
 	markSandboxFork(context.Background(), client, positional[0])
-	out, err := client.ForkSandbox(context.Background(), positional[0], api.ForkSandboxRequest{Count: *count, Kind: *kind})
+	out, err := client.ForkSandbox(context.Background(), positional[0], api.ForkSandboxRequest{Name: *name, Count: *count, Kind: *kind})
 	if err != nil {
 		return printErr("Could not fork the sandbox session", err)
 	}
@@ -778,9 +783,7 @@ func cmdSandboxSessionFork(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeNDJSON(out.Forks))
 	}
-	for _, f := range out.Forks {
-		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", f.ID, f.State, f.Kind)
-	}
+	printStartedSandboxes(out.Forks)
 	return 0
 }
 

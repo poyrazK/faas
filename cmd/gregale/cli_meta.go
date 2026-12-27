@@ -6322,7 +6322,7 @@ var cliCommands = []cliCommand{
 		Short:   "Open, attach to, list and manage sandbox sessions",
 		Subcommands: []cliSub{
 			{Name: subCreate, Short: "Queue one or more identical sessions as one all-or-nothing batch", Flags: []cliFlag{
-				{Name: "name", Short: "name the session among the account's open ones; free again once it is closed", Value: "NAME"},
+				{Name: "name", Short: "name the session among the account's open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "get-or-create", Short: "with --name: use the open session of that name when there is one", Bool: true},
 				{Name: "count", Short: "sessions to start, within the plan's SandboxBatchCreateMax", Value: "N"},
 				{Name: "preset", Short: "the harness preset (default codex)", Value: "P"},
@@ -6577,8 +6577,9 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "fork", Short: "Start sessions from a session's memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the fork among the account's open sessions; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
-			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea"}},
 			{Name: "transfer", Short: "Bring one session's file changes into another, such as a fork's into its source", Positionals: []string{"<from-id>", "<to-id>"}, Flags: []cliFlag{
 				{Name: "from-dir", Short: "directory to read in the first session (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 				{Name: "to-dir", Short: "directory to change in the second session (default: --from-dir)", Value: "WORKSPACE_DIRECTORY"},
@@ -6870,6 +6871,7 @@ var cliCommands = []cliCommand{
 			{Name: subGet, Short: "Show one checkpoint", Positionals: []string{"<name>"}},
 			{Name: "start", Short: "Start sessions from a ready checkpoint, all or none", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "name", Short: "name the session among the account's open ones; with --count, NAME-1, NAME-2 and so on", Value: "NAME"},
 				{Name: "kind", Short: "the sessions' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "label", Short: "label K=V (repeatable; default: the checkpoint's)", Value: "K=V"},
 			}, Examples: []string{"gregale sandbox checkpoint start warm --count 5"}},

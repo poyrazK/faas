@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -70,6 +72,81 @@ func TestSandboxNameTakenByOneOfManyCreates(t *testing.T) {
 	}
 	if won != 1 {
 		t.Fatalf("%d creates won the name, want 1", won)
+	}
+}
+
+// startSource gives an account a running session and a ready checkpoint of it.
+func startSource(t *testing.T, pool *pgxpool.Pool, s *agents.Store) (sb agents.Sandbox, checkpoint string) {
+	t.Helper()
+	ctx := context.Background()
+	sb = admitSandbox(t, s, agents.SandboxAdmission{})
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='i' WHERE id=$1", sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	var capture string
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version, mem_bytes, vmstate_bytes, purpose, uploaded_at)
+		VALUES (gen_random_uuid(), $1, $2, 'node', 'mem', 'vmstate', '1.10.0', 1, 1, 'checkpoint', now()) RETURNING id::text`, sb.ID, account).Scan(&capture); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, capture_id, state, ready_at, kind, preset, ram_mb, network_mode)
+		VALUES ($1, 'warm', $2, $3, 'ready', now(), 'ephemeral', 'codex', 1024, 'registries') RETURNING id::text`, account, sb.ID, capture).Scan(&checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	return sb, checkpoint
+}
+
+// adr: 20261224200000 amendment 2 — forks, checkpoint starts and batches
+// are named, numbered when there are several, and one taken name starts none.
+func TestSandboxNamesOfForksStartsAndBatches(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	src, checkpoint := startSource(t, pool, s)
+	expires := time.Now().Add(time.Hour)
+	for how, start := range map[string]func(name string, n int) ([]agents.Sandbox, error){
+		"fork": func(name string, n int) ([]agents.Sandbox, error) {
+			return s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: src.ID, Name: name, Count: n,
+				Kind: agents.SandboxEphemeral, ExpiresAt: expires, QueuedMax: 100})
+		},
+		"checkpoint": func(name string, n int) ([]agents.Sandbox, error) {
+			return s.StartSandboxCheckpoint(ctx, agents.SandboxCheckpointStart{AccountID: account, Ref: checkpoint, Name: name, Count: n,
+				Kind: agents.SandboxEphemeral, ExpiresAt: expires, QueuedMax: 100})
+		},
+		"batch": func(name string, n int) ([]agents.Sandbox, error) {
+			return s.CreateSandboxes(ctx, sandboxAdmission(agents.SandboxAdmission{Name: name, QueuedMax: 100}), n)
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			one, err := start(how, 1)
+			if err != nil || len(one) != 1 || one[0].Name != how {
+				t.Fatalf("one = %+v, %v", one, err)
+			}
+			two, err := start(how, 2)
+			if err != nil || len(two) != 2 || two[0].Name != how+"-1" || two[1].Name != how+"-2" {
+				t.Fatalf("two = %+v, %v", two, err)
+			}
+			if none, err := start("", 2); err != nil || none[0].Name != "" || none[1].Name != "" {
+				t.Fatalf("unnamed = %+v, %v", none, err)
+			}
+			// The first name is free again, the second is not.
+			if _, err := s.CloseSandbox(ctx, account, two[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			count := func() (n int) {
+				if err := pool.QueryRow(ctx, "SELECT count(*) FROM sandbox_sessions").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := count()
+			_, err = start(how, 2)
+			var taken *agents.SandboxNameTakenError
+			if !errors.As(err, &taken) || taken.Name != how+"-2" || !errors.Is(err, agents.ErrSandboxNameTaken) {
+				t.Fatalf("a taken name = %v", err)
+			}
+			if after := count(); after != before {
+				t.Fatalf("a refused request left %d sessions", after-before)
+			}
+		})
 	}
 }
 

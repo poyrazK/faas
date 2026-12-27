@@ -866,8 +866,8 @@ class ShimTest(unittest.TestCase):
         back = Sandbox.connect(ID, **self.opts)
         self.assertEqual(self.fake.controls, ["/pause", "/resume"])
         self.assertTrue(back.is_running())
-        forks = back.fork(1, metadata={"run": "a"})
-        self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
+        forks = back.fork(1, name="idea", metadata={"run": "a"})
+        self.assertEqual(self.fake.fork_req, {"count": 1, "name": "idea", "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
 
     # adr: 20261218140941 amendment 20 — the target's data plane makes the

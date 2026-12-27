@@ -226,6 +226,8 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /**
    * A name the account's other open sessions do not have
    * (ADR-20261224200000 §1); free again once this session closes.
+   * createMany names its sessions name-1, name-2 and so on. getOrCreate
+   * returns the session that has the name instead.
    */
   name?: string;
 }
@@ -368,6 +370,43 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   }
 
   /**
+   * Gregale only: the account's open session named `name`, or a new one with
+   * these arguments when there is none (ADR-20261224200000 §1). Two calls at
+   * once get the same session. The arguments shape only a new session: an
+   * open one is returned as it is, resumed first when it is paused, and the
+   * manifest's files are not written into it. The manifest's environment
+   * applies to the commands this client runs in either.
+   */
+  async getOrCreate(
+    name: string,
+    args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest,
+    manifestOptions?: GregaleSandboxClientOptions,
+  ): Promise<GregaleSandboxSession> {
+    if (!name) throw new SandboxConfigurationError('getOrCreate needs a name', { name });
+    const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', {
+      json: { ...createBody({ ...options, name }), get_or_create: true },
+    });
+    const session = this.#session(
+      { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: view.reused === true },
+      options,
+    );
+    if (view.reused) {
+      // Someone else's work may be in it: a failure here never deletes it.
+      await session.resumeIfPaused({ acceptOlderVolumeVersions: options.acceptOlderVolumeVersions === true });
+      await session.waitReady();
+      return session;
+    }
+    try {
+      await startSession(session, normalized.manifest, options);
+    } catch (err) {
+      await session.delete().catch(() => undefined);
+      throw err;
+    }
+    return session;
+  }
+
+  /**
    * Gregale only: creates `count` sessions alike in one request
    * (POST /v1/sandboxes:batch_create, ADR-20261027090013 item 16), for eval
    * harnesses, and applies the manifest to each. The batch is admitted whole
@@ -458,16 +497,17 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
    * Gregale only: starts `count` sessions (1 by default, at most the plan's
    * SandboxForkMax) from a ready checkpoint, each with its memory and disk,
    * and resolves once they all run. If one fails to start, all of them are
-   * deleted and the error is thrown.
+   * deleted and the error is thrown. `name` names the session, or several
+   * sessions name-1, name-2 and so on; if one is taken, none starts.
    */
   async startCheckpoint(
     nameOrId: string,
-    options: { count?: number; kind?: 'ephemeral' | 'persistent'; labels?: Record<string, string> } = {},
+    options: { count?: number; name?: string; kind?: 'ephemeral' | 'persistent'; labels?: Record<string, string> } = {},
   ): Promise<GregaleSandboxSession[]> {
     const count = options.count ?? 1;
     if (!Number.isInteger(count) || count < 1) throw new SandboxConfigurationError('count must be a whole number of at least 1', { count });
     const page = await this.#api.control<{ sessions: SandboxView[] }>('POST', `/v1/sandbox-checkpoints/${encodeURIComponent(nameOrId)}/start`, {
-      json: { count, kind: options.kind, labels: options.labels },
+      json: { count, name: options.name || undefined, kind: options.kind, labels: options.labels },
     });
     const sessions = page.sessions.map((view) =>
       this.#session(
@@ -725,7 +765,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
 }
 
 /** Options a session started from a checkpoint may still take; the rest is the checkpoint's. */
-const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
+const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'name', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'portAllowedIps', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
 
 /**
  * The create request of a session from a checkpoint: it takes the
@@ -741,6 +781,7 @@ function checkpointCreateBody(options: GregaleSandboxClientOptions): Record<stri
   }
   return {
     checkpoint: options.checkpoint,
+    name: options.name,
     kind: options.kind,
     labels: options.labels,
     idle_timeout_s: options.idleTimeoutS,

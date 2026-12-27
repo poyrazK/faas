@@ -17,14 +17,8 @@ func validName(in api.CreateSandboxRequest) *api.Problem {
 	switch {
 	case in.Name == "" && in.GetOrCreate:
 		return api.ErrValidation("get_or_create needs a name")
-	case in.Name == "":
-		return nil
-	case !api.ValidSandboxName(in.Name):
-		return api.ErrValidation("name must be 1-63 lowercase letters, digits and inner hyphens")
-	case in.Checkpoint != "":
-		return api.ErrValidation("a session from a checkpoint takes no name yet; keep its id, or create a named session without checkpoint")
 	}
-	return nil
+	return api.ValidateSandboxNames(in.Name, 1)
 }
 
 // answerNamed answers a get_or_create with the open session of the name, as
