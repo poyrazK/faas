@@ -167,6 +167,11 @@ type Config struct {
 	// once every agent-pool node runs a reader. FAAS_SANDBOX_CAPTURE_DELTAS=1
 	// overrides TOML.
 	SandboxCaptureDeltas bool `toml:"sandbox_capture_deltas"`
+	// SandboxDeadGuestKill ends the VM process of a sandbox session whose
+	// guest stopped answering, so the session ends instead of staying ready
+	// until its lifetime. Off by default: vmmd only logs such a guest.
+	// FAAS_SANDBOX_DEAD_GUEST_KILL=1 overrides TOML.
+	SandboxDeadGuestKill bool `toml:"sandbox_dead_guest_kill"`
 	// SandboxFreezeReclaim squeezes an idle sandbox session's balloon before
 	// its freeze and compresses the paused guest into memory-only swap
 	// (ADR-20261205174347 §5). Off by default (built dark);
@@ -1412,6 +1417,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CAPTURE_DELTAS must be a boolean (got %q)", v)
 		}
 		c.SandboxCaptureDeltas = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_DEAD_GUEST_KILL"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DEAD_GUEST_KILL must be a boolean (got %q)", v)
+		}
+		c.SandboxDeadGuestKill = enabled
 	}
 	if v := os.Getenv("FAAS_SANDBOX_FREEZE_RECLAIM"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

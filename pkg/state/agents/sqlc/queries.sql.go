@@ -223,7 +223,8 @@ func (q *Queries) AcceptSandboxOlderVolumeVersions(ctx context.Context, db DBTX,
 
 const accountAgentLoad = `-- name: AccountAgentLoad :one
 SELECT a.plan, runs.started::integer AS started_runs, runs.customer::integer AS customer_live,
-  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id AND sb.state IN ('starting','ready','frozen')))::integer AS live
+  (runs.started + (SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=a.id
+     AND sb.state IN ('starting','ready','frozen','pausing','resuming')))::integer AS live
  FROM accounts a CROSS JOIN LATERAL
   (SELECT count(*) AS started, count(*) FILTER (WHERE r.customer_started) AS customer
     FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering')) runs
@@ -239,7 +240,9 @@ type AccountAgentLoadRow struct {
 
 // Live sandbox sessions share the account's concurrency with live runs
 // (ADR-20261027090013 §7). started_runs counts the runs alone, customer_live
-// those customers started.
+// those customers started. A session being paused still has its VM and one
+// being resumed is getting one, so both are live: a claim checks this load
+// before it moves a paused session to resuming, never after.
 func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID string) (AccountAgentLoadRow, error) {
 	row := db.QueryRow(ctx, accountAgentLoad, accountID)
 	var i AccountAgentLoadRow
@@ -6617,7 +6620,7 @@ SET claim=gen_random_uuid(), next_at=now()+make_interval(secs=>$1::int), recheck
 FROM candidate WHERE r.id=candidate.id
 RETURNING r.id::text AS id, r.account_id::text AS account_id, r.name, r.repository, r.repository_id, r.installation_id,
     r.event, r.pull_number, r.branch, r.head_sha, r.matrix, r.workflow, COALESCE(r.workflow_run_id::text,'')::text AS workflow_run_id,
-    r.state, r.reason, r.stop_reason, candidate.recheck, r.generation, r.infrastructure_retry,
+    r.state, r.reason, r.stop_reason, candidate.recheck, r.forced, r.generation, r.infrastructure_retry,
     r.attempts, COALESCE(r.job_id::text,'')::text AS job_id, r.claim::text AS claim,
     EXTRACT(EPOCH FROM now()-r.recorded_at)::bigint AS age_seconds
 `
@@ -6640,6 +6643,7 @@ type ClaimSandboxJobPullRequestRunRow struct {
 	Reason              string
 	StopReason          string
 	Recheck             bool
+	Forced              bool
 	Generation          int32
 	InfrastructureRetry int32
 	Attempts            int32
@@ -6673,6 +6677,7 @@ func (q *Queries) ClaimSandboxJobPullRequestRun(ctx context.Context, db DBTX, cl
 		&i.Reason,
 		&i.StopReason,
 		&i.Recheck,
+		&i.Forced,
 		&i.Generation,
 		&i.InfrastructureRetry,
 		&i.Attempts,
@@ -13833,13 +13838,38 @@ func (q *Queries) GetSandboxJobDefinitionProtection(ctx context.Context, db DBTX
 	return i, err
 }
 
+const getSandboxJobPushBaseline = `-- name: GetSandboxJobPushBaseline :one
+SELECT o.head_sha FROM sandbox_job_pull_request_runs r
+JOIN sandbox_job_pull_request_runs o ON o.account_id=r.account_id AND o.name=r.name AND o.repository_id=r.repository_id
+  AND o.event=r.event AND o.pull_number=r.pull_number AND o.branch=r.branch AND o.matrix=r.matrix
+WHERE r.id=$1::text::uuid AND r.event='push' AND o.id<>r.id
+  AND o.state='done' AND o.result='success' AND o.job_id IS NOT NULL AND o.revision=$2::int
+ORDER BY o.recorded_at DESC, o.id LIMIT 1
+`
+
+type GetSandboxJobPushBaselineParams struct {
+	ID       string
+	Revision int32
+}
+
+// The branch's newest commit that passed this run's job, with the definition as
+// it is now. A skipped commit ran no job and is no baseline, so changes since
+// then add up until one matters.
+func (q *Queries) GetSandboxJobPushBaseline(ctx context.Context, db DBTX, arg GetSandboxJobPushBaselineParams) (string, error) {
+	row := db.QueryRow(ctx, getSandboxJobPushBaseline, arg.ID, arg.Revision)
+	var head_sha string
+	err := row.Scan(&head_sha)
+	return head_sha, err
+}
+
 const getSandboxJobTrigger = `-- name: GetSandboxJobTrigger :one
 SELECT COALESCE(t.repository,'')::text AS repository, COALESCE(t.installation_id,0)::bigint AS installation_id,
        COALESCE(t.repository_id,0)::bigint AS repository_id, COALESCE(t.base_branches,'{}')::text[] AS base_branches,
        COALESCE(t.push_branches,'{}')::text[] AS push_branches, COALESCE(t.skip_pull_requests,false)::boolean AS skip_pull_requests,
        COALESCE(t.schedule_cron,'')::text AS schedule_cron, COALESCE(t.schedule_timezone,'')::text AS schedule_timezone,
        COALESCE(t.schedule_branch,'')::text AS schedule_branch, t.schedule_next_at, COALESCE(t.schedule_error,'')::text AS schedule_error,
-       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow
+       COALESCE(t.matrix,'{}'::jsonb)::jsonb AS matrix, COALESCE(t.workflow,'')::text AS workflow, COALESCE(t.changes,'{}'::jsonb)::jsonb AS changes,
+       COALESCE(t.merge_result,false)::boolean AS merge_result
 FROM sandbox_job_definitions d
 LEFT JOIN sandbox_job_pull_request_triggers t ON t.account_id=d.account_id AND t.name=d.name
 WHERE d.account_id=$1::text::uuid AND d.name=$2
@@ -13865,6 +13895,8 @@ type GetSandboxJobTriggerRow struct {
 	ScheduleError    string
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
+	MergeResult      bool
 }
 
 // No row means no such definition. An empty repository means no trigger.
@@ -13885,6 +13917,8 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 		&i.ScheduleError,
 		&i.Matrix,
 		&i.Workflow,
+		&i.Changes,
+		&i.MergeResult,
 	)
 	return i, err
 }
@@ -27651,17 +27685,18 @@ func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandb
 
 const putSandboxJobTrigger = `-- name: PutSandboxJobTrigger :exec
 INSERT INTO sandbox_job_pull_request_triggers (account_id,name,repository,repository_id,installation_id,base_branches,push_branches,skip_pull_requests,
-    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow)
+    schedule_cron,schedule_timezone,schedule_branch,schedule_next_at,schedule_try_at,matrix,workflow,changes,merge_result)
 VALUES ($1::text::uuid,$2,$3,$4,$5,$6::text[],
         $7::text[],$8,
         $9,$10,$11,$12::timestamptz,$12::timestamptz,
-        $13::jsonb,$14)
+        $13::jsonb,$14,$15::jsonb,$16)
 ON CONFLICT (account_id,name) DO UPDATE SET repository=excluded.repository, repository_id=excluded.repository_id,
     installation_id=excluded.installation_id, base_branches=excluded.base_branches,
     push_branches=excluded.push_branches, skip_pull_requests=excluded.skip_pull_requests,
     schedule_cron=excluded.schedule_cron, schedule_timezone=excluded.schedule_timezone, schedule_branch=excluded.schedule_branch,
     schedule_next_at=excluded.schedule_next_at, schedule_try_at=excluded.schedule_try_at, schedule_error='',
-    matrix=excluded.matrix, workflow=excluded.workflow, updated_at=now()
+    matrix=excluded.matrix, workflow=excluded.workflow, changes=excluded.changes,
+    merge_result=excluded.merge_result, updated_at=now()
 `
 
 type PutSandboxJobTriggerParams struct {
@@ -27679,6 +27714,8 @@ type PutSandboxJobTriggerParams struct {
 	ScheduleNextAt   pgtype.Timestamptz
 	Matrix           []byte
 	Workflow         string
+	Changes          []byte
+	MergeResult      bool
 }
 
 func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSandboxJobTriggerParams) error {
@@ -27697,6 +27734,8 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.ScheduleNextAt,
 		arg.Matrix,
 		arg.Workflow,
+		arg.Changes,
+		arg.MergeResult,
 	)
 	return err
 }
@@ -28688,7 +28727,7 @@ VALUES ($1::text::uuid,$2,$3,$4,$5,
 ON CONFLICT (account_id,name,repository_id,event,pull_number,branch,head_sha,matrix) DO UPDATE SET
     repository=excluded.repository, installation_id=excluded.installation_id, state='waiting', result=NULL, reason='',
     stop_reason='', recheck=excluded.recheck, generation=r.generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow=excluded.workflow, workflow_run_id=NULL,
+    workflow=excluded.workflow, workflow_run_id=NULL, forced=false,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE r.state='done' AND excluded.state='waiting' AND (excluded.event='schedule' OR r.reason=ANY($14::text[]))
 `
@@ -29008,7 +29047,9 @@ WITH prev AS (
   SELECT p.samples, p.expected_samples, p.measured_ms, p.paused_ms, p.frozen_ms, p.private_mb_ms, p.unpaused_private_mb_ms,
          p.billable_mb_ms, p.peak_private_mb, p.base_samples, p.base_expected_samples, p.base_measured_ms, p.base_paused_ms,
          p.base_frozen_ms, p.base_private_mb_ms, p.base_unpaused_private_mb_ms, p.base_billable_mb_ms,
-         (p.lease_token IS DISTINCT FROM $14::text AND (p.final OR p.lease_token IS NOT NULL)) AS new_run
+         (p.lease_token IS DISTINCT FROM $14::text AND (p.final OR p.lease_token IS NOT NULL)
+          AND NOT ($15::boolean AND NOT p.final
+                   AND $4::bigint >= p.measured_ms - p.base_measured_ms)) AS new_run
     FROM sandbox_session_usage p WHERE p.sandbox_id=$13::text::uuid
 ), base AS (
   SELECT CASE WHEN new_run THEN samples ELSE base_samples END AS samples,
@@ -29066,6 +29107,7 @@ type RecordSandboxSessionUsageParams struct {
 	Final               bool
 	SessionID           string
 	LeaseToken          string
+	Reattached          bool
 }
 
 // ADR-20261027090013 step 11: vmmd's cumulative usage of the session VM,
@@ -29074,7 +29116,11 @@ type RecordSandboxSessionUsageParams struct {
 // one of it. A persistent session's resume runs a new VM under a new lease
 // whose counters start at zero: its first record keeps the totals so far as
 // the base, and every record of the run adds the base, so usage sums across
-// pauses (ADR-20261122132055).
+// pauses (ADR-20261122132055). A reattach takes a new lease on the VM that
+// is still running, whose counters carry on: its records keep the run's
+// base, or the time before the reattach would count twice. A reattached VM
+// whose counters did start again (they read below the run's own total) is
+// a new run.
 func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg RecordSandboxSessionUsageParams) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxSessionUsage,
 		arg.Method,
@@ -29091,6 +29137,7 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 		arg.Final,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.Reattached,
 	)
 	if err != nil {
 		return 0, err
@@ -30526,17 +30573,28 @@ func (q *Queries) RequeueExpiredStartingAgentRuns(ctx context.Context, db DBTX) 
 	return result.RowsAffected(), nil
 }
 
-const requeueExpiredStartingSandboxSessions = `-- name: RequeueExpiredStartingSandboxSessions :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE state='starting' AND lease_expires_at < now()
+const requeueExpiredStartingSandboxSessions = `-- name: RequeueExpiredStartingSandboxSessions :one
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE state='starting' AND lease_expires_at < now()
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved
 `
 
+// As RequeueSandboxSession: a session asked to close closes.
 func (q *Queries) RequeueExpiredStartingSandboxSessions(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, requeueExpiredStartingSandboxSessions)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := db.QueryRow(ctx, requeueExpiredStartingSandboxSessions)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const requeueSandboxForkElsewhere = `-- name: RequeueSandboxForkElsewhere :execrows
@@ -30562,9 +30620,20 @@ func (q *Queries) RequeueSandboxForkElsewhere(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
-const requeueSandboxSession = `-- name: RequeueSandboxSession :execrows
-UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
- WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
+const requeueSandboxSession = `-- name: RequeueSandboxSession :one
+WITH moved AS (
+  UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'queued' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE outcome_code END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE outcome_message END,
+    closed_at=CASE WHEN close_requested_at IS NOT NULL THEN now() ELSE closed_at END,
+    lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, updated_at=now()
+   WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
+  RETURNING id, state
+), used AS (
+  UPDATE sandbox_session_captures c SET state='consumed', consumed_at=now() FROM moved m
+   WHERE c.session_id=m.id AND m.state='closed' AND c.state='live' AND c.purpose <> 'checkpoint'
+)
+SELECT count(*)::bigint FROM moved
 `
 
 type RequeueSandboxSessionParams struct {
@@ -30572,13 +30641,13 @@ type RequeueSandboxSessionParams struct {
 	LeaseToken string
 }
 
-// Only a starting session, which has no VM, goes back to the queue.
+// Only a starting session, which has no VM, goes back to the queue. One
+// asked to close meanwhile closes here: in the queue it would start again.
 func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg RequeueSandboxSessionParams) (int64, error) {
-	result, err := db.Exec(ctx, requeueSandboxSession, arg.SessionID, arg.LeaseToken)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := db.QueryRow(ctx, requeueSandboxSession, arg.SessionID, arg.LeaseToken)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const rerunSandboxJobPullRequestRun = `-- name: RerunSandboxJobPullRequestRun :exec
@@ -30586,7 +30655,7 @@ UPDATE sandbox_job_pull_request_runs SET
     repository=$1, installation_id=$2,
     state=CASE WHEN $3::text='' THEN 'waiting' ELSE 'done' END, result=NULLIF($3::text,''), reason=$4,
     stop_reason='', recheck=event='pull_request', generation=generation+1, infrastructure_retry=0, attempts=0, revision=NULL, job_id=NULL,
-    workflow_run_id=NULL,
+    workflow_run_id=NULL, forced=true,
     claim=NULL, next_at=now(), recorded_at=now(), updated_at=now()
 WHERE id=$5::text::uuid AND state='done'
 `
@@ -30599,7 +30668,8 @@ type RerunSandboxJobPullRequestRunParams struct {
 	ID             string
 }
 
-// Starts an ended run over, or ends the new attempt at once with a result.
+// Starts an ended run over, or ends the new attempt at once with a result. A
+// person asked for this run, so the trigger's paths do not apply to it.
 func (q *Queries) RerunSandboxJobPullRequestRun(ctx context.Context, db DBTX, arg RerunSandboxJobPullRequestRunParams) error {
 	_, err := db.Exec(ctx, rerunSandboxJobPullRequestRun,
 		arg.Repository,
