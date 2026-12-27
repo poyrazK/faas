@@ -36,6 +36,28 @@ func (s *agentResultSvc) OpenAgentPullRequest(_ context.Context, t githubdgrpc.A
 	return s.answer(t, pr)
 }
 
+func (s *agentResultSvc) AgentSourceBlobs(_ context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
+	s.got = []any{t, paths}
+	return map[string]string{"a": "1"}, s.err
+}
+
+func TestAgentSourceBlobsRoundTrip(t *testing.T) {
+	svc := &agentResultSvc{}
+	client, old := commentClient(t, svc), commentClient(t, githubdgrpc.UnimplementedService{})
+	target := githubdgrpc.AgentTarget{AccountID: "owner", InstallationID: 42, Repository: "acme/app", Commit: "c", Marker: "m"}
+	paths := []string{"a", "b"}
+	if got, err := client.AgentSourceBlobs(t.Context(), target, paths); err != nil || got["a"] != "1" || len(got) != 1 || !reflect.DeepEqual(svc.got, []any{target, paths}) {
+		t.Fatalf("%v %v, request %+v", got, err, svc.got)
+	}
+	svc.err = status.Error(codes.FailedPrecondition, "x")
+	if _, err := client.AgentSourceBlobs(t.Context(), target, paths); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("the refusal became %v", err)
+	}
+	if _, err := old.AgentSourceBlobs(t.Context(), target, paths); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("a githubd without it: %v", err)
+	}
+}
+
 func TestAgentResultRoundTrip(t *testing.T) {
 	svc := &agentResultSvc{}
 	client, old := commentClient(t, svc), commentClient(t, githubdgrpc.UnimplementedService{})
@@ -44,6 +66,8 @@ func TestAgentResultRoundTrip(t *testing.T) {
 	check := api.AgentCheck{Conclusion: "failure", Title: "t", Summary: "s"}
 	pr := githubdgrpc.AgentPullRequest{Branch: "x", Title: "t", Body: "b", Base: "release", Files: []githubdgrpc.AgentFileChange{
 		{Path: "a", Mode: "100644", Content: []byte("\xff")}, {Path: "b", Deleted: true}}}
+	draft := pr
+	draft.Draft = true
 	for name, tc := range map[string]struct {
 		call func(*githubdgrpc.Client) (githubdgrpc.AgentResult, error)
 		want []any
@@ -57,6 +81,9 @@ func TestAgentResultRoundTrip(t *testing.T) {
 		"pull request": {func(c *githubdgrpc.Client) (githubdgrpc.AgentResult, error) {
 			return c.OpenAgentPullRequest(t.Context(), target, pr)
 		}, []any{target, pr}},
+		"draft pull request": {func(c *githubdgrpc.Client) (githubdgrpc.AgentResult, error) {
+			return c.OpenAgentPullRequest(t.Context(), target, draft)
+		}, []any{target, draft}},
 	} {
 		svc.err = nil
 		if got, err := tc.call(client); err != nil || got.ID != 5 || got.URL == "" || !reflect.DeepEqual(svc.got, tc.want) {

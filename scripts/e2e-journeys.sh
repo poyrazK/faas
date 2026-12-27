@@ -36,7 +36,7 @@ usage: scripts/e2e-journeys.sh [flags]
   --max-apps N           test apps held at once (default: the account's free app slots)
   --sweep-hours N        first delete e2ej- apps from runs older than N hours (default 3, 0 = off)
   --github-repo O/N      fixture repository for TestGitHubDeploys, TestPreviewDatabases,
-                         TestAgentContextGitSync, TestIssueTrackers and TestIssueExplain (needs gh logged in and
+                         TestAgentContextGitSync, TestIssueTrackers, TestIssueExplain and TestIssueFix (needs gh logged in and
                          the account's Gregale GitHub App able to see it)
   --mcp-tool-lifecycle   enable the preview published-tool journey (full tier, explicit
                          --api/$GREGALE_E2E_API and owner API token required)
