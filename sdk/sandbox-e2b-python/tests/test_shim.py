@@ -852,6 +852,22 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             sbx.pause(mode="disk")
 
+    # adr: 20261227171500 — E2B's paused retention, in seconds.
+    def test_a_paused_retention_is_set_at_create_and_changed_later(self) -> None:
+        sbx = Sandbox.create(kind="persistent", lifecycle={"paused_retention": 7 * 86_400}, **self.opts)
+        assert self.fake.created is not None
+        self.assertEqual(self.fake.created["paused_retention_s"], 604_800)
+        sbx.set_paused_retention(3600)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3600})
+        # None keeps it until it is killed.
+        Sandbox.set_paused_retention(ID, None, **self.opts)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3_153_600_000})
+        for bad in (0, -1, True, 3600.5, "3600"):
+            with self.assertRaises(InvalidArgumentException):
+                sbx.set_paused_retention(bad)  # type: ignore[arg-type]
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create(kind="persistent", lifecycle={"on_timeout": "kill"}, **self.opts)
+
     def test_a_persistent_session_pauses_resumes_on_connect_and_forks(self) -> None:
         sbx = Sandbox.create(kind="persistent", volume_gb=10, vcpu=2, **self.opts)
         assert self.fake.created is not None

@@ -5932,6 +5932,31 @@ func (q *Queries) CancelWaitingBrowserRunItems(ctx context.Context, db DBTX, bat
 	return err
 }
 
+const capUnpaidPausedSandboxSessions = `-- name: CapUnpaidPausedSandboxSessions :execrows
+UPDATE sandbox_sessions sb SET expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+  FROM accounts a
+ WHERE a.id=sb.account_id AND sb.state='paused'
+   AND (a.plan=ANY($2::text[]) OR a.status='suspended')
+   AND sb.expires_at > now()+make_interval(secs=>$1::double precision)
+`
+
+type CapUnpaidPausedSandboxSessionsParams struct {
+	CapSeconds float64
+	Plans      []string
+}
+
+// ADR-20261227171500 §4: an account whose plan has no persistent sessions,
+// or that is suspended, pays for no storage, so its paused sessions end at
+// most cap_seconds from when the sweep first sees it. A session already due
+// sooner keeps its end, and one capped is not moved again.
+func (q *Queries) CapUnpaidPausedSandboxSessions(ctx context.Context, db DBTX, arg CapUnpaidPausedSandboxSessionsParams) (int64, error) {
+	result, err := db.Exec(ctx, capUnpaidPausedSandboxSessions, arg.CapSeconds, arg.Plans)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
 WITH totals AS (
   SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
@@ -15793,7 +15818,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSa
 
 const getSandboxSession = `-- name: GetSandboxSession :one
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -15837,6 +15862,7 @@ type GetSandboxSessionRow struct {
 	State                       string
 	IdleTimeoutSec              int32
 	LifetimeSec                 int32
+	PausedRetentionSec          int64
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -15909,6 +15935,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.State,
 		&i.IdleTimeoutSec,
 		&i.LifetimeSec,
+		&i.PausedRetentionSec,
 		&i.ExpiresAt,
 		&i.Labels,
 		&i.OutcomeCode,
@@ -20192,7 +20219,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -20203,7 +20230,9 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  $5::text::uuid, $6::text::uuid
+  $5::text::uuid, $6::text::uuid,
+  -- A persistent fork keeps its source's paused retention (ADR-20261227171500 §3).
+  CASE WHEN $1::text='persistent' THEN src.paused_retention_sec END
  FROM sandbox_sessions src WHERE src.id=$7::text::uuid AND src.account_id=$8::text::uuid
 RETURNING id::text AS id
 `
@@ -20247,7 +20276,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -20262,7 +20291,8 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
   CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
-  $9::text::uuid, $10::boolean
+  $9::text::uuid, $10::boolean,
+  CASE WHEN $2::text='persistent' THEN src.paused_retention_sec END
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
  WHERE src.id=$11::text::uuid AND src.account_id=$12::text::uuid
 RETURNING id::text AS id
@@ -20481,7 +20511,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,paused_retention_sec)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -20501,7 +20531,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $49::text::uuid,$50::text,
   $51::text,$52::integer,
   $53::bytea,$54::text::uuid,$55::jsonb,
-  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text)
+  $56::text::uuid,$57::text::uuid,$58::integer,$59::text,$60::text,$61::bigint)
 RETURNING id::text AS id
 `
 
@@ -20566,6 +20596,7 @@ type InsertSandboxSessionParams struct {
 	LifetimeSec                 pgtype.Int4
 	Name                        pgtype.Text
 	IdentityName                pgtype.Text
+	PausedRetentionSec          pgtype.Int8
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -20630,6 +20661,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.LifetimeSec,
 		arg.Name,
 		arg.IdentityName,
+		arg.PausedRetentionSec,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -25390,7 +25422,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 
 const listSandboxSessions = `-- name: ListSandboxSessions :many
 SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
-  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
+  idle_timeout_sec,coalesce(lifetime_sec, 0)::integer AS lifetime_sec,coalesce(paused_retention_sec, 0)::bigint AS paused_retention_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
@@ -25443,6 +25475,7 @@ type ListSandboxSessionsRow struct {
 	State                       string
 	IdleTimeoutSec              int32
 	LifetimeSec                 int32
+	PausedRetentionSec          int64
 	ExpiresAt                   pgtype.Timestamptz
 	Labels                      []byte
 	OutcomeCode                 pgtype.Text
@@ -25529,6 +25562,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.State,
 			&i.IdleTimeoutSec,
 			&i.LifetimeSec,
+			&i.PausedRetentionSec,
 			&i.ExpiresAt,
 			&i.Labels,
 			&i.OutcomeCode,
@@ -28395,7 +28429,8 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
   resume_requested_at=CASE WHEN $1::boolean AND sb.close_requested_at IS NULL THEN now() ELSE sb.resume_requested_at END,
   node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>$2::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, $2::double precision)), updated_at=now()
  WHERE sb.id IN (SELECT session_id FROM capture)
 `
 
@@ -29749,7 +29784,8 @@ func (q *Queries) PauseCustomerSchedule(ctx context.Context, db DBTX, arg PauseC
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(days=>($1::integer[])[array_position($2::text[], a.plan)]),
+  expires_at=now()+CASE WHEN sb.paused_retention_sec IS NOT NULL THEN make_interval(secs=>sb.paused_retention_sec::double precision)
+    ELSE make_interval(days=>($1::integer[])[array_position($2::text[], a.plan)]) END,
   updated_at=now()
   FROM accounts a
  WHERE a.id=sb.account_id
@@ -29768,8 +29804,8 @@ type PauseExpiredPersistentSandboxSessionsParams struct {
 
 // A persistent session with a volume whose replica stopped renewing lost
 // its VM, not its files: it goes back to paused without a capture and
-// resumes cold from its volume (ADR-20261122132055 §4), kept for its plan's
-// paused retention. A running one's VM waits on its node for a reattach
+// resumes cold from its volume (ADR-20261122132055 §4), kept for its own
+// or its plan's paused retention. A running one's VM waits on its node for a reattach
 // until grace_seconds past its lease (§7), as in FailExpiredLiveSandboxSessions.
 // Run before FailExpiredLiveSandboxSessions.
 func (q *Queries) PauseExpiredPersistentSandboxSessions(ctx context.Context, db DBTX, arg PauseExpiredPersistentSandboxSessionsParams) (int64, error) {
@@ -29783,7 +29819,8 @@ func (q *Queries) PauseExpiredPersistentSandboxSessions(ctx context.Context, db 
 const pauseLostSandboxSession = `-- name: PauseLostSandboxSession :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
-  expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
+  -- The session's own retention over its plan's (ADR-20261227171500).
+  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, $1::double precision)), updated_at=now()
  WHERE sb.id=$2::text::uuid AND sb.lease_token=$3::text
    AND sb.kind='persistent' AND sb.state IN ('ready','frozen','pausing')
    AND EXISTS (SELECT 1 FROM sandbox_volumes v WHERE v.session_id=sb.id)
@@ -37938,6 +37975,40 @@ func (q *Queries) SetSandboxBrowserProfileGeneration(ctx context.Context, db DBT
 		arg.Sha256,
 		arg.RequiresAppRead,
 		arg.ProfileID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxPausedRetention = `-- name: SetSandboxPausedRetention :execrows
+UPDATE sandbox_sessions SET paused_retention_sec=$1::bigint,
+  expires_at=CASE WHEN state IN ('paused','resuming')
+    THEN now()+make_interval(secs=>coalesce($1::bigint, $2::bigint)::double precision)
+    ELSE expires_at END,
+  updated_at=now()
+ WHERE id=$3::text::uuid AND account_id=$4::text::uuid
+ AND kind='persistent' AND close_requested_at IS NULL AND state NOT IN ('closed','expired','failed')
+`
+
+type SetSandboxPausedRetentionParams struct {
+	PausedRetentionSec pgtype.Int8
+	PlanRetentionSec   int64
+	SessionID          string
+	AccountID          string
+}
+
+// How long a persistent session is kept while paused (ADR-20261227171500);
+// NULL is the plan's. A paused session's clock starts again from now, and so
+// does a resuming one's, which goes back to paused if its resume fails. A
+// running one's expires_at is its next pause and stays.
+func (q *Queries) SetSandboxPausedRetention(ctx context.Context, db DBTX, arg SetSandboxPausedRetentionParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxPausedRetention,
+		arg.PausedRetentionSec,
+		arg.PlanRetentionSec,
+		arg.SessionID,
+		arg.AccountID,
 	)
 	if err != nil {
 		return 0, err

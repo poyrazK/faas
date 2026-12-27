@@ -62,3 +62,17 @@ func TestSandboxNameProblem(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261227171500 — --paused-retention takes days, durations and plan.
+func TestSandboxPausedRetentionFlag(t *testing.T) {
+	for raw, want := range map[string]int64{"plan": 0, "1h": 3600, "180d": 180 * 86_400, "36500d": 3_153_600_000} {
+		if got, err := main.SandboxPausedRetentionFlag(raw); err != nil || got != want {
+			t.Errorf("%s = %d %v, want %d", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"59m", "36501d", "0", "-1h", "forever", "30"} {
+		if got, err := main.SandboxPausedRetentionFlag(raw); err == nil {
+			t.Errorf("%s was accepted as %d", raw, got)
+		}
+	}
+}

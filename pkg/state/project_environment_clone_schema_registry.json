@@ -21933,6 +21933,7 @@
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
+      "paused_retention_sec",
       "pinned_registry_rootfs_key",
       "pinned_template_ready_cmd",
       "pinned_template_ready_timeout_s",

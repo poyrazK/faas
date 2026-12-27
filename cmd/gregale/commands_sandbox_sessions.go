@@ -22,7 +22,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|preview-token|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
@@ -130,6 +130,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	record := fs.Bool("record", false, "record the browser session")
 	maxActions := fs.Int("max-actions", 0, "the most browser actions the session runs (default: the plan's)")
 	lifetime := fs.Duration("lifetime", 0, "end the session after this long (default: the plan's longest)")
+	pausedRetention := fs.String("paused-retention", "", "with --kind persistent: keep the session this long while paused, such as 180d (default: the plan's days)")
 	profile := fs.String("profile", "", "start the browser with this saved browser profile")
 	profileOrg := fs.String("profile-org", "", "the organization that owns --profile")
 	profileMode := fs.String("profile-mode", "", "read_write (default) or read_only")
@@ -250,6 +251,12 @@ func cmdSandboxSessionCreate(args []string) int {
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
 		CaptureBodies: *captureBodies, AllowPaymentFrames: *paymentFrames, Dialogs: *dialogs, Credentials: creds, Docker: *docker, RegistryCredentials: registryCreds,
 		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
+	if *pausedRetention != "" {
+		if req.PausedRetentionS, err = sandboxPausedRetentionFlag(*pausedRetention); err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
+	}
 	if req.Private, err = sandboxPrivateFlags(privateApps, *privateGroup, *privateName, *count); err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
@@ -605,6 +612,10 @@ func printSandboxSession(s api.Sandbox) {
 	if s.PausedAt != nil {
 		row("paused", sandboxSessionTime(s.PausedAt))
 		row("durability", s.Durability)
+		row("deleted_after", s.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	if s.PausedRetentionS > 0 {
+		row("paused_retention", sandboxRetentionText(s.PausedRetentionS))
 	}
 	if s.StoredBytes > 0 {
 		row("stored", sandboxSessionBytes(s.StoredBytes))

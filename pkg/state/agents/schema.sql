@@ -478,6 +478,9 @@ CREATE TABLE sandbox_sessions (
  name text,
  expiring_at timestamptz,
  expiring_reason text,
+ -- How long a persistent session stays paused before it ends; NULL is the
+ -- plan's (ADR-20261227171500).
+ paused_retention_sec bigint,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 

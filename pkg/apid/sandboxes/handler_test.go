@@ -34,7 +34,9 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
-	cliAppGrants bool
+	// planRetention is the plan's retention the last change passed.
+	planRetention time.Duration
+	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
 	nameRace bool
@@ -221,6 +223,18 @@ func (f *fakeStore) UpdateSandboxTimeouts(_ context.Context, accountID, id strin
 	if lifetime != 0 && f.sessions[i].LifetimeSec != 0 {
 		f.sessions[i].LifetimeSec = lifetime
 	}
+	return f.sessions[i], nil
+}
+
+func (f *fakeStore) SetSandboxPausedRetention(_ context.Context, accountID, id string, seconds int64, planRetention time.Duration) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, err := f.find(accountID, id)
+	if err != nil {
+		return agentstore.Sandbox{}, err
+	}
+	f.planRetention = planRetention
+	f.sessions[i].PausedRetentionSec = seconds
 	return f.sessions[i], nil
 }
 

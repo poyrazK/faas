@@ -252,6 +252,7 @@ class AsyncSandbox(_AsyncProxy):
     kill = _AsyncClassOrInstance("kill")
     get_info = _AsyncClassOrInstance("get_info")
     set_timeout = _AsyncClassOrInstance("set_timeout")
+    set_paused_retention = _AsyncClassOrInstance("set_paused_retention")
     pause = _AsyncClassOrInstance("pause")
     beta_pause = _AsyncClassOrInstance("beta_pause")
 

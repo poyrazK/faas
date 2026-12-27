@@ -516,8 +516,8 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 }
 
 // MarkSandboxPaused records a pausing session's capture and moves it to
-// paused: it holds no lease and no VM, and expires retention from now unless
-// it resumes first. resume asks for its resume at once (an evacuation,
+// paused: it holds no lease and no VM, and expires its own paused retention,
+// or without one its plan's (retention), from now unless it resumes first. resume asks for its resume at once (an evacuation,
 // ADR-20261122132055 §7).
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
@@ -658,6 +658,10 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {
 		return requeued, failed, 0, fmt.Errorf("expire queued sessions: %w", err)
 	}
+	if _, err := s.q.CapUnpaidPausedSandboxSessions(ctx, s.pool, sqlc.CapUnpaidPausedSandboxSessionsParams{
+		CapSeconds: float64(api.SandboxUnpaidPausedRetentionDays * 24 * 60 * 60), Plans: plansWithoutPersistent()}); err != nil {
+		return requeued, failed, expired, fmt.Errorf("cap unpaid paused sessions: %w", err)
+	}
 	// A paused session ends without a VM: closed when asked, expired past its
 	// retention; its capture is left for the capture sweep.
 	ended, err := s.q.EndPausedSandboxSessions(ctx, s.pool)
@@ -672,6 +676,17 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
 	return requeued, failed + unavailable, expired, nil
+}
+
+// plansWithoutPersistent are the plans that run no persistent sessions.
+func plansWithoutPersistent() []string {
+	var out []string
+	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
+		if api.SandboxPersistentMax[p.PlanIndex()] == 0 {
+			out = append(out, string(p))
+		}
+	}
+	return out
 }
 
 // claimRequestRules is a claimed session's effective request rule list. A
