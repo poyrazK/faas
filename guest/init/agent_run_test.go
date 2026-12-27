@@ -75,7 +75,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 		if err := os.Symlink(secret, filepath.Join(dir, "link")); err != nil {
 			t.Fatal(err)
 		}
-		out, err := collectAgentOutputs(dir, agentRequest(), false)
+		out, err := collectAgentOutputs(dir, agentRequest(), nil, false)
 		if err != nil || out.failureCode != "" {
 			t.Fatalf("%+v %v", out, err)
 		}
@@ -92,7 +92,7 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest(), false)
+			out, err := collectAgentOutputs(dir, agentRequest(), nil, false)
 			if err != nil || out.failureCode != agentrunproto.FailureInvalidResult || out.result != nil {
 				t.Fatalf("%+v %v", out, err)
 			}
@@ -107,13 +107,13 @@ func TestCollectAgentOutputs(t *testing.T) {
 			for n, d := range files {
 				write(t, dir, n, d)
 			}
-			out, err := collectAgentOutputs(dir, agentRequest(), false)
+			out, err := collectAgentOutputs(dir, agentRequest(), nil, false)
 			if err != nil || out.failureCode != agentrunproto.FailureOutputLimit || len(out.files) != 0 {
 				t.Fatalf("%+v %v", out, err)
 			}
 		})
 	}
-	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest(), false); err != nil || out.result != nil {
+	if out, err := collectAgentOutputs(filepath.Join(t.TempDir(), "missing"), agentRequest(), nil, false); err != nil || out.result != nil {
 		t.Fatalf("missing output dir: %+v %v", out, err)
 	}
 }
@@ -223,15 +223,52 @@ func TestCollectPartialAgentOutputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := collectAgentOutputs(dir, req, true)
+	out, err := collectAgentOutputs(dir, req, nil, true)
 	if err != nil || out.failureCode != "" || out.result != nil || len(out.files) != 2 || out.files[0].Name != "a.md" || out.files[1].Name != "c.md" {
 		t.Fatalf("%+v, %v", out, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"done":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := collectAgentOutputs(dir, req, true); err != nil || string(out.result) != `{"done":1}` {
+	if out, err := collectAgentOutputs(dir, req, nil, true); err != nil || string(out.result) != `{"done":1}` {
 		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+// adr: 20261224213000 amendment 3 — files an earlier run left in a restored
+// workspace are not this run's outputs and do not use up its limits.
+func TestCollectAgentOutputsLeavesRestoredFiles(t *testing.T) {
+	dir, req := t.TempDir(), agentRequest() // at most 2 files, 16 bytes
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Unix(1000, 0)
+	for _, name := range []string{"a.md", "b.md", "c/d.md", "e.md"} {
+		write(name, "0123456789")
+		if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restored, err := restoredOutputs(dir)
+	if err != nil || len(restored) != 4 {
+		t.Fatalf("%v, %v", restored, err)
+	}
+	write("b.md", "9876543210") // changed in place, with the same size
+	write("new.md", "new")
+	for _, partial := range []bool{false, true} {
+		out, err := collectAgentOutputs(dir, req, restored, partial)
+		if err != nil || out.failureCode != "" || len(out.files) != 2 || out.files[0].Name != "b.md" || out.files[1].Name != "new.md" {
+			t.Errorf("partial %v: %+v, %v", partial, out, err)
+		}
+	}
+	if out, err := collectAgentOutputs(dir, req, nil, false); err != nil || out.failureCode != agentrunproto.FailureOutputLimit {
+		t.Errorf("a fresh run: %+v, %v", out, err)
 	}
 }
 
@@ -261,10 +298,10 @@ func TestCollectPartialAgentOutputsSkipsUnreadable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "aa"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := collectAgentOutputs(dir, agentRequest(), true); err != nil || len(out.files) != 1 || out.files[0].Name != "b.md" {
+	if out, err := collectAgentOutputs(dir, agentRequest(), nil, true); err != nil || len(out.files) != 1 || out.files[0].Name != "b.md" {
 		t.Fatalf("%+v, %v", out, err)
 	}
-	if _, err := collectAgentOutputs(dir, agentRequest(), false); err == nil {
+	if _, err := collectAgentOutputs(dir, agentRequest(), nil, false); err == nil {
 		t.Fatal("a successful run lost an output silently")
 	}
 }

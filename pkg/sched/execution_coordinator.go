@@ -484,6 +484,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 	var resolveErr error
 	if c.claimResolver != nil {
 		request, resolveErr = c.claimResolver.ResolveExecutionClaim(workCtx, claim)
+		c.observeExecutionPhase(claim.Runtime, "resolve", restoreStarted)
 	}
 	if resolveErr != nil {
 		c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)
