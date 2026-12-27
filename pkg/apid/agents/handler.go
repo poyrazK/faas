@@ -129,6 +129,10 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
+	// CheckOffer checks the offer block of an agent a deployment declares;
+	// nil refuses the block. deployed holds every declared agent, with nil for
+	// one that has no block.
+	CheckOffer func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
 	// MemoryEnabled reports whether the account's versions may remember
 	// facts between runs (the agent_memory platform flag).
 	MemoryEnabled func(acct state.Account) bool
@@ -753,6 +757,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, &customerKey):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
 			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrOfferConnection):
+		return api.ErrValidation("the offer's connections may name only providers the agent's own connections use")
 	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
 			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")

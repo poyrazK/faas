@@ -19,7 +19,10 @@ const (
 	AgentRunChargeSucceeded = "succeeded"
 	AgentRunChargeIncluded  = "included"
 	// AgentRunChargeTrial: the run was one of the customer's free ones.
-	AgentRunChargeTrial        = "trial"
+	AgentRunChargeTrial = "trial"
+	// AgentRunChargeConversation: an earlier message paid for the whole
+	// conversation.
+	AgentRunChargeConversation = "conversation"
 	AgentRunChargeNotSucceeded = "not_succeeded"
 	// AgentRunChargeUnsuccessful: the offer charges what a run used although
 	// it did not succeed.
@@ -117,7 +120,14 @@ func (s *PgStore) ChargeFinishedAgentRuns(ctx context.Context, limit int) (charg
 
 func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.ListChargeableAgentRunsRow) error {
 	charge := sqlc.InsertAgentRunChargeParams{RunID: run.RunID, AccountID: run.AccountID, TenantID: run.TenantID, AgentID: run.AgentID,
-		OfferRevision: run.OfferRevision, PricingModel: run.PricingModel, FinishedAt: run.FinishedAt}
+		OfferRevision: run.OfferRevision, PricingModel: run.PricingModel, FinishedAt: run.FinishedAt, ConversationID: run.ConversationID}
+	paid := false
+	if run.ConversationID.Valid {
+		var err error
+		if paid, err = q.AgentConversationCharged(ctx, tx, run.ConversationID); err != nil {
+			return fmt.Errorf("read what the conversation paid: %w", err)
+		}
+	}
 	charge.AmountMillicents, charge.Reason = run.PriceMillicents, AgentRunChargeSucceeded
 	if run.PricingModel == api.AgentPricingUsage {
 		price := api.AgentUsagePrice{AIMarkupBasisPoints: int64(run.AiMarkupBasisPoints), ComputeMillicentsPerGBHour: run.ComputeMillicentsPerGbHour}
@@ -143,6 +153,8 @@ func chargeAgentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, run sqlc.Li
 	// included runs alone. Either covers any run that would be charged.
 	switch {
 	case !run.Completed && charge.AmountMillicents == 0:
+	case paid:
+		charge.Reason, charge.AmountMillicents, charge.Capped = AgentRunChargeConversation, 0, false
 	case run.Trial:
 		charge.Reason, charge.AmountMillicents, charge.Capped = AgentRunChargeTrial, 0, false
 	default:

@@ -3191,6 +3191,18 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/account/agent-page", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerPage))))
 	mux.HandleFunc("PUT /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.PutSellerLogo))))
 	mux.HandleFunc("DELETE /v1/account/agent-page/logo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteSellerLogo))))
+	// Amendment 9: files, conversations and a webhook of the customer's own.
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.GetSelfWebhook)))
+	mux.HandleFunc("PUT /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.PutSelfWebhook)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-webhook", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfWebhook)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/files", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.UploadSelfFiles)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agents/{agent}/conversations", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.CreateSelfConversation)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfConversations)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.GetSelfConversation)))
+	mux.HandleFunc("DELETE /v1/platform-tenant-self/agent-conversations/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.DeleteSelfConversation)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/agent-conversations/{id}/messages", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRead)(s.agentOffers.ListSelfMessages)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-conversations/{id}/messages", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.SendSelfMessage)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-conversations/{id}/stop", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.StopSelfConversation)))
 	// Slice 5: the hosted page. A link the seller mints becomes a browser's
 	// session, the only credential of the /v1/customer-agents routes.
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agents-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.MintPageLink))))
@@ -7808,6 +7820,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-upgrade.css", s.tenantPlans.UpgradeStyle)
 	mux.HandleFunc("GET /v1/platform-tenant-upgrade/plans", s.tenantPlans.UpgradePlans)
 	mux.HandleFunc("POST /v1/platform-tenant-upgrade/plan-changes", s.tenantPlans.UpgradeChange)
+	// Outreach stop page (ADR-20261224150000 §5): the link's token is the
+	// only credential, and stops only that customer's outreach emails.
+	mux.HandleFunc("GET "+outreach.StopPath, s.outreach.StopPage)
+	mux.HandleFunc("POST "+outreach.StopPath, s.outreach.Stop)
 	mux.HandleFunc("GET /v1/status/incidents/{public_id}", s.publicStatusIncidentHandler)
 	mux.HandleFunc("POST /v1/admin/status/incidents", s.authLimited(s.requireAdminMutation(s.createAdminStatusEvent)))
 	mux.HandleFunc("PATCH /v1/admin/status/incidents/{public_id}", s.authLimited(s.requireAdminMutation(s.editAdminStatusEvent)))

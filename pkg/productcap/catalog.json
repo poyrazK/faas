@@ -152,6 +152,8 @@
         "/v1/platform-tenant-self/agent-usage",
         "/v1/platform-tenant-self/agent-runs",
         "/v1/platform-tenant-self/agent-schedules",
+        "/v1/platform-tenant-self/agent-conversations",
+        "/v1/platform-tenant-self/agent-webhook",
         "/v1/account/platform-tenants/{}/agent-schedules",
         "/v1/account/agent-page",
         "/v1/account/platform-tenants/{}/agents-link",
@@ -4533,6 +4535,7 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_mfa_test.go::TestMFARecover_SendsBurnEmail",
       "core": true,
       "routes": [
+        "/v1/customer-outreach/stop",
         "/v1/webhooks/resend"
       ]
     },

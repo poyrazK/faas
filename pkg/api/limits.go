@@ -13465,6 +13465,9 @@ const (
 	// free, and AgentOfferConnectionsMax the provider accounts it asks for.
 	AgentOfferTrialRunsMax   = 1_000
 	AgentOfferConnectionsMax = 5
+	// AgentOfferChatMessagesMax bounds the messages one price can cover in an
+	// offer that charges a conversation once.
+	AgentOfferChatMessagesMax = 500
 	// AgentOfferSchemaMaxBytes bounds an offer's input_schema.
 	AgentOfferSchemaMaxBytes = 32 << 10
 	// AgentCustomerInputBytes bounds the inputs a customer starts a run with.
@@ -13511,6 +13514,21 @@ const (
 	AgentCustomerEmailConfirmsPerDay       = 5
 	AgentCustomerEmailConfirmsPerSellerDay = 200
 	AgentCustomerEmailConfirmTTLSec        = 24 * 3600
+	// One upload a customer sends along with a run or a conversation holds at
+	// most FilesMax files of FileBytesMax together. It is deleted FileTTLSec
+	// after its last use, or with its conversation. FileBytesPerTenant bounds
+	// what one customer has stored.
+	AgentCustomerFilesMax                 = 10
+	AgentCustomerFileBytesMax       int64 = 25 << 20
+	AgentCustomerFileBytesPerTenant int64 = 250 << 20
+	AgentCustomerFileTTLSec               = 24 * 3600
+	AgentCustomerFileNameMaxBytes         = 200
+	// AgentCustomerUploadsPerMinute bounds one customer's uploads on one
+	// control-plane host.
+	AgentCustomerUploadsPerMinute = 10
+	// AgentCustomerConversationsMax bounds the open conversations one customer
+	// holds itself.
+	AgentCustomerConversationsMax = 50
 	// AgentSellerPageLogoMaxBytes and ...MaxPixels bound the logo on the page.
 	AgentSellerPageLogoMaxBytes  = 256 << 10
 	AgentSellerPageLogoMaxPixels = 2048
@@ -13541,6 +13559,10 @@ var (
 	// AgentCustomerStartsPerTenantPerDay caps the runs one platform tenant
 	// starts itself per UTC day; a tenant plan can lower it per agent.
 	AgentCustomerStartsPerTenantPerDay = [4]int{0, 50, 500, 5_000}
+
+	// AgentCustomerFileBytesPerAccount caps what all of an account's
+	// customers have stored for their runs.
+	AgentCustomerFileBytesPerAccount = [4]int64{0, 1 << 30, 5 << 30, 10 << 30}
 
 	// AgentsPerManifest caps the agents one gregale.yaml declares
 	// (ADR-20261223120000).
@@ -25655,7 +25677,12 @@ const (
 // are kept CustomerOutreachHistoryDays. A send is tried at most
 // CustomerOutreachMaxAttempts times, each under a CustomerOutreachLease. An
 // owner's own title and body are bounded so the stop link still fits the
-// Auth app's notify limits.
+// Auth app's notify limits. The sender looks every CustomerOutreachSendTick
+// and mails for CustomerOutreachSendAccounts accounts at once, at most
+// CustomerOutreachSendsPerPass each; the Auth app has
+// CustomerOutreachSendTimeout to answer. After a message failed, its trigger
+// waits CustomerOutreachFailedPause for that customer, or until the owner
+// saves a new key. A plan link in a message opens for CustomerOutreachLinkTTL.
 const (
 	CustomerOutreachInterval        = 7 * 24 * time.Hour
 	CustomerOutreachTriggerInterval = 30 * 24 * time.Hour
@@ -25663,6 +25690,14 @@ const (
 	CustomerOutreachHistoryDays     = 400
 	CustomerOutreachMaxAttempts     = 5
 	CustomerOutreachLease           = 2 * time.Minute
+	CustomerOutreachSendTick        = time.Minute
+	CustomerOutreachSendTimeout     = time.Minute
+	CustomerOutreachSendAccounts    = 4
+	CustomerOutreachSendsPerPass    = 50
+	CustomerOutreachFailedPause     = 24 * time.Hour
+	CustomerOutreachLinkTTL         = 7 * 24 * time.Hour
+	CustomerOutreachStopsPerMinute  = 30 // page requests from one address
+	CustomerOutreachMaxKeyBytes     = 512
 	CustomerOutreachMaxTitleChars   = 150
 	CustomerOutreachMaxBodyBytes    = 3000
 	// The Auth app's notify limit for a body, stop link included, and what

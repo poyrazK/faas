@@ -273,15 +273,39 @@ func (h *Handler) storeDevSource(ctx context.Context, accountID string, source a
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return api.ErrCapacity("could not read the staged working files")
 	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, file, n, sum)) }()
-	err = h.Files.Put(ctx, agentrunproto.InputImageKey(accountID, source.SHA256), pr)
-	_ = pr.Close()
-	if err != nil {
+	if err := h.putInputImage(ctx, accountID, source, file, sum); err != nil {
 		h.Log.Warn("agents: store working files", "account_id", accountID, "err", err)
 		return api.ErrCapacity("could not store the working files")
 	}
 	return nil
+}
+
+func (h *Handler) putInputImage(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader, sum [sha256.Size]byte) error {
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, archive, source.Bytes, sum)) }()
+	err := h.Files.Put(ctx, agentrunproto.InputImageKey(accountID, source.SHA256), pr)
+	_ = pr.Close()
+	return err
+}
+
+// StoreInputArchive stores an archive the caller made as a run's input drive.
+func (h *Handler) StoreInputArchive(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
+	if h.Files == nil {
+		return errors.New("agents: this host stores no run files")
+	}
+	var sum [sha256.Size]byte
+	if n, err := hex.Decode(sum[:], []byte(source.SHA256)); err != nil || n != len(sum) {
+		return fmt.Errorf("agents: %q is not an archive digest", source.SHA256)
+	}
+	return h.putInputImage(ctx, accountID, source, archive, sum)
+}
+
+// RemoveInputArchive deletes what StoreInputArchive stored.
+func (h *Handler) RemoveInputArchive(ctx context.Context, accountID, digest string) error {
+	if h.Files == nil {
+		return errors.New("agents: this host stores no run files")
+	}
+	return devSourceRemover(h.Files)(ctx, accountID, digest)
 }
 
 func validDigest(digest string) bool {

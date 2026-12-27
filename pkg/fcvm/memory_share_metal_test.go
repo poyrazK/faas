@@ -47,7 +47,8 @@ func TestMetalWakeAfterMemorySharing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 30*time.Second).WithStorage(store),
+	vmm := newMetalVMM(t, 30*time.Second).WithStorage(store)
+	m := NewManager(wire.ExecRunner{}, vmm,
 		Paths{Kernel: kernel}, fcVersion, nil, nil)
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 
@@ -74,9 +75,12 @@ func TestMetalWakeAfterMemorySharing(t *testing.T) {
 		t.Fatalf("resolve memory file: ok=%v err=%v", ok, err)
 	}
 	size, allocated := fileSizes(t, memPath)
-	// The jail is tmpfs, so publication crosses filesystems: the published
-	// memory must stay sparse rather than allocate every guest page.
-	if allocated >= size*9/10 {
+	// Production's jail is tmpfs, so publication crosses filesystems and must
+	// leave zero pages as holes. On a host whose jail shares the store's
+	// filesystem it is a rename, which keeps Firecracker's full-size file.
+	if fileDevice(t, vmm.chrootBase) == fileDevice(t, memPath) {
+		t.Logf("jail %s is on the store's filesystem: density not checked (set FAAS_TEST_JAIL_BASE to a tmpfs)", vmm.chrootBase)
+	} else if allocated >= size*9/10 {
 		t.Fatalf("published memory is dense: %d of %d bytes allocated", allocated, size)
 	}
 	t.Logf("published memory: %d bytes logical, %d allocated", size, allocated)
@@ -329,6 +333,15 @@ func fileSizes(t *testing.T, path string) (size, allocated int64) {
 	return info.Size(), info.Sys().(*syscall.Stat_t).Blocks * 512
 }
 
+func fileDevice(t *testing.T, path string) uint64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint64(info.Sys().(*syscall.Stat_t).Dev) //nolint:unconvert // Dev's width differs by architecture.
+}
+
 func fileDigest(t *testing.T, path string) [32]byte {
 	t.Helper()
 	f, err := os.Open(path) //nolint:forbidigo // test-owned snapshot file.
@@ -353,6 +366,10 @@ type pathlessStore struct{ storage.StorageBackend }
 // passes keep swapping the cached memory file under it (ADR-956, amendment
 // 2026-12-27). Every wake must be a snapshot restore. Run with TMPDIR on XFS.
 func TestMetalWakeWhileMemoryIsShared(t *testing.T) {
+	// Publish as with production's object store: a new file renamed over the
+	// cache entry. Any other store kind rewrites the entry in place when the
+	// jail is on another filesystem, which production never does.
+	t.Setenv("FAAS_STORAGE_BACKEND", "s3")
 	work := t.TempDir()
 	kernel, base, layer := memoryShareMetalImages(t, work)
 	fcVersion, err := DetectFirecrackerVersion(context.Background())
