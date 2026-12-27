@@ -11,6 +11,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
+	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -90,6 +91,10 @@ type AsyncRouteRequest struct {
 	// without the app lock (ADR-20261022105723 amendment 2026-11-13).
 	MaxPending      int
 	MaxBacklogBytes int64
+	// BeforeStore is called with the invocation's ID before it is stored, and
+	// its error stops the request. It needs an IdempotencyKey, which the ID is
+	// made from.
+	BeforeStore func(ctx context.Context, invocationID string) error
 }
 
 type AsyncRouteAccepted struct {
@@ -117,7 +122,9 @@ func (h *Handler) matchAsyncRoute(r *http.Request, sidecarName string) *EdgeRule
 func (h *Handler) applyEdgeRuleCacheUnlessAsync(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, asyncRule *EdgeRuleAsyncResolved, deploymentSmoke bool) (bool, *EdgeRuleCacheResolved) {
 	// Reuse the established challenge verdict so a slow policy evaluation or
 	// challenge expiry cannot send a candidate probe through customer caches.
-	if asyncRule != nil || deploymentSmoke {
+	// A marketplace buyer pays for the app's answer, not for a stored one, and
+	// its answer is not kept for others.
+	if asyncRule != nil || deploymentSmoke || marketCallFrom(r.Context()) != nil {
 		return false, nil
 	}
 	return h.applyEdgeRuleCache(w, r, app, rec)
@@ -181,8 +188,9 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 		Method:           r.Method,
 		Path:             r.URL.RequestURI(),
 		Payload:          payload,
-		Headers:          asyncRouteHeaders(r.Header),
-		IdempotencyKey:   r.Header.Get("Idempotency-Key"),
+		Headers:          marketJobHeaders(r, asyncRouteHeaders(r.Header)),
+		IdempotencyKey:   marketJobKey(r),
+		BeforeStore:      h.attachMarketJob(r, deadlineAt),
 		MaxPending:       limits.MaxQueueDepth,
 		MaxBacklogBytes:  limits.MaxQueueBacklogBytesPerAccount,
 	})
@@ -232,6 +240,12 @@ func (h *Handler) applyEdgeRuleAsync(w http.ResponseWriter, r *http.Request, app
 	if err != nil || accepted.ID == "" {
 		api.WriteProblem(w, api.ErrCapacity("enqueue async route"))
 		h.observeAsyncRule(rule, "failed", "error")
+		return true
+	}
+
+	if call := marketCallFrom(r.Context()); call != nil {
+		h.acceptMarketJob(w, r, call, accepted.ID)
+		h.observeAsyncRule(rule, "match", "success")
 		return true
 	}
 
@@ -311,6 +325,9 @@ func readAsyncRoutePayload(r *http.Request, limit int64) (json.RawMessage, *api.
 	}
 	if !json.Valid(body) {
 		return nil, api.ErrValidation("async routes require a valid JSON request body")
+	}
+	if err := safetext.StorableJSON(body); err != nil {
+		return nil, api.ErrValidation("async routes store the request body, which " + err.Error())
 	}
 	return append(json.RawMessage(nil), body...), nil
 }

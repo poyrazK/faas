@@ -53,6 +53,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"edge", "Manage edge rules, rule lists, caching and CORS", "Configure"},
 	{"api", "Manage your API: routes, OpenAPI spec, consumers and tenants", "Configure"},
 	{"flag", "Roll out feature flags to selected customers", "Configure"},
+	{"market", "Find, call and sell services on the marketplace", "Configure"},
 	{"postgres", "Create, attach and restore managed PostgreSQL databases", "Data"},
 	{"redis", "Create and bind Redis-compatible caches (Valkey)", "Data"},
 	{"bucket", "Manage object storage buckets", "Data"},
@@ -345,6 +346,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight saved create", "insights saved save"},
 	{"insight saved get", "insights saved get"},
 	{"insight saved run", "insights saved run"},
+	{"insight saved compare", "insights saved compare"},
 	{"insight saved delete", "insights saved delete"},
 	{"insight key list", "insights keys list"},
 	{"insight key create", "insights keys create"},
@@ -483,6 +485,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug incident note create", "debug incidents note"},
 	{"debug", "debug"},
 	{"dashboard", "dashboards"},
+	{"market", "market"},
 	{"open dashboard", "dashboard"},
 	{"audit", "audit-events"},
 	{"logs drain", "log-drains"},
@@ -530,12 +533,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client cancel", "mcp task-cancel"},
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
+	{"agent knowledge", "web-agents knowledge"},
+	{"agent connect", "web-agents connect"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
+	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
+	{"agent package checks disable", "agent-contexts package git checks off"},
+	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
 	{"agent context version list", "agent-contexts versions"},
 	{"agent context outcome set", "agent-contexts runs outcome"},
@@ -549,6 +557,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent run steps", "agents runs steps"}, // ADR-20261224211500
+	{"agent run rewind", "agents runs rewind"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
 	{"agent mission list", "agents missions list"}, // ADR-20261218143724
@@ -580,6 +590,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer charge waive", "agents offers charge-waive"},
 	{"agent offer key list", "agents offers keys"},
 	{"agent offer key delete", "agents offers key-delete"},
+	{"agent offer page get", "agents offers page"},
+	{"agent offer page set", "agents offers page-set"},
+	{"agent offer schedule list", "agents offers schedules"},
+	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
 	{"agent allowance list", "agents allowances list"},
 	{"agent allowance update", "agents allowances update"},
@@ -596,8 +610,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent dev", "agents dev"},
 	{"agent test", "agents test"},
 	{"agent tests", "agents tests"},
+	{"agent replay", "agents replay"},
+	{"agent capture", "agents capture"},
+	{"agent export", "agents export"},
+	{"agent rollout get", "agents rollout get"},
+	{"agent rollout promote", "agents rollout promote"},
+	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
 	{"agent adopt", "agents adopt"},
+	{"agent failure list", "agents failures"}, // ADR-20261224201600
+	{"agent failure explain", "agents failures-explain"},
+	{"agent failure explanation list", "agents failures-explanations"},
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},

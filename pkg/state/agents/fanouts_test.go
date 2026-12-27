@@ -16,6 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 // fanoutRig drives the members of a fan-out as agentd would.
@@ -638,6 +639,67 @@ func TestFanoutEndsAtTheSpendCap(t *testing.T) {
 				t.Errorf("reason %q", got.Fanout.Members[0].Reason)
 			}
 		})
+	}
+}
+
+// A fan-out is one run to what compares, groups and learns from an agent's
+// runs: its tries are not runs of their own there.
+func TestFanoutIsOneRunToTheRest(t *testing.T) {
+	r := newFanoutRig(t)
+	ctx := context.Background()
+	_, latest, err := r.s.Agent(ctx, account, "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest.RecordContent, latest.KeepWorkspace, latest.Checkpoints = true, true, true
+	latest.Memory = &api.AgentMemory{Provider: "openai", Model: "gpt-5-mini"}
+	version := r.addVersion("triage", latest.VersionSpec)
+	start := func(f api.AgentFanout) agents.Run {
+		return admit(t, r.s, agents.Admission{Version: version.Version, Fanout: &f})
+	}
+	won := start(api.AgentFanout{Count: 3, Pick: "judge"})
+	loser := r.claim()
+	if !loser.Memory || !loser.Checkpoints {
+		t.Fatalf("a candidate without its version's memory or checkpoints: %+v", loser)
+	}
+	r.exec(`INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+		VALUES ($1, 1, 0, $2, 'kept', 'k', repeat('a', 64), 1, false, now() + interval '7 days')`, loser.RunID, account)
+	live, err := sqlc.New().AccountAgentMemory(ctx, r.pool, account)
+	if err != nil || len(live) != 1 || live[0].Vms != 1 {
+		t.Errorf("live memory %+v %v, want the one candidate", live, err)
+	}
+	r.finish(loser, 100, "")
+	r.finish(r.claim(), 200, `{"n":1}`)
+	r.finish(r.claim(), 300, `{"n":2}`)
+	r.advance()
+	judge := r.claim()
+	if judge.Memory || judge.Checkpoints || judge.KeepWorkspace {
+		t.Errorf("the judge remembers or keeps something: %+v", judge)
+	}
+	r.finish(judge, 50, `{"winner":0}`)
+	r.advance()
+	var jobs, checkpoints int
+	if err := r.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM agent_run_memory_jobs), (SELECT count(*) FROM agent_run_checkpoints WHERE expires_at > now())`).Scan(&jobs, &checkpoints); err != nil || jobs != 1 || checkpoints != 0 {
+		t.Errorf("%d runs to remember, want the winner; %d checkpoints of losers; %v", jobs, checkpoints, err)
+	}
+	winner := runState(t, r.s, won.ID).Fanout.WinnerRunID
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM agent_run_memory_jobs WHERE run_id = $1`, winner).Scan(&jobs); err != nil || jobs != 1 {
+		t.Errorf("the winner %s is not remembered: %v", winner, err)
+	}
+
+	start(api.AgentFanout{Count: 2})
+	r.finish(r.claim(), 1000, "")
+	r.finish(r.claim(), 1000, "")
+	r.advance()
+	failures, err := r.s.RunFailures(ctx, account, "triage", 7)
+	if err != nil || failures.Finished != 2 || failures.Failed != 1 || len(failures.Groups) != 1 || failures.Groups[0].Runs != 1 {
+		t.Errorf("failures %+v %v", failures, err)
+	}
+	r.exec(`UPDATE agent_runs SET version_fixed = false`)
+	stats, err := sqlc.New().AgentVersionRunStats(ctx, r.pool, sqlc.AgentVersionRunStatsParams{AgentID: won.AgentID, Version: int32(version.Version), MaxRows: 100,
+		JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+	if err != nil || stats.Finished != 2 || stats.Failed != 1 || stats.SpentMillicents != 2650 {
+		t.Errorf("a rollout sees %+v %v", stats, err)
 	}
 }
 

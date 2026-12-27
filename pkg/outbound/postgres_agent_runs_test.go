@@ -52,11 +52,15 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		-- ADR-20261027090013: claiming a run counts the account's live
 		-- sandbox sessions beside its runs.
-		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL);
+		CREATE TABLE sandbox_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, state text NOT NULL, ram_mb integer NOT NULL DEFAULT 1024);
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL);
 		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid NOT NULL, scope text NOT NULL, status text NOT NULL,
 			traffic_percent integer NOT NULL, rollout_state text NOT NULL, created_at timestamptz NOT NULL, deleted_at timestamptz,
 			rootfs_key text NOT NULL DEFAULT '');
+		-- ADR-20261223121730 amendment 2: a lost call's reservation is held until it settles.
+		CREATE TABLE outbound_admission_leases (lease_id uuid PRIMARY KEY, ai_call jsonb);
+		CREATE TABLE outbound_ai_settlements (lease_id uuid PRIMARY KEY);
+		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');`); err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +72,21 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261120021243382_agent_run_approval_deadline_credit.sql",
 		"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql",
 		"20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql", "20261225155208100_agent_conversations.sql", "20261225193535100_agent_run_restarts.sql",
+		"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql",
+		"20261227122333100_agent_run_checkpoints.sql",
 		// ADR-20261223120000: agents released with an app.
+		// §11: gradual rollouts. Not at the end, where every branch adds its own.
+		"20261226012107100_agent_rollouts.sql", "20261226012107300_agent_runs_version_fixed.sql",
 		"20261223202430200_agents_as_code.sql", "20261223202430500_agent_dev_runs.sql",
 		"20261223202430600_agent_release_tests.sql", "20261223202430800_agent_images.sql", "20261224200337200_agent_context_agent_bindings.sql",
 		"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
-		"20261225144905100_agent_run_results.sql", "20261226074438100_agent_run_fanouts.sql"} {
+		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
+		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
+		"20261226074231400_agent_customer_schedules.sql",
+		"20261225144905100_agent_run_results.sql",
+		// ADR-20261223090000: reading a run looks up its issue.
+		"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql",
+		"20261227133315100_agent_run_fanouts.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

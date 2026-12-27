@@ -48,10 +48,30 @@ set a spend limit at Anthropic: the app's own limits only slow a visitor down.
 A site that is not in the list shows an empty frame. `http://localhost` always
 works, so you can try it before you publish. If your site sends a
 Content-Security-Policy, allow the app's URL in `script-src` and `frame-src`.
-`data-color` sets the button's color.
+For WordPress, Shopify, Webflow, React and others, see
+https://gregale.dev/docs/add-agent-to-site. `data-color` sets the button's color; `color` in `agent.json` sets the chat's.
 
 Anywhere else, open the app's URL: it is a full chat page. In Electron, Tauri,
 iOS or Android, load that URL in a webview.
+
+## Let it learn your site
+
+`gregale agent create --site` reads your public pages into `knowledge/site/`,
+and the agent searches them when a visitor asks. After your site changes:
+
+```sh
+gregale agent knowledge import          # reads the same site again
+gregale agent knowledge import https://help.example.com   # adds another one
+gregale deploy --rollout immediate --no-require-authn
+```
+
+- It runs on your machine and uses no model. It reads 100 pages at most, unless
+  you pass `--max-pages`, follows `robots.txt`, and cannot read pages that need
+  a sign-in or JavaScript.
+- Edit or delete any page: a refresh keeps your change. You can add your own
+  files there too, for text that is too long for `knowledge/`.
+- Look the pages over before you deploy. The agent can repeat all of them, and
+  treats what they say as true.
 
 ## Let the agent act
 
@@ -85,7 +105,9 @@ the visitor's own session, so the agent can do only what the visitor can:
   visitor or a text it read may have steered it.
 - A function may open another page. The chat opens again there and goes on.
 - `agent.tool` returns a function that removes the tool, for a React effect.
-  `agent.open()` and `agent.close()` show and hide the chat.
+  In React, `useAgentTool` from `@gregale/sdk-node/agent/react` does this.
+  `agent.open()` and `agent.close()` open and close the chat, and
+  `agent.show(false)` takes the button off the page.
 
 The snippet works before or after the script tag.
 
@@ -126,13 +148,44 @@ per network address. The chat of a signed-in user is theirs alone: it is
 cleared when someone else signs in or they sign out. If your site does that
 without loading a page, call `agent.user(...)` again, with `null` to sign out.
 
+## Use it in other places
+
+The same agent, with the same knowledge, tools and caps:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord
+gregale agent connect mcp
+```
+
+- **Slack.** The command prints a link that creates the Slack app with
+  everything filled in, then asks for two values to copy from it. Mention the
+  agent in a channel, or write to it directly. It reads the thread it is asked
+  in, so a thread is one conversation.
+- **Discord.** The command asks for your Discord app's bot token, adds `/ask` and
+  forgets the token. Each `/ask` stands alone.
+- **MCP.** Claude, ChatGPT, Cursor and other AI apps get an address,
+  `https://<your-app-url>/mcp`, with the tools `search` and `fetch` for what the
+  agent knows. They use their own model, never yours. **Anyone with the address
+  can read all of `knowledge/`.** Give them a tool from `tools.js` with
+  `public: true`. They call it directly, so check its input.
+
+People there are anonymous to your site: tools with `signedIn: true` are not
+offered, and neither are functions of your page. Limits count per person in
+Slack and Discord, and per network address over MCP.
+
+To disconnect, run `gregale env unset --app <slug> SLACK_BOT_TOKEN --restart`, or
+the same with `DISCORD_PUBLIC_KEY`, or set `"mcp": false` in `agent.json` and
+deploy.
+
 ## Make it yours
 
 | File | What it holds |
 |---|---|
 | `agent.md` | The agent's instructions |
-| `knowledge/` | Markdown or text files it answers from, up to 200 KB in all |
-| `agent.json` | Name, greeting, model, limits and the sites that may show the chat |
+| `knowledge/` | Markdown or text files sent with every message, up to 200 KB in all |
+| `knowledge/site/` | Pages it searches when a visitor asks |
+| `agent.json` | Name, greeting, color, model, limits and the sites that may show the chat |
 | `tools.js` | Functions the agent can call on the server |
 | `public/chat.css` | The look of the chat page |
 
@@ -150,6 +203,12 @@ over by hand.
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
 out, and keep the tools in `tools.js` read-only.
+
+**Another model.** `model` in `agent.json` names a Claude model. A model that
+Gregale supplies needs no key: `gregale ai model list` shows them, and
+`gregale agent create <name> --path . --model <model>` switches this agent to
+one. For OpenAI's own models, set `"provider": "openai"` and the model in
+`agent.json`, and run `gregale add ai --app <slug> --provider openai`.
 
 The model must have a price in the AI gateway, or a daily cost cap refuses its
 calls with `outbound_ai_model_unpriced`. `gregale ai prices` shows and sets

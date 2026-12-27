@@ -211,7 +211,7 @@ func (q *Queries) LinkStatementAgentRuns(ctx context.Context, db DBTX, arg LinkS
 
 const listChargeableAgentRuns = `-- name: ListChargeableAgentRuns :many
 SELECT r.id AS run_id, r.account_id, r.tenant_id::uuid AS tenant_id, r.agent_id, r.offer_revision::integer AS offer_revision,
-       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents,
+       o.pricing_model, o.price_millicents, o.ai_markup_basis_points, o.compute_millicents_per_gb_hour, o.charge_failed_runs, q.max_millicents, q.trial,
        COALESCE(r.outcome_code, '')::text AS outcome_code, (r.exit_code IS NOT NULL)::boolean AS reported,
        (CASE WHEN o.model_key = 'customer' THEN 0 ELSE COALESCE(s.spent_millicents, 0) END)::bigint AS ai_cost_millicents,
        COALESCE(u.billable_mb_ms, 0)::bigint AS compute_mb_ms, r.finished_at::timestamptz AS finished_at,
@@ -223,7 +223,8 @@ LEFT JOIN agent_run_ai_spend s ON s.run_id = r.id
 LEFT JOIN agent_run_usage u ON u.run_id = r.id
 WHERE r.finished_at IS NOT NULL AND r.tenant_id IS NOT NULL
   AND (o.pricing_model <> 'usage' OR NOT EXISTS (
-       SELECT 1 FROM agent_run_ai_reservations a WHERE a.run_id = r.id AND a.expires_at > now()))
+       SELECT 1 FROM agent_run_ai_reservations a WHERE a.run_id = r.id AND (a.expires_at > now()
+       OR EXISTS (SELECT 1 FROM outbound_admission_leases l WHERE l.lease_id::text = a.lease_id AND l.ai_call IS NOT NULL))))
 ORDER BY r.finished_at, r.id
 LIMIT $1
 `
@@ -240,6 +241,7 @@ type ListChargeableAgentRunsRow struct {
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
 	MaxMillicents              int64
+	Trial                      bool
 	OutcomeCode                string
 	Reported                   bool
 	AiCostMillicents           int64
@@ -251,7 +253,8 @@ type ListChargeableAgentRunsRow struct {
 // Finished runs admitted under an offer without a charge, oldest finish
 // first. A run whose delivery failed did its work and kept its result, so it
 // is charged like a succeeded one. A usage-priced run waits until none of its
-// model calls can still settle; one on the customer's own model key costs the
+// model calls can still settle, a lost gateway host's from its lease included
+// (ADR-20261223121730 amendment 2); one on the customer's own model key costs the
 // seller nothing.
 func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error) {
 	rows, err := db.Query(ctx, listChargeableAgentRuns, maxRows)
@@ -274,6 +277,7 @@ func (q *Queries) ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows 
 			&i.ComputeMillicentsPerGbHour,
 			&i.ChargeFailedRuns,
 			&i.MaxMillicents,
+			&i.Trial,
 			&i.OutcomeCode,
 			&i.Reported,
 			&i.AiCostMillicents,

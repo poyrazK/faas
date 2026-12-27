@@ -43,6 +43,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	egresspb "github.com/onebox-faas/faas/api/proto/onebox/faas/egress/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -1014,13 +1015,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	applyEnvTick("FAAS_RECONCILE_INTERVAL", &mc.ReconcileInterval, deps.getenv, log)
 	applyEnvTick("FAAS_STORAGE_ROLLUP_INTERVAL", &mc.StorageRollupInterval, deps.getenv, log)
 	applyEnvTick("FAAS_RETENTION_INTERVAL", &mc.RetentionInterval, deps.getenv, log)
-	// ADR-098 PR-C: connection-aware probe + partition cadences.
-	// Defaults live in pkg/meter/{config,upstream_probe,upstream_partitions}.go;
+	// ADR-098: upstream probe and sample retention cadences.
+	// Defaults live in pkg/meter/{config,upstream_probe}.go;
 	// the env override is here so the e2e test can shrink the
 	// 30 s probe cadence to sub-second when the FAAS_UPSTREAM_PROBE
 	// flag is on. A bad parse logs and falls through to mc.Defaults().
 	applyEnvTick("FAAS_UPSTREAM_PROBE_INTERVAL", &mc.UpstreamProbeInterval, deps.getenv, log)
-	applyEnvTick("FAAS_UPSTREAM_PROBE_PARTITION_INTERVAL", &mc.UpstreamPartitionCreateInterval, deps.getenv, log)
+	applyEnvTick("FAAS_UPSTREAM_PROBE_RETENTION_INTERVAL", &mc.UpstreamProbeRetentionInterval, deps.getenv, log)
 	// Production-leveling Stream C: env-scoped stuck-after
 	// threshold (FAAS_SAFEDEPLOY_STUCK_AFTER). The var must be
 	// applied before the safedeploy orchestrator's walkRow
@@ -1243,6 +1244,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 		startSandboxProfileNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 		startMissionBudgetNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
+		startAIModelBalanceNotices(ctx, aimodels.New(pool), store, mailer, ops.Registry(), log)
+		go watchAIModelSuppliers(ctx, aimodels.New(pool), newAIModelGauges(ops.Registry()), log)
+		startAgentRolloutNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log, dashboardURL)
 	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
@@ -1263,21 +1267,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	evaluator.SetLogContext(logSearch.Released)
 	// ADR-747: record customer SLO budget hours from Prometheus.
 	go runSLORollup(ctx, store, promClient, release.SLO, loops, log)
-	// ADR-098 PR-C: connection-aware upstream probe + partition
-	// cron. The FAAS_UPSTREAM_PROBE environment value is the
-	// bootstrap fallback; the durable data-placement flag can
-	// enable or disable both ticks without restarting meterd. The
-	// probe needs the meterd region (declared on the host via
-	// FAAS_REGION, mirrored from schedd) so each data_upstream_probes
-	// row carries the region label.
+	// ADR-098: the upstream probe. FAAS_UPSTREAM_PROBE is the bootstrap
+	// fallback; the durable data-placement flag turns the probe and its
+	// sample retention on or off without restarting meterd. FAAS_REGION
+	// labels the rows.
 	probe := buildUpstreamProbe(deps, store, ops, log)
-	dataPlacementEnabled := runtimeconfig.NewBoolFlag(deps.getenv("FAAS_UPSTREAM_PROBE") != "")
-	partitionCreate := PartitionCreateOnceFn(poolAdapter{pool}, log)
-	gatedPartitionCreate := func(ctx context.Context) {
-		if dataPlacementEnabled.Load() {
-			partitionCreate(ctx)
-		}
-	}
 	// ADR-132: the data-placement flag controls both the scheduler affinity
 	// reader and this probe. Keep the probe goroutine alive while disabled so
 	// a hot enable is picked up on the next interval.
@@ -1290,7 +1284,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				return err
 			}
 			if key == runtimeconfig.KeyDataPlacement {
-				dataPlacementEnabled.Store(enabled)
 				probe.SetEnabled(enabled)
 			}
 			return nil
@@ -1326,7 +1319,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithFinancialBudgets().
 		WithEgress(egress).
 		WithProbe(probe).
-		WithPartitionCreate(gatedPartitionCreate).
 		WithCanaryProgression(canaryProg).
 		WithSafeDeploy(safeDeployOrch).
 		// ADR-20261023171905: quiet_pause_unbilled = "on" subtracts paused
@@ -1909,41 +1901,6 @@ func (a *safedeployStoreAdapter) LatestRolloutHold(ctx context.Context, deployme
 		return nil, nil
 	}
 	return holds.LatestRolloutHold(ctx, deploymentID)
-}
-
-// func(ctx context.Context) signature so Loop.WithPartitionCreate
-// stays thin (it doesn't need the execer / interval / log
-// parameters on its own surface). Called from main only when
-// FAAS_UPSTREAM_PROBE is on; Loop.Health omits "upstream_part"
-// from /healthz when the helper isn't wired.
-//
-// Note: callers that want recordTick("upstream_part", ...) to
-// fire each tick should use PartitionCreateOnceFn instead — the
-// loop variant blocks inside its own ticker, so wrapping it in
-// Loop.runTicks never returns and recordTick is never observed.
-func PartitionCreateLoopFn(db meter.PartitionCreateExecer, interval time.Duration, log *slog.Logger) func(ctx context.Context) {
-	return func(ctx context.Context) {
-		meter.PartitionCreateLoop(ctx, db, interval, log)
-	}
-}
-
-// PartitionCreateOnceFn wraps meter.PartitionCreateOnce (the
-// single-shot sweep) into a func(ctx context.Context) signature.
-// Loop.runTicks then drives the cadence via its own ticker and
-// observes each tick via recordTick("upstream_part", ...), so the
-// /healthz endpoint reports a fresh timestamp instead of "never".
-// This is the wiring TestRun_MetricsAddrServesEndpoints asserts on
-// (cmd/meterd/main_test.go:308-313). The earlier Loop-wrapping
-// pattern blocked inside PartitionCreateLoop's own ticker and
-// starved recordTick — caught by the meterd pg-shard-2 CI gate
-// on R13 fix #2 v1.
-func PartitionCreateOnceFn(db meter.PartitionCreateExecer, log *slog.Logger) func(ctx context.Context) {
-	return func(ctx context.Context) {
-		_, err := meter.PartitionCreateOnce(ctx, db, time.Now())
-		if log != nil && err != nil {
-			log.Error("upstream partition create tick failed", "err", err)
-		}
-	}
 }
 
 // poolAdapter adapts *pgxpool.Pool to the meter.execer contract

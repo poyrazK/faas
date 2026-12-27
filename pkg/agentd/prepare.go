@@ -67,7 +67,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		basePaths = presetModelBasePaths[preset.Name]
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
-	capabilityEnv(env, claim.CapabilityPolicy)
+	capabilityEnv(env, claim.CapabilityPolicy, claim.Memory)
 	if claim.Override.TestCommand != "" {
 		env[testCommandEnv] = claim.Override.TestCommand
 	}
@@ -89,6 +89,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
 	if presetCommand { // a resumed conversation has new limits
 		notes = append(notes, agentharness.LimitsNote(claim.TimeoutSec, budget))
+	}
+	if len(claim.Memories) > 0 && !resumed {
+		notes = append(notes, agentharness.MemoryNote(claim.Memories))
 	}
 	if presetCommand && len(claim.ResultSchema) > 0 {
 		notes = append(notes, agentharness.ResultSchemaNote)
@@ -185,9 +188,10 @@ func modelEnv(env, models, integrations, basePaths map[string]string) {
 
 // capabilityEnv points the harness at the capability gateway's MCP endpoint
 // when the version's policy allows a tool (ADR-20261027090016 amendment 1).
-// The gateway lists only the tools that are allowed and switched on.
-func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy) {
-	if len(policy.ListedTools()) > 0 {
+// The gateway lists only the tools that are allowed and switched on. A
+// version with memory searches it there, whatever its policy.
+func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy, memory bool) {
+	if memory || len(policy.ListedTools()) > 0 {
 		env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
 	}
 }

@@ -67,6 +67,16 @@ type CreateAgentDevRunRequest struct {
 	// Test runs one test case: the run has only the tools a release's test
 	// run has, and makes no deliveries.
 	Test *AgentDevTest `json:"test,omitempty"`
+	// ReplayOf is a past run of the agent whose prompt, inputs, checkout and
+	// context this run starts from. It is a test run, with Test's tools.
+	ReplayOf string `json:"replay_of,omitempty"`
+}
+
+// AgentRunInputs is what a run was started with.
+type AgentRunInputs struct {
+	// Prompt is the run's own prompt, if it had one beside its agent's.
+	Prompt *string         `json:"prompt,omitempty"`
+	Inputs json.RawMessage `json:"inputs"`
 }
 
 // AgentDevTest is the test case a dev run is for.
@@ -78,13 +88,6 @@ type AgentDevTest struct {
 type AgentDevSource struct {
 	SHA256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
-}
-
-// CreateAgentRun starts a run of a deployed agent. A dedupe key that was used
-// before returns the run that holds it.
-func (c *Client) CreateAgentRun(ctx context.Context, agent string, req CreateAgentRunRequest) (AgentRun, error) {
-	var out AgentRun
-	return out, c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(agent)+"/runs", req, &out)
 }
 
 // CreateAgentDevRun starts a dev run. A run whose working files are not
@@ -136,6 +139,23 @@ func (c *Client) ListAgents(ctx context.Context, after string) (AgentList, error
 func (c *Client) GetAgentRun(ctx context.Context, id string) (AgentRun, error) {
 	var out AgentRun
 	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id), nil, &out)
+}
+
+// ListAgentRuns reads a page of an agent's runs, newest first, from before
+// the given run.
+func (c *Client) ListAgentRuns(ctx context.Context, agent, before string) (AgentRunList, error) {
+	q := url.Values{"agent": {agent}}
+	if before != "" {
+		q.Set("before", before)
+	}
+	var out AgentRunList
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs?"+q.Encode(), nil, &out)
+}
+
+// GetAgentRunInputs reads what a run was started with.
+func (c *Client) GetAgentRunInputs(ctx context.Context, id string) (AgentRunInputs, error) {
+	var out AgentRunInputs
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id)+"/inputs", nil, &out)
 }
 
 // GetAgentRunOutputs reads a finished run's result, files and log tail.

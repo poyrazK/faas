@@ -61,6 +61,7 @@ var updateAppRequestCLISurfaces = map[string]updateAppCLISurface{
 	"version_affinity_cookie":              {Path: "gregale app <slug> --version-affinity-cookie", AppFlags: []string{"version-affinity-cookie"}},
 	"version_affinity_managed_cookie":      {Path: "gregale app <slug> --version-affinity-managed-cookie / --no-version-affinity-managed-cookie", AppFlags: []string{"version-affinity-managed-cookie", "no-version-affinity-managed-cookie"}},
 	"revision_pin_ttl_seconds":             {Path: "gregale app <slug> --revision-pin-ttl", AppFlags: []string{"revision-pin-ttl"}},
+	"old_tab_protection":                   {Path: "gregale app <slug> --old-tab-protection", AppFlags: []string{"old-tab-protection"}},
 	"min_instances":                        {Path: "gregale app <slug> --min", AppFlags: []string{"min"}},
 	"egress_allowlist":                     {Path: "gregale app <slug> egress-allowlist {add|remove|clear}"},
 	"egress_ports":                         {Path: "gregale app <slug> egress-ports {add|remove|clear}"},

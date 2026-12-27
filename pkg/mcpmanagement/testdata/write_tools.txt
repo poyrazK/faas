@@ -47,6 +47,7 @@ gregale_checkout_sandbox_repo
 gregale_close_sandbox
 gregale_close_sandbox_port
 gregale_compare_production_replays
+gregale_compare_sandbox_forks
 gregale_context_need
 gregale_continue_first_deploy
 gregale_continue_first_git_preview
@@ -135,6 +136,7 @@ gregale_sandbox_browser_type
 gregale_sandbox_browser_type_secret
 gregale_save_workflow_draft
 gregale_start_job
+gregale_start_sandbox_browser_run
 gregale_start_sandbox_checkpoint
 gregale_start_sandbox_desktop_run
 gregale_start_sandbox_job

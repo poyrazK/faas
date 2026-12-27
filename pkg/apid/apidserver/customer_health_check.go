@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/outreach"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -15,10 +16,14 @@ const customerHealthCapability = "customer-health"
 // upgradeSignalsCapability gates upgrade signals (ADR-20261223121500 §7).
 const upgradeSignalsCapability = "upgrade-signals"
 
+// customerOutreachCapability gates outreach emails (ADR-20261224150000 §8).
+const customerOutreachCapability = "customer-outreach"
+
 // runCustomerHealthCheck scores the platform tenants of every account with
 // the customer-health capability on each CustomerHealthCheckInterval
 // (ADR-20261220191127 §2), and publishes the upgrade signals of every account
-// with upgrade-signals (ADR-20261223121500 §5). One replica runs a pass at a
+// with upgrade-signals (ADR-20261223121500 §5). It then drafts outreach
+// emails from both (ADR-20261224150000 §1). One replica runs a pass at a
 // time, so an event is not published twice.
 func (s *server) runCustomerHealthCheck(ctx context.Context) {
 	t := time.NewTicker(api.CustomerHealthCheckInterval)
@@ -70,6 +75,14 @@ func (s *server) checkCustomerHealth(ctx context.Context, now time.Time) int {
 			s.log.Warn("customer health check: prune refusals", "err", err)
 		}
 	}
+	if messages, ok := s.store.(state.CustomerOutreachStore); ok {
+		if _, err := messages.ExpireCustomerOutreach(ctx, now); err != nil {
+			s.log.Warn("customer health check: expire outreach", "err", err)
+		}
+		if _, err := messages.PruneCustomerOutreach(ctx, now.AddDate(0, 0, -api.CustomerOutreachHistoryDays)); err != nil {
+			s.log.Warn("customer health check: prune outreach", "err", err)
+		}
+	}
 	return scored
 }
 
@@ -87,14 +100,37 @@ func (s *server) checkAccountCustomerHealth(ctx context.Context, accountID strin
 			s.log.Warn("customer health check: upgrade signals", "account_id", acct.ID, "published", sent, "err", err)
 		}
 	}
-	if !s.customerCapabilityOn(customerHealthCapability, acct) {
-		return 0
+	n := 0
+	if s.customerCapabilityOn(customerHealthCapability, acct) {
+		if n, err = s.customers.ScoreAccountHealth(ctx, acct, now); err != nil {
+			s.log.Warn("customer health check: score", "account_id", acct.ID, "scored", n, "err", err)
+		}
 	}
-	n, err := s.customers.ScoreAccountHealth(ctx, acct, now)
-	if err != nil {
-		s.log.Warn("customer health check: score", "account_id", acct.ID, "scored", n, "err", err)
+	if s.customerCapabilityOn(customerOutreachCapability, acct) {
+		if made, err := s.outreach.DraftAccount(ctx, acct, now); err != nil {
+			s.log.Warn("customer health check: outreach", "account_id", acct.ID, "created", made, "err", err)
+		}
 	}
 	return n
+}
+
+// outreachHost adapts *server to outreach.Host.
+type outreachHost struct{ s *server }
+
+var _ outreach.Host = outreachHost{}
+
+func (h outreachHost) Store() state.Store { return h.s.store }
+
+func (h outreachHost) HealthEnabled(acct state.Account) bool {
+	return h.s.customerCapabilityOn(customerHealthCapability, acct)
+}
+
+func (h outreachHost) UpgradeSignalsEnabled(acct state.Account) bool {
+	return h.s.customerCapabilityOn(upgradeSignalsCapability, acct)
+}
+
+func (h outreachHost) SuggestPlan(ctx context.Context, acct state.Account, tenantID string, reasons []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error) {
+	return customersHost(h).SuggestPlan(ctx, acct, tenantID, reasons)
 }
 
 // customerCapabilityOn decides a capability and its parent, Customer 360, for

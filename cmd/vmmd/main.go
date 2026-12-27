@@ -73,6 +73,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 )
@@ -2068,6 +2069,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if identitySigner != nil {
 		mgr.UseSandboxIdentitySigner(identitySigner)
 	}
+	// ADR-20261226130000: the key that signs browser sessions' requests.
+	// Without one, sessions that ask browse unsigned.
+	if requestSigner, err := webbotauth.FromEnv(os.Getenv); err != nil {
+		log.Warn("vmmd: browser request signer unavailable", "err", err)
+	} else if requestSigner != nil {
+		mgr.UseSandboxRequestSigner(requestSigner)
+	}
 	identityRecv, identityRecvErr := StartWorkloadIdentityReceiver(ctx, log, mgr, identitySigner, jailer)
 	if identityRecvErr != nil {
 		log.Warn("vmmd: workload identity receiver unavailable", "err", identityRecvErr, "goos", runtime.GOOS)
@@ -2304,6 +2312,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
 		WithSandboxFreezeDropCaches(cfg.SandboxFreezeDropCaches).
+		WithSandboxDeadGuestKill(cfg.SandboxDeadGuestKill).
 		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.

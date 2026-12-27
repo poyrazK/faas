@@ -21,14 +21,14 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 	}
 	var policy []byte
 	var plan, taint string
-	var recordContent bool
+	var recordContent, memory bool
 	err := a.pool.QueryRow(ctx, `
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND (o.models_only OR o.test_command IS NOT NULL))
 		            THEN NULL ELSE version.capability_policy END, account.plan,
 		       CASE WHEN run.input_untrusted THEN '`+api.AgentRunTaintInput+`'
 		            WHEN run.github_repository IS NOT NULL THEN '`+api.AgentRunTaintGitHub+`'
 		            ELSE coalesce(summary.taint_source, '') END,
-		       version.record_content
+		       version.record_content, version.memory IS NOT NULL
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
@@ -44,14 +44,14 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		   AND run.lease_expires_at > clock_timestamp()
 		   AND run.cancel_requested_at IS NULL`,
 		run.RunID, run.AccountID, run.LeaseToken, run.AgentID, run.AgentVersion, run.TenantID,
-	).Scan(&policy, &plan, &taint, &recordContent)
+	).Scan(&policy, &plan, &taint, &recordContent, &memory)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunCapabilities{}, false, nil
 	}
 	if err != nil {
 		return AgentRunCapabilities{}, false, fmt.Errorf("read agent run capabilities: %w", err)
 	}
-	caps := AgentRunCapabilities{Plan: api.Plan(plan), Taint: taint, RecordContent: recordContent}
+	caps := AgentRunCapabilities{Plan: api.Plan(plan), Taint: taint, RecordContent: recordContent, Memory: memory}
 	if len(policy) > 0 {
 		caps.Policy = &api.AgentCapabilityPolicy{}
 		if err := json.Unmarshal(policy, caps.Policy); err != nil {

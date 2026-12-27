@@ -455,6 +455,9 @@ func (s *Store) Delete(ctx context.Context, accountID, name string) error {
 		if _, err := s.q.DeleteGitSource(ctx, tx, sqlc.DeleteGitSourceParams{AccountID: acct, Name: name}); err != nil {
 			return err
 		}
+		if err := s.cancelChecks(ctx, tx, acct, name, 0, "The package was deleted."); err != nil {
+			return err
+		}
 		if err := s.q.DeleteAgentBindingsForPackage(ctx, tx, sqlc.DeleteAgentBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
 			return err
 		}

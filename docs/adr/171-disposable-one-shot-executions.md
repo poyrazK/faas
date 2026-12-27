@@ -240,6 +240,7 @@ default Run had ever restored from a template, and no test had noticed.
    (`api.ExecutionStartPath`), absent until the Run is running and on Runs
    that never started. It is the same value the histogram's `path` label
    counts: the claim resolver attached a template snapshot, or none.
+   (2026-12-26: a template vmmd did not use counts as `cold_boot`.)
 2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
    in the same compare-and-set that marks the Run running
    (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and
@@ -450,3 +451,31 @@ hash-flooding from untrusted input should not rely on this profile's secret.
 **Unchanged.** The plain runtimes import nothing and are captured as before.
 The profile stays off by default, and ADR-383's gates before production still
 apply.
+
+## Amendment 13 (2026-12-26): a claim reuses a recent template check
+
+schedd hashed the whole template (memory file, machine state and frozen drive)
+before every restored Run. The Run waited for it, and the time showed in no
+metric.
+
+**Decision.**
+
+1. The template loop still reads every template in full each minute. schedd
+   remembers which file versions passed: inode, size and modification time of
+   all four objects, with the catalog digest.
+2. A claim reuses that check for up to five minutes while all four files are
+   still those versions. A changed, replaced or missing file, another digest or
+   an older check is read in full, as before, and a mismatch still cold boots.
+3. A full read that fails forgets the check, so damage the loop finds stops the
+   next claim. Damage that leaves the file's size and time alone, such as a bad
+   disk block, can now reach Runs until the loop's next pass, about a minute.
+   A schedd that captures no templates has no loop; there the limit is the five
+   minutes.
+4. Only objects opened as plain local files are remembered. Any other backend
+   is hashed on every claim.
+5. `schedd_execution_phase_duration_seconds` gains the phase `resolve`: the
+   time from the claim to the restore request.
+
+**Unchanged.** vmmd still checks the kernel and base a template was captured
+with on every restore (ADR-510). A template is written once under its own key,
+in a tree only vmmd writes.

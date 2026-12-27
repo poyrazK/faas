@@ -26,6 +26,7 @@ import type { APISandboxRunReport } from '../models/APISandboxRunReport.js';
 import type { APISandboxRunRequest } from '../models/APISandboxRunRequest.js';
 import type { APISandboxRunShareResponse } from '../models/APISandboxRunShareResponse.js';
 import type { APISandboxRunsResponse } from '../models/APISandboxRunsResponse.js';
+import type { APISandboxScenarioDraft } from '../models/APISandboxScenarioDraft.js';
 import type { APISandboxScenarioLibraryResponse } from '../models/APISandboxScenarioLibraryResponse.js';
 import type { APISandboxScenarioResponse } from '../models/APISandboxScenarioResponse.js';
 import type { APISandboxScenarioSaveRequest } from '../models/APISandboxScenarioSaveRequest.js';
@@ -193,6 +194,50 @@ export class DeploymentsService {
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
         `,
+      },
+    });
+  }
+  /**
+   * Draft an API sandbox scenario from a retained request.
+   * Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.
+   * @returns APISandboxScenarioDraft Starting metadata for a private scenario draft.
+   * @throws ApiError
+   */
+  public static getDebugApiSandboxScenarioDraft({
+    slug,
+    reqId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Public request ID or internal telemetry row UUID.
+     */
+    reqId: string,
+  }): CancelablePromise<APISandboxScenarioDraft> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft',
+      path: {
+        'slug': slug,
+        'req_id': reqId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `The caller may not access the source app.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Request evidence or scenario storage is unavailable.`,
       },
     });
   }

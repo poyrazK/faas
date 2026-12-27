@@ -81,7 +81,7 @@ var adoptionStateInventory = map[string]map[string]string{
 		"provenWorkers":                     "reset",   // costs one full characterization window per deployment
 		"rehearsalRecorders":                "refused", // rehearsal guests are refused (block network.rehearsal_run_id)
 		"httpForwards":                      "reset",   // forwarding bridges die with the predecessor
-		"egressCircuitNetworks":             "refused", // egress-circuit guests are refused (block network.egress_circuits)
+		"egressCircuitNetworks":             "rebuilt", // adoptEgressCircuitNetwork, from block network.egress_circuits
 		"appEgressCircuits":                 "reset",   // reloaded from the durable source by the next registration or update
 		"appEgressCircuitRevisions":         "reset",
 	},
@@ -132,6 +132,8 @@ var adoptionInstanceInventory = map[string]string{
 	"ExecutionOnly":                   "refused", // execution kind
 	"SandboxID":                       "rebuilt", // a marked session's sandbox block (sandbox_adoption.go); any other session is killed
 	"sandboxSession":                  "rebuilt", // the owner's state in the sandbox block
+	"vmEnded":                         "reset",   // the adopting session watches again (SandboxVMEnded)
+	"exited":                          "reset",   // an adopted process runs; its later exit reaches ProcessExited
 	"agentEgressIP":                   "rebuilt", // the sandbox block's agent_egress_ip, registered again before the session is live
 	"agentEgressSecretHeld":           "refused", // a session whose gateway holds a broker is never marked adoptable
 	"ExecutionID":                     "refused",

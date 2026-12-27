@@ -11,6 +11,7 @@ import json
 import math
 import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -38,6 +39,7 @@ from .sync import SyncResult, sync_workspace
 from .syncrun import RunSyncedResult, run_synced
 from .wsync import Selected as SyncSelected
 from .syncwatch import SyncWatch, watch_workspace
+from .transfer import TransferResult, transfer
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -104,6 +106,7 @@ def _info(view: Dict[str, Any]) -> SandboxInfo:
         state=SandboxState.PAUSED if view.get("state") == "frozen" or view.get("state") in PAUSED else SandboxState.RUNNING,
         cpu_count=int(view.get("vcpu") or 0) or max(1, round(ram / 1024)),
         memory_mb=ram,
+        name=view.get("name") or None,
     )
 
 
@@ -245,6 +248,7 @@ class Sandbox:
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
         snapshot_id: Optional[str] = None,
+        folders: Optional[Dict[str, str]] = None,
         kind: Optional[str] = None,
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
@@ -272,10 +276,14 @@ class Sandbox:
         request_rules: Optional[List[Dict[str, Any]]] = None,
         block_resource_types: Optional[List[str]] = None,
         storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
+        name: Optional[str] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
+        _get_or_create: bool = False,
     ) -> None:
+        # True when get_or_create returned a session that was already open.
+        self._reused = False
         self._port_visibility = port_visibility
         self._ports: Dict[int, Dict[str, Any]] = {}
         if _conn is not None:
@@ -353,27 +361,43 @@ class Sandbox:
         # the session sees placeholders, never the stored password.
         body["registry_credentials"] = registry_credentials or None
         body["max_actions"] = max_actions or None
+        # ADR-20261224200000 §1: a name is unique among the open sessions.
+        body["name"] = name or None
+        body["get_or_create"] = True if _get_or_create else None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
         except ApiError as err:
-            raise to_sandbox_error(err, "Sandbox.create") from err
+            raise to_sandbox_error(err, "Sandbox.get_or_create" if _get_or_create else "Sandbox.create") from err
         self._attach(Connection(api, view["id"], None, ready_timeout))
+        if view.get("reused"):
+            # Someone else's work may be in it: a failure never closes it.
+            self._reused = True
+            _resume_if_paused(self._conn)
+            self._conn.wait_ready()
+            self._load_ports()
+            return
         try:
-            self._start(envs, ports, storage_state)
+            self._start(envs, ports, storage_state, folders)
         except BaseException:
             _kill_quietly([self])
             raise
 
     def _start(
-        self, envs: Optional[Dict[str, str]], ports: Optional[List[int]], storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None
+        self,
+        envs: Optional[Dict[str, str]],
+        ports: Optional[List[int]],
+        storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
+        folders: Optional[Dict[str, str]] = None,
     ) -> None:
-        """Waits until a new session runs, then sets its envs and ports and
-        loads its storage state."""
+        """Waits until a new session runs, then sets its envs, folders and
+        ports and loads its storage state."""
         self._conn.wait_ready()
         # The envs are set in the session, so a later connect sees them.
         if envs:
             self.set_envs(envs)
+        for path, saved in (folders or {}).items():
+            self.mount_folder(saved, path)
         for port in ports or []:
             self.expose_port(port)
         if storage_state is not None:
@@ -400,8 +424,23 @@ class Sandbox:
         seconds before the session freezes. kind="persistent" keeps the
         session's memory and /workspace volume (volume_gb) across pauses:
         pause() stops it and connect() resumes it; it has no lifetime.
+        folders (Gregale only) maps directories inside /workspace to ids
+        from snapshot_folder; each is this session's own writable copy.
         """
         return cls(template, **opts)
+
+    @classmethod
+    def get_or_create(cls, name: str, template: Optional[str] = None, **opts: Any) -> "Sandbox":
+        """Gregale only: the account's open session named name, or a new one.
+
+        Two calls at once get the same session. create's options shape only a
+        new session: an open one is returned as it is, resumed first when it
+        is paused. A name is 1-63 lowercase letters, digits and inner
+        hyphens, and is free again once its session is closed.
+        """
+        if not name:
+            raise InvalidArgumentException("get_or_create needs a name")
+        return cls(template, name=name, _get_or_create=True, **opts)
 
     @classmethod
     def create_many(
@@ -412,6 +451,7 @@ class Sandbox:
         envs: Optional[Dict[str, str]] = None,
         ports: Optional[List[int]] = None,
         port_visibility: str = "private",
+        folders: Optional[Dict[str, str]] = None,
         ready_timeout: float = 120.0,
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
@@ -442,9 +482,11 @@ class Sandbox:
             for view in page["sandboxes"]
         ]
         try:
-            # The sessions boot side by side; this waits on each in turn.
-            for sandbox in sandboxes:
-                sandbox._start(envs, ports, storage_state)
+            # Side by side: mounting a folder copies it into each session.
+            with ThreadPoolExecutor(min(len(sandboxes), 16) or 1) as pool:
+                starts = [pool.submit(sandbox._start, envs, ports, storage_state, folders) for sandbox in sandboxes]
+            for start in starts:
+                start.result()
         except BaseException:
             _kill_quietly(sandboxes)
             raise
@@ -478,8 +520,7 @@ class Sandbox:
         _resume_if_paused(conn, accept_older_volume_versions)
         conn.wait_ready()
         sandbox = cls(_conn=conn, port_visibility=port_visibility)
-        for p in sandbox._list_ports():
-            sandbox._ports[int(p["port"])] = p
+        sandbox._load_ports()
         return sandbox
 
     @staticmethod
@@ -540,6 +581,11 @@ class Sandbox:
         cls(_conn=Connection(_ApiOpts(**opts).api(), sandbox_id))._set_timeout(timeout)
 
     set_timeout = _ClassOrInstance(_set_timeout, _set_timeout_by_id)
+
+    def set_lifetime(self, lifetime: float) -> None:
+        """Gregale only: moves the session's end to lifetime seconds after its
+        start, within the plan's longest. A persistent session has none."""
+        self._conn.control("PATCH", "", json_body={"lifetime_s": math.ceil(lifetime)})
 
     def run_code(self, code: str, **opts: Any) -> Execution:
         """Runs code in a code context's Jupyter kernel.
@@ -791,6 +837,37 @@ class Sandbox:
         """
         return sync_workspace(self._conn, local_dir, to=to, direction=direction, on_conflict=on_conflict, dry_run=dry_run, allow_deletes=allow_deletes, merge=merge, state_dir=state_dir, only=only)
 
+    def transfer_to(
+        self,
+        target: "Sandbox",
+        *,
+        dir: Optional[str] = None,
+        to_dir: Optional[str] = None,
+        on_conflict: str = "fail",
+        only: Optional[Sequence[Union[str, SyncSelected]]] = None,
+        allow_deletes: bool = False,
+        merge: bool = True,
+        dry_run: bool = False,
+    ) -> TransferResult:
+        """Gregale only: brings this sandbox's file changes into target, such as
+        a fork's work back into the sandbox it was forked from
+        (ADR-20261218140941).
+
+        Only files of dir (default /workspace) that changed here since the two
+        last had the same files are written or deleted, in to_dir (default
+        dir). A path changed in both is a conflict: on_conflict fail (default)
+        reports it in the result and changes nothing, from takes this
+        sandbox's, to keeps the target's; what merges is merged first unless
+        merge is False. only, allow_deletes, merge and
+        dry_run are as sync has them.
+        """
+        # An AsyncSandbox holds the synchronous one that has the connection.
+        other = getattr(target, "_sync", target)
+        return transfer(
+            self._conn, other._conn, dir=dir, to_dir=to_dir, on_conflict=on_conflict, only=only,
+            allow_deletes=allow_deletes, merge=merge, dry_run=dry_run,
+        )
+
     def run_synced(self, local_dir: str, cmd: Union[str, List[str]], **options: Any) -> RunSyncedResult:
         """Gregale only: syncs local_dir, runs cmd in the synced directory as
         commands.run does, and syncs again to bring back the files it changed.
@@ -872,6 +949,11 @@ class Sandbox:
         # calls do, so a base with a path prefix (a proxy) keeps it.
         url = link["url"]
         return self._conn.api.api_base.rstrip("/") + url if url.startswith("/") else url
+
+    def _load_ports(self) -> None:
+        """Learns the ports an existing session already exposes."""
+        for p in self._list_ports():
+            self._ports[int(p["port"])] = p
 
     def _list_ports(self) -> List[Dict[str, Any]]:
         try:
@@ -1188,6 +1270,26 @@ class Sandbox:
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
 
+    def snapshot_folder(self, path: str) -> "SnapshotInfo":
+        """Gregale only: saves one folder of /workspace, such as
+        node_modules. mount_folder and create(folders=...) take its
+        snapshot_id; it is kept for the plan's snapshot retention."""
+        if not path:
+            raise InvalidArgumentException("path is required")
+        res = self._conn.json("POST", "/workspace:persist", json_body={"path": path})
+        return SnapshotInfo(snapshot_id=res["snapshot_id"])
+
+    def mount_folder(self, snapshot_id: str, path: str) -> str:
+        """Gregale only: unpacks a saved folder at path, a new or empty
+        directory inside /workspace, and returns its absolute path. This
+        session gets its own writable copy: its changes never reach the
+        snapshot or another session."""
+        body = {"snapshot_id": snapshot_id, "path": path}
+        return self._conn.control("POST", "/folders", json_body=body, timeout=FOLDER_MOUNT_TIMEOUT)["path"]
+
+
+# A mount copies the files into the session within 90 s, or fails.
+FOLDER_MOUNT_TIMEOUT = 100.0
 
 # The largest storage state a session imports or exports (pkg/api's
 # SandboxBrowserStorageStateMaxBytes).

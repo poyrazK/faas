@@ -34,6 +34,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `session.browserAction(action)` (Gregale only) | `POST /v1/sandboxes/{id}/actions`, then `GET …/actions/{seq}?wait=` until it ends; answers the page snapshot or why it failed |
 | `session.openLiveView({ control })` (Gregale only) | `POST …/live`: a short-lived link for a person to watch, or take over (agent actions are refused while they hold control) |
 | `session.desktopRuns.run({ goal, integrationId, model, schema? })` (Gregale only) | `POST …/runs`, then `GET …/runs/{run_id}?wait=` until it ends: Gregale runs the computer-use loop on a desktop session through an Anthropic or OpenAI AI gateway integration and answers the run (`answer`, or `data` matching `schema`). `onWaiting` is called when the run asks a person for help; `start`, `get`, `list` and `cancel` are there too (ADR-20261215080439; off until the platform enables runs) |
+| `client.browserRuns.run({ startUrl, goal, integrationId, model, schema? })` (Gregale only) | `POST /v1/browser-runs`, then `GET …/runs/{run_id}?wait=` until it ends: opens a browser session, has a model work the page and closes it. `start` answers at once; `of(run)` reads or cancels it (ADR-20261223230500; off until the platform enables runs) |
 | `session.saveBrowserProfile()` (Gregale only) | `POST …/browser-profile:save` on a session created with `browserProfile` held `read_write` |
 | `session.saveDesktopProfile()` (Gregale only) | `POST …/desktop-profile:save` on a `preset: 'desktop'` session created with `desktopProfile` held `read_write` |
 | `client.listBrowserProfiles()`, `client.deleteBrowserProfile(name)` (Gregale only) | `GET` / `DELETE /v1/browser-profiles` |
@@ -50,7 +51,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 
 ## Options
 
-`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `tenant`, `snapshotId`, `browserProfile` (`{ name, mode? }`: start the browser on a saved profile; `read_write` by default), `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
+`preset` (`codex`, `opencode`, `claude-code`), `browser` (boot with the sandbox browser running; `ramMb` ≥ 1024), `ramMb`, `network` (`none`, `registries`, `web`), `idleTimeoutS`, `lifetimeS`, `labels`, `name` (unique among the account's open sessions), `credentials` (brokered; `allow` limits the requests, `use` is `npm`, `model` or `forward`), `tenant`, `snapshotId`, `browserProfile` (`{ name, mode? }`: start the browser on a saved profile; `read_write` by default), `portVisibility`, `readyTimeoutMs`, plus `apiKey` (default `GREGALE_API_KEY`) and `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
 
 ## Not supported yet
 

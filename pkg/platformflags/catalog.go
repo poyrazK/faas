@@ -64,6 +64,14 @@ const (
 	// (ADR-20261224162000). Off until every agentd and outboundd runs a
 	// release that scores them and holds their shared budget.
 	AgentRunFanout = "agent_run_fanout"
+	// AgentMemory lets agent versions remember facts between runs
+	// (ADR-20261224201500). Off until every agentd and outboundd runs a
+	// release that recalls and extracts them.
+	AgentMemory = "agent_memory"
+	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
+	// model call and runs go back to one (ADR-20261224211500). Off until every
+	// agentd, schedd, vmmd and agent guest runs a release that takes them.
+	AgentRunCheckpoints = "agent_run_checkpoints"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -198,6 +206,10 @@ const (
 	// scheduled digests and threshold alerts (ADR-20261122190000). It
 	// needs ProductAnalytics as well.
 	SavedInsights = "saved_insights"
+
+	// FunnelDeploymentComparison releases before-and-after funnels around an
+	// ordinary deploy (ADR-20261225220000). It needs SavedInsights as well.
+	FunnelDeploymentComparison = "funnel_deployment_comparison"
 
 	// RouteResourcePeaks keeps each app instance's per-minute memory and CPU
 	// and its route activity, and serves which routes the app's peaks come
@@ -364,6 +376,24 @@ var catalog = []Spec{
 		Consumers: []string{"apid", "schedd"},
 		ADR:       "ADR-20261224162000",
 		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentMemory,
+		Label: "Agent memory",
+		Description: "Let agent versions remember facts between runs, and show the owner what they remember. Turn it on only after every agentd " +
+			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224201500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentRunCheckpoints,
+		Label: "Rewind agent runs",
+		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with run checkpoints, and agentd has FAAS_AGENTD_RUN_CHECKPOINTS=1: otherwise no checkpoint is kept.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261224211500",
+		Parent:    AgentRunWorkspaces,
 	},
 	{
 		Key:   AgentConversationTurns,
@@ -932,6 +962,17 @@ var catalog = []Spec{
 		RetireBy:     "2027-06-30",
 		// Beta (ADR-20261210122852): on for every account until an operator writes it.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   FunnelDeploymentComparison,
+		Label: "Funnel comparison around a deploy",
+		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
+			"Off, those routes refuse; comparisons that were already saved stay readable.",
+		ADR:        "ADR-20261225220000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     "saved_insights",
 	},
 	{
 		Key:        SavedInsights,

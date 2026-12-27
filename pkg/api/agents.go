@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,18 @@ const (
 	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
 	// workspaces on this platform yet.
 	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentMemoryUnavailable: agents cannot remember on this platform
+	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
+	// CodeAgentMemoryExists: it already has that fact for the tenant.
+	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
+	CodeAgentMemoryNotFound    = "agent_memory_not_found"
+	CodeAgentMemoryExists      = "agent_memory_exists"
+	// CodeAgentRunCheckpointUnavailable: the run in continue_from has no
+	// checkpoint of from_step, or it expired.
+	CodeAgentRunCheckpointUnavailable = "agent_run_checkpoint_unavailable"
+	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
+	// back to a step on this platform yet.
+	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -99,6 +112,11 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
+	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
+	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
+	// explanation of failed runs.
+	CodeAgentFailureIntegration = "agent_failure_integration_required"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -224,10 +242,76 @@ type AgentVersionSpec struct {
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *AgentFanout `json:"fanout,omitempty"`
+	// Memory has the version's runs remember facts for later runs
+	// (ADR-20261224201500). It needs record_content. Off by default.
+	Memory *AgentMemory `json:"memory,omitempty"`
+	// Checkpoints also keeps the files and the session as they were before
+	// each model call, so a new run can go back to one of them with from_step
+	// (ADR-20261224211500). It needs KeepWorkspace and a preset harness with
+	// its own command. Off by default.
+	Checkpoints bool `json:"checkpoints,omitempty"`
 	// ResultSchema is a JSON Schema (Draft 2020-12) that result.json must
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+}
+
+// AgentCapabilitySearchMemory is the gateway's tool over what an agent
+// remembers. No policy names it: a version with memory has it.
+const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentMemory names the model that reads a succeeded run's recorded content
+// for facts to keep. Provider is a key of the version's integrations and may
+// be left out when there is one; the call runs on, and is billed to, that
+// integration.
+type AgentMemory struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model"`
+}
+
+// The states of a remembered fact. A pending one came from a run that read
+// content an outsider may have written; no run sees it until a person
+// accepts it.
+const (
+	AgentMemoryActive  = "active"
+	AgentMemoryPending = "pending"
+	// AgentMemoryOwnRuns names the account's own runs where a tenant ID is
+	// expected.
+	AgentMemoryOwnRuns = "none"
+)
+
+// AgentRunMemory is one fact an agent remembers between runs.
+type AgentRunMemory struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+	RunID    string `json:"run_id"`
+	// Replaces is the fact this pending one takes the place of when
+	// accepted.
+	Replaces    string    `json:"replaces,omitempty"`
+	DecidedBy   string    `json:"decided_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// AgentRunMemoryList is a page of facts, newest first.
+type AgentRunMemoryList struct {
+	Items     []AgentRunMemory `json:"items"`
+	NextAfter string           `json:"next_after,omitempty"`
+}
+
+// ChangeAgentRunMemoryRequest edits a fact, accepts a pending one with
+// state "active", or both.
+type ChangeAgentRunMemoryRequest struct {
+	Text  string `json:"text,omitempty"`
+	State string `json:"state,omitempty"`
+}
+
+// DeletedAgentRunMemories is how many facts were forgotten.
+type DeletedAgentRunMemories struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -244,6 +328,11 @@ const AgentCapabilityWebFetch = "web_fetch"
 
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
+
+// AgentCapabilityReadResult is the capability gateway's own tool that reads
+// a large result it returned only in part (ADR-20261027090016 amendment 6).
+// No policy names it: a run has it with any tool whose results are kept.
+const AgentCapabilityReadResult = "gregale_read_result"
 
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
@@ -557,6 +646,15 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// FailureExplainerAgentPrefix names those that explain failed agent runs.
+const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
+
+// PlatformAgent reports whether the platform made the agent, not the
+// customer.
+func PlatformAgent(name string) bool {
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+}
+
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {
 	Items     []Agent `json:"items"`
@@ -589,6 +687,10 @@ type CreateAgentRunRequest struct {
 	ContinueFrom string `json:"continue_from,omitempty"`
 	// Fanout replaces the version's fan-out for this run; count 1 runs once.
 	Fanout *AgentFanout `json:"fanout,omitempty"`
+	// FromStep goes back to a step of that run instead of its end: the new
+	// run starts from the files and the conversation as they were just before
+	// that model call was answered (ADR-20261224211500).
+	FromStep *int `json:"from_step,omitempty"`
 	// AIBudgetMillicents caps this run's model spend in place of its
 	// version's cap, for example to continue a run that reached it.
 	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
@@ -603,6 +705,16 @@ type AgentRunWorkspace struct {
 	// Session: the harness's conversation was kept too, so a follow-up run
 	// resumes it. Otherwise a follow-up starts a new one on the same files.
 	Session   bool       `json:"session,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// AgentRunCheckpoints are the steps a run can be taken back to with
+// from_step (ADR-20261224211500). A step is a model call, numbered from 1; 0
+// is the run's start. Stopped says why a run took no more before it ended:
+// max_steps, too_large, timeout or failed.
+type AgentRunCheckpoints struct {
+	Steps     []int      `json:"steps"`
+	Stopped   string     `json:"stopped,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -629,6 +741,7 @@ type AgentRunFinishedWebhookPayload struct {
 	ExitCode      *int               `json:"exit_code,omitempty"`
 	Result        json.RawMessage    `json:"result,omitempty"`
 	ResultOmitted bool               `json:"result_omitted,omitempty"`
+	NoResult      bool               `json:"no_result,omitempty"`
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
@@ -678,14 +791,26 @@ type AgentRun struct {
 	Attempt           int                `json:"attempt"`
 	CancelRequestedAt *time.Time         `json:"cancel_requested_at,omitempty"`
 	Outcome           *AgentRunOutcome   `json:"outcome,omitempty"`
-	QueuedAt          time.Time          `json:"queued_at"`
-	StartedAt         *time.Time         `json:"started_at,omitempty"`
-	RunningAt         *time.Time         `json:"running_at,omitempty"`
-	FinishedAt        *time.Time         `json:"finished_at,omitempty"`
+	// NoResult: the run succeeded but wrote no result.json and no output
+	// file. A conversation turn never sets it: its answer is its reply.
+	NoResult   bool       `json:"no_result,omitempty"`
+	QueuedAt   time.Time  `json:"queued_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	RunningAt  *time.Time `json:"running_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`
 	Workspace     *AgentRunWorkspace `json:"workspace,omitempty"`
+	// ContinuedFromStep is the step of ContinuedFrom this run went back to.
+	// ToolCallsAfterStep counts the tool calls that run finished after the
+	// step, which going back did not undo; it is absent when its timeline
+	// cannot tell.
+	ContinuedFromStep  *int   `json:"continued_from_step,omitempty"`
+	ToolCallsAfterStep *int64 `json:"tool_calls_after_step,omitempty"`
+	// Checkpoints are the steps this run can be taken back to; only reading
+	// one run sets them.
+	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
 	// Fanout is set on a run that fans out, and FanoutMember on the runs it
@@ -736,6 +861,46 @@ type AgentRunEvent struct {
 	HasContent bool `json:"has_content,omitempty"`
 }
 
+// Whether a failure group still happens.
+const (
+	AgentFailureOpen     = "open"
+	AgentFailureResolved = "resolved"
+)
+
+// AgentRunFailures are an agent's failed runs of the last Days, grouped by
+// how they failed (ADR-20261224201600). GroupedRuns is below FailedRuns when
+// there are more failures or groups than one view holds.
+type AgentRunFailures struct {
+	Agent        string                 `json:"agent"`
+	Days         int                    `json:"days"`
+	FinishedRuns int64                  `json:"finished_runs"`
+	FailedRuns   int64                  `json:"failed_runs"`
+	GroupedRuns  int64                  `json:"grouped_runs"`
+	Groups       []AgentRunFailureGroup `json:"groups"`
+}
+
+// AgentRunFailureGroup is runs that ended the same way, after the same tool
+// call went wrong if any did. Message is the newest run's, and RunIDs are
+// the newest runs. Resolved means enough runs of newer versions finished
+// since without this failure.
+type AgentRunFailureGroup struct {
+	ID           string    `json:"id"`
+	Status       string    `json:"status"`
+	State        string    `json:"state"`
+	OutcomeCode  string    `json:"outcome_code,omitempty"`
+	Message      string    `json:"message,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+	Tool         string    `json:"tool,omitempty"`
+	ToolStatus   string    `json:"tool_status,omitempty"`
+	Runs         int64     `json:"runs"`
+	Tenants      int64     `json:"tenants"`
+	FirstSeenAt  time.Time `json:"first_seen_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+	FirstVersion int       `json:"first_version"`
+	LastVersion  int       `json:"last_version"`
+	RunIDs       []string  `json:"run_ids"`
+}
+
 // AgentRunEventContent is what one event of a run read and wrote, redacted:
 // a tool's arguments (Input, on tool_started) or result (Output, on
 // tool_finished), a model call's new messages and answer, or the text the
@@ -782,13 +947,62 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
-	return NewProblem(status, CodeAgentLimit, "Agent limit reached",
-		fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)).
+	title := "Agent limit reached"
+	if strings.HasPrefix(limit, "Sandbox") {
+		title = "Sandbox limit reached"
+	}
+	return NewProblem(status, CodeAgentLimit, title, agentLimitDetail(plan, limit, max, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(docsBase + "/plans")
+}
+
+// agentLimitWords says a limit in a customer's words: what the plan allows
+// (with the limit's value), the feature when the plan has none of it, and,
+// for a limit counted against what the account already holds, what is held
+// now. A limit without an entry is named by its limits.go entry alone.
+var agentLimitWords = map[string]struct{ allows, feature, held string }{
+	"AgentRunQueuedPerAccount":     {allows: "%d sandboxes and agent runs waiting to start", held: "%d are waiting now; try again when one starts"},
+	"AgentRunConcurrentPerAccount": {allows: "%d sandboxes and agent runs at once", feature: "sandboxes or agent runs"},
+	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
+	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
+	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
+	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
+	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
+	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},
+	"SandboxForkMax":               {allows: "%d forks in one request", feature: "forks"},
+	"SandboxBatchCreateMax":        {allows: "%d sandboxes in one request", feature: "batch creates"},
+	"SandboxExposedPortsMax":       {allows: "%d exposed ports on a sandbox", feature: "exposed ports"},
+	"SandboxTCPPublicPortsMax":     {allows: "%d public TCP ports", feature: "public TCP ports"},
+	"SandboxExecTimeoutMaxSec":     {allows: "a command timeout of %d seconds"},
+	"SandboxTemplatesMax":          {allows: "%d sandbox templates", feature: "sandbox templates"},
+	"SandboxCheckpointsMax":        {allows: "%d checkpoints", feature: "checkpoints"},
+	"SandboxToolsMax":              {allows: "%d sandbox tools", feature: "sandbox tools"},
+	"SandboxNamedVolumesMax":       {allows: "%d volumes", feature: "volumes"},
+	"SandboxVolumeMaxGB":           {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxEgressProxiesMax":      {allows: "%d egress proxies", feature: "egress proxies"},
+	"SandboxBrowserProfilesMax":    {allows: "%d browser profiles", feature: "browser profiles"},
+	"SandboxDesktopEnabled":        {feature: "desktop sandboxes"},
+	"SandboxIdentity":              {feature: "sandbox identities"},
+	"SandboxBrokeredCredentials":   {feature: "brokered credentials"},
+	"SandboxStaticEgressShared":    {feature: "a shared static egress address"},
+	"SandboxStaticEgressDedicated": {feature: "a dedicated static egress address"},
+}
+
+func agentLimitDetail(plan Plan, limit string, max, observed int) string {
+	w, known := agentLimitWords[limit]
+	switch {
+	case known && max == 0 && w.feature != "":
+		return fmt.Sprintf("The %s plan does not include %s (limit %s).", plan, w.feature, limit)
+	case known && w.allows != "" && w.held != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+", and "+w.held+" (limit %s).", plan, max, observed, limit)
+	case known && w.allows != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+"; this request needs %d (limit %s).", plan, max, observed, limit)
+	}
+	return fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)
 }
 
 // ErrAgentSandboxCap refuses a session past an agent connection's own cap,

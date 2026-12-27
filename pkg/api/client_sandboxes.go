@@ -98,6 +98,13 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
 }
 
+// ListSandboxesNamed is the account's open session of a name
+// (ADR-20261224200000 §1), or an empty page.
+func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxList, error) {
+	var out SandboxList
+	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
+}
+
 // SandboxPreviewPolicy reads the account's default IP allowlist of sandbox
 // ports (ADR-20261224140700 §2).
 func (c *Client) SandboxPreviewPolicy(ctx context.Context) (SandboxPreviewPolicy, error) {

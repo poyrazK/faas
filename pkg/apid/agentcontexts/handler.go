@@ -53,6 +53,10 @@ type Handler struct {
 	// SuiteAgent checks that name is a hosted agent a suite may run; nil
 	// until suites run hosted agents.
 	SuiteAgent func(r *http.Request, acct state.Account, name string) *api.Problem
+	// Publisher opens pull requests; nil, or a nil result, where githubd
+	// cannot.
+	Publisher func() *GitPublisher
+	pulls     pullSlots
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {
@@ -445,7 +449,11 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	var req api.AgentContextSearchRequest
 	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil {
-		problem(w, http.StatusBadRequest, api.CodeValidation, `The body must be {"query": "...", "limit": N}`)
+		problem(w, http.StatusBadRequest, api.CodeValidation, `The body must be {"query": "...", "limit"?: N, "mode"?: "keyword"}`)
+		return
+	}
+	if req.Mode != "" && req.Mode != api.AgentContextSearchKeyword && req.Mode != api.AgentContextSearchHybrid {
+		problem(w, http.StatusBadRequest, api.CodeValidation, "mode must be keyword or hybrid")
 		return
 	}
 	s, res, ok := h.resolution(w, r, acct)
@@ -462,9 +470,12 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if h.fail(w, r, "search agent context", err) {
 		return
 	}
-	out := api.AgentContextSearchResult{ResolutionID: res.ID, Hits: make([]api.AgentContextSearchHit, len(hits)), Truncated: truncated}
+	out := api.AgentContextSearchResult{ResolutionID: res.ID, Truncated: truncated}
+	hits = h.addSemantic(r, acct, s, res, req, docs, &out, hits)
+	out.Hits = make([]api.AgentContextSearchHit, len(hits))
 	for i, hit := range hits {
-		out.Hits[i] = api.AgentContextSearchHit{Path: hit.Path, Line: hit.Line, Text: hit.Text, MatchedTerms: hit.Matched}
+		out.Hits[i] = api.AgentContextSearchHit{Path: hit.Path, Line: hit.Line, Text: hit.Text, MatchedTerms: hit.Matched,
+			EndLine: hit.EndLine, Similarity: hit.Similarity}
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

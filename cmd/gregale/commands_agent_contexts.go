@@ -25,7 +25,7 @@ import (
 
 const (
 	agentContextsUsage       = "usage: gregale agent context <create|list|get|build|builds|versions|rm|package|runs|bind|unbind|bindings|needs> [args]"
-	agentContextPackageUsage = "usage: gregale agent package <init|push|git|list|get|diff|resolve|render|read|search|promote|rollback|rm|propose|proposals|evaluate|evaluations|suite|canary> [args]"
+	agentContextPackageUsage = "usage: gregale agent package <init|push|git|list|get|diff|resolve|render|read|search|semantic|promote|rollback|rm|propose|proposals|evaluate|evaluations|suite|canary> [args]"
 	agentContextPushUsage    = "usage: gregale agent package push <dir> [--name NAME] [--note TEXT] [--live]"
 	agentContextVersionHelp  = "version number, or live (default)"
 )
@@ -96,6 +96,8 @@ func cmdAgentContextPackage(args []string) int {
 		return cmdAgentContextRead(args[1:])
 	case "search":
 		return cmdAgentContextSearch(args[1:])
+	case "semantic":
+		return cmdAgentContextSemantic(args[1:])
 	case "promote":
 		return cmdAgentContextPromote(args[1:])
 	case "rollback":
@@ -474,15 +476,16 @@ func cmdAgentContextRead(args []string) int {
 }
 
 func cmdAgentContextSearch(args []string) int {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "keyword")
 	fs := newFlagSet("agent context search", flag.ContinueOnError)
 	version := fs.String("version", "live", agentContextVersionHelp)
 	limit := fs.Int("limit", 20, "most hits to show")
+	keyword := fs.Bool("keyword", false, "use keywords only, for a package that is also searched by meaning")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || len(positional) < 2 {
-		PrintUsage(os.Stderr, "usage: gregale agent package search <name> <words...> [--version N|live] [--limit N]", "agent-contexts")
+		PrintUsage(os.Stderr, "usage: gregale agent package search <name> <words...> [--version N|live] [--limit N] [--keyword]", "agent-contexts")
 		return 1
 	}
 	v, err := parseAgentContextVersion(*version)
@@ -494,13 +497,20 @@ func cmdAgentContextSearch(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	mode := ""
+	if *keyword {
+		mode = api.AgentContextSearchKeyword
+	}
 	out, err := client.SearchAgentContext(context.Background(), positional[0], v, api.AgentContextSearchRequest{
-		Query: strings.Join(positional[1:], " "), Limit: *limit})
+		Query: strings.Join(positional[1:], " "), Limit: *limit, Mode: mode})
 	if err != nil {
 		return printErr("Could not search the agent context", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
+	}
+	if out.Indexing {
+		_, _ = fmt.Fprintln(os.Stderr, "note: some files are still being indexed; only keywords find them")
 	}
 	if len(out.Hits) == 0 {
 		printEmptyResult("matches", "", "")

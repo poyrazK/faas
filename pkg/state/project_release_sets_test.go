@@ -509,6 +509,19 @@ func TestPg_ProjectReleaseEventPolicyAdmission(t *testing.T) {
 	if err != nil || recovery.RestoredDeploymentID != baseline {
 		t.Fatalf("recovery after checked graph rollback = %+v, %v", recovery, err)
 	}
+	// The report counts releases that only a project release served.
+	outcomes, err := any(store).(state.ReleaseReportStore).ReleaseOutcomes(ctx, state.ReleaseOutcomeQuery{AppIDs: []string{app.ID},
+		From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := map[string]bool{}
+	for _, o := range outcomes {
+		failed[o.DeploymentID] = o.FailedAt != nil
+	}
+	if got, listed := failed[candidate]; !listed || !got || failed[baseline] {
+		t.Fatalf("release outcomes after a graph rollback = %+v", outcomes)
+	}
 }
 
 func TestProjectReleaseSetPromotionCASAndRollback(t *testing.T) {

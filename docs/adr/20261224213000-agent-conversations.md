@@ -51,7 +51,9 @@ for **30 days** after the last message; callers are backends **and browsers**.
 9. **Deleting removes the content.** A deleted conversation is gone from the API at
    once. agentd then removes its messages and, from its runs, the prompts, inputs,
    outputs, output files, logs and timelines. The runs stay as rows with their usage,
-   because bills refer to them. Expiry does the same.
+   because bills refer to them. Expiry does the same. What an agent with memory
+   learned in it goes with a deleted conversation, not with an expired one
+   (ADR-20261224201500 §8).
 10. **Browsers get a token for one conversation**: random, stored as a hash, limited in
     time, in messages and to named web origins. It reads, sends, streams and stops under
     `/v1/agent-chat`, and does nothing else. A backend creates the conversation and the
@@ -92,8 +94,9 @@ it on only once every agentd runs a release that saves replies: an older one end
 turn with an empty reply and keeps no workspace. Reading, stopping and deleting work
 whatever the flag says. The routes stay out of the OpenAPI spec and the SDKs, as the
 rest of `/v1/agents` does. Workspaces also need `FAAS_AGENTD_RUN_WORKSPACES=1`; without
-it conversations work from the transcript alone. Do not turn it off while conversations
-hold kept workspaces: their next turn would fail with `workspace_unavailable`.
+it conversations work from the transcript alone. Turning it off again costs every
+conversation with a kept workspace one turn, which fails with `workspace_unavailable`
+(amendment 3).
 
 ## Not decided here
 
@@ -137,3 +140,32 @@ saving took 0.7–0.8 s together. So the VM per turn stays, and the waits around
 
 With both, the same test took 1.5–1.7 s for a Claude Code turn and 0.6–0.7 s for the script
 (medians of three runs), about 20 ms of either outside the VM.
+
+## Amendment 2 (2026-12-26): a stop takes effect at once
+
+On production (rc.423) a stopped turn's VM ran for another 10 s: agentd read a requested
+cancel only when it renewed the run's lease, every third of its 30 s. The user waited, and
+the harness could go on calling its model.
+
+Asking a started run to cancel now sends `agent_run_cancel_requested` with the run's id, in
+the transaction that records the request. The agentd that drives the run renews its lease
+at once, sees the request and stops the run, also while it still prepares the run's
+checkout. The renewal stays the fallback, for a lost notification and for an apid that does
+not send it yet. It applies to every agent run, not only to turns.
+
+## Amendment 3 (2026-12-26): files kept in production
+
+`faas_agentd_run_workspaces` is on, so a conversation's files carry over between turns.
+Two rules keep a kept workspace from ending a conversation:
+
+- **A workspace that a turn could not start from is not used again.** The transcript is
+  the truth and the workspace a cache, but the next turn continued the same workspace, so
+  one that cannot be restored failed every later turn. Now that turn fails, with
+  `workspace` or `workspace_unavailable`, and the next one starts from the transcript
+  without the files. A missing object cannot be told from a lost machine, so there it
+  takes two turns lost before their VMs booted.
+- **A run returns only the output files it wrote or changed.** A restored workspace holds
+  the earlier turns' `output/`, which counted against each turn's file and byte limits: a
+  conversation that wrote files ended up failing every turn with `output_limit`. Files the
+  run left as they were stay in the workspace, and are neither returned nor counted. This
+  holds for every run that continues another (ADR-20261223080000).

@@ -340,6 +340,7 @@ type agentRunEventData struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	Step           int    `json:"step"`
 }
 
 func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
@@ -424,6 +425,9 @@ func printAgentDevResult(client *Client, id string) int {
 		_, _ = fmt.Fprintf(osStdout, "file %s (%d bytes)\n", terminalSafe(f.Name), f.Size)
 	}
 	printAgentRunFanout(osStdout, run.Fanout)
+	if run.NoResult {
+		PrintWarn(osStdout, "The run succeeded but wrote no result.json and no files")
+	}
 	if run.Usage != nil {
 		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n",
 			financialMoney(run.Usage.ModelSpendMillicents), run.Usage.ModelCalls, run.Usage.ToolCalls)
@@ -442,4 +446,8 @@ func printAgentDevResult(client *Client, id string) int {
 	return printErr("Run did not succeed", errors.New(message))
 }
 
-const agentRunSucceeded = "succeeded"
+const (
+	agentRunSucceeded = "succeeded"
+	agentRunFailed    = "failed"
+	agentRunCancelled = "cancelled"
+)

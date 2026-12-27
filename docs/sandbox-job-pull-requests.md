@@ -82,6 +82,52 @@ one did not start:
 | `missed` | The run was more than an hour late. |
 | `SandboxJobPullRequestRunsWaitingMax` | 100 runs were already waiting. |
 
+## Test the merge result
+
+A pull request can pass on its own and still break the base branch, for example when
+the branch renamed something the pull request uses. To test the pull request as merged
+into its base branch, add `--merge-result`:
+
+```sh
+gregale sandbox job trigger set ci --repo acme/api --base main --merge-result
+```
+
+- The job checks out the merge that GitHub prepares for each open pull request. The Check
+  stays on the pull request's latest commit and names the merged commit it tested.
+- A pull request that conflicts with its base branch fails with "Merge conflict".
+- A later push to the base branch does not run the job again. To always test the latest
+  one, turn on **Require branches to be up to date before merging** in GitHub, or choose
+  **Re-run** on the Check.
+- Pushes and schedules have nothing to merge, and a trigger with a workflow does not take
+  this option.
+
+## Run only when certain files change
+
+In a repository with several projects, run each job only for its own files:
+
+```sh
+gregale sandbox job trigger set web --repo acme/api --base main \
+  --paths 'web/**' --paths package.json --paths-ignore '**/*.md'
+```
+
+A commit that changes none of these files starts no job, and its Check passes with
+"Nothing to test". You can therefore keep the Check required.
+
+- `--paths` names the files that matter. Without it, every file does.
+  `--paths-ignore` takes files out again, and wins over `--paths`. Repeat both for up
+  to 16 patterns each.
+- A pattern matches a whole path from the root of the repository. `*` stands for part
+  of one name and `**` for any number of directories: `*.md` matches only files in the
+  root, and `**/*.md` matches them everywhere. Quote patterns in the shell.
+- For a pull request, all its changes count, not only those of the last commit.
+- For a push, the changes since the branch's last commit that passed the job count. A
+  failed job therefore runs again on the next push, whatever that changed. The job also
+  runs when no commit has passed yet, or when you saved a new revision of the job.
+- The job runs when GitHub can't say what changed, for example after a force-push.
+- **Re-run** on GitHub always runs the job. A schedule does too.
+- The stages of a [pipeline](#run-a-pipeline) have their own `changes`, so a trigger
+  with a workflow takes no paths.
+
 ## Split tests, or test several versions
 
 `--matrix` runs the job once per value of an environment variable, each in its own
@@ -115,11 +161,12 @@ run every combination.
 
 ## Run a pipeline
 
-A trigger can run a [pipeline of saved definitions](sandbox-jobs.md) instead of
-one job: for example unit tests, then a build, then tests of the built files.
-The pipeline is a stored workflow whose steps are all `sandbox` stages. Give the
-definition a `workflow` binding with the workflow's app and this repository, then
-name the workflow:
+A trigger can run a pipeline of saved definitions instead of one job: for example
+unit tests, then a build, then tests of the built files. The pipeline is a stored
+workflow whose steps are all `sandbox` stages. Deploy the workflow's app first: a
+workflow can be published only when its app has a live deployment. Give the
+definition a `workflow` binding with that app and this repository, then name the
+workflow:
 
 ```sh
 gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflow ci
@@ -153,8 +200,9 @@ gregale sandbox job trigger set unit-tests --repo acme/api --base main --workflo
 
 The Check lists each step with its result, exit code and duration, and the
 test totals when the job has a JUnit report. It never holds logs or output
-values, because anyone can read the Checks of a public repository. The Check
-shows the command that reads the logs:
+values, because anyone can read the Checks of a public repository. Choose
+**Details** on the Check to read the logs on Gregale, signed in to the account
+that owns the job. Or use the command the Check shows:
 
 ```sh
 gregale sandbox job logs <job-id>

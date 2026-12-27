@@ -17,6 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -95,6 +98,8 @@ type SandboxAdmission struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -501,6 +506,8 @@ type SandboxSpec struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4).
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000).
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
@@ -904,7 +911,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
+		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
 		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -1116,17 +1123,18 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
-		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
-		Locale:               sandboxLocaleToVMMProto(spec.Locale),
-		Device:               sandboxDeviceToVMMProto(spec.Device),
-		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
-		BrowserPaymentFrames: spec.Browser && spec.PaymentFrames,
-		BrowserDialogs:       sandboxDialogsForVMM(spec),
-		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
-		Docker:               spec.Docker,
-		PrivateDomains:       spec.PrivateDomains,
-		Task:                 sandboxTaskToProto(spec.Task),
-		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		DedicatedEgressIp:     addrString(spec.DedicatedEgressIP),
+		Locale:                sandboxLocaleToVMMProto(spec.Locale),
+		Device:                sandboxDeviceToVMMProto(spec.Device),
+		BrowserCaptureBodies:  spec.Browser && spec.CaptureBodies,
+		BrowserPaymentFrames:  spec.Browser && spec.PaymentFrames,
+		BrowserSignedRequests: spec.Browser && spec.SignedRequests,
+		BrowserDialogs:        sandboxDialogsForVMM(spec),
+		BrowserRequestRules:   sandboxRequestRulesForVMM(spec),
+		Docker:                spec.Docker,
+		PrivateDomains:        spec.PrivateDomains,
+		Task:                  sandboxTaskToProto(spec.Task),
+		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -1169,7 +1177,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}()
 	var paused bool
 	hooks = withPausedMark(hooks, &paused)
+	var booted bool
+	hooks = withBootedMark(hooks, &booted)
 	err = receiveSandbox(streamCtx, stream, hooks)
+	if booted && status.Code(err) == codes.NotFound {
+		return ErrSandboxVMEnded
+	}
 	select {
 	case <-closed:
 		if errors.Is(err, io.EOF) {
@@ -1372,6 +1385,21 @@ func withPausedMark(hooks SandboxHooks, paused *bool) SandboxHooks {
 		*paused = true
 		if inner != nil {
 			return inner(ctx, p)
+		}
+		return nil
+	}
+	return hooks
+}
+
+// withBootedMark notes that vmmd reported the session's VM booted: a
+// NotFound after it means the VM is gone, not that the start named something
+// the node does not have.
+func withBootedMark(hooks SandboxHooks, booted *bool) SandboxHooks {
+	inner := hooks.Booted
+	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
+		*booted = true
+		if inner != nil {
+			return inner(ctx, b)
 		}
 		return nil
 	}

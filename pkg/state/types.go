@@ -2399,6 +2399,9 @@ type AppManifest struct {
 	VersionAffinityCookie        string `json:"version_affinity_cookie,omitempty"`
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie,omitempty"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2459,7 +2462,7 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
@@ -2606,6 +2609,10 @@ type ScalingPolicy struct {
 	// readers resolve it through api.Limits.PerInstanceConcurrency, which
 	// also clamps a value a plan downgrade left above the bound.
 	PerInstanceConcurrency int
+	// SpareInstances is how many ready instances the app keeps above current
+	// demand while it is serving (ADR-20261225153000). Readers cap it at the
+	// plan's SpareInstancesMax, so a downgrade does not leave it running.
+	SpareInstances int
 	// Timezone is the IANA zone every schedule's cron is evaluated in
 	// (ADR-198). Empty means UTC. One zone per app rather than one per
 	// schedule: a business has a working day, not a working day per rule.
@@ -2743,6 +2750,7 @@ func (p ScalingPolicy) MarshalJSON() ([]byte, error) {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}
@@ -2771,6 +2779,7 @@ func (p *ScalingPolicy) UnmarshalJSON(data []byte) error {
 		WakeMaxQueueDepth       int               `json:"wake_max_queue_depth,omitempty"`
 		WakeMaxQueueWaitSeconds int               `json:"wake_max_queue_wait_seconds,omitempty"`
 		PerInstanceConcurrency  int               `json:"per_instance_concurrency,omitempty"`
+		SpareInstances          int               `json:"spare_instances,omitempty"`
 		Timezone                string            `json:"timezone,omitempty"`
 		Schedules               []ScalingSchedule `json:"schedules,omitempty"`
 	}

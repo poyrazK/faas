@@ -174,7 +174,7 @@ func (s *Store) fanOut(ctx context.Context, tx pgx.Tx, a Admission, agentID stri
 	for i := range f.Count {
 		// What the caller waits for stays with the run that fans out.
 		c := a
-		c.DedupeKey, c.Workflow, c.Callback, c.Issue, c.Fanout = "", nil, nil, nil, nil
+		c.DedupeKey, c.Workflow, c.Callback, c.Issue, c.Failure, c.Fanout = "", nil, nil, nil, nil, nil
 		c.member = &fanoutMember{fanoutRunID: id, role: api.AgentFanoutCandidate, ordinal: i + 1,
 			override: RunOverride{Preset: variantOverride(f, i, version), KeepWorkspace: f.Test != "" && !version.KeepWorkspace}}
 		if _, err := s.insertLinkedRun(ctx, tx, c, agentID, version, Offer{}); err != nil {
@@ -486,6 +486,14 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	}
 	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, runID); err != nil {
 		return nil, fmt.Errorf("expire the workspaces of the losers: %w", err)
+	}
+	if err := s.q.ExpireFanoutCheckpoints(ctx, tx, runID); err != nil {
+		return nil, fmt.Errorf("expire the checkpoints of the losers: %w", err)
+	}
+	if w != nil {
+		if err := s.q.InsertAgentRunMemoryJob(ctx, tx, w.RunID); err != nil {
+			return nil, fmt.Errorf("queue the winner's memory: %w", err)
+		}
 	}
 	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {

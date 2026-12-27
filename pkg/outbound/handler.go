@@ -692,6 +692,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if integration.Supplied != nil {
 		spec.SupplierID = integration.Supplied.SupplierID
 	}
+	if aiPlan != nil && aiPlan.endpoint.billable() && batch == nil && realtime == realtimeNone {
+		spec.lost = newAILostCall(r.Context(), integration, appID, callerInstance, taskTrace).reserving(reserve, aiPlan.facts.model)
+	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
 		decision, err = h.admitWithOutputCap(w, r, spec, decision, integration, aiPlan, aiReq)
@@ -776,13 +779,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
+	var unsettled atomic.Bool
 	defer func() {
 		h.Metrics.DecInFlight(metricIntegrationID)
-		_ = h.Backend.Release(context.WithoutCancel(ctx), integration.ID, decision.LeaseID)
+		if unsettled.Load() && spec.lost != nil {
+			// Its settlement failed; the lost call sweep settles it.
+			return
+		}
+		h.releaseLease(ctx, integration.ID, decision.LeaseID)
 	}()
 	if isAgentRun {
 		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
-			ai: aiReq, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
+			ai: aiReq, lost: spec.lost, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
 		}
 		// Settlement, deferred later, runs first and turns the reservation
@@ -935,6 +943,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session holds its in-flight slot until it ends, so its lease is
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
+		spec.lost = newAILostCall(ctx, integration, appID, callerInstance, "")
+		spec.lost.Session = decision.LeaseID
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
 			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
@@ -1100,6 +1110,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 		cacheTTL := integration.ResponseCacheTTLSeconds
+		if integration.Supplied != nil {
+			h.observeSupplierCall(r.Context(), integration.Supplied.Supplier, resp, err)
+		}
 		if err == nil && integration.Supplied != nil {
 			// Before the cache stores it, so a cached answer is clean too.
 			cacheTTL = suppliedCacheTTL(resp, cacheTTL, time.Now())
@@ -1122,7 +1135,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		settlement := aiSettlement{
 			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()), taskTrace: taskTrace,
 			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
-			instanceID: callerInstance,
+			instanceID: callerInstance, unsettled: &unsettled,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),
 			moderation: moderation,
@@ -1539,6 +1552,7 @@ func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spe
 		return refused, nil
 	}
 	spec.AIReservedTokens, spec.AIReservedCostMillicents = plan.reserve.tokens, plan.reserve.cost
+	spec.lost = spec.lost.reserving(plan.reserve, plan.facts.model)
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && decision.Granted {
 		// writeProblem drops it again if the call ends before the provider

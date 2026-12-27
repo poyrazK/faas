@@ -43,6 +43,9 @@ func agentRunExchangeTimeout(req agentrunproto.Request) time.Duration {
 	if req.KeepWorkspace != nil {
 		d += api.AgentRunWorkspaceSaveSec * time.Second
 	}
+	if req.Checkpoints != nil { // the first one, and sending the last ones
+		d += 2 * api.AgentRunWorkspaceSaveSec * time.Second
+	}
 	return d
 }
 
@@ -173,6 +176,7 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 		AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, Snapshot: req.Snapshot,
+		sandboxLayerBytes: agentRunDiskBytes(req.Plan, req.ImageKey != ""),
 	})
 	if err != nil {
 		return nil, err
@@ -186,6 +190,18 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	inst.AgentRunDeadline = req.Deadline
 	m.mu.Unlock()
 	return inst, nil
+}
+
+// agentRunDiskBytes is a run's drive1 size (ADR-20261027090010 amendment 3).
+// guest-init grows the filesystem to it before it reports ready, so a preset
+// snapshot holds the grown disk and its restores need no rescan. An image of
+// the agent's own fills part of drive1, so its cap comes on top.
+func agentRunDiskBytes(plan api.Plan, ownImage bool) int64 {
+	mb := int64(api.AgentRunDiskMB)
+	if ownImage {
+		mb += int64(api.AgentImageLayerMaxMB[plan.PlanIndex()])
+	}
+	return mb << 20
 }
 
 // AgentRunDialer is implemented by JailerVMM.

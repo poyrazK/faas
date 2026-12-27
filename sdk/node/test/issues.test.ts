@@ -123,6 +123,26 @@ test('failure-site reporting preserves bounded grouping controls across retries'
   await reporter.close();
 });
 
+test('anonymous async frames keep a clean file name and Node internals stay out of the app', async () => {
+  let frames: unknown;
+  const reporter = createIssueReporter({
+    baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test',
+    fetch: (async (_url, options) => {
+      frames = JSON.parse(String(options?.body)).frames;
+      return new Response('{}', { status: 202 });
+    }) as typeof fetch,
+  });
+  const error = new Error('boom');
+  error.stack = 'Error: boom\n    at async file:///app/report.mjs:9:3\n    at async run (file:///app/run.mjs:4:1)\n    at async node:internal/modules/esm/loader:650:26';
+  reporter.captureException(error);
+  assert.equal(await reporter.close(3000), true);
+  assert.deepEqual(frames, [
+    { file: 'file:///app/report.mjs', function: '<anonymous>', line: 9, in_app: true },
+    { file: 'file:///app/run.mjs', function: 'async run', line: 4, in_app: true },
+    { file: 'node:internal/modules/esm/loader', function: '<anonymous>', line: 650, in_app: false },
+  ]);
+});
+
 test('invalid grouping strategy fails before starting a reporter', () => {
   assert.throws(() => createIssueReporter({
     baseURL: 'https://api.gregale.dev', app: 'exports', token: 'g_issue_test',

@@ -1998,7 +1998,7 @@ func (v *JailerVMM) applyPreBootCgroupFence(l Lease, workloads []WorkloadSpec) e
 		return err
 	}
 	// Disk writes through the host page cache must throttle, not OOM-kill
-	// the VM (vmMemoryHighGapMB). A native producer's capture allowance
+	// the VM (setVMMemoryHigh). A native producer's capture allowance
 	// widens only memory.max, so native nodes keep memory.high unset.
 	if v.nativeRecovery == nil {
 		if err := setVMMemoryHigh(l); err != nil {
@@ -2400,8 +2400,14 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		}
 		// An ephemeral sandbox session's drive1 is its workspace: the restored
 		// guest grows its filesystem once WakeSandbox has it rescan the drive.
-		if _, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+		grown, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes())
+		if err != nil {
 			return fmt.Errorf("vmm: grow layer for %s: %w", l.Instance, err)
+		}
+		if spec.AgentInput {
+			if err := checkRestoredAgentDisk(root, grown, v.sandboxMinFreeDisk.bytes()); err != nil {
+				return fmt.Errorf("vmm: agent run disk for %s: %w", l.Instance, err)
+			}
 		}
 	}
 	tStageWritable := time.Now()

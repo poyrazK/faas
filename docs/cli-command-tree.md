@@ -193,7 +193,10 @@ touch them. The tables below map each earlier name.
 | `gregale agent-contexts build` | `gregale agent context refresh` |
 | `gregale agent-contexts builds` | `gregale agent context build list` |
 | `gregale agent-contexts needs answer` | `gregale agent context needs respond` |
+| `gregale agent-contexts package git checks off` | `gregale agent package checks disable` |
+| `gregale agent-contexts package git checks` | `gregale agent package checks` |
 | `gregale agent-contexts package proposals discard` | `gregale agent package proposals reject` |
+| `gregale agent-contexts package proposals open-pr` | `gregale agent package proposals submit` |
 | `gregale agent-contexts package propose` | `gregale agent package proposals create` |
 | `gregale agent-contexts package` | `gregale agent package` |
 | `gregale agent-contexts runs outcome` | `gregale agent context outcome set` |
@@ -206,6 +209,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents approvals approve` | `gregale agent approval approve` |
 | `gregale agents approvals deny` | `gregale agent approval deny` |
 | `gregale agents approvals list` | `gregale agent approval list` |
+| `gregale agents capture` | `gregale agent capture` |
 | `gregale agents connections get` | `gregale agent connection get` |
 | `gregale agents connections list` | `gregale agent connection list` |
 | `gregale agents connections revoke` | `gregale agent connection revoke` |
@@ -213,6 +217,10 @@ touch them. The tables below map each earlier name.
 | `gregale agents dev` | `gregale agent dev` |
 | `gregale agents directory get` | `gregale agent directory get` |
 | `gregale agents directory list` | `gregale agent directory list` |
+| `gregale agents export` | `gregale agent export` |
+| `gregale agents failures-explain` | `gregale agent failure explain` |
+| `gregale agents failures-explanations` | `gregale agent failure explanation list` |
+| `gregale agents failures` | `gregale agent failure list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents listings accept` | `gregale agent listing accept` |
@@ -242,20 +250,28 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers link-create` | `gregale agent offer link create` |
 | `gregale agents offers link-revoke` | `gregale agent offer link revoke` |
 | `gregale agents offers list` | `gregale agent offer list` |
+| `gregale agents offers page-set` | `gregale agent offer page set` |
+| `gregale agents offers page` | `gregale agent offer page get` |
 | `gregale agents offers plan-delete` | `gregale agent offer plan delete` |
 | `gregale agents offers plan-set` | `gregale agent offer plan set` |
 | `gregale agents offers plans` | `gregale agent offer plan list` |
+| `gregale agents offers schedule-delete` | `gregale agent offer schedule delete` |
+| `gregale agents offers schedules` | `gregale agent offer schedule list` |
 | `gregale agents offers set` | `gregale agent offer set` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
 | `gregale agents remotes revoke` | `gregale agent remote revoke` |
 | `gregale agents remotes update` | `gregale agent remote update` |
+| `gregale agents replay` | `gregale agent replay` |
+| `gregale agents rollout get` | `gregale agent rollout get` |
+| `gregale agents rollout promote` | `gregale agent rollout promote` |
+| `gregale agents rollout rollback` | `gregale agent rollout rollback` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
-| `gregale agents runs get` | `gregale agent run get` |
-| `gregale agents runs start` | `gregale agent run start` |
+| `gregale agents runs rewind` | `gregale agent run rewind` |
+| `gregale agents runs steps` | `gregale agent run steps` |
 | `gregale agents test` | `gregale agent test` |
 | `gregale agents tests` | `gregale agent tests` |
 | `gregale agents validate` | `gregale agent validate` |
@@ -569,6 +585,7 @@ touch them. The tables below map each earlier name.
 | `gregale insights keys list` | `gregale insight key list` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
+| `gregale insights saved compare` | `gregale insight saved compare` |
 | `gregale insights saved delete` | `gregale insight saved delete` |
 | `gregale insights saved get` | `gregale insight saved get` |
 | `gregale insights saved list` | `gregale insight saved list` |
@@ -908,7 +925,9 @@ touch them. The tables below map each earlier name.
 | `gregale triggers dlq` | `gregale trigger dlq list` |
 | `gregale upload-cache cleanup` | `gregale config upload-cache prune` |
 | `gregale usage object-storage` | `gregale bucket usage` |
+| `gregale web-agents connect` | `gregale agent connect` |
 | `gregale web-agents create` | `gregale agent create` |
+| `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

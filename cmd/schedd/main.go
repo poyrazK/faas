@@ -985,11 +985,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		).WithAppLister(store.ListAppEgressCircuitAppIDs).WithAppAllowed(engine.EgressCircuitAllowed)
 		// One pass before the first tick so a schedd restart re-derives
 		// breaker state from the probe history instead of starting blind
-		// with every circuit closed.
-		if err := egressLoop.Tick(ctx); err != nil {
-			log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
-		}
-		go egressLoop.Run(ctx)
+		// with every circuit closed. It looks names up, so it must not hold
+		// up the daemon's start.
+		go func() {
+			if err := egressLoop.Tick(ctx); err != nil {
+				log.Warn("schedd: initial egress circuit reconcile failed", "err", err)
+			}
+			egressLoop.Run(ctx)
+		}()
 		log.Info("schedd: egress circuit breaker enabled", "interval", egressLoop.Interval())
 	}
 
@@ -2843,11 +2846,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		artifactCatalog.withNodeBases(vmmRouter, executionNodeID)
 		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
+		// The template loop's full checks spare each claim from hashing the
+		// template again (ADR-171 amendment 13).
+		templateChecks := sched.NewRuntimeSnapshotVerificationCache(templateReader)
+		if err := startExecutionTemplates(ctx, log, store, templateReader, templateChecks, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
-		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)
-		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), catalogVerifier)
+		catalog := sched.NewRuntimeSnapshotCatalog(sched.NewStateRuntimeSnapshotIndex(store), templateChecks)
 		resolver := sched.NewExecutionClaimResolver(
 			store,
 			catalog,

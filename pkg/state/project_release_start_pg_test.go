@@ -159,3 +159,7 @@ func TestPgProjectReleaseStartPostgresBindings(t *testing.T) {
 func TestPgProjectReleaseStartBuckets(t *testing.T) {
 	projectReleaseStartBuckets(t, state.NewPgStore(pgtest.OpenMigrated(t)))
 }
+
+func TestPgProjectReleaseStartSyncs(t *testing.T) {
+	projectReleaseStartSyncs(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}

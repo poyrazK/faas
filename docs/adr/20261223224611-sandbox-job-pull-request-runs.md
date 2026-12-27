@@ -147,7 +147,8 @@ The Check is named `Gregale / <definition>`, so it can be a required check.
   infrastructure retry runs first, under the pipeline rule for commands that
   never started.
 - The summary has the job ID, revision, each step's name, state, exit code and
-  duration, JUnit totals, and the command that shows the logs. It has **no log
+  duration, JUnit totals, the command that shows the logs, and a link to the job's
+  dashboard page, which only the owning account can read. It has **no log
   text and no output values**, because Checks on a public repository are
   public.
 - apid owns the run record. githubd is the only writer to GitHub, and keeps
@@ -390,3 +391,59 @@ A manual resume of an ended pipeline does not change its Check. Re-run does.
 
 The migration is a contract change: a running record may now have a workflow run and no
 job.
+
+## Amendment 6 (2026-12-26): paths
+
+In a repository with several projects, every job ran on every commit. GitHub Actions
+users solve this with `paths`, but a workflow skipped that way never reports, and a
+required check then blocks the pull request for good.
+
+**The trigger** gets an optional `changes` with `include` and `exclude`, the grammar and
+matcher that pipeline stages and CI already use. It does not go with a workflow, whose
+stages filter themselves, nor with a trigger that only has a schedule.
+
+**A commit that changes none of the paths** ends as a success without a job, with the
+reason `paths_unchanged` and a Check that says "Nothing to test".
+
+- **A pull request** is compared with the commit it left its base branch at.
+- **A push** is compared with the branch's newest commit that passed the same job, matrix
+  combination and definition revision. A skipped commit is no baseline, so changes add up
+  until one matters, and a failure is tested again with the next push. GitHub's own
+  "before" commit was not chosen: a docs commit would turn a broken branch green.
+- **Any doubt runs the job:** no baseline, a rewritten branch, or a comparison that
+  GitHub refuses or cuts short.
+- **Re-run ignores the paths.** A person asked for that run. The record notes it.
+- **The decision is made last,** when the runs it replaces are gone. A waiting run
+  therefore reads GitHub's comparison once, and sees the result of the job it waited for.
+- **A later event of the pull request** decides again, since its base branch may differ.
+
+The migration only adds columns. An older apid ignores the paths and runs the job.
+
+## Amendment 7 (2026-12-26): merge results
+
+A job tests the head commit of a pull request. Two changes that pass alone can still
+break the base branch together. GitHub Actions tests a trial merge for this reason.
+
+**The trigger** gets an optional `merge_result`. The job then checks out the commit GitHub
+makes when it tries the merge. It is opt-in: the head commit is what the author has
+locally, and a trial merge changes under them.
+
+- **Which commit.** githubd reports GitHub's `merge_commit_sha` only while `mergeable` is
+  true for the open pull request. While GitHub still works it out the run waits, with
+  `merge_unknown` as its reason, for at most the usual hour.
+- **A conflict** fails the Check with `merge_conflict`. There is nothing to test, and a pass
+  would be false. Resolving it gives a new head commit, which runs.
+- **The Check stays on the head commit,** where GitHub's branch rules look. Its text names
+  the commit the job tested.
+- **A push to the base branch starts nothing.** It would run every open pull request again.
+  GitHub's "require branches to be up to date" rule covers the gap.
+- **Everything else follows the head commit:** replacing older runs, Re-run, forks, caches
+  and the paths of amendment 6.
+- **Not with a workflow.** The planner pins every stage to the head commit, and the merge
+  would have to be stored so that all stages test the same one. That can come later.
+
+Not chosen: merging in the sandbox. It needs both histories, git in every image and our own
+conflict rules, and could differ from what GitHub merges.
+
+githubd's reply gains two fields. An apid that gets a reply without them waits, so release
+githubd with or before apid, or leave the option unused until both run.

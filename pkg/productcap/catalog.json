@@ -92,6 +92,7 @@
         "agent-contexts"
       ],
       "consumers": [
+        "githubd",
         "outboundd"
       ]
     },
@@ -109,6 +110,24 @@
         "/v1/agent-chat",
         "/v1/agent-conversations",
         "/v1/agents/{}/conversations"
+      ]
+    },
+    {
+      "id": "agent-insights",
+      "name": "Agent failure explanations",
+      "category": "runtime",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, and suggest a prompt to review.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
+      "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/agents/{}/failures/{}/explanations"
+      ],
+      "cli": [
+        "agents failures-explain",
+        "agents failures-explanations"
       ]
     },
     {
@@ -132,6 +151,9 @@
         "/v1/platform-tenant-self/agents",
         "/v1/platform-tenant-self/agent-usage",
         "/v1/platform-tenant-self/agent-runs",
+        "/v1/platform-tenant-self/agent-schedules",
+        "/v1/account/platform-tenants/{}/agent-schedules",
+        "/v1/account/agent-page",
         "/v1/account/platform-tenants/{}/agents-link",
         "/v1/customer-agents",
         "=/v1/customer-agents.js",
@@ -231,15 +253,23 @@
         "manifest.agents_only"
       ],
       "routes": [
+        "/v1/agent-runs/{}/inputs",
         "/v1/agent-tests",
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
-        "/v1/agents/{}/dev-sources"
+        "/v1/agents/{}/dev-sources",
+        "/v1/agents/{}/rollout"
       ],
       "cli": [
         "agents adopt",
         "agents dev",
         "agents pull",
+        "agents replay",
+        "agents capture",
+        "agents export",
+        "agents rollout get",
+        "agents rollout promote",
+        "agents rollout rollback",
         "agents test",
         "agents tests",
         "agents validate"
@@ -514,7 +544,7 @@
       "name": "Alert-triggered rollbacks",
       "category": "delivery",
       "description": "Roll back automatically when an alert fires after a deploy.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1121,6 +1151,27 @@
       ]
     },
     {
+      "id": "browser-runs",
+      "name": "Browser runs",
+      "category": "runtime",
+      "description": "Hand a web page a goal in one call and let a hosted model work it in a browser session that closes with the run, through the account's Anthropic or OpenAI integration. Needs apid's FAAS_SANDBOX_BROWSER_RUNS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223230500-sandbox-browser-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
+      "parent": "agents",
+      "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
+        "=/v1/browser-runs"
+      ],
+      "cli": [
+        "sandbox-browser run",
+        "sandbox-browser runs"
+      ]
+    },
+    {
       "id": "bucket-access-grants",
       "name": "Bucket access grants",
       "category": "data",
@@ -1536,7 +1587,7 @@
       "name": "SLOs and error budgets",
       "category": "observability",
       "description": "Define availability and latency objectives per app and track how much of each error budget is left over a 7- or 30-day window, with live burn rates.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1593,6 +1644,17 @@
       "routes": [
         "/v1/platform-tenant-self/health"
       ]
+    },
+    {
+      "id": "customer-outreach",
+      "name": "Customer outreach",
+      "category": "account",
+      "description": "Email customers when a trial ends, a statement is overdue, their plan is too small or their health drops, through your Gregale Auth app, as drafts to approve or automatically.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
+      "parent": "customer-360"
     },
     {
       "id": "customer-support",
@@ -2078,7 +2140,6 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
-        "=/v1/browser-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
@@ -4671,6 +4732,24 @@
       ]
     },
     {
+      "id": "old-tab-protection",
+      "name": "Old tab protection",
+      "category": "delivery",
+      "description": "Browser tabs opened before a deploy keep loading their release's scripts, styles and images, and in Next.js its page data and server actions, for up to 7 days.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/old-browser-tabs",
+      "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
+      "parent": "progressive-rollouts"
+    },
+    {
       "id": "openapi-contract-preview",
       "name": "OpenAPI contract preview",
       "category": "edge",
@@ -5496,8 +5575,8 @@
       "id": "production-debugger",
       "name": "Production debugger",
       "category": "observability",
-      "description": "Capture request evidence in production and replay it safely.",
-      "maturity": "preview",
+      "description": "Inspect single production requests: their timing, errors, traces and logs, and how a route changed between releases.",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -6064,6 +6143,48 @@
       ],
       "cli": [
         "release-gates"
+      ]
+    },
+    {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes"
+      ],
+      "cli": [
+        "release notes"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "release report"
       ]
     },
     {
@@ -6851,6 +6972,23 @@
       ]
     },
     {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
+      ]
+    },
+    {
       "id": "service-migration",
       "name": "Service migration",
       "category": "delivery",
@@ -7182,7 +7320,7 @@
       "name": "Synthetic checks",
       "category": "observability",
       "description": "Request a path on your app every 5, 15 or 60 minutes through the public edge and track uptime, latency and failures, even when no users are calling it.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -7249,7 +7387,7 @@
       "name": "Tracing",
       "category": "observability",
       "description": "Trace requests in the guest and ingest your own OTLP traces.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

@@ -60,6 +60,14 @@ func (s *Server) WithSandboxAdoption(on bool) *Server {
 	return s
 }
 
+// WithSandboxDeadGuestKill makes vmmd end the VM process of a session whose
+// guest stopped answering, so the session ends instead of staying ready
+// until its lifetime. Off, vmmd logs the dead guest and leaves the VM.
+func (s *Server) WithSandboxDeadGuestKill(on bool) *Server {
+	s.sandboxDeadGuestKill = on
+	return s
+}
+
 var errSandboxHandedOff = status.Error(codes.Unavailable, "vmmd is restarting: reattach the session once it is back")
 
 // markSandboxAdoptable records a booted session for adoption. A failure
@@ -242,11 +250,12 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		act.runAction = func(ctx context.Context, ra *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, ra) }
 	}
 	act.adopt = st
+	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	if !s.detachSandbox(wake, act, vmm, vmmdpb.WakeMethod(st.Method)) {
 		s.endSandboxActivity(wake.Instance, act)
 		s.forgetSandboxActivity(wake.Instance, act.owner)
-		return errors.New("vmmd is stopping")
+		return errors.New("vmmd is stopping or the VM ended")
 	}
 	return nil
 }

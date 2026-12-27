@@ -43,6 +43,13 @@ type AgentConfig struct {
 	ToolCalls             int                   `yaml:"tool_calls,omitempty"`
 	Deliver               []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 	PauseDuringModelCalls *bool                 `yaml:"pause_during_model_calls,omitempty"`
+	// TaintMode is what happens to a sensitive tool once the run has read
+	// untrusted content: approve, the default, or deny.
+	TaintMode   string                  `yaml:"taint_mode,omitempty"`
+	WebSearch   *AgentWebSearchConfig   `yaml:"web_search,omitempty"`
+	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
+	// RecordContent keeps what runs read and wrote, redacted.
+	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
@@ -56,6 +63,8 @@ type AgentConfig struct {
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *AgentFanoutConfig `yaml:"fanout,omitempty"`
+	// Rollout gives a new version a share of the runs first (§11).
+	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -190,6 +199,12 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if err := a.validFanout(plan); err != nil {
+		return err
+	}
+	if err := a.validateAccess(); err != nil {
+		return err
+	}
+	if _, err := a.RolloutSettings(); err != nil {
 		return err
 	}
 	if err := a.validateModels(); err != nil {
@@ -366,8 +381,8 @@ func (a *AgentConfig) validateDeliver() error {
 
 func (a *AgentConfig) validateTools() error {
 	for tool, mode := range a.Tools {
-		if !slices.Contains(api.AgentCapabilityTools, tool) {
-			return fmt.Errorf("tools: %q is not one of %s", tool, strings.Join(api.AgentCapabilityTools, ", "))
+		if tool != api.AgentCapabilityWebSearch && !slices.Contains(api.AgentCapabilityTools, tool) {
+			return fmt.Errorf("tools: %q is not one of %s, %s", tool, strings.Join(api.AgentCapabilityTools, ", "), api.AgentCapabilityWebSearch)
 		}
 		switch mode {
 		case api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny:
@@ -376,8 +391,8 @@ func (a *AgentConfig) validateTools() error {
 		}
 	}
 	for _, tool := range a.Sensitive {
-		if mode := a.Tools[tool]; mode == "" || mode == api.AgentCapabilityDeny {
-			return fmt.Errorf("sensitive: %q is not a tool that tools allows", tool)
+		if !a.usable(tool) {
+			return fmt.Errorf("sensitive: %q is not a tool the agent may use", tool)
 		}
 	}
 	if a.ToolCalls < 0 {

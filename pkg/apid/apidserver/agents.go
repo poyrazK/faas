@@ -56,14 +56,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
-		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys).WithMarketReleased(s.marketReleased)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
 		s.agentSessions = &agentsessions.Store{Pool: pool}
 	}
-	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp, Publisher: s.agentContextPublisher}
 	if pool != nil {
 		s.agentContexts.Store = agentcontextstore.New(pool)
 		// ADR-20261218233807 §7.3: a suite may run a hosted agent.
@@ -265,6 +265,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 		})
 	}
+	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
+	// ADR-20261224211500: likewise their checkpoints, and going back to one.
+	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
 	if conversations, ok := h.Store.(agents.ConversationStore); ok {
 		h.Conversations = conversations
 	}
@@ -323,6 +326,15 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 		return nil, false
 	}
 	return s.agentAPI, true
+}
+
+// agentRoute serves an agent route of the configured handler.
+func (s *server) agentRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
 }
 
 // agentMissionRoute serves an owner mission route once the agent_missions
@@ -477,6 +489,18 @@ func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 }
 
+func (s *server) getAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRollout(w, r, acct)
+	}
+}
+
+func (s *server) changeAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChangeRollout(w, r, acct)
+	}
+}
+
 // listDeploymentAgentTests answers for a deployment of the caller only; any
 // other reads as missing.
 func (s *server) listDeploymentAgentTests(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -520,6 +544,12 @@ func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.
 	}
 }
 
+func (s *server) getAgentRunInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunInputs(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunOutputs(w, r, acct)
@@ -529,6 +559,24 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailures(w, r, acct)
+	}
+}
+
+func (s *server) explainAgentFailure(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ExplainFailure(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailureExplanations(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailureExplanations(w, r, acct)
 	}
 }
 

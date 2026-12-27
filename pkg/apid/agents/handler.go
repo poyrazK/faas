@@ -45,8 +45,15 @@ type Store interface {
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
+	RunSteps(ctx context.Context, accountID, runID string) (agentstore.RunSteps, error)
+	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
+	RunMemories(ctx context.Context, accountID, agent string, f agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error)
+	ChangeRunMemory(ctx context.Context, accountID, agent, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error)
+	DeleteRunMemory(ctx context.Context, accountID, agent, id string) error
+	DeleteRunMemories(ctx context.Context, accountID, agent string, tenant agentstore.MemoryTenant) (int64, error)
 }
 
 // Handler serves the agent routes.
@@ -125,7 +132,13 @@ type Handler struct {
 	// RunFanoutEnabled reports whether the account's runs may fan out (the
 	// agent_run_fanout platform flag, on once every agentd scores them).
 	RunFanoutEnabled func(acct state.Account) bool
-	Now              func() time.Time
+	// MemoryEnabled reports whether the account's versions may remember
+	// facts between runs (the agent_memory platform flag).
+	MemoryEnabled func(acct state.Account) bool
+	// RunCheckpointsEnabled lets versions keep checkpoints and runs go back
+	// to one (ADR-20261224211500); nil: no.
+	RunCheckpointsEnabled func(state.Account) bool
+	Now                   func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -293,7 +306,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -368,7 +381,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -427,7 +440,7 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		prob = h.runContextProblem(acct, admission)
 	}
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "")
+		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "", admission.FromStep != nil)
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -444,13 +457,27 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "agent_run.create", err))
 		return
 	}
+	out := runJSON(run)
+	if out.ToolCallsAfterStep, err = h.toolCallsAfterStep(r.Context(), acct.ID, run); err != nil {
+		// The run is admitted, and reading it shows the count.
+		h.Log.WarnContext(r.Context(), "agent run: count the tool calls after its step", "run_id", run.ID, "err", err)
+	}
 	if existing {
-		httpkit.WriteJSON(w, http.StatusOK, runJSON(run))
+		httpkit.WriteJSON(w, http.StatusOK, out)
 		return
 	}
 	h.Audit(r.Context(), "agent_run.created", acct.ID, map[string]any{"run_id": run.ID, "agent_id": run.AgentID,
 		"version": run.AgentVersion, "tenant_id": run.TenantID})
-	httpkit.WriteJSON(w, http.StatusAccepted, runJSON(run))
+	httpkit.WriteJSON(w, http.StatusAccepted, out)
+}
+
+// toolCallsAfterStep counts what going back to a step did not undo; nil for
+// a run that did not.
+func (h *Handler) toolCallsAfterStep(ctx context.Context, accountID string, run agentstore.Run) (*int64, error) {
+	if run.ContinuedFromStep == nil {
+		return nil, nil
+	}
+	return h.Store.ToolCallsAfterStep(ctx, accountID, run.ContinuedFrom, *run.ContinuedFromStep)
 }
 
 // ListRuns handles GET /v1/agent-runs, filtered by agent, state and tenant.
@@ -491,7 +518,16 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	out.Usage = usageJSON(totals)
+	steps, err := h.Store.RunSteps(r.Context(), acct.ID, run.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	if out.ToolCallsAfterStep, err = h.toolCallsAfterStep(r.Context(), acct.ID, run); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -628,13 +664,18 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 }
 
 // runWorkspaceProblem refuses keeping or continuing a workspace while it is
-// not released: an agent node of the previous release would keep nothing.
-func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Problem {
-	if !asked || h.RunWorkspacesEnabled != nil && h.RunWorkspacesEnabled(acct) {
-		return nil
+// not released, and checkpoints and going back to one likewise: an agent
+// node of the previous release would keep nothing.
+func (h *Handler) runWorkspaceProblem(acct state.Account, workspace, checkpoints bool) *api.Problem {
+	switch {
+	case workspace && (h.RunWorkspacesEnabled == nil || !h.RunWorkspacesEnabled(acct)):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
+			"runs cannot keep or continue a workspace until every agent node supports it")
+	case checkpoints && (h.RunCheckpointsEnabled == nil || !h.RunCheckpointsEnabled(acct)):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunCheckpointsUnavailable, "Run checkpoints are not available yet",
+			"runs cannot take checkpoints or go back to a step until every agent node supports it")
 	}
-	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
-		"runs cannot keep or continue a workspace until every agent node supports it")
+	return nil
 }
 
 // problem maps a store error to the customer's problem.
@@ -661,18 +702,28 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
+	case errors.Is(err, agentstore.ErrNoRollout):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRolloutNotFound, "No rollout",
+			"the agent has no gradual rollout, or its rollout has ended")
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
 	case errors.Is(err, agentstore.ErrNoContent):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
 			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
 				api.AgentRunContentRetentionDays))
+	case errors.Is(err, agentstore.ErrMemoryExists):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentMemoryExists, "Fact already remembered",
+			"the agent already has a fact with this text for the same tenant; delete one of them")
 	case errors.Is(err, agentstore.ErrNotFinished):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
 			"the run in continue_from has not finished; wait for it to end, or cancel it")
 	case errors.Is(err, agentstore.ErrWorkspaceUnavailable):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunWorkspaceUnavailable, "Run cannot be continued",
 			fmt.Sprintf("the run in continue_from has no kept workspace: its agent version does not set keep_workspace, its files could not be kept, or they expired (%d days, or sooner when newer runs took their place)",
+				api.AgentRunWorkspaceRetentionDays))
+	case errors.Is(err, agentstore.ErrCheckpointUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunCheckpointUnavailable, "Run cannot go back to that step",
+			fmt.Sprintf("the run in continue_from has no checkpoint of from_step: its agent version does not set checkpoints, the run took none there, or they expired (%d days, or sooner when newer runs took their place); GET /v1/agent-runs/{id} lists the steps it has",
 				api.AgentRunWorkspaceRetentionDays))
 	case errors.Is(err, agentstore.ErrNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken", "the account already has an agent of that name")
@@ -728,6 +779,9 @@ func notFound(operation string) *api.Problem {
 	switch operation {
 	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
+	case "agent.memory":
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentMemoryNotFound, "Fact not found",
+			"the account has no such agent, or the agent remembers no such fact")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
 			"the account has no such agent run, or the run has no such approval")

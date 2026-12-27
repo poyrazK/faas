@@ -137,6 +137,19 @@ the hosted MCP server:
 - no extract or form actions in the browser, and no `request_help`, `steps`,
   `find_text` or `choose_file` on the desktop.
 
+## Large results
+
+When Gregale has switched this on, a result over 16 KiB is not returned whole.
+The run gets the first 4 KiB, the last 1 KiB and an ID, and reads more with
+`gregale_read_result`: a part from an offset, or the places that contain a
+text. This keeps a long page out of every later model call, so the run costs
+less. Browser and desktop results are always whole.
+
+A run has `gregale_read_result` with any other tool, so you do not name it in
+the policy, and reads do not count against `tool_calls`. Only the run that got
+a result can read it, and only while it runs. Gregale keeps the result in
+memory and may drop it early to make room; the run is then told so.
+
 ## Follow a run
 
 `GET /v1/agent-runs/{id}/events` returns what the run has done so far, oldest
@@ -198,6 +211,16 @@ step's timeout.
 
 A run that ends by itself, times out or runs out of memory is not started again.
 To pick it up from its files, continue it.
+
+## A run that succeeded without a result
+
+A run succeeds when its harness exits normally, even if it did nothing. When it wrote
+neither `result.json` nor a file to `output/`, the run and its `agent_run.finished`
+webhook have `"no_result": true`. That is expected for an agent that works through its
+tools, such as one that posts a comment. For any other agent, read `log_tail` in the
+run's outputs to see why.
+
+To make a missing result a failure, set `result_schema` on the agent version.
 
 ## Results of a run that did not succeed
 
@@ -304,6 +327,56 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
 
+## Go back to a step
+
+A run that took a wrong turn early can be taken back to that point instead of
+being continued from its end. Set `"checkpoints": true` next to
+`"keep_workspace": true` on an agent version. Gregale then keeps the files and
+the conversation as they were before each model call. It works with a preset
+harness and its own command only.
+
+List the steps of a finished run, then start a new run from one of them:
+
+```bash
+gregale agent run steps $RUN_ID
+gregale agent run rewind $RUN_ID --step 5 --prompt "Keep the old API and add a new one"
+```
+
+Through the API, `checkpoints.steps` on `GET /v1/agent-runs/{id}` lists them, and
+`from_step` picks one:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/agents/triage/runs \
+  -d '{"continue_from": "'$RUN_ID'", "from_step": 5, "prompt": "Keep the old API and add a new one"}'
+```
+
+A step is a model call, numbered from 1. Going back to step 5 gives the new run
+the files and the conversation from just before call 5 was answered; that answer
+and everything after it is gone, and your prompt is the next message. `model_call`
+events carry the same number as `step`. The earlier run does not change, so you can
+try one step with several prompts. Everything else works as in
+[Continue a run](#continue-a-run).
+
+**Only the run's own files and conversation go back.** Messages it sent, pushes,
+database writes and other tool calls made after the step stay done. The CLI lists
+the tool calls made through Gregale and asks before it starts. The new run has their number as
+`tool_calls_after_step`, or leaves it out when the timeline is incomplete. Neither
+includes what the agent did with commands inside its own machine.
+
+- Steps 0 and 1 have no conversation yet, so the harness starts a new one with
+  your prompt. Step 0 is the run's start.
+- A model call made while another one is open gets no step to go back to; nor does one whose
+  results the harness has not written to its session within a second.
+- Each model call waits while its changes are copied, usually about a tenth of a
+  second.
+- The turns of a [conversation](agent-conversations.md) take none.
+- A run stops taking checkpoints when they reach your plan's size, after 500
+  steps, or when a copy takes longer than 2 seconds. The run goes on, the earlier
+  steps stay usable, and `checkpoints.stopped` says why.
+- Steps are deleted together after 7 days, or sooner when newer runs with
+  checkpoints pass your plan's number of kept workspaces.
+
 ## Explain an issue
 
 A [Gregale issue](issues.md) can be explained by an agent run. The run gets the
@@ -344,6 +417,7 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 | Tries in one fan-out (`AgentFanoutRunsMax`) | 0 | 2 | 3 | 8 |
 | Test command of a fan-out, in KiB (`AgentFanoutTestMaxBytes`) | 0 | 4 | 4 | 4 |
 | Judge instructions of a fan-out, in KiB (`AgentFanoutJudgeInstructionsMaxBytes`) | 0 | 8 | 8 | 8 |
+| All checkpoints of a run, compressed (`AgentRunCheckpointsMaxBytes`) | 0 | 64 MiB | 128 MiB | 128 MiB |
 | Kept workspaces (`AgentRunWorkspacesKept`) | 0 | 10 | 50 | 200 |
 | Runs followed live at once (`AgentRunEventStreamsPerAccount`) | 0 | 5 | 20 | 50 |
 | Days a run's events are kept after it ends (`AgentOutputRetentionDays`) | 0 | 7 | 30 | 90 |
@@ -352,3 +426,67 @@ The API is `POST` and `GET /v1/apps/{slug}/issues/{issue_id}/explanations`.
 
 One tool result is at most 256 KiB, and longer results are shortened. A
 desktop picture is at most 1 MiB.
+
+## See why runs fail
+
+`GET /v1/agents/{agent}/failures` groups an agent's failed runs of the last 7 days.
+Runs are in one group when they ended the same way, with the same exit code, and
+the same tool call was the last to go wrong. `days` takes up to 30.
+`gregale agent failure list <agent>` shows the same groups.
+
+Each group has its number of runs and tenants, the versions it was seen in, the
+newest error message and the IDs of its 5 newest runs, so you can open their
+timelines. `status` is `resolved` after 20 runs of a newer version have finished
+without that failure, and `open` again if it returns. Cancelled, dev and test runs
+are not counted.
+
+### Ask why a group fails
+
+`gregale agent failure explain <agent> <group> --wait`, or `POST
+/v1/agents/{agent}/failures/{group}/explanations`, starts an agent run that reads up
+to 5 of the group's runs and the prompt they used. It has no tools. It uses your own
+OpenAI or Anthropic integration, up to $0.50 of model spend, and counts as an agent run.
+
+The answer has a cause, its evidence and a confidence, and a new prompt when a prompt
+change can fix the failure. Nothing applies that prompt: review it and release it
+yourself. The run reads what the failed runs read and wrote only if their version sets
+`record_content`; otherwise `metadata_only` is true and the answer rests on outcomes
+and tool names. `untrusted_samples` is true when one of the runs read outside content,
+which can have shaped the answer. The copy of that content is deleted after the
+explaining run ends.
+
+## Remember between runs
+
+Give an agent version `memory` to let later runs know what earlier ones learned:
+
+```json
+{"record_content": true, "integrations": {"openai": "INTEGRATION_ID"}, "memory": {"model": "MODEL"}}
+```
+
+After a run succeeds, that model reads its recorded content and keeps up to 5
+short facts. The call uses the version's own integration, so it counts against
+its limits and is billed to it. Set `memory.provider` when the version has more
+than one integration.
+
+When a customer runs the agent on their own model key, this call still uses your
+integration, so you pay for it and your provider reads that run's content.
+
+A new run is told the most recent facts and can find others with
+`gregale_search_memory`, which needs no entry in the capability policy and does
+not count as a tool call. Facts belong to one agent and one tenant: a run for
+one tenant never sees another's.
+
+A run that read content someone else may have written, such as a web page or a
+GitHub issue, does not change what the agent knows. Its facts wait as `pending`
+until you accept them:
+
+| Request | Result |
+|---|---|
+| `GET /v1/agents/{agent}/memories?state=pending` | Lists facts. `tenant` takes a tenant ID, or `none` for your own runs. |
+| `PATCH /v1/agents/{agent}/memories/{memory}` | `{"state": "active"}` accepts a fact and `{"text": "..."}` edits it. |
+| `DELETE /v1/agents/{agent}/memories/{memory}` | Forgets or rejects one fact. |
+| `DELETE /v1/agents/{agent}/memories?tenant=TENANT` | Forgets everything about one tenant. |
+
+A fact is deleted after 180 days if no run confirms it again, and after 30 days
+if you never decide on it. An agent keeps 100 (Hobby), 500 (Pro) or 1,000 (Scale)
+facts per tenant.

@@ -461,8 +461,9 @@ which gives apid its secretd leaf. Before the switch:
   `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
   and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
   step 5). Without the gateway switch vmmd refuses every session with
-  credentials, typed ones included (`credential_broker_unsupported`), even
-  though agentproxyd is running;
+  brokered credentials (`credential_broker_unsupported`), even though
+  agentproxyd is running. A session with typed credentials only needs neither:
+  vmmd types them itself;
 - apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
   identities, as for sealed app secrets.
 
@@ -644,6 +645,25 @@ tokens (ADR-20261223213000). Before turning it on:
 Turning the switch off stops new tokens at once. Tokens already minted last up
 to five minutes.
 
+## 14. Sandbox jobs started by GitHub
+
+`faas_sandbox_job_pull_requests` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_JOB_PULL_REQUESTS` for apid and githubd
+(ADR-20261223224611). It turns on triggers, Checks, Re-run, pushes, schedules,
+matrix runs and pipelines. Pull request runs also need
+`faas_githubd_automation_events` (`FAAS_GITHUBD_AUTOMATION_EVENTS` on githubd),
+which feeds agent automations and Postgres rehearsals too.
+
+Before turning it on: apid runs rc.423 or later, and is restarted before githubd.
+
+Verify: `scripts/e2e-journeys.sh --tier full --run '^TestSandboxJobPullRequests$'
+--github-repo poyrazK/gregale-e2e-fixture` passes. The account's GitHub App must
+see that repository. Re-run needs GitHub's own button: its API refuses a user's
+token.
+
+Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
+finish, and open Checks still get their result.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -752,9 +772,15 @@ route, table and outboundd worker (section 7). Before turning them on:
   nodes. On an older image `request_help` answers the model an error and the
   run goes on without a person.
 - `faas_sandbox_browser_help` and the live view are on.
-- The `desktop_runs` platform flag owns `POST /v1/browser-runs`, and `POST`
-  and `GET /v1/sandboxes/{id}/runs`, so an account needs it for browser runs too. Its
-  rules must include Hobby before Hobby accounts can start one.
+- `faas_sandbox_browser_type_secret` lets runs sign in with the session's
+  typed credentials. It is separate: runs work without it, and ask a person.
+  It needs `faas_sandbox_credentials` (section 8); without that a run started
+  with credentials is refused (422).
+- The `browser_runs` platform flag owns `POST /v1/browser-runs`. It is internal,
+  so no account has it until a rule names one; its rules must include Hobby
+  before Hobby accounts can start a run.
+- The `desktop_runs` flag owns `POST` and `GET /v1/sandboxes/{id}/runs`, so an
+  account needs it to start a run on a browser session it opened itself.
 
 Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
 
@@ -770,5 +796,52 @@ takes control in the live view and hands it back. A `POST /v1/browser-runs`
 run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
 `/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
 
+#### Recipes
+
+`faas_sandbox_browser_recipes: true` (ADR-20261226090000) serves
+`/v1/browser-recipes` and runs that name a recipe. It needs browser runs on,
+and every outboundd on a release that plays recipes: an older one ignores the
+steps and gives the whole goal to the model. Verify: save a succeeded run,
+start it again with `recipe` and `skip_answer: true`; the run ends `succeeded`
+with `usage.calls` 0 and `recipe.state` `completed`. Off: `false` and
+converge. Runs already started go on.
+
 Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
 `faas_sandbox_browser_run_workers: false`.
+
+#### Batches and schedules
+
+`faas_sandbox_browser_batches: true` (ADR-20261226110000) serves
+`/v1/browser-run-batches` and `/v1/browser-run-schedules`, and has apid start
+their runs. It renders on only with `faas_sandbox_browser_runs`. To check, post
+a batch of two inputs and read it until its `state` is `finished`; then save a
+schedule a few minutes ahead and read
+`/v1/browser-run-batches?schedule=<name>`. Turning it off starts nothing more;
+runs that started go on.
+
+## Signed browser requests
+
+`signed_requests` (ADR-20261226130000) has a browser session sign its requests
+as Gregale. Before turning it on:
+
+1. Every compute node's schedd, vmmd and staged agent base image come from a
+   release that carries it.
+2. Make the key once, on the Ansible controller, in a directory of its own:
+   `umask 077; openssl genpkey -algorithm ed25519 -out browser-signing.key`.
+   Set `faas_browser_signing_source_dir` to that directory for
+   `vmmd_service` and `control_plane_service`, and converge both.
+3. `curl -si https://api.gregale.dev/.well-known/http-message-signatures-directory`
+   answers 200 with one key and `Signature` headers.
+4. Register the directory with Cloudflare (owner; Verified Bots, request
+   signature).
+5. `faas_sandbox_browser_signing: true` in
+   `group_vars/control_plane/sandbox_sessions.yml`, and converge apid.
+
+Verify: a session created with `signed_requests: true` that opens
+`https://crawltest.com/cdn-cgi/web-bot-auth` gets 200 once the directory is
+registered; without a valid signature the page answers 401 or 400. vmmd logs
+`browser request signer unavailable` when it cannot read the key.
+
+Off: `faas_sandbox_browser_signing: false`. New sessions are refused
+`signed_requests`; open ones keep signing until they close. To stop those too,
+remove the key from the compute nodes and converge `vmmd_service`.
