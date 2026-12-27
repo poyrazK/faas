@@ -335,6 +335,7 @@ func ensureSandboxHandoffConversation(ctx context.Context, client *Client, recor
 	}
 	defer func() { _ = f.Close() }()
 	if code := ask(); code != 0 {
+		_, _ = fmt.Fprintf(osStderr, "Start a new conversation on the files: gregale sandbox session open --session %s\n", record.SandboxID)
 		return code
 	}
 	if _, err := sendClaudeConversation(ctx, client, connection.session, f, record.Bytes, record.Conversation, record.Workdir); err != nil {
