@@ -378,7 +378,7 @@ func (s *Store) DeleteExternalTrace(ctx context.Context, accountID, traceID stri
 // since a time, by agent.
 func (s *Store) ExternalTraceStats(ctx context.Context, accountID string, since time.Time) ([]api.AgentTraceStats, error) {
 	rows, err := s.q.AgentTraceStats(ctx, s.pool, sqlc.AgentTraceStatsParams{AccountID: accountID, Since: pgTime(since),
-		MaxTraces: api.AgentStatsRunsMax, MaxRows: api.AgentListPageMax})
+		MaxTraces: int32(api.AgentStatsRunsMax), MaxRows: api.AgentListPageMax})
 	if err != nil {
 		return nil, fmt.Errorf("sum traces: %w", err)
 	}

@@ -5126,7 +5126,7 @@ SELECT agent, count(*)::integer AS traces, (count(*) FILTER (WHERE failed))::int
   sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
   coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at-started_at)*1000), 0)::bigint AS p50_ms,
   coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at-started_at)*1000), 0)::bigint AS p95_ms
- FROM (SELECT CASE WHEN x.agent<>'' THEN x.agent ELSE x.service END AS agent, x.failed, x.model_calls, x.tool_calls, x.errors, x.input_tokens, x.output_tokens, x.started_at, x.ended_at
+ FROM (SELECT (CASE WHEN x.agent<>'' THEN x.agent ELSE x.service END)::text AS agent, x.failed, x.model_calls, x.tool_calls, x.errors, x.input_tokens, x.output_tokens, x.started_at, x.ended_at
         FROM agent_traces x WHERE account_id=$1::text::uuid AND created_at>=$2::timestamptz
         ORDER BY created_at DESC LIMIT $3::integer) t
  GROUP BY agent ORDER BY count(*) DESC, agent LIMIT $4::integer
@@ -5140,7 +5140,7 @@ type AgentTraceStatsParams struct {
 }
 
 type AgentTraceStatsRow struct {
-	Agent        interface{}
+	Agent        string
 	Traces       int32
 	Failed       int32
 	ModelCalls   int64

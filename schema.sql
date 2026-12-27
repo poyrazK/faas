@@ -44071,7 +44071,7 @@ CREATE TABLE public.agent_run_events (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT agent_run_events_data_check CHECK (((jsonb_typeof(data) = 'object'::text) AND (octet_length((data)::text) <= 4096))),
     CONSTRAINT agent_run_events_seq_check CHECK ((seq >= 1)),
-    CONSTRAINT agent_run_events_type_check CHECK ((type = ANY (ARRAY['state'::text, 'boot'::text, 'cancel_requested'::text, 'output'::text, 'tool_started'::text, 'tool_finished'::text, 'tool_refused'::text, 'approval_requested'::text, 'approval_closed'::text, 'tainted'::text, 'model_call'::text, 'loop_detected'::text])))
+    CONSTRAINT agent_run_events_type_loops_check CHECK ((type = ANY (ARRAY['state'::text, 'boot'::text, 'cancel_requested'::text, 'output'::text, 'tool_started'::text, 'tool_finished'::text, 'tool_refused'::text, 'approval_requested'::text, 'approval_closed'::text, 'tainted'::text, 'model_call'::text, 'loop_detected'::text])))
 );
 
 
@@ -44289,6 +44289,54 @@ CREATE TABLE public.agent_run_sandbox_task_calls (
 --
 
 COMMENT ON TABLE public.agent_run_sandbox_task_calls IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.';
+
+
+--
+-- Name: agent_run_score_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_score_tokens (
+    token_hash bytea NOT NULL,
+    run_id uuid NOT NULL,
+    name text NOT NULL,
+    rater text NOT NULL,
+    allowed_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_run_score_tokens_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
+    CONSTRAINT agent_run_score_tokens_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
+    CONSTRAINT agent_run_score_tokens_rater_check CHECK (((char_length(rater) >= 1) AND (char_length(rater) <= 128))),
+    CONSTRAINT agent_run_score_tokens_token_hash_check CHECK ((octet_length(token_hash) = 32))
+);
+
+
+--
+-- Name: agent_run_scores; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_scores (
+    run_id uuid NOT NULL,
+    name text NOT NULL,
+    source text NOT NULL,
+    rater text DEFAULT ''::text NOT NULL,
+    account_id uuid NOT NULL,
+    value double precision NOT NULL,
+    comment text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_scores_comment_check CHECK ((octet_length(comment) <= 4096)),
+    CONSTRAINT agent_run_scores_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
+    CONSTRAINT agent_run_scores_rater_check CHECK ((char_length(rater) <= 128)),
+    CONSTRAINT agent_run_scores_source_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text]))),
+    CONSTRAINT agent_run_scores_value_check CHECK (((value >= (0)::double precision) AND (value <= (1)::double precision)))
+);
+
+
+--
+-- Name: TABLE agent_run_scores; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_scores IS 'ADR-20261222121500 amendment 7: scores of a run from 0 to 1. Comments are redacted and cleared after the plan''s output retention.';
 
 
 --
@@ -44623,6 +44671,23 @@ CREATE TABLE public.agent_task_charges (
 
 
 --
+-- Name: agent_trace_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_accounts (
+    account_id uuid NOT NULL,
+    record_content boolean DEFAULT false NOT NULL,
+    usage_month date NOT NULL,
+    spans bigint DEFAULT 0 NOT NULL,
+    refused_spans bigint DEFAULT 0 NOT NULL,
+    content_bytes bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_trace_accounts_content_bytes_check CHECK ((content_bytes >= 0)),
+    CONSTRAINT agent_trace_accounts_refused_spans_check CHECK ((refused_spans >= 0)),
+    CONSTRAINT agent_trace_accounts_spans_check CHECK ((spans >= 0))
+);
+
+
+--
 -- Name: agent_trace_destinations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44662,6 +44727,102 @@ CREATE TABLE public.agent_trace_exports (
     ready_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: agent_trace_span_contents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_span_contents (
+    account_id uuid NOT NULL,
+    trace_id uuid NOT NULL,
+    span_id text NOT NULL,
+    input text DEFAULT ''::text NOT NULL,
+    input_truncated boolean DEFAULT false NOT NULL,
+    output text DEFAULT ''::text NOT NULL,
+    output_truncated boolean DEFAULT false NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_trace_span_contents_error_check CHECK ((octet_length(error) <= 32768)),
+    CONSTRAINT agent_trace_span_contents_input_check CHECK ((octet_length(input) <= 32768)),
+    CONSTRAINT agent_trace_span_contents_output_check CHECK ((octet_length(output) <= 32768))
+);
+
+
+--
+-- Name: TABLE agent_trace_span_contents; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_trace_span_contents IS 'ADR-20261228150000: what a span read and wrote, redacted, only while the account records content. Kept 7 days.';
+
+
+--
+-- Name: agent_trace_spans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_trace_spans (
+    account_id uuid NOT NULL,
+    trace_id uuid NOT NULL,
+    span_id text NOT NULL,
+    parent_id text DEFAULT ''::text NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    agent text DEFAULT ''::text NOT NULL,
+    provider text DEFAULT ''::text NOT NULL,
+    model text DEFAULT ''::text NOT NULL,
+    tool text DEFAULT ''::text NOT NULL,
+    failed boolean DEFAULT false NOT NULL,
+    error_type text DEFAULT ''::text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cached_tokens bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_trace_spans_agent_check CHECK ((octet_length(agent) <= 256)),
+    CONSTRAINT agent_trace_spans_error_type_check CHECK ((octet_length(error_type) <= 256)),
+    CONSTRAINT agent_trace_spans_kind_check CHECK ((kind = ANY (ARRAY['agent'::text, 'model'::text, 'tool'::text, 'step'::text]))),
+    CONSTRAINT agent_trace_spans_model_check CHECK ((octet_length(model) <= 256)),
+    CONSTRAINT agent_trace_spans_name_check CHECK ((octet_length(name) <= 256)),
+    CONSTRAINT agent_trace_spans_parent_id_check CHECK ((parent_id ~ '^([0-9a-f]{16})?$'::text)),
+    CONSTRAINT agent_trace_spans_provider_check CHECK ((octet_length(provider) <= 256)),
+    CONSTRAINT agent_trace_spans_span_id_check CHECK ((span_id ~ '^[0-9a-f]{16}$'::text)),
+    CONSTRAINT agent_trace_spans_tool_check CHECK ((octet_length(tool) <= 256))
+);
+
+
+--
+-- Name: agent_traces; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_traces (
+    account_id uuid NOT NULL,
+    trace_id uuid NOT NULL,
+    agent text DEFAULT ''::text NOT NULL,
+    service text DEFAULT ''::text NOT NULL,
+    name text DEFAULT ''::text NOT NULL,
+    conversation text DEFAULT ''::text NOT NULL,
+    failed boolean DEFAULT false NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    spans integer DEFAULT 0 NOT NULL,
+    model_calls integer DEFAULT 0 NOT NULL,
+    tool_calls integer DEFAULT 0 NOT NULL,
+    errors integer DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_traces_agent_check CHECK ((octet_length(agent) <= 256)),
+    CONSTRAINT agent_traces_conversation_check CHECK ((octet_length(conversation) <= 256)),
+    CONSTRAINT agent_traces_name_check CHECK ((octet_length(name) <= 256)),
+    CONSTRAINT agent_traces_service_check CHECK ((octet_length(service) <= 256))
+);
+
+
+--
+-- Name: TABLE agent_traces; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_traces IS 'ADR-20261228150000: one trace of an agent that runs outside Gregale, with the sums of its spans. Kept for the plan''s output retention.';
 
 
 --
@@ -88886,6 +89047,22 @@ ALTER TABLE ONLY public.agent_run_sandbox_task_calls
 
 
 --
+-- Name: agent_run_score_tokens agent_run_score_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_score_tokens
+    ADD CONSTRAINT agent_run_score_tokens_pkey PRIMARY KEY (token_hash);
+
+
+--
+-- Name: agent_run_scores agent_run_scores_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_scores
+    ADD CONSTRAINT agent_run_scores_pkey PRIMARY KEY (run_id, name, source, rater);
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88982,6 +89159,14 @@ ALTER TABLE ONLY public.agent_task_charges
 
 
 --
+-- Name: agent_trace_accounts agent_trace_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_accounts
+    ADD CONSTRAINT agent_trace_accounts_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: agent_trace_destinations agent_trace_destinations_account_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89003,6 +89188,30 @@ ALTER TABLE ONLY public.agent_trace_destinations
 
 ALTER TABLE ONLY public.agent_trace_exports
     ADD CONSTRAINT agent_trace_exports_pkey PRIMARY KEY (destination_id, run_id);
+
+
+--
+-- Name: agent_trace_span_contents agent_trace_span_contents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_span_contents
+    ADD CONSTRAINT agent_trace_span_contents_pkey PRIMARY KEY (account_id, trace_id, span_id);
+
+
+--
+-- Name: agent_trace_spans agent_trace_spans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_spans
+    ADD CONSTRAINT agent_trace_spans_pkey PRIMARY KEY (account_id, trace_id, span_id);
+
+
+--
+-- Name: agent_traces agent_traces_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_traces
+    ADD CONSTRAINT agent_traces_pkey PRIMARY KEY (account_id, trace_id);
 
 
 --
@@ -109690,6 +109899,34 @@ CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbo
 
 
 --
+-- Name: agent_run_score_tokens_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_score_tokens_expiry_idx ON public.agent_run_score_tokens USING btree (expires_at);
+
+
+--
+-- Name: agent_run_score_tokens_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_score_tokens_run_idx ON public.agent_run_score_tokens USING btree (run_id);
+
+
+--
+-- Name: agent_run_scores_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_scores_account_idx ON public.agent_run_scores USING btree (account_id, value);
+
+
+--
+-- Name: agent_run_scores_comment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_scores_comment_idx ON public.agent_run_scores USING btree (updated_at) WHERE (comment <> ''::text);
+
+
+--
 -- Name: agent_run_timelines_account_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109890,6 +110127,27 @@ CREATE INDEX agent_trace_exports_ready_idx ON public.agent_trace_exports USING b
 --
 
 CREATE INDEX agent_trace_exports_run_idx ON public.agent_trace_exports USING btree (run_id);
+
+
+--
+-- Name: agent_trace_span_contents_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_trace_span_contents_created_idx ON public.agent_trace_span_contents USING btree (created_at);
+
+
+--
+-- Name: agent_traces_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_created_idx ON public.agent_traces USING btree (created_at);
+
+
+--
+-- Name: agent_traces_list_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_traces_list_idx ON public.agent_traces USING btree (account_id, created_at DESC, trace_id DESC);
 
 
 --
@@ -137017,6 +137275,30 @@ ALTER TABLE ONLY public.agent_run_sandbox_task_calls
 
 
 --
+-- Name: agent_run_score_tokens agent_run_score_tokens_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_score_tokens
+    ADD CONSTRAINT agent_run_score_tokens_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_scores agent_run_scores_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_scores
+    ADD CONSTRAINT agent_run_scores_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_scores agent_run_scores_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_scores
+    ADD CONSTRAINT agent_run_scores_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_timelines agent_run_timelines_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -137161,6 +137443,14 @@ ALTER TABLE ONLY public.agent_task_charges
 
 
 --
+-- Name: agent_trace_accounts agent_trace_accounts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_accounts
+    ADD CONSTRAINT agent_trace_accounts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_trace_destinations agent_trace_destinations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -137182,6 +137472,30 @@ ALTER TABLE ONLY public.agent_trace_exports
 
 ALTER TABLE ONLY public.agent_trace_exports
     ADD CONSTRAINT agent_trace_exports_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_span_contents agent_trace_span_contents_account_id_trace_id_span_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_span_contents
+    ADD CONSTRAINT agent_trace_span_contents_account_id_trace_id_span_id_fkey FOREIGN KEY (account_id, trace_id, span_id) REFERENCES public.agent_trace_spans(account_id, trace_id, span_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_trace_spans agent_trace_spans_account_id_trace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_trace_spans
+    ADD CONSTRAINT agent_trace_spans_account_id_trace_id_fkey FOREIGN KEY (account_id, trace_id) REFERENCES public.agent_traces(account_id, trace_id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_traces agent_traces_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_traces
+    ADD CONSTRAINT agent_traces_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
