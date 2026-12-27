@@ -4966,6 +4966,31 @@ var cliCommands = []cliCommand{
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
 			}},
+			// ADR-20261224150000; the customer-outreach capability gates the routes.
+			{Name: "outreach", Short: "Show which emails Gregale sends your customers", Notes: []string{"Emails go out through your Gregale Auth app when a trial ends, a statement is overdue, a plan is too small or a customer's health drops."}},
+			{Name: "outreach-set", Short: "Turn an outreach email on or off, or change its text", Notes: []string{"Flags you leave out keep the current setting. The text may use {{customer}}, and {{plan}}, {{date}} or {{link}} where the trigger has them; a stop link is always added.", "A customer gets at most one of these emails in 7 days."}, Flags: []cliFlag{
+				{Name: "trigger", Short: "what the email is about", Value: "NAME", ClosedSet: []string{"trial_ending", "statement_overdue", "upgrade", "health_drop"}, Req: true},
+				{Name: "mode", Short: "draft waits for your approval, auto sends", Value: "MODE", ClosedSet: []string{"off", "draft", "auto"}},
+				{Name: "title", Short: "your own subject line", Value: "TEXT"},
+				{Name: "body-file", Short: "file with your own text", Value: "FILE"},
+				{Name: "default-text", Short: "go back to the built-in subject and text", Bool: true},
+			}, Examples: []string{"gregale api tenant outreach set --trigger trial_ending --mode draft"}},
+			{Name: "outreach-connect", Short: "Let Gregale send through your Auth app", Notes: []string{"Create the key with gregale auth admin-key create APP --scopes members:notify; it can do nothing else.", "The app's organizations must be your customers: gregale auth config APP --link-customers on."}, Flags: []cliFlag{
+				{Name: "app", Short: "your Auth app's slug", Value: "SLUG", Req: true},
+				{Name: "admin-key-stdin", Short: "read the Auth app's admin key from stdin", Bool: true},
+			}},
+			{Name: "outreach-disconnect", Short: "Delete the stored key of your Auth app", Flags: []cliFlag{{Name: "app", Short: "your Auth app's slug", Value: "SLUG", Req: true}}},
+			{Name: "outreach-messages", Short: "List outreach emails and drafts, newest first", Flags: []cliFlag{
+				{Name: "id", Short: "only this platform tenant's", Value: "UUID"},
+				{Name: "status", Short: "only messages with this status", Value: "STATUS", ClosedSet: []string{"draft", "queued", "sending", "sent", "failed", "dismissed", "expired", "canceled"}},
+				{Name: "limit", Short: "messages per page (1..200)", Value: "N"},
+				{Name: "before", Short: "continue after this message", Value: "UUID"},
+			}, Examples: []string{"gregale api tenant outreach list --status draft"}},
+			{Name: "outreach-message", Short: "Show an outreach email, and a draft's text", Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-approve", Short: "Send a draft", Notes: []string{"It is sent within a minute, unless its reason is gone by then."}, Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-dismiss", Short: "Drop a draft", Notes: []string{"The customer gets no email about the same thing for 30 days."}, Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-stop", Short: "Stop a customer's outreach emails", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "outreach-allow", Short: "Allow a customer's outreach emails again", Notes: []string{"This also lifts a stop the customer asked for: do it only when they agree."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "activity", Short: "Show recent request activity across linked apps", Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "since", Short: "lookback (e.g. 24h)", Value: "DURATION"},
