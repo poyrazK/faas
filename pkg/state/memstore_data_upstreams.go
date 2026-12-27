@@ -37,6 +37,11 @@ func (m *MemStore) InsertDataUpstream(_ context.Context, _ sqlc.InsertDataUpstre
 	return uuid.Nil, errMemStoreDataUpstreams
 }
 
+// InsertDataUpstreamWithinLimit (ADR-098) — MemStore stub. Postgres-only.
+func (m *MemStore) InsertDataUpstreamWithinLimit(_ context.Context, _ sqlc.InsertDataUpstreamParams, _ int) (uuid.UUID, error) {
+	return uuid.Nil, errMemStoreDataUpstreams
+}
+
 // ListDataUpstreamsByApp (ADR-098) — MemStore stub. Postgres-only.
 func (m *MemStore) ListDataUpstreamsByApp(_ context.Context, _ sqlc.ListDataUpstreamsByAppParams) ([]DataUpstream, error) {
 	return nil, errMemStoreDataUpstreams

@@ -2,6 +2,7 @@ package githubd
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -69,16 +70,26 @@ func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *ag
 			fmt.Fprintf(&b, "- Tested as merged into the base branch: %s\n", c.CommitSHA)
 		}
 		writeSandboxJobCheckResults(&b, job)
-		fmt.Fprintf(&b, "\nRead the logs with the Gregale CLI:\n\n```\ngregale sandbox job logs %s\n```\n", check.JobID)
+		out.DetailsURL = DashboardSandboxJobURL(check.JobID)
+		fmt.Fprintf(&b, "\n[Read the logs on Gregale](%s), or with the CLI:\n\n```\ngregale sandbox job logs %s\n```\n", out.DetailsURL, check.JobID)
 	}
 	if check.WorkflowRunID != "" {
 		fmt.Fprintf(&b, "- Workflow run: `%s`\n", check.WorkflowRunID)
 	}
 	if pipeline != nil {
-		writeSandboxPipelineStages(&b, pipeline)
+		out.DetailsURL = DashboardSandboxJobURL(writeSandboxPipelineStages(&b, pipeline))
 	}
 	out.Output = &checkRunOutput{Title: title, Summary: b.String()}
 	return out, true
+}
+
+// DashboardSandboxJobURL is the dashboard page with a job's steps and logs. Only
+// the account that owns the job can read it.
+func DashboardSandboxJobURL(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "https://" + PlatformDomain() + "/dashboard/sandbox-jobs/" + url.PathEscape(id)
 }
 
 // neverApplied reports a run its trigger turned out not to cover: the pull
