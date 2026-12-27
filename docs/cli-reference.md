@@ -6176,7 +6176,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name the session among the account&#39;s open ones; free again once it is closed |  |
+| `--name <NAME>` | name the session among the account&#39;s open ones, free again once it is closed; with --count, NAME-1, NAME-2 and so on |  |
 | `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
@@ -6636,17 +6636,18 @@ Resume a paused session
 
 Start sessions from a session&#39;s memory and /workspace
 
-`gregale sandbox session fork [--count <N>] [--kind <KIND>] <id>`
+`gregale sandbox session fork [--count <N>] [--name <NAME>] [--kind <KIND>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--name <NAME>` | name the fork among the account&#39;s open sessions; with --count, NAME-1, NAME-2 and so on |  |
 | `--kind <KIND>` | the forks&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
 
 Examples:
 
 ```sh
-gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3
+gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3 --name idea
 ```
 
 #### sandbox session transfer
