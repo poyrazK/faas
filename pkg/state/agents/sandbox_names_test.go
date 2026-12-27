@@ -83,8 +83,10 @@ func TestWarnSandboxExpiringIsFencedAndOncePerEnd(t *testing.T) {
 	if err := s.MarkSandboxReady(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm"); err != nil {
 		t.Fatal(err)
 	}
-	// The fixture has no event bus; count what the trigger publishes.
+	// The fixture has no event bus; count what the trigger publishes, in place
+	// of the real function.
 	if _, err := pool.Exec(ctx, `CREATE TABLE published (kind text, data jsonb);
+		DROP FUNCTION IF EXISTS publish_sandbox_event(uuid, text, jsonb);
 		CREATE FUNCTION publish_sandbox_event(uuid, text, jsonb) RETURNS void LANGUAGE sql AS $$ INSERT INTO published VALUES ($2, $3) $$`); err != nil {
 		t.Fatal(err)
 	}

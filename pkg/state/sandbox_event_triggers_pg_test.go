@@ -44,6 +44,15 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// ADR-20261226103000: a telemetry destination gets every event but an
+	// action's, one for metrics alone gets the starts it counts, a disabled one
+	// nothing.
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_telemetry_destinations (account_id, name, endpoint, signals, enabled) VALUES
+		($1, 'logs', 'https://otel.example.com', '{logs}', true), ($1, 'metrics', 'https://otel.example.com', '{metrics}', true),
+		($1, 'off', 'https://otel.example.com', '{metrics,logs}', false)`, acct.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -241,5 +250,21 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	}
 	if strings.Join(delivered, ",") != "sandbox.ended,sandbox.job.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished" {
 		t.Fatalf("deliveries = %v, want one for each event of the receiver's three types", delivered)
+	}
+
+	for name, want := range map[string]string{
+		"logs":    "sandbox.ready,sandbox.paused,sandbox.resumed,sandbox.ended,sandbox.ready,sandbox.expiring,sandbox.job.finished,sandbox.recording.finished,sandbox.run.finished,sandbox.run.finished,sandbox.run.finished",
+		"metrics": "start,start",
+		"off":     "",
+	} {
+		var queued string
+		if err := conn.QueryRow(ctx, `SELECT coalesce(string_agg(CASE WHEN o.kind = 'event' THEN o.payload->>'type' ELSE o.kind END, ',' ORDER BY o.id), '')
+			FROM sandbox_telemetry_outbox o JOIN sandbox_telemetry_destinations d ON d.id = o.destination_id
+			WHERE d.account_id = $1 AND d.name = $2 AND (o.kind = 'start' OR o.payload->>'event_id' IS NOT NULL)`, acct.ID, name).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued != want {
+			t.Errorf("destination %s was queued %q, want %q", name, queued, want)
+		}
 	}
 }
