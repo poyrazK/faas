@@ -27,17 +27,17 @@ type platformTenantOutreachVerb struct {
 }
 
 var platformTenantOutreachVerbs = map[string]platformTenantOutreachVerb{
-	"outreach": {usage: "get"},
+	"outreach": {usage: "usage: gregale api tenant outreach get"},
 	"outreach-set": {required: []string{"trigger"}, optional: []string{"mode", "title", "body-file", "default-text"},
-		usage: "set --trigger NAME [--mode off|draft|auto] [--title TEXT] [--body-file FILE] [--default-text]"},
-	"outreach-connect":    {required: []string{"app"}, optional: []string{"admin-key-stdin"}, usage: "connect --app SLUG [--admin-key-stdin]"},
-	"outreach-disconnect": {required: []string{"app"}, usage: "disconnect --app SLUG"},
-	"outreach-messages":   {optional: []string{"id", "status", "limit", "before"}, usage: "list [--id UUID] [--status STATUS] [--limit N] [--before MESSAGE_ID]"},
-	"outreach-message":    {required: []string{"message"}, usage: "read --message MESSAGE_ID"},
-	"outreach-approve":    {required: []string{"message"}, usage: "approve --message MESSAGE_ID"},
-	"outreach-dismiss":    {required: []string{"message"}, usage: "dismiss --message MESSAGE_ID"},
-	"outreach-stop":       {required: []string{"id"}, usage: "stop --id UUID"},
-	"outreach-allow":      {required: []string{"id"}, usage: "allow --id UUID"},
+		usage: "usage: gregale api tenant outreach set --trigger NAME [--mode off|draft|auto] [--title TEXT] [--body-file FILE] [--default-text]"},
+	"outreach-connect":    {required: []string{"app"}, optional: []string{"admin-key-stdin"}, usage: "usage: gregale api tenant outreach connect --app SLUG [--admin-key-stdin]"},
+	"outreach-disconnect": {required: []string{"app"}, usage: "usage: gregale api tenant outreach disconnect --app SLUG"},
+	"outreach-messages":   {optional: []string{"id", "status", "limit", "before"}, usage: "usage: gregale api tenant outreach list [--id UUID] [--status STATUS] [--limit N] [--before MESSAGE_ID]"},
+	"outreach-message":    {required: []string{"message"}, usage: "usage: gregale api tenant outreach read --message MESSAGE_ID"},
+	"outreach-approve":    {required: []string{"message"}, usage: "usage: gregale api tenant outreach approve --message MESSAGE_ID"},
+	"outreach-dismiss":    {required: []string{"message"}, usage: "usage: gregale api tenant outreach dismiss --message MESSAGE_ID"},
+	"outreach-stop":       {required: []string{"id"}, usage: "usage: gregale api tenant outreach stop --id UUID"},
+	"outreach-allow":      {required: []string{"id"}, usage: "usage: gregale api tenant outreach allow --id UUID"},
 }
 
 type platformTenantOutreachFlags struct {
@@ -77,7 +77,7 @@ func cmdPlatformTenantOutreach(verb string, args []string) (handled bool, code i
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
 	complete := !slices.ContainsFunc(spec.required, func(name string) bool { return strings.TrimSpace(fs.Lookup(name).Value.String()) == "" })
 	if fs.NArg() != 0 || !flagsWithin(fs, slices.Concat(spec.required, spec.optional)) || !complete || !f.valid(verb) {
-		PrintUsage(osStderr, "usage: gregale api tenant outreach "+spec.usage, "platform-tenants")
+		PrintUsage(osStderr, spec.usage, "platform-tenants")
 		return true, 1
 	}
 	client, err := authedClient()
